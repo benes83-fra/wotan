@@ -664,6 +664,7 @@ All fits are maximum likelihood. Each returns a `CopulaResult` with `parameters`
 Rank dependence and tail dependence:
 - `kendall_tau` is τ_b, as in SciPy;
 - `spearman_rho(x, y, allocator)` is Spearman's ρ;
+- both are the coefficients of `stats.kendall` and `stats.spearman` (the [statistics guide](stats_guide.md) adds their p-values), 0 for a constant series and NaN for a NaN or Inf;
 - `lower_tail_dependence` and `upper_tail_dependence` estimate P(U2 < q | U1 < q) and P(U2 > q | U1 > q) at a finite threshold (0.05 and 0.95 by default).
 
 ```odin

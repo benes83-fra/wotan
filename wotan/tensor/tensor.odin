@@ -2,6 +2,7 @@
 package tensor
 
 import l "../linalg"
+import st "../stats"
 import "../util"
 import "base:runtime"
 import "core:fmt"
@@ -3400,28 +3401,8 @@ tensor_sign :: proc(a: ^Tensor) -> ^Tensor {
 	return _unary_host(.Sign, a, _sign)
 }
 
-// Digamma ψ(x) = d/dx log Γ(x): recurrence ψ(x) = ψ(x + 1) - 1/x up to x ≥ 10,
-// then the asymptotic series (truncation < 1e-15); reflection for x < 0
-digamma :: proc(x: f64) -> f64 {
-	if x <= 0 && x == math.floor(x) {return math.nan_f64()} 	// poles
-	if x < 0 {return digamma(1 - x) - math.PI / math.tan(math.PI * x)}
-	x := x
-	acc := 0.0
-	for x < 10 {
-		acc -= 1 / x
-		x += 1
-	}
-	r := 1 / (x * x)
-	series :=
-		r *
-		(1.0 / 12 -
-				r *
-					(1.0 / 120 -
-							r *
-								(1.0 / 252 -
-										r * (1.0 / 240 - r * (1.0 / 132 - r * 691.0 / 32760)))))
-	return acc + math.ln(x) - 0.5 / x - series
-}
+// Digamma ψ(x) = d/dx log Γ(x) (stats.digamma); NaN at the poles 0, -1, -2, ...
+digamma :: proc(x: f64) -> f64 {return st.digamma(x)}
 
 // ============================================================================
 // Element-wise Division: out = a / b

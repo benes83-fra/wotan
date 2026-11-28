@@ -12,12 +12,12 @@ import "core:slice"
 
 // Distributions and special functions of wotan/stats.
 //
-// - 122 values against 60-digit references (mpmath, with each tail of the
+// - 136 values against 60-digit references (mpmath, with each tail of the
 //   incomplete gamma and beta functions computed directly): pdf / pmf, log
 //   densities, cdf, sf, ppf and isf of every distribution, in the centre and
 //   far in the tails (down to 1e-300), with extreme parameters (t with
 //   df = 1e6, Beta(1e5, 1e5), Binomial(1e7, 0.3), Poisson(1e6)); the special
-//   functions directly. Relative error 1e-12 (log densities: absolute, per
+//   functions directly, digamma and trigamma also for negative x. Relative error 1e-12 (log densities: absolute, per
 //   unit of the value above 1). The discrete quantiles must be exact.
 // - The conventions shared with scipy: NaN for invalid parameters and
 //   probabilities, quantiles at 0 and 1, discrete ppf(0) = -1, pmf of a
@@ -160,6 +160,20 @@ DIST_REFS := []Dist_Ref {
 	{"special", "erfinv", 0.0, 0.0, -1e-09, -8.8622692545275807e-10},
 	{"special", "erfcinv", 0.0, 0.0, 1e-300, 26.209469960516124},
 	{"special", "erfinv", 0.0, 0.0, 0.999, 2.3267537655135245},
+	{"special", "digamma", 0.0, 0.0, 1e-08, -1.0000000057721565e+8},
+	{"special", "digamma", 0.0, 0.0, 0.5, -1.9635100260214235},
+	{"special", "digamma", 0.0, 0.0, 3.7, 1.1671535393615114},
+	{"special", "digamma", 0.0, 0.0, 25.0, 3.198742512851974},
+	{"special", "digamma", 0.0, 0.0, 1000000.0, 13.815510057964191},
+	{"special", "digamma", 0.0, 0.0, -2.5, 1.1031566406452432},
+	{"special", "digamma", 0.0, 0.0, -33.04498330332972, 25.59520835212658},
+	{"special", "trigamma", 0.0, 0.0, 1e-08, 1.0000000000000001e+16},
+	{"special", "trigamma", 0.0, 0.0, 0.5, 4.9348022005446793},
+	{"special", "trigamma", 0.0, 0.0, 3.7, 0.3100378576700383},
+	{"special", "trigamma", 0.0, 0.0, 25.0, 0.040810663257225579},
+	{"special", "trigamma", 0.0, 0.0, 1000000.0, 1.0000005000001667e-6},
+	{"special", "trigamma", 0.0, 0.0, -2.5, 9.5392466449891238},
+	{"special", "trigamma", 0.0, 0.0, -33.04498330332972, 497.46706282707483},
 }
 
 @(private = "file")
@@ -249,6 +263,10 @@ _dist_eval :: proc(r: Dist_Ref) -> f64 {
 			return st.erf_inv(r.x)
 		case "erfcinv":
 			return st.erfc_inv(r.x)
+		case "digamma":
+			return st.digamma(r.x)
+		case "trigamma":
+			return st.trigamma(r.x)
 		}
 	}
 	return math.nan_f64()

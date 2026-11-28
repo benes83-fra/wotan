@@ -154,7 +154,7 @@ All of these return a tensor of the input's shape and are differentiable:
 | `tensor_add(a, b)`, `tensor_sub`, `tensor_mul`, `tensor_div` | a + b, a − b, a·b, a / b | same size, no broadcasting |
 | `tensor_neg(a)`, `tensor_scale(a, s)` | −a, s·a | |
 | `tensor_exp`, `tensor_log`, `tensor_sqrt` | | `log` and `sqrt` need positive inputs for a finite gradient |
-| `tensor_lgamma(a)` | log Γ(a) | gradient is the digamma function, also exported as `digamma(x)` |
+| `tensor_lgamma(a)` | log Γ(a) | gradient is the digamma function, also exported as `digamma(x)` (computed by `stats.digamma`) |
 | `tensor_abs(a)` | \|a\| | gradient sign(a), 0 at a = 0 (as torch) |
 | `tensor_sin(a)`, `tensor_cos(a)` | sin a, cos a | |
 | `tensor_sign(a)` | −1, 0 or 1 | gradient 0 everywhere (as `torch.sign`) |

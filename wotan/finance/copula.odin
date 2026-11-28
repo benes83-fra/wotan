@@ -1,5 +1,6 @@
 package finance
 
+import st "../stats"
 import "core:math"
 import "core:mem"
 import "core:slice"
@@ -378,124 +379,30 @@ _maximize_1d :: proc(
 // Empirical Dependence Measures
 // ============================================================================
 
-// Kendall's τ_b (tie-corrected, as scipy.stats.kendalltau), Knight's
-// O(n log n) algorithm: sort by (x, y), count discordant pairs as inversions of
-// y with a merge sort.
+// Kendall's τ_b (tie-corrected, as scipy.stats.kendalltau): stats.kendall's
+// coefficient, O(n log n). Uses the first min(len(x), len(y)) pairs; 0 for
+// fewer than 2 pairs or a constant series, NaN for a NaN or Inf.
 kendall_tau :: proc(x: []f64, y: []f64) -> f64 {
 	n := min(len(x), len(y))
 	if n < 2 {return 0.0}
-
-	Pair :: struct {
-		x, y: f64,
-	}
-	pairs := make([]Pair, n, context.temp_allocator)
-	defer delete(pairs, context.temp_allocator)
-	for i in 0 ..< n {pairs[i] = {x[i], y[i]}}
-	slice.sort_by(pairs, proc(a, b: Pair) -> bool {return a.x < b.x || (a.x == b.x && a.y < b.y)})
-
-	// Pairs tied in x (n1) and in both (n3)
-	n1, n3: i64
-	i := 0
-	for i < n {
-		j := i + 1
-		for j < n && pairs[j].x == pairs[i].x {j += 1}
-		t := i64(j - i)
-		n1 += t * (t - 1) / 2
-		k := i
-		for k < j {
-			m := k + 1
-			for m < j && pairs[m].y == pairs[k].y {m += 1}
-			s := i64(m - k)
-			n3 += s * (s - 1) / 2
-			k = m
-		}
-		i = j
-	}
-
-	ys := make([]f64, n, context.temp_allocator)
-	buf := make([]f64, n, context.temp_allocator)
-	defer {
-		delete(ys, context.temp_allocator)
-		delete(buf, context.temp_allocator)
-	}
-	for p, k in pairs {ys[k] = p.y}
-	discordant := _count_inversions(ys, buf)
-
-	// Pairs tied in y (ys is now sorted)
-	n2: i64
-	i = 0
-	for i < n {
-		j := i + 1
-		for j < n && ys[j] == ys[i] {j += 1}
-		t := i64(j - i)
-		n2 += t * (t - 1) / 2
-		i = j
-	}
-
-	n0 := i64(n) * i64(n - 1) / 2
-	den := math.sqrt(f64(n0 - n1) * f64(n0 - n2))
-	if den == 0.0 {return 0.0}
-	return f64(n0 - n1 - n2 + n3 - 2 * discordant) / den
+	r, ok := st.kendall(x[:n], y[:n], method = .Asymptotic)
+	if !ok {return math.nan_f64()}
+	return 0.0 if math.is_nan(r.coefficient) else r.coefficient
 }
 
-// Sorts `a` (bottom-up merge sort) and returns the number of pairs i < j with
-// a[i] > a[j]
-@(private = "file")
-_count_inversions :: proc(a, buf: []f64) -> (inv: i64) {
-	n := len(a)
-	for width := 1; width < n; width *= 2 {
-		for lo := 0; lo < n - width; lo += 2 * width {
-			mid, hi := lo + width, min(lo + 2 * width, n)
-			i, j, k := lo, mid, lo
-			for i < mid && j < hi {
-				if a[j] < a[i] {
-					buf[k] = a[j]
-					j += 1
-					inv += i64(mid - i)
-				} else {
-					buf[k] = a[i]
-					i += 1
-				}
-				k += 1
-			}
-			for ; i < mid; i += 1 {buf[k] = a[i]; k += 1}
-			for ; j < hi; j += 1 {buf[k] = a[j]; k += 1}
-			copy(a[lo:hi], buf[lo:hi])
-		}
-	}
-	return
-}
-
-// Spearman's ρ: Pearson correlation of the (average) ranks
+// Spearman's ρ: Pearson correlation of the average ranks (stats.spearman's
+// coefficient). Uses the first min(len(x), len(y)) pairs; 0 for fewer than 2
+// pairs or a constant series, NaN for a NaN or Inf.
 spearman_rho :: proc(x: []f64, y: []f64, allocator: mem.Allocator) -> f64 {
 	n := min(len(x), len(y))
 	if n < 2 {return 0.0}
-
-	rank_x := pit_empirical(x[:n], allocator)
-	rank_y := pit_empirical(y[:n], allocator)
-	defer {
-		delete(rank_x, allocator)
-		delete(rank_y, allocator)
+	if n == 2 {
+		d := (x[1] - x[0]) * (y[1] - y[0])
+		return 0.0 if d == 0 else math.copy_sign(1.0, d)
 	}
-
-	mean_x, mean_y := 0.0, 0.0
-	for i in 0 ..< n {
-		mean_x += rank_x[i]
-		mean_y += rank_y[i]
-	}
-	mean_x /= f64(n)
-	mean_y /= f64(n)
-
-	cov, var_x, var_y := 0.0, 0.0, 0.0
-	for i in 0 ..< n {
-		dx := rank_x[i] - mean_x
-		dy := rank_y[i] - mean_y
-		cov += dx * dy
-		var_x += dx * dx
-		var_y += dy * dy
-	}
-	if var_x == 0.0 || var_y == 0.0 {return 0.0}
-	return cov / math.sqrt(var_x * var_y)
+	r, ok := st.spearman(x[:n], y[:n])
+	if !ok {return math.nan_f64()}
+	return 0.0 if math.is_nan(r.coefficient) else r.coefficient
 }
 
 // ============================================================================

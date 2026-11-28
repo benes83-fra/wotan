@@ -45,6 +45,71 @@ log1pmx :: proc(x: f64) -> f64 {
 	return 2 * sum - r * x
 }
 
+// Digamma ψ(x) = d/dx log Γ(x), for any x but the poles 0, -1, -2, ... (NaN
+// there): the recurrence ψ(x) = ψ(x + 1) - 1/x up to x >= 10, then the
+// asymptotic series; the reflection formula for x < 0. Absolute error about
+// 1e-16, so relative accuracy is lost only next to ψ's root at x = 1.4616.
+digamma :: proc(x: f64) -> f64 {
+	if math.is_nan(x) || (x <= 0 && x == math.floor(x)) {return math.nan_f64()}
+	if math.is_inf(x) {return x if x > 0 else math.nan_f64()}
+	if x < 0 {
+		// tan has period π: reduce x by the nearest integer (exactly) first
+		r := x - math.round(x)
+		return digamma(1 - x) - math.PI / math.tan(math.PI * r)
+	}
+	x := x
+	acc := 0.0
+	for x < 10 {
+		acc -= 1 / x
+		x += 1
+	}
+	r := 1 / (x * x)
+	series :=
+		r *
+		(1.0 / 12 -
+				r *
+					(1.0 / 120 -
+							r *
+								(1.0 / 252 -
+										r * (1.0 / 240 - r * (1.0 / 132 - r * 691.0 / 32760)))))
+	return acc + math.ln(x) - 0.5 / x - series
+}
+
+// Trigamma ψ'(x), the derivative of digamma: the recurrence
+// ψ'(x) = ψ'(x + 1) + 1/x² up to x >= 20, then the asymptotic series; the
+// reflection formula for x < 0. NaN at the poles 0, -1, -2, ...
+trigamma :: proc(x: f64) -> f64 {
+	if math.is_nan(x) || (x <= 0 && x == math.floor(x)) {return math.nan_f64()}
+	if math.is_inf(x) {return 0 if x > 0 else math.nan_f64()}
+	if x < 0 {
+		s := math.sin(math.PI * (x - math.round(x))) // sin² has period π
+		return math.PI * math.PI / (s * s) - trigamma(1 - x)
+	}
+	x := x
+	acc := 0.0
+	for x < 20 {
+		acc += 1 / (x * x)
+		x += 1
+	}
+	r := 1 / (x * x)
+	// 1/x + 1/(2x²) + Σ B_2k / x^(2k+1)
+	series :=
+		(1 +
+			r *
+				(1.0 / 6 -
+						r *
+							(1.0 / 30 -
+									r *
+										(1.0 / 42 -
+												r *
+													(1.0 / 30 -
+															r *
+																(5.0 / 66 -
+																		r * 691.0 / 2730)))))) /
+		x
+	return acc + series + 0.5 * r
+}
+
 // log Γ(x) for x > 0 (Odin's lgamma, without the sign)
 log_gamma :: proc(x: f64) -> f64 {
 	v, _ := math.lgamma(x)

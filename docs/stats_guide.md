@@ -166,6 +166,7 @@ The distributions are built on these functions, which are public:
 | `log_beta(a, b)`, `log_gamma(x)` | log B(a, b) and log Γ(x) | `betaln`, `gammaln` |
 | `expm1(x)`, `log1pmx(x)` | e^x - 1 and log(1 + x) - x, accurate near 0 | `expm1` |
 | `erf_inv(y)`, `erfc_inv(y)` | the inverse error functions | `erfinv`, `erfcinv` |
+| `digamma(x)`, `trigamma(x)` | ψ(x) = d/dx log Γ(x) and its derivative ψ'(x), for any x but the poles 0, -1, -2, ... | `digamma`, `polygamma(1, x)` |
 
 The error function and the gamma function are Odin's (`math.erf`, `math.erfc`, `math.lgamma`).
 
@@ -676,7 +677,11 @@ The random draws were tested against the cdf:
 - **Discrete:** a chi-squared test.
 - **Coverage:** 36 parameter sets, including both sides of each method switch.
 
-`stats_distributions_test` checks 122 of the reference values with a tolerance of 1e-12, the conventions above, the draws, and the helpers in other packages that are built on this one. `chi2_sf` in `analytics`, the t and F helpers of `analytics/ML`'s regression output and `norm_inv` in `finance` give the same values as `stats`.
+`stats_distributions_test` checks 136 of the reference values with a tolerance of 1e-12, the conventions above, the draws, and the helpers in other packages that are built on this one. Several helpers elsewhere are computed by `stats` and give the same values:
+- `chi2_sf` and `jarque_bera` in `analytics`;
+- the t and F helpers of `analytics/ML`'s regression output;
+- `norm_inv`, `kendall_tau` and `spearman_rho` in `finance`;
+- `digamma` in `tensor` and the GARCH t and GED likelihoods.
 
 ### Hypothesis tests
 
@@ -757,7 +762,7 @@ The largest relative error over coefficients, standard errors, deviances, Pearso
 | `pmf`, `logpmf` | the discrete distributions |
 | `cdf`, `sf`, `ppf`, `isf`, `mean`, `variance`, `random`, `sample` | all |
 
-Special functions: `gamma_p`, `gamma_q`, `gamma_pq`, `gamma_p_inv`, `gamma_q_inv`, `beta_inc`, `beta_inc_c`, `beta_inc_pair`, `beta_inc_inv`, `beta_inc_inv_pair`, `log_beta`, `log_gamma`, `expm1`, `log1pmx`, `erf_inv`, `erfc_inv`.
+Special functions: `gamma_p`, `gamma_q`, `gamma_pq`, `gamma_p_inv`, `gamma_q_inv`, `beta_inc`, `beta_inc_c`, `beta_inc_pair`, `beta_inc_inv`, `beta_inc_inv_pair`, `log_beta`, `log_gamma`, `expm1`, `log1pmx`, `erf_inv`, `erfc_inv`, `digamma`, `trigamma`.
 
 ### Hypothesis tests
 

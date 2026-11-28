@@ -357,7 +357,7 @@ mean 0.8822 var 8.9612 skew 0.3348 kurt 3.6088
 The ACF, PACF, Ljung–Box Q and Jarque–Bera values agree with the statsmodels and SciPy values in the reference test. The huge Q says what the ACF already shows: the series is strongly autocorrelated, as an ARMA(1,1) with φ = 0.85 should be.
 
 - **`ljung_box(v, max_lag, dof_adj)`**: `dof_adj` is the number of fitted ARMA parameters (p + q) when you test model residuals. The degrees of freedom are `max_lag - dof_adj`, at least 1.
-- **`jarque_bera`** and **`sample_moments`** report the kurtosis, not the excess kurtosis: a normal distribution has 3.
+- **`jarque_bera`** and **`sample_moments`** report the kurtosis, not the excess kurtosis: a normal distribution has 3. `jarque_bera` is computed by `stats.jarque_bera` (section 12 of the [statistics guide](stats_guide.md)); it returns (0, 1) for fewer than 3 values or constant data, and NaN for a NaN or Inf in the data.
 - **`df_residual_diagnostics(residuals, max_lag, dof_adj)`** collects the moments, Jarque–Bera and Ljung–Box in one row.
 
 ## 7. Stationarity tests

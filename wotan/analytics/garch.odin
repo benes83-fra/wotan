@@ -532,19 +532,6 @@ _garch_work_free :: proc(w: ^_Garch_Work, allocator: mem.Allocator) {
 	delete(w.jac, allocator)
 }
 
-// ψ(x) for x > 0: recurrence up to x ≥ 6, then the asymptotic series
-_garch_digamma :: proc(x0: f64) -> f64 {
-	x, r := x0, 0.0
-	for x < 6 {r -= 1 / x; x += 1}
-	f := 1 / (x * x)
-	return(
-		r +
-		math.ln(x) -
-		0.5 / x -
-		f * (1.0 / 12 - f * (1.0 / 120 - f * (1.0 / 252 - f * (1.0 / 240 - f / 132)))) \
-	)
-}
-
 // Jacobian of unpack_params at x: w.jac[k * n_params + l] = dθ_k / dx_l, with θ
 // in the layout of x (ω, α, β, γ or EGARCH γ, then ν / shape)
 _garch_unpack_jacobian :: proc(w: ^_Garch_Work, x: []f64) {
@@ -649,7 +636,7 @@ _garch_nll_and_grad :: proc(w: ^_Garch_Work, x, grad: []f64) -> f64 {
 		t1, _ := math.lgamma((nu + 1) / 2)
 		t2, _ := math.lgamma(nu / 2)
 		c_t = t1 - t2 - 0.5 * math.ln((nu - 2) * math.PI)
-		dc_t = 0.5 * _garch_digamma((nu + 1) / 2) - 0.5 * _garch_digamma(nu / 2) - 0.5 / (nu - 2)
+		dc_t = 0.5 * st.digamma((nu + 1) / 2) - 0.5 * st.digamma(nu / 2) - 0.5 / (nu - 2)
 	}
 	sh, lam, c_g, dlnlam, dc_g := params.shape, 0.0, 0.0, 0.0, 0.0
 	if dk == .GED && sh <= 0 do dk = .Normal
@@ -658,7 +645,7 @@ _garch_nll_and_grad :: proc(w: ^_Garch_Work, x, grad: []f64) -> f64 {
 		lg3, _ := math.lgamma(3 / sh)
 		lam = math.exp(0.5 * (lg1 - lg3))
 		c_g = math.ln(sh) - math.ln(2.0) - lg1 - math.ln(lam)
-		psi1, psi3 := _garch_digamma(1 / sh), _garch_digamma(3 / sh)
+		psi1, psi3 := st.digamma(1 / sh), st.digamma(3 / sh)
 		dlnlam = 0.5 * (-psi1 + 3 * psi3) / (sh * sh)
 		dc_g = 1 / sh + psi1 / (sh * sh) - dlnlam
 	}

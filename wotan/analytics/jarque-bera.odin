@@ -1,6 +1,7 @@
 package analytics
 
 import w "../core"
+import st "../stats"
 import "core:math"
 import "core:mem"
 
@@ -45,23 +46,12 @@ jarque_bera :: proc(
 	JB: f64,
 	p_value: f64,
 ) {
-	n := len(v)
-	if n < 3 {
-		return 0.0, 1.0
-	}
-
-	_, m2, S, K := sample_moments(v)
-	if m2 == 0 {
-		return 0.0, 1.0
-	}
-
-	// Jarque–Bera statistic
-	JB = (f64(n) / 6.0) * (S * S + 0.25 * (K - 3.0) * (K - 3.0))
-
-	// p-value = P(chi2(2) > JB)
-	p_value = chi2_sf(JB, 2.0)
-
-	return
+	// stats.jarque_bera, with (0, 1) for fewer than 3 values or no spread
+	if len(v) < 3 {return 0.0, 1.0}
+	r, ok := st.jarque_bera(v)
+	if !ok {return math.nan_f64(), math.nan_f64()} 	// a NaN or Inf in v
+	if math.is_nan(r.statistic) {return 0.0, 1.0}
+	return r.statistic, r.p_value
 }
 df_jarque_bera :: proc(v: []f64, allocator: mem.Allocator = context.allocator) -> w.DataFrame {
 
