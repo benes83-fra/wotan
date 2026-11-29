@@ -488,8 +488,8 @@ stats_glm_test :: proc(allocator: mem.Allocator) {
 		expect(
 			&passed,
 			&total,
-			sok && !sep.converged && !b1 && !b2 && !b3 && !b4 && !b5 && !b6 && !b7 && !b9 && t_ok,
-			"complete separation returns converged = false; invalid input gives ok = false (8 cases); use_t gives t p-values on df_resid",
+			sok && !sep.converged && math.is_nan(sep.p_values[1]) && !b1 && !b2 && !b3 && !b4 && !b5 && !b6 && !b7 && !b9 && t_ok,
+			"complete separation returns converged = false with NaN p-values; invalid input gives ok = false (8 cases); use_t gives t p-values on df_resid",
 		)
 	}
 

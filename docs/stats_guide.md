@@ -1,10 +1,13 @@
 # Statistics guide (`stats`)
 
 The `stats` package holds classical statistics:
-- **Probability distributions** and the special functions behind them: densities, cumulative probabilities and their tails, quantiles, moments and random draws for eleven distributions.
+- **Probability distributions** and the special functions behind them: densities, cumulative probabilities and their tails, quantiles, moments and random draws for fourteen distributions, among them the noncentral t, chi-squared and F.
 - **Hypothesis tests:** t- and z-tests, tests and intervals for proportions, chi-squared and Fisher's exact test, rank tests, Kolmogorov-Smirnov and normality tests, tests for equal variances, correlation tests, and corrections for multiple testing.
 - **Analysis of variance:** one-way ANOVA (classical, Welch, Brown-Forsythe), factorial ANOVA with Type I, II or III sums of squares, effect sizes, and Tukey's HSD comparisons.
 - **Generalized linear models:** Gaussian, binomial, Poisson, gamma, inverse Gaussian and negative binomial regression with any of eight links, offsets, likelihood-ratio tests and a summary table.
+- **Survival analysis:** Kaplan-Meier curves with confidence intervals, log-rank tests with several weightings, and Cox proportional hazards regression.
+- **Linear mixed models:** regression for grouped data with random intercepts and slopes, fitted by REML or ML.
+- **Power analysis:** power and sample size for t-, z-, ANOVA, chi-squared and F tests, solving for whichever quantity is missing.
 
 All of it matches scipy.stats, statsmodels and R, at their accuracy or better.
 
@@ -27,8 +30,11 @@ All of it matches scipy.stats, statsmodels and R, at their accuracy or better.
 15. [Tests on DataFrame columns](#15-tests-on-dataframe-columns)
 16. [Analysis of variance](#16-analysis-of-variance)
 17. [Generalized linear models](#17-generalized-linear-models)
-18. [Accuracy and validation](#18-accuracy-and-validation)
-19. [Quick reference](#19-quick-reference)
+18. [Survival analysis](#18-survival-analysis)
+19. [Linear mixed models](#19-linear-mixed-models)
+20. [Power analysis](#20-power-analysis)
+21. [Accuracy and validation](#21-accuracy-and-validation)
+22. [Quick reference](#22-quick-reference)
 
 ## 1. Setup
 
@@ -37,7 +43,7 @@ import st "wotan/stats"
 import "core:fmt"
 ```
 
-The distributions and special functions allocate nothing except `sample`, which returns a slice to `delete`. The tests take slices and return their results by value; their scratch memory comes from `context.temp_allocator` and is released before they return. Only `p_adjust`, the DataFrame helpers of section 15, the ANOVA tables and Tukey's HSD (section 16) and the GLM results (section 17) return memory to free.
+The distributions and special functions allocate nothing except `sample`, which returns a slice to `delete`. The tests take slices and return their results by value; their scratch memory comes from `context.temp_allocator` and is released before they return. Only `p_adjust`, the DataFrame helpers of section 15, the ANOVA tables and Tukey's HSD (section 16) the GLM results (section 17), the survival results (section 18) and the mixed model results (section 19) return memory to free. The power calculations of section 20 allocate nothing.
 
 ## 2. Distributions as values
 
@@ -105,10 +111,15 @@ Invalid parameters, such as a standard deviation of 0, and probabilities outside
 | `Beta` | `a`, `b` > 0 | 0 ≤ x ≤ 1 | `beta(a, b)` |
 | `Exponential` | `rate` > 0 | x ≥ 0 | `expon(scale = 1 / rate)` |
 | `Studentized_Range` | `k` > 1 groups, `df` > 0 (`+Inf` allowed) | x ≥ 0 | `studentized_range(k, df)`; `cdf`, `sf`, `ppf` and `isf` only |
+| `Noncentral_T` | `df` > 0 (`+Inf` gives the normal with mean nc), noncentrality `nc` (any real) | all reals | `nct(df, nc)` |
+| `Noncentral_Chi_Squared` | `df` > 0, `nc` ≥ 0 | x ≥ 0 | `ncx2(df, nc)` |
+| `Noncentral_F` | `d1`, `d2` > 0, `nc` ≥ 0 | x ≥ 0 | `ncf(d1, d2, nc)` |
 
 Degrees of freedom and shapes may be any positive real, not only integers. A density that is infinite at the edge of its support, such as Gamma with shape below 1 at 0, is `+Inf` there.
 
 Where a moment does not exist, `mean` and `variance` follow scipy: `+Inf` where the integral diverges (the mean of t with df ≤ 1, the variance of t with 1 < df ≤ 2, F's mean for d2 ≤ 2 and variance for d2 ≤ 4) and NaN where it is undefined (the variance of t with df ≤ 1).
+
+The noncentral distributions are those of the t, chi-squared and F statistics when the null hypothesis is false, and the power calculations of section 20 are built on them. With `nc = 0` each is the central distribution. Their mean and variance are NaN where they do not exist (the mean of the noncentral t for df ≤ 1, its variance for df ≤ 2, the noncentral F's mean for d2 ≤ 2 and variance for d2 ≤ 4), as in scipy. A cdf or sf takes 1 to 100 µs, a quantile up to a few milliseconds.
 
 ## 4. Discrete distributions
 
@@ -149,6 +160,7 @@ A quantile beyond the range of `f64` is `±Inf`. An example is the 1e-300 quanti
 | Poisson | multiplying uniforms for a mean below 10, Hörmann's PTRS above |
 | binomial | inversion for n·min(p, 1 - p) below 10, Hörmann's BTRS above |
 | negative binomial | a Poisson draw with a gamma-distributed mean |
+| noncentral t, chi-squared, F | from normals, gammas and a Poisson draw of the mixture index |
 
 A draw takes 12 to 130 ns.
 
@@ -650,7 +662,387 @@ The negative binomial's standard errors are those of the GLM at the estimated α
 
 The coefficients come from a QR decomposition of the weighted design at every step, not from the normal equations. Each step solves for the change in β from the working residuals, so data far from zero (values near 10^6) keep their digits.
 
-## 18. Accuracy and validation
+## 18. Survival analysis
+
+Survival data record how long subjects last until an event: death, relapse, failure, default. Some subjects are still event-free when the study ends or when they drop out. Their times are *censored*: the event lies somewhere after the last time they were seen. Every procedure here takes the times and an event flag per subject: `true` when the event happened at that time, `false` when the subject was censored then.
+
+```odin
+km, ok := st.kaplan_meier(weeks, relapsed)        // survival curve
+lr, _ := st.logrank_test(weeks, relapsed, group)  // do the curves of the groups differ?
+cox, _ := st.cox_ph(weeks, relapsed, {treated, age}, {"treated", "age"})  // hazard ratios
+```
+
+The examples use Freireich's leukemia trial: weeks in remission for 21 patients on 6-mercaptopurine (6-MP) and 21 on placebo.
+
+### Kaplan-Meier curves
+
+`kaplan_meier(time, event, options)` estimates S(t), the probability of no event up to and including t, as in R's `survfit` and statsmodels' `SurvfuncRight`. Free the result with `km_destroy`.
+
+```odin
+km, _ := st.kaplan_meier(weeks[:21], relapse[:21])   // the 6-MP group
+defer st.km_destroy(&km)
+for t, i in km.time {
+    if km.n_events[i] == 0 {continue}
+    fmt.printf("%6.0f %8.0f %7.0f %9.0f %9.4f %8.4f   %.4f  %.4f\n", t, km.n_at_risk[i], km.n_events[i],
+               km.n_censored[i], km.survival[i], km.std_error[i], km.ci_low[i], km.ci_high[i])
+}
+fmt.printf("median %v (%v, %v); S(20) = %.4f\n", km.median, km.median_low, km.median_high, st.km_survival_at(&km, 20))
+```
+
+```
+  time  at risk  events  censored  survival  std err   [95% interval]
+     6       21       3         1    0.8571   0.0764   0.7198  1.0000
+     7       17       1         0    0.8067   0.0869   0.6531  0.9964
+    10       15       1         1    0.7529   0.0963   0.5859  0.9676
+    13       12       1         0    0.6902   0.1068   0.5096  0.9348
+    16       11       1         0    0.6275   0.1141   0.4394  0.8960
+    22        7       1         0    0.5378   0.1282   0.3370  0.8582
+    23        6       1         0    0.4482   0.1346   0.2488  0.8074
+median 23 (16, NaN); S(20) = 0.6275
+```
+
+The table has one row per distinct time, censorings included; the loop above prints only the rows with events. A NaN upper limit of the median means the upper band never falls below 0.5: the data cannot rule out a long median. The placebo group's median is 8 weeks (4, 12).
+
+`Km_Result` holds:
+
+| Field | Content |
+|---|---|
+| `time`, `n_at_risk`, `n_events`, `n_censored` | per distinct time; at risk counts the subjects just before the time |
+| `survival` | S(t) |
+| `std_error` | Greenwood's standard error of S(t) |
+| `ci_low`, `ci_high` | the confidence interval of S(t) |
+| `median`, `median_low`, `median_high` | the median survival time and its interval |
+| `n`, `events` | subjects and events in total |
+
+`Km_Options` is all zeros by default:
+
+| Field | Meaning |
+|---|---|
+| `conf_type` | how the interval is formed: `.Log` (default, R's choice) exp(log S ± z se(log S)) capped at 1; `.Log_Log` on log(−log S), always inside [0, 1] (Stata, SAS); `.Plain` S ± z se, clipped to [0, 1] |
+| `confidence` | level of the intervals; 0 means 0.95 |
+| `entry` | delayed entry (left truncation): subject i is at risk only on (entry[i], time[i]], e.g. patients who join a registry some time after diagnosis |
+
+Conventions:
+- **The median** is the first time S(t) falls below 0.5. If S(t) is exactly 0.5 on a stretch, the median is the midpoint between the start of that stretch and the time S falls below, as in R. Its interval is where the lower and upper bands cross 0.5. NaN means not reached.
+- **Once S(t) = 0** (the last subject at risk had the event), the standard error and the interval are NaN, as R's `NA`.
+- **`km_survival_at(&km, t)`** returns S(t): 1 before the first time, NaN after the last observed time (the curve is unknown there) unless it has reached 0.
+
+### Comparing groups: the log-rank test
+
+`logrank_test(time, event, group, options)` tests whether k ≥ 2 groups have the same survival curve, like R's `survdiff` and statsmodels' `survdiff`. At every event time it compares the events in each group with those expected if all groups shared one hazard. The statistic is χ² with k − 1 degrees of freedom. `group` holds any integer label per subject. Free the result with `logrank_destroy`.
+
+```odin
+lr, _ := st.logrank_test(weeks, relapse, group)   // group: 0 = 6-MP, 1 = placebo
+defer st.logrank_destroy(&lr)
+fmt.printf("log-rank: chi2 = %.3f, df = %v, p = %.3g\n", lr.statistic, lr.df, lr.p_value)
+for l, j in lr.labels {
+    fmt.printf("  group %d: n = %d, observed %v, expected %.2f\n", l, lr.n[j], lr.observed[j], lr.expected[j])
+}
+```
+
+```
+log-rank: chi2 = 16.793, df = 1, p = 4.17e-05
+  group 0: n = 21, observed 9, expected 19.25
+  group 1: n = 21, observed 21, expected 10.75
+```
+
+The placebo group relapsed twice as often as expected under equal curves.
+
+`Logrank_Options` selects relatives of the test, which weight the event times differently:
+
+| `weight` | Weight of an event time | Sensitive to |
+|---|---|---|
+| `.Log_Rank` (default) | 1 | differences that persist (proportional hazards) |
+| `.Gehan_Breslow` | n at risk (the generalised Wilcoxon test) | early differences |
+| `.Tarone_Ware` | √n | in between |
+| `.Fleming_Harrington` | S(t−)^p (1 − S(t−))^q with the fields `p`, `q` | early (p > 0) or late (q > 0) differences; p = 1, q = 0 is R's `survdiff(rho = 1)` |
+
+`strata` gives each subject a stratum: the groups are compared within each stratum and the comparisons are summed, as in R's `strata()` term. The result's `observed` and `expected` are the unweighted event counts.
+
+`logrank_test_from_df(&df, time, event, group, options, strata = "")` takes DataFrame columns. The event column is Bool or numeric (nonzero = event). Group and strata columns are Int, Bool or String; String labels are numbered in sorted order and returned as `group_labels`. Rows with a null are left out.
+
+### Cox regression
+
+`cox_ph(time, event, x, names, options)` fits the proportional hazards model: the hazard of subject i is h₀(t) exp(xᵢᵀβ), where the baseline hazard h₀ is left unspecified. exp(βⱼ) is the hazard ratio of a unit change in covariate j. The fit maximises Cox's partial likelihood by Newton's method, like R's `coxph` and statsmodels' `PHReg`. There is no intercept: it is absorbed in h₀. Free the result with `cox_destroy`.
+
+```odin
+cox, _ := st.cox_ph(weeks, relapse, {placebo}, {"placebo"})
+defer st.cox_destroy(&cox)
+fmt.print(st.cox_summary(&cox, context.temp_allocator))
+fmt.printf("S(10 | placebo) = %.4f, S(10 | 6-MP) = %.4f\n", st.cox_survival(&cox, {1}, 10), st.cox_survival(&cox, {0}, 10))
+```
+
+```
+Cox proportional hazards model (Efron ties)
+Observations: 42    Events: 30
+Log partial likelihood: -85.0084    Null: -93.1843    AIC: 172.017    Concordance: 0.6898
+Iterations: 6
+                 coef   exp(coef)     std err         z     P>|z|      [lower      upper]
+placebo         1.572       4.817      0.4124     3.812  0.000138      0.7638        2.38
+Likelihood ratio        16.35 on 1 df, p = 5.261e-05
+Wald                    14.53 on 1 df, p = 0.0001378
+Score (log-rank)        17.25 on 1 df, p = 3.283e-05
+```
+
+Patients on placebo relapse at 4.8 times the rate of those on 6-MP at any time. The interval of the hazard ratio is exp() of the coefficient's interval: 2.1 to 10.8.
+
+`Cox_Options` is all zeros by default:
+
+| Field | Meaning |
+|---|---|
+| `ties` | how events at the same time enter the likelihood: `.Efron` (default, R) or `.Breslow` (statsmodels' default, SAS, Stata). They agree when there are few ties |
+| `strata` | stratum of each subject: every stratum gets its own baseline hazard, β is shared |
+| `confidence` | level of the intervals; 0 means 0.95 |
+| `max_iter` | Newton iterations; 0 means 50 |
+
+`Cox_Result` holds:
+
+| Field | Content |
+|---|---|
+| `names`, `params`, `hazard_ratios`, `std_errors`, `statistics`, `p_values`, `ci_low`, `ci_high` | per covariate; z statistics, intervals of β |
+| `cov` | covariance of β, p x p row-major |
+| `log_likelihood`, `null_log_likelihood`, `aic` | log partial likelihood at β and at β = 0; AIC = −2 llf + 2p |
+| `lr_test`, `wald_test`, `score_test` | the three tests of β = 0, χ² with p df. With one group indicator, the score test is the log-rank test |
+| `concordance` | Harrell's C: among pairs whose order of events is known, the share where the subject with the higher risk score has the event first (ties in the score count half). 0.5 is no better than chance |
+| `baseline_time`, `baseline_cumhaz`, `baseline_stratum`, `strata` | Breslow's estimate of the cumulative baseline hazard H₀(t) at x = 0, a step per event time and stratum |
+| `n`, `events`, `iterations`, `converged` | |
+
+Prediction and output:
+- **`cox_predict(&res, x)`** returns the relative risks exp(xᵀβ) of new subjects (x as at fitting, one slice per covariate).
+- **`cox_survival(&res, x, t, stratum = 0)`** returns S(t | x) = exp(−H₀(t) exp(xᵀβ)) for one subject; `stratum` is the label used in `options.strata`.
+- **`cox_summary(&res, allocator)`** returns the table above as a string.
+
+`cox_ph_from_df(&df, time, event, covariates, options, strata = "")` takes DataFrame columns. Int, Float and Bool covariates enter as numbers. A String covariate with L labels enters as L − 1 indicators named `"name[T.label]"` against its first label in sorted order, as in `glm_from_df`. Rows with a null in a column used are left out.
+
+`converged = false` with `ok = true` means a coefficient runs off to infinity. This happens when a covariate separates the subjects with events from the others, e.g. everyone in one group has the event before anyone in the other. The result holds the last iterate, NaN standard errors and NaN Wald test. `ok = false` is reserved for input that cannot be fitted: slices of different lengths, non-finite values, no events, collinear or constant covariates.
+
+### Accuracy
+
+The covariates are centred before fitting, so values far from zero (near 10^6) lose no digits in the information matrix. The partial likelihood, score and information are summed with compensated sums. Newton's method stops after a step below 1e-8 has been followed by one more step, which leaves the coefficients at full double precision.
+
+## 19. Linear mixed models
+
+A linear mixed model is a regression for grouped data: repeated measurements of the same pigs, pupils in the same schools, readings from the same machines. Observations in one group share effects that a plain regression would treat as independent noise. The model is
+
+y = Xβ + Zb + ε,   b_g ~ N(0, Ψ) for each group g,   ε ~ N(0, σ² I).
+
+The fixed effects β are the same for every group. The random effects b_g are the group's own deviations: a random intercept shifts the whole group, a random slope changes how strongly it reacts to a predictor. Ψ, their covariance, and σ², the residual variance, are estimated from the data. `mixed_lm` fits models with one grouping factor, like R's `lmer(y ~ x + (1 + z | group))` and statsmodels' `MixedLM`.
+
+```odin
+res, ok := st.mixed_lm(y, {x1, x2}, {"x1", "x2"}, groups)   // random intercept per group
+defer st.mixed_destroy(&res)
+fmt.print(st.mixed_summary(&res, context.temp_allocator))
+```
+
+`groups` holds one integer per observation; any integers work, and the groups need not be contiguous. Random slopes are extra columns:
+
+```odin
+res, ok := st.mixed_lm(y, {x1, x2}, {"x1", "x2"}, groups, {x1}, {"x1"})   // intercept and slope on x1 vary by group
+```
+
+Ψ is unstructured: every random effect has its own variance, and every pair a covariance.
+
+### REML and ML
+
+`Mixed_Options.method` chooses how the variances are estimated:
+- **`.REML`** (the default, as in `lmer` and `MixedLM`) maximises the restricted likelihood. It accounts for the degrees of freedom used by β, so the variances are not biased low.
+- **`.ML`** maximises the likelihood itself. Use it to compare models with different fixed effects: REML likelihoods of such models are not comparable.
+
+The variances are found by maximising the likelihood with β and σ² profiled out, as in lme4. The optimiser is `optimize.lbfgs_minimize` on the analytic gradient, followed by Newton steps. The work per step is a small q x q system for each group and a p x p system for β, so many groups cost little: 100,000 observations in 5,000 groups with a random intercept and slope take about 0.6 seconds in an optimised build (`-o:speed`).
+
+### Options
+
+`Mixed_Options` is all zeros by default, which gives the usual model:
+
+| Field | Meaning |
+|---|---|
+| `method` | `.REML` or `.ML` |
+| `no_intercept` | leave out the fixed constant column |
+| `no_random_intercept` | random slopes only (then at least one slope column is needed) |
+| `confidence` | level of the intervals; 0 means 0.95 |
+| `max_iter` | optimiser iterations; 0 means 500 |
+
+### The result
+
+`Mixed_Result` holds the fit. Free it with `mixed_destroy`.
+
+| Field | Content |
+|---|---|
+| `names`, `params`, `std_errors`, `statistics`, `p_values`, `ci_low`, `ci_high` | one entry per fixed effect, `"Intercept"` first; z statistics and normal p-values, as statsmodels |
+| `cov` | covariance of β: σ² (Xᵀ V⁻¹ X)⁻¹ at the estimated variances (lme4's `vcov`), p x p row-major |
+| `random_names`, `cov_random` | the random effects and Ψ, q x q row-major |
+| `scale` | σ², the residual variance |
+| `theta` | lme4's θ: the lower triangle of Λ by columns, where Ψ = σ² ΛΛᵀ |
+| `group_ids`, `group_names` | the groups in sorted order |
+| `random_effects` | the predicted random effects (BLUPs) b_g, q values per group in `group_ids` order |
+| `fitted` | Xβ + Zb_g of every observation, in input order |
+| `log_likelihood`, `aic`, `bic` | the REML or ML log-likelihood; AIC = −2 llf + 2k and BIC = −2 llf + k ln n with k = p + q(q+1)/2 + 1, as lme4 (statsmodels reports no AIC for REML fits) |
+| `n`, `n_groups`, `iterations`, `converged` | |
+
+A variance can be estimated as exactly 0: when the groups differ no more than the noise explains, the likelihood is largest on that boundary. This is a valid fit; `converged` stays true. `ok = false` is reserved for input that cannot be fitted:
+- slices of different lengths, or non-finite values;
+- fewer than two groups;
+- collinear fixed predictors;
+- no more observations than fixed effects;
+- no random effect at all (`no_random_intercept` without slope columns).
+
+### Example: pig growth
+
+The dietox data (from R's geepack) weigh 72 pigs weekly for 12 weeks. Pigs differ in their starting weight and in how fast they grow, so both the intercept and the slope on `Time` get a random effect:
+
+```odin
+fit, _ := st.mixed_lm(weight, {time}, {"Time"}, pig, {time}, {"Time"})
+defer st.mixed_destroy(&fit)
+fmt.print(st.mixed_summary(&fit, context.temp_allocator))
+fmt.printf("pig %s: intercept %+.3f, slope %+.3f\n", fit.group_names[0], fit.random_effects[0], fit.random_effects[1])
+```
+
+```
+Linear mixed model (REML)
+Observations: 861    Groups: 72
+REML log-likelihood: -2217.05    AIC: 4446.09    BIC: 4474.64    Scale: 6.03745
+Iterations: 19
+                            coef     std err         z     P>|z|      [lower      upper]
+Intercept                  15.74      0.5501    28.609 5.16e-180       14.66       16.82
+Time                       6.939     0.07983    86.927         0       6.783       7.095
+Random effects (variance / covariance):
+Intercept Var              19.49
+Intercept x Time Cov      0.2938
+Time Var                  0.4161
+Residual                   6.037
+pig 4601: intercept -0.629, slope -0.091
+```
+
+The average pig weighs 15.7 kg at week 0 and gains 6.94 kg a week. Pigs vary around that: the standard deviation of the start weight is √19.49 = 4.4 kg, that of the weekly gain √0.416 = 0.65 kg. These are lme4's values for `lmer(Weight ~ Time + (1 + Time | Pig), dietox)`. Pig 4601 starts 0.63 kg lighter and grows 0.09 kg a week slower than average.
+
+### Tests and prediction
+
+- **`mixed_lr_test(&restricted, &full)`:** the likelihood-ratio test of nested models, 2(llf_full − llf_restricted) against χ² with the difference in the number of parameters. Test fixed effects with `.ML` fits. REML fits can be compared only with the same fixed effects, to test random effects. Such a test is conservative: the null hypothesis puts a variance on its boundary 0, where the χ² distribution overstates the p-value.
+- **`mixed_predict(&res, x, groups, z)`:** returns Xβ for new rows. Pass the fixed predictors as at fitting, without the intercept column. With `groups` and the random-slope columns `z`, each row also gets its group's random effects; a group that was not in the fit gets none.
+- **`mixed_summary(&res, allocator)`:** returns the table above as a string.
+
+```odin
+ri, _ := st.mixed_lm(weight, {time}, {"Time"}, pig, options = {method = .ML})
+rs, _ := st.mixed_lm(weight, {time}, {"Time"}, pig, {time}, {"Time"}, {method = .ML})
+lr, _ := st.mixed_lr_test(&ri, &rs)
+fmt.printf("random slope: LR = %.2f, df = %v, p = %.3g\n", lr.statistic, lr.df, lr.p_value)
+pred, _ := st.mixed_predict(&fit, {{12}}, []int{4601}, {{12}})
+pop, _ := st.mixed_predict(&fit, {{12}})
+fmt.printf("week 12: pig 4601 %.2f kg, average pig %.2f kg\n", pred[0], pop[0])
+```
+
+```
+random slope: LR = 374.36, df = 2, p = 5.12e-82
+week 12: pig 4601 97.29 kg, average pig 99.01 kg
+```
+
+Free `pred` and `pop` with `delete` (or pass an allocator).
+
+### DataFrame input
+
+`mixed_from_df(&df, response, predictors, group, random_slopes, options)` takes the columns by name:
+- **Int, Float and Bool predictors** enter as numbers; **a String predictor** with L labels enters as L − 1 indicator columns named `"name[T.label]"`, as in `glm_from_df`.
+- **`group`** names a String, Int or Bool column. `group_ids` are then the codes 0, 1, ... of its sorted labels, and `group_names` the labels.
+- **`random_slopes`** name numeric columns.
+- **Nulls:** a row with a null in any column used is left out.
+
+```odin
+fit, ok := st.mixed_from_df(&df, "Weight", {"Time"}, "Pig", {"Time"})
+```
+
+## 20. Power analysis
+
+The power of a test is the probability that it rejects the null hypothesis when the true effect has a given size. Power analysis links four quantities: the effect size, the sample size, the significance level alpha and the power. Given any three, the fourth follows. The usual question before a study is how many observations give 80% or 90% power for the smallest effect worth finding.
+
+### Effect sizes
+
+The procedures take Cohen's standardised effect sizes:
+
+| Test | Effect size | Helper |
+|---|---|---|
+| t and z tests | d: difference of the means over the standard deviation (of the differences, for pairs) | `cohen_d(x, y)`, `cohen_d_one_sample(x, mu)` from pilot data |
+| two proportions | h = 2 asin √p1 − 2 asin √p2 | `cohen_h(p1, p2)` |
+| one-way ANOVA, F test | f: standard deviation of the group means over the standard deviation within groups | `cohen_f(eta_squared)`, f = √(η² / (1 − η²)) |
+| chi-squared goodness of fit | w = √Σ (p1 − p0)² / p0 over the cells | `cohen_w(p0, p1)` |
+
+Cohen's conventions for small, medium and large effects are d = 0.2, 0.5, 0.8; h the same; f = 0.1, 0.25, 0.4; w = 0.1, 0.3, 0.5. They are a last resort; an effect size from earlier studies or from the smallest difference that matters is better.
+
+`cohen_d` and `cohen_d_one_sample` return (d, ok), with ok = false for too few values or a non-finite one. `cohen_w` normalises both sets of cell probabilities (or counts) to add up to 1, and returns ok = false for cells that do not match or a zero null probability. `cohen_h` and `cohen_f` return NaN for arguments outside [0, 1].
+
+### Power of a test
+
+| Procedure | Test | Degrees of freedom and noncentrality |
+|---|---|---|
+| `power_t_one_sample(d, nobs, alpha, alternative)` | one-sample or paired t test | df = nobs − 1, nc = d √nobs |
+| `power_t_two_sample(d, nobs1, alpha, ratio, alternative)` | two-sample t test with pooled variance; nobs2 = ratio · nobs1 | df = nobs1 + nobs2 − 2, nc = d √(nobs1 nobs2 / (nobs1 + nobs2)) |
+| `power_z_one_sample(d, nobs, alpha, alternative)` | z test (known standard deviation) | nc = d √nobs |
+| `power_z_two_sample(d, nobs1, alpha, ratio, alternative)` | two-sample z test; with d = `cohen_h(p1, p2)` the test of two proportions | as the two-sample t |
+| `power_anova(f, nobs, alpha, k_groups)` | one-way ANOVA, nobs in total over k equal groups | F(k − 1, nobs − k), nc = f² nobs |
+| `power_chi2_gof(w, nobs, alpha, n_bins, ddof)` | chi-squared goodness of fit over n_bins cells, ddof estimated parameters | χ²(n_bins − 1 − ddof), nc = w² nobs |
+| `power_f_test(f, df_num, df_denom, alpha, ncc)` | F test of df_num restrictions, for example in a regression with df_denom residual degrees of freedom | F(df_num, df_denom), nc = f² (df_num + df_denom + ncc) |
+
+These are statsmodels' `TTestPower`, `TTestIndPower`, `NormalIndPower`, `FTestAnovaPower` and `GofChisquarePower`. `power_f_test` with the default ncc = 1 is R's `pwr.f2.test` with f² = R² change / (1 − R²). alpha defaults to 0.05, `alternative` to `.Two_Sided`, and `ratio` to 1. The power is NaN for invalid arguments, such as alpha outside (0, 1) or a sample too small for one degree of freedom.
+
+The alternatives are those of the tests in section 8. For `.Greater` the power exceeds alpha only for d > 0, and for `.Less` only for d < 0. A two-sided test counts rejections in both tails. With no effect at all, the power equals alpha.
+
+### Solving for the missing quantity
+
+Each `solve_power_<test>` takes the same quantities as named arguments and solves for the one left at NaN. effect_size, the sample size and power default to NaN and alpha to 0.05, so you name the ones you know:
+
+```odin
+import st "wotan/stats"
+import "core:fmt"
+import "core:math"
+
+n, _ := st.solve_power_t_two_sample(effect_size = 0.5, power = 0.8)
+fmt.printf("per group for d = 0.5:         %.2f, so %v\n", n, math.ceil(n))
+fmt.printf("power with 50 per group:       %.4f\n", st.power_t_two_sample(0.5, 50))
+d, _ := st.solve_power_t_two_sample(nobs1 = 30, power = 0.8)
+fmt.printf("detectable d with 30 per group: %.4f\n", d)
+np, _ := st.solve_power_t_one_sample(effect_size = 0.4, power = 0.9, alternative = .Greater)
+fmt.printf("pairs, one-sided, d = 0.4:     %.2f\n", np)
+h := st.cohen_h(0.65, 0.45)
+n2, _ := st.solve_power_z_two_sample(effect_size = h, power = 0.9)
+fmt.printf("65%% vs 45%%: h = %.4f, per group %.2f\n", h, n2)
+na, _ := st.solve_power_anova(effect_size = 0.25, power = 0.8, k_groups = 4)
+fmt.printf("ANOVA, 4 groups, f = 0.25:     %.2f in total\n", na)
+_, ok := st.solve_power_t_two_sample(nobs1 = 30, power = 0.03)
+fmt.println("power below alpha:", ok)
+```
+
+```
+per group for d = 0.5:         63.77, so 64
+power with 50 per group:       0.6969
+detectable d with 30 per group: 0.7356
+pairs, one-sided, d = 0.4:     54.91
+65% vs 45%: h = 0.4049, per group 128.21
+ANOVA, 4 groups, f = 0.25:     178.40 in total
+power below alpha: false
+```
+
+Sample sizes come back as real numbers; round them up. For ANOVA the size is the total over all groups, here about 45 per group. Rounded, the results match the tables in Cohen's *Statistical Power Analysis for the Behavioral Sciences* (1988): 64 per group for d = 0.5, 392 for h = 0.2, 45 per group for f = 0.25 with four groups and 87 for w = 0.3 with one degree of freedom.
+
+For the F test the solvable sample quantity is `df_denom`; `df_num` is a required first argument: `solve_power_f_test(3, effect_size = 0.35, power = 0.8)`.
+
+The solvers return (value, ok). ok is false when:
+- not exactly one of the quantities is NaN;
+- an argument is invalid: alpha or power outside (0, 1), a sample size too small for one degree of freedom, fewer than two groups or no chi-squared degrees of freedom;
+- no value reaches the power: a power at or below alpha, a zero effect, or a sample size beyond 10^15.
+
+Solving for the effect size of a one-sided `.Less` test gives a negative d. Solving for the power only evaluates it.
+
+### The noncentral distributions behind it
+
+The power of a t test is a tail of the noncentral t: under the alternative, the t statistic follows `Noncentral_T{df, nc}`. The power with 50 per group above is the probability beyond the critical value 1.9845 (the 97.5% quantile of t with 98 df), plus the negligible lower tail:
+
+```odin
+t := st.Noncentral_T{df = 98, nc = 0.5 * math.sqrt(25.0)}
+fmt.printf("P(T > 1.9845) = %.4f\n", st.sf(t, 1.9845)) // 0.6969
+```
+
+Likewise ANOVA and F tests use `Noncentral_F`, and chi-squared tests `Noncentral_Chi_Squared`. Use the distributions directly for tests the procedures above do not cover, such as unequal group sizes in an ANOVA (the noncentrality is Σ n_i (μ_i − μ)² / σ²).
+
+## 21. Accuracy and validation
 
 ### Distributions
 
@@ -738,7 +1130,65 @@ The largest relative error over coefficients, standard errors, deviances, Pearso
 
 `stats_glm_test` fits the families on published data: Dobson's counts and McCullagh & Nelder's clotting times from R's `?glm`, the budworm data and `warpbreaks`. It checks them against the 40-digit fits, and checks the DataFrame entry, the likelihood-ratio test, prediction, the summary and the conventions.
 
-## 19. Quick reference
+### Survival analysis
+
+Eight datasets were compared with 50-digit mpmath implementations of the same estimators, written independently of this one:
+- the leukemia, AML and Stanford heart transplant data;
+- five generated sets of 120 to 400 subjects with heavy ties, up to 4 groups and 3 strata, delayed entry, and covariates near 10^6.
+
+They covered every interval type of `kaplan_meier`, all log-rank weights with and without strata, and Cox fits with both ties methods. The largest relative error was 7.9e-16 for the Kaplan-Meier tables, 1.4e-15 for the log-rank statistics and 4.6e-15 for the Cox results (coefficients, standard errors, partial likelihoods, the three tests, concordance and the baseline hazard).
+
+statsmodels 0.13.5 agrees to 1e-14 on ordinary data. With covariates near 10^6 its `PHReg` does not centre them: its standard errors were off by 1.3e-4 and its coefficients by 2.5e-9. Its `baseline_cumulative_hazard` reports H₀ just before each event time (H₀(t−)), so its values are shifted by one event time against R's `basehaz` and the values here.
+
+`stats_survival_test` checks R's printed results for the AML and leukemia data and the 50-digit values on the leukemia, heart transplant and a generated stratified set. It also checks the DataFrame entries, prediction, the summary and the conventions.
+
+### Linear mixed models
+
+17 fits were compared with an independent implementation in 50-digit mpmath. It evaluates the marginal likelihood with a dense Cholesky factorisation of each group's covariance matrix and optimises it by Newton steps until the gradient is below 1e-22. The fits covered:
+- the dietox data with a random intercept and with a random slope, REML and ML;
+- generated data with unbalanced groups (1 to 15 observations), values near 10^6, one to three random effects with correlated slopes, a random slope without random intercept, no fixed intercept;
+- variances on the boundary 0 (identical groups, and a third random effect whose variance is 0).
+
+Coefficients, standard errors, scale, the random-effects covariance, llf, AIC and BIC agreed to 4e-14 at worst. Random effects and fitted values agreed to 1e-14, except for responses near 10^6. There the random effects carry the rounding of the intercept, about 1e-10 in absolute terms.
+
+statsmodels 0.13.5's `MixedLM`, with the best of its optimisers (lbfgs, bfgs, cg, Nelder-Mead then bfgs), stops short of the optimum:
+- **Variances:** off by 2e-6 to 1e-4, and by 4e-4 to 3e-2 when a variance lies on the boundary 0.
+- **Log-likelihood:** agreed to 4e-10, and to 8e-6 with a variance on the boundary.
+- **Standard errors of the fixed effects:** up to 0.8% larger, 3% with a variance on the boundary. They come from the inverse of the full information matrix, including the variance parameters. At statsmodels' own estimates, σ²(XᵀV⁻¹X)⁻¹ agrees with the values here, which follow lme4's convention.
+
+The dietox fits agree with lme4's printed results to the digits shown, up to the precision of lme4's optimiser (the slope covariance 0.2938323 against 0.2938321 here).
+
+`stats_mixed_test` checks the dietox fits and four generated designs against the 50-digit references with a tolerance of 1e-9. It also checks lme4's printed dietox values, the DataFrame entry, prediction, the likelihood-ratio test, the summary and the conventions.
+
+### Power analysis and noncentral distributions
+
+1,785 values of the noncentral t, chi-squared and F distributions were compared with 50- to 700-digit references computed with mpmath:
+- **What was compared:** pdf, cdf, sf, ppf, isf, mean and variance.
+- **Where:** in the centre and in the tails down to 1e-200, and for the t out to |t| = 10^6 and quantiles near ±10^285.
+- **Parameters:** t with 0.7 to 10^5 degrees of freedom and noncentrality from −20 to 38; chi-squared and F with noncentrality up to 10^4.
+- **References:** the t from Lenth's series and the closed form of its density with Kummer's function, a computation independent of the library's integral; chi-squared and F from Poisson mixtures of mpmath's incomplete gamma and beta functions, and the chi-squared density from its Bessel form. The quantiles were checked by substituting them into the high-precision tails.
+
+| | wotan | scipy 1.10 |
+|---|---|---|
+| noncentral t | 8.9e-14 | 5.3e-8 for a cdf of 1e-9; NaN densities at df = 1000; tails below 1e-15 wrong or 0 (3.9e-45 for 6.4e-118) |
+| noncentral chi-squared | 8.1e-14 | 4.1e-13; 0 for lower tails near 1e-220 |
+| noncentral F | 7.3e-14 | 3.6e-11 (density); 0 for lower tails near 1e-207 |
+
+512 powers and solutions were compared with 40-digit mpmath computations, which also solve for the critical values. They cover every test, alternative and size ratio, with powers from 1e-66 to nearly 1. Solutions were checked by substituting them into the high-precision power. The largest relative errors:
+
+| | wotan | statsmodels 0.13.5 |
+|---|---|---|
+| power, t tests | 4.0e-14 | 7.6e-9 for a power above 1e-3 (scipy's noncentral t); 0 or 1.1e-16 for powers of 2.9e-18 and 4.4e-17 |
+| power, z, ANOVA, chi-squared, F | 2.1e-14 | 1.1e-13 |
+| solved sample size, effect size, alpha | 1.0e-14 | 4e-5 (its root finder's tolerance) |
+
+statsmodels 0.13.5 has two further problems:
+- `GofChisquarePower` ignores `ddof`: it always uses n_bins − 1 degrees of freedom.
+- `FTestPower` uses its `df_num` as the denominator degrees of freedom and `df_denom` as the numerator. `power_f_test(f, df_num, df_denom)` equals statsmodels' `FTestPower().power(f, df_num = df_denom, df_denom = df_num)`.
+
+`stats_power_test` checks 45 distribution values, 17 powers and 10 solutions against these references with a tolerance of 1e-12, and the conventions, draws and effect sizes.
+
+## 22. Quick reference
 
 ### Distributions
 
@@ -749,6 +1199,9 @@ The largest relative error over coefficients, standard errors, deviances, Pearso
 | Student's t | `Student_T{df}` | `student_t_` |
 | chi-squared | `Chi_Squared{df}` | `chi_squared_` |
 | F | `Fisher_F{d1, d2}` | `fisher_f_` |
+| noncentral t | `Noncentral_T{df, nc}` | `noncentral_t_` |
+| noncentral chi-squared | `Noncentral_Chi_Squared{df, nc}` | `noncentral_chi_squared_` |
+| noncentral F | `Noncentral_F{d1, d2, nc}` | `noncentral_f_` |
 | gamma | `Gamma{shape, scale}` | `gamma_` |
 | beta | `Beta{a, b}` | `beta_` |
 | exponential | `Exponential{rate}` | `exponential_` |
@@ -804,3 +1257,45 @@ Types: `Oneway_Variance`, `Oneway_Result`, `Anova_Type`, `Anova_Term`, `Anova_Ta
 Types: `Family`, `Link`, `Glm_Options`, `Glm_Result`.
 
 Types: `Alternative`, `Method`, `Test_Result`, `Mean_Test_Result`, `Binomial_Test_Result`, `Fisher_Result`, `Correlation_Result`, `Anderson_Result` and `ANDERSON_LEVELS`, `CI_Method`, `Divergence`, `Zero_Method`, `Levene_Center`, `P_Adjust`, `Groups`, `Table`.
+
+### Survival analysis
+
+| Procedure | Returns |
+|---|---|
+| `kaplan_meier(time, event, options)` | `Km_Result`: the survival table, median with interval; free with `km_destroy` |
+| `km_survival_at(&km, t)` | S(t) of a Kaplan-Meier estimate |
+| `logrank_test(time, event, group, options)` | `Logrank_Result`: χ², df, p, observed and expected events; free with `logrank_destroy` |
+| `logrank_test_from_df(&df, time, event, group, options, strata)` | the same from DataFrame columns, plus the group labels |
+| `cox_ph(time, event, x, names, options)` | `Cox_Result`; free with `cox_destroy` |
+| `cox_ph_from_df(&df, time, event, covariates, options, strata)` | `Cox_Result` from DataFrame columns, String covariates as indicators |
+| `cox_predict(&res, x)` | relative risks exp(xᵀβ) |
+| `cox_survival(&res, x, t, stratum)` | S(t \| x) from Breslow's baseline |
+| `cox_summary(&res)` | the summary table as a string |
+
+Types: `Km_Conf_Type`, `Km_Options`, `Km_Result`, `Logrank_Weight`, `Logrank_Options`, `Logrank_Result`, `Cox_Ties`, `Cox_Options`, `Cox_Result`.
+
+### Linear mixed models
+
+| Procedure | Returns |
+|---|---|
+| `mixed_lm(y, x, names, groups, z, z_names, options)` | `Mixed_Result`; free with `mixed_destroy` |
+| `mixed_from_df(&df, response, predictors, group, random_slopes, options)` | `Mixed_Result` from DataFrame columns, String predictors as indicators |
+| `mixed_lr_test(&restricted, &full)` | `Test_Result` of the likelihood-ratio test |
+| `mixed_predict(&res, x, groups, z)` | X beta for new rows, plus the groups' random effects when `groups` is given |
+| `mixed_summary(&res)` | the summary table as a string |
+
+Types: `Mixed_Method`, `Mixed_Options`, `Mixed_Result`.
+
+### Power analysis
+
+| Test | Power | Solver (leave one of effect_size, the sample size, alpha, power at NaN) |
+|---|---|---|
+| one-sample or paired t | `power_t_one_sample(d, nobs, alpha, alternative)` | `solve_power_t_one_sample` |
+| two-sample t | `power_t_two_sample(d, nobs1, alpha, ratio, alternative)` | `solve_power_t_two_sample` |
+| one-sample z | `power_z_one_sample(d, nobs, alpha, alternative)` | `solve_power_z_one_sample` |
+| two-sample z, two proportions | `power_z_two_sample(d, nobs1, alpha, ratio, alternative)` | `solve_power_z_two_sample` |
+| one-way ANOVA | `power_anova(f, nobs, alpha, k_groups)` | `solve_power_anova` |
+| chi-squared goodness of fit | `power_chi2_gof(w, nobs, alpha, n_bins, ddof)` | `solve_power_chi2_gof` |
+| F test | `power_f_test(f, df_num, df_denom, alpha, ncc)` | `solve_power_f_test(df_num, ...)` |
+
+Effect sizes: `cohen_d`, `cohen_d_one_sample`, `cohen_h`, `cohen_f`, `cohen_w`.

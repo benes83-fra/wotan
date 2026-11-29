@@ -49,7 +49,8 @@ _p_normal :: proc(z: f64, alternative: Alternative) -> f64 {
 	case .Greater:
 		return normal_sf(STANDARD_NORMAL, z)
 	case .Two_Sided:
-		return min(1, 2 * normal_sf(STANDARD_NORMAL, abs(z)))
+		p := 2 * normal_sf(STANDARD_NORMAL, abs(z))
+		return 1 if p > 1 else p // keeps NaN (min(1, NaN) is 1)
 	}
 	return math.nan_f64()
 }
@@ -64,7 +65,8 @@ _p_t :: proc(t, df: f64, alternative: Alternative) -> f64 {
 	case .Greater:
 		return student_t_sf(d, t)
 	case .Two_Sided:
-		return min(1, 2 * student_t_sf(d, abs(t)))
+		p := 2 * student_t_sf(d, abs(t))
+		return 1 if p > 1 else p
 	}
 	return math.nan_f64()
 }
