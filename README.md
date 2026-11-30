@@ -16,9 +16,9 @@
 
 ---
 
-Wotan is a library for data analysis and quantitative finance in Odin. It started as a typed DataFrame and grew into a toolkit covering time series, classical ML, a small autograd and deep learning stack, and a large set of finance models. It has no Python runtime dependency. The only external library is libcurl, used for HTTP requests.
+Wotan is a library for data analysis and quantitative finance in Odin. It started as a typed DataFrame and grew into a toolkit covering classical statistics, time series, classical ML, a small autograd and deep learning stack, and a large set of finance models. It has no Python runtime dependency. The only external library is libcurl, used for HTTP requests. Parquet, Excel and PNG are read and written in pure Odin, including the Snappy and Zstandard codecs.
 
-> **Status:** Wotan covers a lot of ground, but it is still a work in progress. APIs can change between commits and documentation is thin in places. Most modules are checked against reference implementations (QuantLib, statsmodels, SciPy, scikit-learn, PyTorch, Hugging Face) in the test suite. Bug reports and feedback are very welcome.
+> **Status:** Wotan covers a lot of ground, but it is still a work in progress. APIs can change between commits and documentation is thin in places. Most modules are checked against reference implementations (QuantLib, statsmodels, SciPy, R, scikit-learn, PyTorch, Hugging Face, and high-precision mpmath values) in the test suite. Bug reports and feedback are very welcome.
 >
 > **Compiler:** Wotan needs Odin **dev-2026-11 or newer**. Older compilers fail to build it. See [Requirements](#requirements).
 
@@ -37,14 +37,25 @@ Wotan is a library for data analysis and quantitative finance in Odin. It starte
 ## Features
 
 **Data handling** (`core`, `importer`, `exporter`)
-- Typed columns: `Int`, `Float`, `String`, `Bool`, `Date`, `Time`, `Datetime`
+- Typed columns: `Int`, `Float`, `String`, `Bool`, `Date`, `Time`, `Datetime`, `Duration`
 - Slicing, column selection, sorting, boolean masks and filtering
 - Expression-based `select` (arithmetic, type conversion, custom procs)
 - GroupBy with aggregations; inner, left, right and outer joins on one or more keys
-- Read and write CSV, JSON, JSONL, HTML tables and Excel (`.xlsx`)
-- Date, time and datetime arithmetic
+- Read and write CSV, JSON, JSONL, HTML tables, Excel (`.xlsx`) and Parquet (Snappy, gzip, Zstandard and LZ4; column selection, row filters, nested columns, file metadata with `parquet_info`)
+- Date, time and datetime arithmetic to the nanosecond; durations; time zones
 
-**Statistics and time series** (`analytics`, `linalg`)
+**Statistics** (`stats`)
+- Distributions: normal, log-normal, t, chi-squared, F, gamma, beta, exponential, binomial, Poisson, negative binomial, and noncentral t, chi-squared and F. Each has densities, tails and quantiles accurate far into the tails, moments and random draws
+- Special functions: incomplete gamma and beta functions and their inverses, digamma, trigamma
+- Hypothesis tests: t (Student, Welch, paired), z, binomial and proportion tests, chi-squared, Fisher's exact, Mann–Whitney, Wilcoxon, Kruskal–Wallis, Kolmogorov–Smirnov, Shapiro–Wilk, Anderson–Darling, Jarque–Bera, Levene, Bartlett, correlation tests; multiple-testing corrections
+- ANOVA: one-way (also Welch and Brown–Forsythe), factorial with Type I/II/III sums of squares, Tukey's HSD
+- Generalized linear models: Gaussian, binomial, Poisson, gamma, inverse Gaussian and negative binomial families with any link, offsets and likelihood-ratio tests
+- Survival analysis: Kaplan–Meier, log-rank tests (with weights and strata), Cox proportional hazards
+- Linear mixed models (REML or ML) with random intercepts and slopes
+- Power analysis and sample sizes for t, z, ANOVA, chi-squared and F tests; Cohen's effect sizes
+- Works on slices and directly on DataFrame columns
+
+**Time series and linear algebra** (`analytics`, `linalg`)
 - Linear algebra: LU, QR, Cholesky, SVD and symmetric eigen decompositions, eigenvalues of general matrices, with SIMD kernels
 - Rolling and exponentially weighted statistics, rolling covariance and PCA
 - ARMA, ARIMA, SARIMA and ARIMAX (regression with ARIMA errors)
@@ -86,7 +97,7 @@ Wotan is a library for data analysis and quantitative finance in Odin. It starte
 - Behavioural finance: prospect theory, anchoring, behavioural portfolio theory
 
 **Data sources and output** (`net`, `plot`)
-- Yahoo Finance prices, dividends, splits and option chains; one ticker as arrays or several matched by date ([data in and out guide](docs/data_io_guide.md))
+- Yahoo Finance prices, dividends, splits and option chains; one ticker as arrays or several matched by date; CBOE index histories such as the VIX ([data in and out guide](docs/data_io_guide.md))
 - PNG charts: line, multi-line, scatter, histogram, bar and heatmap
 
 ## Getting started
@@ -126,6 +137,7 @@ Wotan is a set of ordinary Odin packages. Copy or submodule the `wotan/` directo
 ```odin
 import w     "wotan/core"
 import io    "wotan/importer"
+import st    "wotan/stats"
 import ts    "wotan/analytics"
 import fin   "wotan/finance"
 import net   "wotan/net"
@@ -175,6 +187,27 @@ salary := w.df_from(
 joined := w.join(&people, &salary, []string{"id"}, .Outer)
 w.dataframe_pretty_print(&joined, 10)
 ```
+
+### Statistics: tests, models and power
+
+```odin
+import st "wotan/stats"
+
+// Welch's t-test (the default for two samples)
+r, ok := st.t_test_two_sample(control, treated)
+fmt.printf("t=%.3f  p=%.4f
+", r.statistic, r.p_value)
+
+// Logistic regression straight from DataFrame columns
+fit, _ := st.glm_from_df(&df, "default", []string{"income", "balance"}, .Binomial)
+defer st.glm_destroy(&fit)
+fmt.println(st.glm_summary(&fit, context.temp_allocator)) // coefficients, z, p, intervals, AIC
+
+// Sample size per group for 80% power at a medium effect (d = 0.5): leave n as NaN
+n, _ := st.solve_power_t_two_sample(effect_size = 0.5, power = 0.8) // 63.77
+```
+
+The [statistics guide](docs/stats_guide.md) covers every procedure, with the survival, mixed-model and ANOVA counterparts.
 
 ### Option pricing with Greeks from autograd
 
@@ -268,9 +301,12 @@ plot.line_png(xs, ys, "equity_curve.png")
 ```
 wotan/
 ├── core/               DataFrame, columns, masks, select, groupby, join, dates
-├── importer/           CSV, JSON, JSONL, HTML, Excel readers (with type inference)
-├── exporter/           CSV, JSON, HTML, Excel writers
+├── importer/           CSV, JSON, JSONL, HTML, Excel and Parquet readers (with type inference)
+├── exporter/           CSV, JSON, HTML, Excel and Parquet writers
+├── parquet/            Parquet format: Thrift metadata, encodings, Snappy
+├── zstd/               Zstandard compression and decompression
 ├── linalg/             matrices and decompositions (LU, QR, SVD, eigen, Cholesky)
+├── stats/              distributions, hypothesis tests, ANOVA, GLMs, survival, mixed models, power
 ├── analytics/          time series, statistical tests, Kalman filters, GARCH
 │   └── ML/             classical machine learning
 ├── tensor/             autograd engine
@@ -280,7 +316,7 @@ wotan/
 ├── finance/            pricing, fixed income, portfolio, risk, backtesting
 ├── ml_finance/         ML methods for finance
 ├── behavioral_finance/ prospect theory, anchoring, behavioural portfolios
-├── net/                HTTP via libcurl, Yahoo Finance
+├── net/                HTTP via libcurl, Yahoo Finance, CBOE
 ├── plot/               PNG chart rendering
 ├── data/               dataset loaders (MNIST)
 ├── util/               shared worker pool for parallel loops
@@ -299,11 +335,11 @@ main.odin               demo and test driver
 
 ## Tests
 
-`tests/` holds about 200 files with close to 400 test procedures. They cover DataFrame operations, I/O, linear algebra, every ML model, the deep learning stack, and the finance modules. Each is a plain `proc(allocator: mem.Allocator)` called from `main.odin`. [`test_catalog.md`](docs/test_catalog.md) lists what each file covers.
+`tests/` holds about 280 files with about 500 test procedures. They cover DataFrame operations, I/O, linear algebra, statistics, every ML model, the deep learning stack, and the finance modules. Each is a plain `proc(allocator: mem.Allocator)` called from `main.odin`. [`test_catalog.md`](docs/test_catalog.md) lists what each file covers.
 
 There are three kinds of test:
 
-- **Reference tests** (`*_reference_test`) compare results with values from established libraries: QuantLib 1.44, statsmodels 0.13.5, SciPy 1.10, scikit-learn 1.2.1, hmmlearn 0.3.3, pykalman 0.11.2, TA-Lib 0.8.3, NumPy/pandas, PyTorch (float64), and Hugging Face `transformers` / `tokenizers`. The reference values are hard-coded in the test files.
+- **Reference tests** (`*_reference_test`) compare results with values from established libraries: QuantLib 1.44, statsmodels 0.13.5, SciPy 1.10, published R results, mpmath (high-precision values where the libraries above are not accurate enough), scikit-learn 1.2.1, pyarrow (Parquet), hmmlearn 0.3.3, pykalman 0.11.2, TA-Lib 0.8.3, NumPy/pandas, PyTorch (float64), and Hugging Face `transformers` / `tokenizers`. The reference values are hard-coded in the test files.
 - **Contract tests** (`*_contracts_test`, the `gradcheck_*` tests and others) check properties instead of fixed numbers. Examples: gradients against finite differences, bit-identical results across thread counts, save/load round trips, and memory that is fully released.
 - **Examples and demos** print results, often next to textbook values, and some write PNG charts to `plots/`. Tests marked 🌐 in the catalog need network access (Yahoo Finance and other HTTP sources).
 

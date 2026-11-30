@@ -28,7 +28,7 @@ The packages build on each other in layers. Lower layers do not depend on higher
 | Package | Import as | What it does |
 |---|---|---|
 | `core` | `w "wotan/core"` | typed columns and the `DataFrame`: selection, masks, computed columns, sorting, indexes, groupby, joins, dates |
-| `importer` / `exporter` | `io "wotan/importer"` | CSV, JSON, JSONL, HTML and Excel in and out |
+| `importer` / `exporter` | `io "wotan/importer"` | CSV, JSON, JSONL, HTML, Excel and Parquet in and out |
 | `linalg` | `l "wotan/linalg"` | the `Matrix` type, products, LU, Cholesky, QR, least squares, eigenvalues, SVD, SIMD kernels |
 | `tensor` | `t "wotan/tensor"` | reverse-mode autograd, graph scopes, convolutions, recurrent cells, attention |
 | `nn` | `nn "wotan/nn"` | layers, sequential models, losses, optimizers, GPT, BERT, GAN, VAE, checkpoints; `nn/tokenizers` for BPE and WordPiece |
@@ -59,7 +59,7 @@ Every example in the guides was compiled and run against the current code, and t
 | Guide | Covers |
 |---|---|
 | [core](core_guide.md) | the data model, building and loading DataFrames, printing, selecting and filtering, computed columns, sorting, indexes, grouping, joins, dates and times, memory |
-| [data in and out](data_io_guide.md) (`importer`, `exporter`, `net`) | reading and writing CSV, JSON, JSON Lines, HTML and Excel; HTTP; Yahoo Finance histories as a DataFrame, as arrays per ticker or as a date-matched panel; CBOE index histories; prices to returns |
+| [data in and out](data_io_guide.md) (`importer`, `exporter`, `net`) | reading and writing CSV, JSON, JSON Lines, HTML, Excel and Parquet; HTTP; Yahoo Finance histories as a DataFrame, as arrays per ticker or as a date-matched panel; CBOE index histories; prices to returns |
 | [linalg](linalg_guide.md) | the `Matrix` type, matrices from DataFrames, products, covariance and correlation, LU, Cholesky, QR, least squares, eigenvalues and SVD, vector kernels |
 | [tensor](tensor_guide.md) | tensors and gradients, element-wise and matrix operations, reductions and losses, normalisation, convolution, recurrent cells and attention, the backward pass, graph scopes |
 | [gpu](gpu_guide.md) | the opt-in GPU backend (WebGPU): moving tensors to the GPU, training MLPs, CNNs, TCNs, GPT, BERT and the `ml_finance` models on the GPU, reading results, ops with GPU kernels and the CPU fallback, precision, performance |
@@ -166,3 +166,5 @@ A few small packages support the others and have no guide of their own:
 | `data` | the MNIST loader | the CNN tests; `scripts/` downloads the data |
 | `util` | the worker pool for parallel loops, quicksort | used internally |
 | `zip_min` | a minimal ZIP reader for the Excel importer | used internally |
+| `parquet` | the Parquet format behind `io.parquet_load` and `ex.parquet_save`: metadata, encodings, Snappy | [data in and out, section 7](data_io_guide.md#7-parquet) |
+| `zstd` | Zstandard compression and decompression for Parquet | used internally |
