@@ -256,10 +256,11 @@ cochran_q_from_df :: proc(df: ^w.DataFrame, columns: []string) -> (res: Test_Res
 }
 
 // The square table of paired outcomes from two DataFrame columns holding
-// the first and second measurement (both String, or both Int / Bool). Its
-// labels are the categories found in either column, sorted, so that row i
-// and column i are the same category; rows with a null in either column are
-// left out. For mcnemar, bowker and marginal_homogeneity:
+// the first and second measurement (both String, or both Int / Bool). Rows
+// with a null in either column are left out; the labels are the categories
+// found in either column of the remaining rows, sorted, so that row i and
+// column i are the same category. For mcnemar, bowker and
+// marginal_homogeneity:
 //
 //     t, _ := stats.paired_table(&df, "before", "after")
 //     defer stats.table_destroy(&t)
@@ -284,11 +285,10 @@ paired_table :: proc(
 	switch {
 	case ca.type == .String && cb.type == .String:
 		keys := make([dynamic]string, 0, context.temp_allocator)
-		for c in ([]^w.Column{ca, cb}) {
-			for i in 0 ..< n {
-				s, null := w.column_at_string(c, i)
-				if !null {append(&keys, s)}
-			}
+		for i in 0 ..< n {
+			sa, na := w.column_at_string(ca, i)
+			sb, nb := w.column_at_string(cb, i)
+			if !na && !nb {append(&keys, sa, sb)}
 		}
 		slice.sort(keys[:])
 		uniq := slice.unique(keys[:])
@@ -305,11 +305,10 @@ paired_table :: proc(
 		for s, i in uniq {labels[i] = strings.clone(s, allocator)}
 	case _is_int_like(ca) && _is_int_like(cb):
 		keys := make([dynamic]int, 0, context.temp_allocator)
-		for c in ([]^w.Column{ca, cb}) {
-			for i in 0 ..< n {
-				v, null := _int_key(c, i)
-				if !null {append(&keys, v)}
-			}
+		for i in 0 ..< n {
+			va, na := _int_key(ca, i)
+			vb, nb := _int_key(cb, i)
+			if !na && !nb {append(&keys, va, vb)}
 		}
 		slice.sort(keys[:])
 		uniq := slice.unique(keys[:])

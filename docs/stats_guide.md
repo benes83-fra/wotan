@@ -5,6 +5,8 @@ The `stats` package holds classical statistics:
 - **Hypothesis tests:** t- and z-tests, tests and intervals for proportions, chi-squared and Fisher's exact test, rank tests, Kolmogorov-Smirnov and normality tests, tests for equal variances, correlation tests, and corrections for multiple testing.
 - **Analysis of variance:** one-way ANOVA (classical, Welch, Brown-Forsythe), factorial ANOVA with Type I, II or III sums of squares, effect sizes, and Tukey's HSD comparisons.
 - **Paired and repeated measures:** sign test, McNemar, Bowker and marginal homogeneity tests for paired categories, Cochran's Q, Friedman's test with Kendall's W, Page's trend test, and repeated-measures ANOVA with Mauchly's test and Greenhouse-Geisser and Huynh-Feldt corrections.
+- **Agreement and resampling:** Cohen's kappa (also weighted), Fleiss' kappa, Krippendorff's alpha, Dunn's post-hoc test, permutation tests with any statistic, and bootstrap confidence intervals (BCa, percentile, basic).
+- **Kernel density estimation:** nine kernels, R's bandwidth rules (Silverman, Scott, Sheather-Jones, cross-validation), densities, tails and draws, and multivariate Gaussian estimates.
 - **Generalized linear models:** Gaussian, binomial, Poisson, gamma, inverse Gaussian and negative binomial regression with any of eight links, offsets, likelihood-ratio tests and a summary table.
 - **Survival analysis:** Kaplan-Meier curves with confidence intervals, log-rank tests with several weightings, and Cox proportional hazards regression.
 - **Linear mixed models:** regression for grouped data with random intercepts and slopes, fitted by REML or ML.
@@ -32,12 +34,15 @@ All of it matches scipy.stats, statsmodels and R, at their accuracy or better.
 16. [Analysis of variance](#16-analysis-of-variance)
 17. [Paired and matched outcomes](#17-paired-and-matched-outcomes)
 18. [Repeated measures](#18-repeated-measures)
-19. [Generalized linear models](#19-generalized-linear-models)
-20. [Survival analysis](#20-survival-analysis)
-21. [Linear mixed models](#21-linear-mixed-models)
-22. [Power analysis](#22-power-analysis)
-23. [Accuracy and validation](#23-accuracy-and-validation)
-24. [Quick reference](#24-quick-reference)
+19. [Agreement between raters and Dunn's test](#19-agreement-between-raters-and-dunns-test)
+20. [Permutation tests and the bootstrap](#20-permutation-tests-and-the-bootstrap)
+21. [Kernel density estimation](#21-kernel-density-estimation)
+22. [Generalized linear models](#22-generalized-linear-models)
+23. [Survival analysis](#23-survival-analysis)
+24. [Linear mixed models](#24-linear-mixed-models)
+25. [Power analysis](#25-power-analysis)
+26. [Accuracy and validation](#26-accuracy-and-validation)
+27. [Quick reference](#27-quick-reference)
 
 ## 1. Setup
 
@@ -46,7 +51,7 @@ import st "wotan/stats"
 import "core:fmt"
 ```
 
-The distributions and special functions allocate nothing except `sample`, which returns a slice to `delete`. The tests take slices and return their results by value; their scratch memory comes from `context.temp_allocator` and is released before they return. Only `p_adjust`, the DataFrame helpers of section 15, the ANOVA tables and Tukey's HSD (section 16), `paired_table` (section 17), the repeated-measures ANOVA results (section 18), the GLM results (section 19), the survival results (section 20) and the mixed model results (section 21) return memory to free. The power calculations of section 22 allocate nothing.
+The distributions and special functions allocate nothing except `sample`, which returns a slice to `delete`. The tests take slices and return their results by value; their scratch memory comes from `context.temp_allocator` and is released before they return. Only `p_adjust`, the DataFrame helpers of section 15, the ANOVA tables and Tukey's HSD (section 16), `paired_table` (section 17), the repeated-measures ANOVA results (section 18), Dunn's test (section 19), the permutation and bootstrap results when they keep their distributions (section 20), the density estimates and the slices from `kde_evaluate`, `kde_grid`, `kde_sample` and `gaussian_kde_sample` (section 21), the GLM results (section 22), the survival results (section 23) and the mixed model results (section 24) return memory to free. The power calculations of section 25 allocate nothing.
 
 ## 2. Distributions as values
 
@@ -122,7 +127,7 @@ Degrees of freedom and shapes may be any positive real, not only integers. A den
 
 Where a moment does not exist, `mean` and `variance` follow scipy: `+Inf` where the integral diverges (the mean of t with df ≤ 1, the variance of t with 1 < df ≤ 2, F's mean for d2 ≤ 2 and variance for d2 ≤ 4) and NaN where it is undefined (the variance of t with df ≤ 1).
 
-The noncentral distributions are those of the t, chi-squared and F statistics when the null hypothesis is false, and the power calculations of section 22 are built on them. With `nc = 0` each is the central distribution. Their mean and variance are NaN where they do not exist (the mean of the noncentral t for df ≤ 1, its variance for df ≤ 2, the noncentral F's mean for d2 ≤ 2 and variance for d2 ≤ 4), as in scipy. A cdf or sf takes 1 to 100 µs, a quantile up to a few milliseconds.
+The noncentral distributions are those of the t, chi-squared and F statistics when the null hypothesis is false, and the power calculations of section 25 are built on them. With `nc = 0` each is the central distribution. Their mean and variance are NaN where they do not exist (the mean of the noncentral t for df ≤ 1, its variance for df ≤ 2, the noncentral F's mean for d2 ≤ 2 and variance for d2 ≤ 4), as in scipy. A cdf or sf takes 1 to 100 µs, a quantile up to a few milliseconds.
 
 ## 4. Discrete distributions
 
@@ -243,6 +248,9 @@ The data are Student's 1908 sleep data: extra hours of sleep of ten patients und
 | `Anderson_Result` | `statistic`, `p_value`, `critical_values` | `anderson_darling` |
 | `Sign_Test_Result` | `statistic`, `p_value`, `n_pos`, `n_neg`, `n_zero` | `sign_test`, `sign_test_paired` |
 | `Friedman_Result` | `statistic`, `p_value`, `df`, `kendall_w` | `friedman` |
+| `Kappa_Result` | `kappa`, `std_error`, `std_error0`, `statistic`, `p_value`, `ci_low`, `ci_high`, `kappa_max` | `cohen_kappa` |
+| `Fleiss_Result` | `kappa`, `std_error`, `statistic`, `p_value` | `fleiss_kappa` |
+| `Dunn_Result` | `pairs` (`Dunn_Pair`: `i`, `j`, `diff`, `std_error`, `statistic`, `p_value`, `p_adjusted`), `mean_ranks` | `dunn_test` |
 
 ## 9. Means
 
@@ -587,7 +595,7 @@ The approval table is Agresti's example of McNemar's test, and the vision table 
 
 **Cochran's Q** takes one row per subject with one value per treatment, each 0 or 1. Every row needs the same number of values, at least 2. When every subject has the same outcome under all treatments, Q is NaN.
 
-**DataFrame input.** `paired_table` builds the square table from two columns holding the first and second measurement, both String or both Int / Bool. Its labels are the categories found in either column, sorted, so row i and column i are the same category even when a category appears in only one of the columns. Rows with a null in either column are left out. `cochran_q_from_df` takes one column per treatment, each Bool or numeric with values 0 and 1, and leaves out rows with a null or NaN in any of them:
+**DataFrame input.** `paired_table` builds the square table from two columns holding the first and second measurement, both String or both Int / Bool. Rows with a null in either column are left out. The labels are the categories found in either column of the remaining rows, sorted, so row i and column i are the same category even when a category appears in only one of the columns. `cochran_q_from_df` takes one column per treatment, each Bool or numeric with values 0 and 1, and leaves out rows with a null or NaN in any of them:
 
 ```odin
 t, _ := st.paired_table(&df, "before", "after")
@@ -639,7 +647,7 @@ The exact computation enumerates the k! orderings of each distinct pattern of ra
 - **`subject[i]`** says whose measurement it is.
 - **`within[f][i]`** is its level in factor f.
 
-Subjects and levels can be any non-negative integers. Every subject needs exactly one value in every cell, so the design must be balanced. With `aggregate = true`, several values in one cell are averaged first, which matches statsmodels' `aggregate_func = "mean"`. A subject with a missing cell gives `ok = false`; leave such subjects out, or use a mixed model (section 21), which allows them.
+Subjects and levels can be any non-negative integers. Every subject needs exactly one value in every cell, so the design must be balanced. With `aggregate = true`, several values in one cell are averaged first, which matches statsmodels' `aggregate_func = "mean"`. A subject with a missing cell gives `ok = false`; leave such subjects out, or use a mixed model (section 24), which allows them.
 
 `anova_rm_from_df(&df, response, subject, within)` reads long-format columns from a DataFrame. The response is numeric, and the subject and factors are String, Int or Bool columns. Rows with a null are left out.
 
@@ -717,7 +725,391 @@ session     2.7260       4       96    0.03372    0.06251    0.05523  0.6168  0.
 
 The uncorrected F test is significant at 5%. Mauchly's test, however, rejects sphericity clearly, and after either correction the result is no longer significant. These are the numbers Howell reports from R. The rank tests are less affected by the unequal correlations: both find a change across the sessions, and Page's test finds a rising trend.
 
-## 19. Generalized linear models
+## 19. Agreement between raters and Dunn's test
+
+When several people (or instruments, or models) classify or score the same subjects, the question is how far they agree beyond what chance alone would give. The agreement coefficients here are 1 for perfect agreement, 0 for agreement at the level expected by chance, and negative below that.
+
+| Procedure | Measures | Like |
+|---|---|---|
+| `cohen_kappa(table, weights, scores)` | agreement of two raters; weighted for ordered categories | statsmodels `cohens_kappa`, SAS `PROC FREQ / AGREE`, R `irr::kappa2` |
+| `fleiss_kappa(counts, method)` | agreement of several raters, the same number for every subject | statsmodels `fleiss_kappa`, R `irr::kappam.fleiss` |
+| `krippendorff_alpha(x, metric)` | agreement of any number of raters, with missing ratings, for nominal, ordinal, interval or ratio data | the `krippendorff` Python package, Krippendorff (2011) |
+| `dunn_test(samples, adjust)` | which pairs of groups differ, after a Kruskal-Wallis test | R `FSA::dunnTest`, `PMCMRplus::kwAllPairsDunnTest` |
+
+```odin
+NA :: 0h7FF8000000000000
+
+// two raters put 19 subjects into three ordered categories
+// (rows: first rater, columns: second)
+grades := []f64{0, 4, 1, 0, 8, 0, 0, 1, 5}
+k, _ := st.cohen_kappa(grades)
+kw, _ := st.cohen_kappa(grades, .Linear)
+fmt.printf("Cohen's kappa:     %.4f (95%% CI %.4f to %.4f), z = %.3f, p = %.4f\n", k.kappa, k.ci_low, k.ci_high, k.statistic, k.p_value)
+fmt.printf("weighted (linear): %.4f (95%% CI %.4f to %.4f), z = %.3f, p = %.4f\n", kw.kappa, kw.ci_low, kw.ci_high, kw.statistic, kw.p_value)
+
+// 14 psychiatrists each diagnose 10 patients into one of 5 categories:
+// counts[i][j] = psychiatrists who put patient i in category j
+counts := [][]f64 {
+    {0, 0, 0, 0, 14}, {0, 2, 6, 4, 2}, {0, 0, 3, 5, 6}, {0, 3, 9, 2, 0}, {2, 2, 8, 1, 1},
+    {7, 7, 0, 0, 0}, {3, 2, 6, 3, 0}, {2, 5, 3, 2, 2}, {6, 5, 2, 1, 0}, {0, 2, 2, 3, 7},
+}
+f, _ := st.fleiss_kappa(counts)
+fmt.printf("Fleiss' kappa:     %.4f, z = %.2f, p = %.3g\n", f.kappa, f.statistic, f.p_value)
+
+// four coders, twelve units, some ratings missing (NaN)
+units := [][]f64 {
+    {1, 1, NA, 1}, {2, 2, 3, 2}, {3, 3, 3, 3}, {3, 3, 3, 3}, {2, 2, 2, 2}, {1, 2, 3, 4},
+    {4, 4, 4, 4}, {1, 1, 2, 1}, {2, 2, 2, 2}, {NA, 5, 5, 5}, {NA, NA, 1, 1}, {NA, 3, NA, NA},
+}
+for m in st.Alpha_Metric {
+    a, _ := st.krippendorff_alpha(units, m)
+    fmt.printf("Krippendorff's alpha, %-8v %.3f\n", m, a)
+}
+
+// Likert scores for three speakers; Kruskal-Wallis, then Dunn
+pooh := []f64{3, 5, 4, 4, 4, 4, 4, 4, 5, 5}
+piglet := []f64{2, 4, 2, 2, 1, 2, 3, 2, 2, 3}
+tigger := []f64{4, 4, 4, 4, 5, 3, 5, 4, 4, 3}
+names := []string{"Pooh", "Piglet", "Tigger"}
+kw2, _ := st.kruskal_wallis({pooh, piglet, tigger})
+fmt.printf("Kruskal-Wallis: H = %.3f, p = %.5f\n", kw2.statistic, kw2.p_value)
+d, _ := st.dunn_test({pooh, piglet, tigger})
+defer st.dunn_destroy(&d)
+for e in d.pairs {
+    fmt.printf("%-6s - %-6s  rank diff %6.2f  z = %7.4f  p = %.6f  Holm p = %.6f\n", names[e.i], names[e.j], e.diff, e.statistic, e.p_value, e.p_adjusted)
+}
+```
+
+```
+Cohen's kappa:     0.4842 (95% CI 0.2137 to 0.7547), z = 3.263, p = 0.0011
+weighted (linear): 0.4701 (95% CI 0.1845 to 0.7558), z = 3.297, p = 0.0010
+Fleiss' kappa:     0.2099, z = 12.37, p = 3.6e-35
+Krippendorff's alpha, Nominal  0.743
+Krippendorff's alpha, Ordinal  0.815
+Krippendorff's alpha, Interval 0.849
+Krippendorff's alpha, Ratio    0.797
+Kruskal-Wallis: H = 16.842, p = 0.00022
+Pooh   - Piglet  rank diff  14.10  z =  3.7702  p = 0.000163  Holm p = 0.000489
+Pooh   - Tigger  rank diff   1.80  z =  0.4813  p = 0.630298  Holm p = 0.630298
+Piglet - Tigger  rank diff -12.30  z = -3.2889  p = 0.001006  Holm p = 0.002011
+```
+
+The first table is the agreement example of SAS's PROC FREQ documentation, and the numbers are those SAS prints. The psychiatric diagnoses are the worked example of Fleiss' kappa on Wikipedia (0.210), the coded units are Krippendorff's (2011) example, for which he gives 0.743, 0.815, 0.849 and 0.797, and the Likert scores are from the R Companion's chapter on the Kruskal-Wallis test, whose `FSA::dunnTest` output shows the same z-values.
+
+### Cohen's kappa
+
+`cohen_kappa` takes the k x k table of the two raters' classifications as a row-major slice, like the tables of section 17: `table[i * k + j]` counts the subjects that the first rater put in category i and the second in category j. kappa compares the share of subjects on the diagonal with the share that two raters with these margins would reach by chance.
+
+It returns a `Kappa_Result`:
+
+| Field | Meaning |
+|---|---|
+| `kappa` | Cohen's kappa |
+| `std_error` | its asymptotic standard error (Fleiss, Cohen and Everitt 1969), for the confidence interval |
+| `std_error0` | its standard error when the true kappa is 0, for the test |
+| `statistic`, `p_value` | z = kappa / `std_error0` and its p-value for `alternative` |
+| `ci_low`, `ci_high` | confidence interval at `confidence`, kappa ± z · `std_error` |
+| `kappa_max` | the largest unweighted kappa the two raters' margins allow |
+
+**Weights.** For ordered categories, a disagreement between neighbouring categories is less serious than one between the extremes. `.Linear` weights count a disagreement in proportion to the distance |s_i − s_j| between the category scores (Cicchetti-Allison), `.Quadratic` in proportion to its square (Fleiss-Cohen; the quadratically weighted kappa is close to an intraclass correlation). The scores are 0, 1, ..., k − 1 unless `scores` gives them; they must not decrease, and equal scores merge two categories. `.None`, the default, counts every disagreement fully, and then `scores` is not used.
+
+kappa is NaN when both raters put every subject in one and the same category. When only one of them does, kappa is 0, both standard errors are 0 and z is NaN.
+
+### Fleiss' kappa
+
+`fleiss_kappa` takes one row per subject with the number of raters who chose each category: `counts[i][j]` raters put subject i in category j. Every subject needs the same number of raters, at least 2, but they do not have to be the same people. It returns `Fleiss_Result{kappa, std_error, statistic, p_value}`:
+- **`.Fleiss`** (the default): chance agreement is computed from the overall share of each category (Fleiss 1971). The standard error is the one under kappa = 0 of Fleiss, Nee and Landis (1979), which R's `irr::kappam.fleiss` also uses for its z test.
+- **`.Randolph`**: Randolph's free-marginal kappa, where chance agreement assumes all k categories equally likely. It suits designs where the raters did not know how many subjects belong to each category. Its standard error, z and p-value are NaN.
+
+kappa is NaN when all ratings fall in one category.
+
+### Krippendorff's alpha
+
+`krippendorff_alpha(x, metric)` takes one row per unit (subject) with the values that the raters gave it, NaN for a missing rating; rows may differ in length. Data with one row per rater must be transposed first. alpha compares the disagreement within units with the disagreement between all pairs of values, so units with fewer than two values carry no information and are left out. Unlike the kappas, it handles any number of raters, missing ratings and four levels of measurement:
+
+| `metric` | Distance between values c and k | For |
+|---|---|---|
+| `.Nominal` (default) | 0 if equal, 1 otherwise | categories |
+| `.Ordinal` | from the number of values ranked between c and k | ordered categories; only the order of the values matters |
+| `.Interval` | (c − k)² | measurements on an interval scale |
+| `.Ratio` | ((c − k) / (c + k))², 0 for c = k = 0 | measurements with a true zero; values must be ≥ 0 |
+
+alpha is NaN when no unit has two values or when all values are equal.
+
+### Dunn's test
+
+A significant Kruskal-Wallis test (section 11) says that some groups differ, not which ones. `dunn_test(samples, adjust)` compares every pair:
+- It ranks all values together, ties getting their mean rank, as the Kruskal-Wallis test does.
+- For groups i and j, z is the difference of their mean ranks divided by its standard error under the null. The variance is corrected for ties.
+- The two-sided p-values are adjusted with `p_adjust` (section 14), by Holm's method unless `adjust` says otherwise.
+
+It returns a `Dunn_Result` to free with `dunn_destroy`. `mean_ranks` holds each group's mean rank, and `pairs` holds one `Dunn_Pair{i, j, diff, std_error, statistic, p_value, p_adjusted}` per pair, in the order (0, 1), (0, 2), ..., (1, 2), .... `diff` is the mean rank of group i minus that of group j, and `p_value` is unadjusted. When all values are equal, the statistics and p-values are NaN.
+
+### DataFrame input
+
+- `cohen_kappa_from_df(&df, first, second, weights)` takes two columns with the two raters' classifications, both String or both Int / Bool. It builds the table with `paired_table`. The categories are sorted, so weighted kappas use equally spaced scores in sorted order: numeric order for Int columns, alphabetical for String ones.
+- `fleiss_kappa_from_df(&df, raters)` takes one column per rater and one row per subject, all String or all Int / Bool.
+- `krippendorff_alpha_from_df(&df, raters, metric)` takes one column per rater and one row per unit. Int, Float and Bool columns give their values; String columns are allowed with the nominal metric only.
+
+Rows with a null in either column are left out of Cohen's kappa. They are also left out of Fleiss' kappa, which needs the same number of raters for every subject. For Krippendorff's alpha a null is a missing rating.
+
+```odin
+k, _ := st.cohen_kappa_from_df(&df, "rater_a", "rater_b", .Quadratic)
+f, _ := st.fleiss_kappa_from_df(&df, {"rater_a", "rater_b", "rater_c"})
+a, _ := st.krippendorff_alpha_from_df(&df, {"rater_a", "rater_b", "rater_c"}, .Ordinal)
+```
+
+For Dunn's test, `grouped_values` (section 15) splits a column by groups:
+
+```odin
+g, _ := st.grouped_values(&df, "score", "speaker")
+defer st.groups_destroy(&g)
+d, _ := st.dunn_test(g.samples)
+defer st.dunn_destroy(&d)
+```
+
+## 20. Permutation tests and the bootstrap
+
+The tests of the earlier sections each come with a formula for the distribution of their statistic. Resampling needs no such formula: it recomputes the statistic on rearranged or resampled copies of the data, and reads the answer from those values. This works for any statistic you can compute, such as a trimmed mean, a ratio of medians or a difference of two correlations, and it needs no assumption about the shape of the data.
+
+- A **permutation test** asks whether an observed statistic is unusual among the values it takes when the data are rearranged in every way the null hypothesis allows.
+- The **bootstrap** gives a confidence interval and a standard error for a statistic, from its values on samples drawn with replacement from the data.
+
+Both take the statistic as a procedure of the samples. `user_data` passes any extra data your statistic needs. Resamples come from `context.random_generator`, so a seeded generator (section 6) gives the same result on every run:
+
+```odin
+Statistic_Proc :: #type proc(samples: [][]f64, user_data: rawptr) -> f64
+```
+
+### Permutation tests
+
+`permutation_test(samples, statistic, user_data, type, alternative, n_resamples)` returns a `Permutation_Result{statistic, p_value, exact, n_resamples, null_distribution}`. `type` says what the null hypothesis allows to be exchanged:
+
+| `type` | Null hypothesis | Rearrangements | Like scipy's |
+|---|---|---|---|
+| `.Independent` (default) | all samples come from one distribution | every split of the pooled values into groups of the sample sizes: N! / (n₁! ⋯ n_k!) | `"independent"` |
+| `.Paired` | within each observation, the values of the samples are exchangeable (before and after, say) | every reordering within each observation: (k!)ⁿ; for one sample, every choice of signs: 2ⁿ | `"samples"` |
+| `.Pairings` | the samples are not associated | every ordering of each sample but the first: (n!)^(k-1); for one sample, its orderings | `"pairings"` |
+
+When there are at most `n_resamples` rearrangements (9999 by default), the test evaluates all of them. This is an **exact test**, `exact` is true, and the p-value is the share of rearrangements with a statistic at least as extreme as the observed one. With more, it evaluates `n_resamples` random ones, and the p-value is (b + 1) / (R + 1): b random rearrangements as extreme as the observed one, out of R, with the observed arrangement counted once more. This keeps the p-value from ever being 0. Pass `PERMUTATION_ALL` as `n_resamples` to always enumerate.
+
+`.Greater` is the share at or above the observed value, `.Less` the share at or below, and `.Two_Sided` twice the smaller of the two, capped at 1. Values within a relative 1e-14 of the observed one (an absolute 1e-14 near 0) count as equal to it, as in scipy. Rearrangements that give the same statistic in exact arithmetic often differ in the last bit in floating point (0.1 + 0.2 is not 0.3), and would otherwise be lost. In the means example below, four of the 1716 splits tie with the observed difference only up to rounding.
+
+For `.Pairings`, scipy counts (n!)^k rearrangements instead of (n!)^(k-1). Each distinct pairing then appears n! times, so the p-value is the same, but scipy falls back to random sampling much sooner: for a correlation of 7 pairs, wotan enumerates the 5040 orderings, and scipy samples from 7!² = 25 million.
+
+Three common cases have their own procedures:
+
+| Procedure | Statistic | `type` |
+|---|---|---|
+| `permutation_test_means(x, y, alternative, n_resamples)` | mean(x) - mean(y) | `.Independent` |
+| `permutation_test_paired(x, y, alternative, n_resamples)` | mean of x[i] - y[i] | `.Paired` (signs of the differences) |
+| `permutation_test_correlation(x, y, alternative, n_resamples)` | Pearson's r | `.Pairings` |
+
+With `keep_null = true`, `null_distribution` holds the statistic of every rearrangement evaluated; free it with `delete`.
+
+### The bootstrap
+
+`bootstrap(samples, statistic, user_data, confidence, method, n_resamples, paired)` draws `n_resamples` (9999) resamples of the same sizes with replacement and computes the statistic on each. It returns a `Bootstrap_Result{statistic, ci_low, ci_high, standard_error, bootstrap_distribution}`. Each sample is resampled on its own. With `paired = true`, the same observations are drawn from every sample, so pairs stay together; use this for a correlation or a paired difference.
+
+| `method` | Interval |
+|---|---|
+| `.BCa` (default) | bias-corrected and accelerated: the percentile interval at levels moved by the bias of the bootstrap distribution and by its skewness from the jackknife (Efron and Tibshirani). Usually the most accurate. |
+| `.Percentile` | the (1 - confidence) / 2 and (1 + confidence) / 2 quantiles of the bootstrap distribution |
+| `.Basic` | the percentile interval reflected about the observed statistic: 2 θ̂ - upper, 2 θ̂ - lower |
+
+`standard_error` is the standard deviation of the bootstrap distribution. Quantiles interpolate linearly, as numpy's `percentile` does. With `keep_distribution = true`, `bootstrap_distribution` holds the resampled statistics; free it with `delete`. `bootstrap_interval(samples, statistic, distribution, ...)` computes the interval from a distribution you already have. Use it to get another method or confidence level without resampling again, or with resamples you drew yourself.
+
+For BCa, resample statistics within a relative 1e-14 of the observed one count as ties, as in the permutation tests. scipy counts only exact ties. A resample whose statistic equals the observed one in exact arithmetic can differ from it in the last bit. With small samples, many resamples do, and scipy's interval then shifts. In validation, 7 of 81 BCa intervals had an end moved by up to 10% of the interval's width, and one was NaN. The BCa interval is NaN when the whole bootstrap distribution lies on one side of the observed statistic, or when the jackknife values are all equal, as for constant data.
+
+```odin
+// trimmed mean: drop the smallest and largest value
+trimmed_mean :: proc(s: [][]f64, _: rawptr) -> f64 {
+    x := s[0]
+    lo, hi, sum := x[0], x[0], 0.0
+    for v in x {
+        lo = min(lo, v)
+        hi = max(hi, v)
+        sum += v
+    }
+    return (sum - lo - hi) / f64(len(x) - 2)
+}
+
+main :: proc() {
+    gen := rand.create(42)
+    context.random_generator = rand.default_random_generator(&gen)
+
+    control := []f64{7.4, 6.1, 8.3, 7.4, 5.9, 6.8, 7.0}
+    treated := []f64{5.2, 6.1, 4.9, 6.6, 5.8, 6.1}
+    r, _ := st.permutation_test_means(control, treated)
+    fmt.printf("difference %.4f, p = %.5f, exact: %v over %v splits\n", r.statistic, r.p_value, r.exact, r.n_resamples)
+
+    before := []f64{0.7, -1.6, -0.2, -1.2, -0.1, 3.4, 3.7, 0.8, 0.0, 2.0}
+    after := []f64{1.9, 0.8, 1.1, 0.1, -0.1, 4.4, 5.5, 1.6, 4.6, 3.4}
+    pr, _ := st.permutation_test_paired(after, before, .Greater)
+    fmt.printf("paired: mean change %.2f, p = %.6f\n", pr.statistic, pr.p_value)
+
+    incomes := []f64{31.5, 28.0, 45.2, 39.9, 27.3, 152.0, 33.8, 41.0, 36.4, 29.9, 38.7, 44.1}
+    s := [][]f64{incomes}
+    b, _ := st.bootstrap(s, trimmed_mean)
+    fmt.printf("trimmed mean %.3f, 95%% BCa interval [%.3f, %.3f], standard error %.3f\n", b.statistic, b.ci_low, b.ci_high, b.standard_error)
+}
+```
+
+```
+difference 1.2024, p = 0.01632, exact: true over 1716 splits
+paired: mean change 1.58, p = 0.001953
+trimmed mean 36.850, 95% BCa interval [31.991, 59.090], standard error 8.044
+```
+
+The first two tests are exact. The two-sided p-value of the means is 7/429 = 0.01632, and the paired one is 2/1024, both over every arrangement. The bootstrap interval is far from symmetric around 36.85, because one income of 152 is still in the trimmed mean whenever a resample draws it twice.
+
+**Speed.** The statistic is called once per rearrangement or resample, so the cost is n_resamples times that of the statistic. A permutation test of two samples of 50 with 9999 rearrangements takes about 12 ms. A BCa bootstrap of 9999 resamples of 50 values takes about 6 ms. Scratch memory comes from `context.temp_allocator` and is released before they return; the statistic may use the temp allocator too.
+
+## 21. Kernel density estimation
+
+A kernel density estimate is a smooth version of a histogram. It places a small bump, the *kernel*, on every observation and averages them. The width of the bumps, the *bandwidth*, decides how smooth the result is. Too small a bandwidth gives a spike at every observation; too large a bandwidth hides the shape of the data, such as two peaks. Choosing the bandwidth matters far more than choosing the kernel.
+
+| Procedure | What it does | Like |
+|---|---|---|
+| `kde(x, options)` | the estimate for one variable; free with `kde_destroy` | R's `density`, statsmodels' `KDEUnivariate` |
+| `kde_pdf`, `kde_logpdf`, `kde_cdf`, `kde_sf` | density, log density, P(X <= x) and P(X > x) at a point | |
+| `kde_evaluate(&k, points)`, `kde_grid(&k, n, cut)` | the density at many points, or on R's grid | `density()$y` |
+| `kde_sample(&k, n)` | random draws from the estimate | scipy's `resample` |
+| `kde_bandwidth(x, rule, bins, lower, upper)` | a bandwidth from one of R's rules | R's `bw.nrd0`, `bw.nrd`, `bw.SJ`, `bw.ucv`, `bw.bcv` |
+| `gaussian_kde(points, factor, bw_factor, weights)` | the estimate for several variables; free with `gaussian_kde_destroy` | scipy's `gaussian_kde` |
+
+### Example: Old Faithful
+
+The eruptions of the Old Faithful geyser last either about 2 or about 4.5 minutes, a classic two-peaked sample. These are the first 15 durations of R's `faithful` data:
+
+```odin
+eruptions := []f64{3.6, 1.8, 3.333, 2.283, 4.533, 2.883, 4.7, 3.6, 1.95, 4.35, 1.833, 3.917, 4.2, 1.75, 4.7}
+for rule in st.Bandwidth_Rule {
+    bw, _ := st.kde_bandwidth(eruptions, rule)
+    fmt.printf("%-19v %.4f\n", rule, bw)
+}
+
+k, _ := st.kde(eruptions, {rule = .Sheather_Jones})
+defer st.kde_destroy(&k)
+fmt.printf("density at 2 and 3: %.4f, %.4f\n", st.kde_pdf(&k, 2), st.kde_pdf(&k, 3))
+fmt.printf("P(X <= 3) = %.4f, P(X > 5) = %.4f\n", st.kde_cdf(&k, 3), st.kde_sf(&k, 5))
+xs, ys := st.kde_grid(&k, 256) // for a plot
+defer delete(xs)
+defer delete(ys)
+fmt.printf("grid from %.4f to %.4f\n", xs[0], xs[len(xs) - 1])
+```
+
+```
+Silverman           0.5896
+Scott               0.6944
+Sheather_Jones      0.4226
+Sheather_Jones_Dpi  0.5438
+Ucv                 0.5673
+Bcv                 0.7494
+density at 2 and 3: 0.2877, 0.1813
+P(X <= 3) = 0.3960, P(X > 5) = 0.0473
+grid from 0.4822 to 5.9678
+```
+
+The rules disagree by almost a factor of two. The rules of thumb (Silverman, Scott) assume roughly normal data and smooth a two-peaked sample too much; Sheather-Jones looks at the data's own curvature and gives the smallest bandwidth here, which keeps the two peaks apart.
+
+### Options
+
+`Kde_Options` has zero-value defaults that give R's `density()`: a Gaussian kernel and Silverman's bandwidth.
+
+| Field | Meaning |
+|---|---|
+| `kernel` | the kernel shape (table below); `.Gaussian` by default |
+| `rule` | the bandwidth rule when no bandwidth is given; `.Silverman` by default |
+| `bandwidth` | a bandwidth of your own (> 0); the rule is then ignored |
+| `adjust` | multiplies the bandwidth, as R's `adjust`; 2 smooths twice as much |
+| `weights` | one non-negative weight per value (normalised to sum 1); values with weight 0 are left out |
+| `bins` | bins of the Sheather-Jones and cross-validation rules; 1000 by default, as R |
+
+`kde` copies and sorts the data, so the slice can be freed or changed afterwards. With weights, the bandwidth rules still use the unweighted data, as R does; for a weighted sample, consider giving the bandwidth yourself.
+
+### Kernels and the meaning of the bandwidth
+
+The **bandwidth is the standard deviation of the kernel**, as in R. A rule therefore gives about the same amount of smoothing whichever kernel you pick. Each kernel except the Gaussian is zero outside an interval, given here for the kernel in its usual form on [-1, 1]; with bandwidth h it is stretched to ±h / `kernel_std(kernel)`.
+
+| `Kernel` | Form on [-1, 1] | `kernel_std` | R | statsmodels |
+|---|---|---|---|---|
+| `.Gaussian` | normal density (all of the line) | 1 | `"gaussian"` | `"gau"` |
+| `.Epanechnikov` | 3/4 (1 - t²) | 0.4472 | `"epanechnikov"` | `"epa"` |
+| `.Uniform` | 1/2 | 0.5774 | `"rectangular"` | `"uni"` |
+| `.Triangular` | 1 - \|t\| | 0.4082 | `"triangular"` | `"tri"` |
+| `.Biweight` | 15/16 (1 - t²)² | 0.3780 | `"biweight"` | `"biw"` |
+| `.Triweight` | 35/32 (1 - t²)³ | 0.3333 | | `"triw"` |
+| `.Tricube` | 70/81 (1 - \|t\|³)³ | 0.3795 | | `"tric"` |
+| `.Cosine` | π/4 cos(πt/2) | 0.4352 | `"optcosine"` | `"cos"` |
+| `.Raised_Cosine` | (1 + cos πt) / 2 | 0.3589 | `"cosine"` | `"cos2"` |
+
+On the edge of its interval a kernel is 0, as in R.
+
+**statsmodels** uses a different convention: its bandwidth is the half-width of the kernel, so its `bw` for the Epanechnikov kernel smooths less than the same number here. Its bandwidth h corresponds to `h * kernel_std(kernel)` here (`h * kernel_std(.Raised_Cosine) / 2` for its `"cos2"`, which lives on [-1/2, 1/2]). **scipy's** `gaussian_kde` takes a factor that multiplies the standard deviation of the data (weighted when there are weights); for one variable its bandwidth is that factor times the standard deviation.
+
+### Bandwidth rules
+
+All are R's. They use the data without the weights.
+
+| `Bandwidth_Rule` | R | How |
+|---|---|---|
+| `.Silverman` | `bw.nrd0` (default of `density`) | 0.9 min(sd, IQR / 1.34) n^(-1/5); falls back to sd, then \|x[0]\|, then 1 when the minimum is 0 |
+| `.Scott` | `bw.nrd` | 1.06 min(sd, IQR / 1.34) n^(-1/5) |
+| `.Sheather_Jones` | `bw.SJ(method = "ste")` | solves Sheather and Jones' equation for the bandwidth that minimises the asymptotic error, estimating the curvature from the data |
+| `.Sheather_Jones_Dpi` | `bw.SJ(method = "dpi")` | the same in one direct step |
+| `.Ucv` | `bw.ucv` | minimises the unbiased (least-squares) cross-validation criterion |
+| `.Bcv` | `bw.bcv` | minimises the biased cross-validation criterion |
+
+The IQR uses R's default quantiles (type 7). scipy's `"scott"` and `"silverman"` and statsmodels' `"scott"` and `"silverman"` are other formulas with the same names: scipy's use the standard deviation alone (n^(-1/5) sd and (3n/4)^(-1/5) sd for one variable), statsmodels' use 1.059 and 0.9 with IQR / 1.349.
+
+The last four follow R's code exactly, including its approximation: the pairwise distances are binned. The range of the data times 1.01 is cut into `bins` bins of width d, and a pair counts as d times the difference of its bin numbers (bin numbers truncate x / d toward 0, so the results change slightly when the data are shifted). Unlike R, the bandwidth is then found to full precision. R stops its search at a tolerance of 0.1 * lower, about 1% of the bandwidth, so R prints values that differ from these in the third digit; on the same data R's own search algorithm, ported, reproduces R's printed digits.
+
+`lower` and `upper` give the interval that `.Sheather_Jones`, `.Ucv` and `.Bcv` search; 0 gives R's defaults, 0.1 hmax and hmax with hmax = 1.144 n^(-1/5) times the scale (min(sd, IQR/1.349) for Sheather-Jones, sd for the cross-validations). For Sheather-Jones, a default interval is widened until it holds the solution, as in R; a given interval without a solution gives `ok = false`. The cross-validations return the smallest value of their criterion in the interval. When that lies at an end of the interval (R warns there), the end is returned, and a wider interval may hold a better minimum: on R's `rnorm(100)` after `set.seed(123456)`, the default interval ends at 0.4525, while `lower = 0.01, upper = 1` finds the UCV minimum at 0.5484.
+
+The cross-validations often end at an end of R's default interval: on six normal samples of 500 to 20,000 values, 3 of the 12 UCV and BCV minima lay at hmax. With very many observations the binning also distorts them, because every pair in the same bin counts as distance 0: with 100,000 normal values UCV falls to the lower end, 0.1 hmax. Sheather-Jones is the safer choice for large samples (or raise `bins`).
+
+`kde_bandwidth` gives `ok = false` with fewer than 2 values or a non-finite one, and when a rule gives no positive bandwidth: Scott's rule when both the standard deviation and the IQR are 0, the binned rules for constant data, or Sheather-Jones for data too sparse to estimate the curvature.
+
+### Densities, tails and draws
+
+`kde_pdf`, `kde_cdf` and `kde_sf` sum over the observations exactly, without R's binning and FFT, so they agree with the definition of the estimate to about 1e-15. Far from the data the Gaussian kernel's density underflows to 0 after about 38 bandwidths; `kde_logpdf` stays finite there. `kde_sf` gives small upper tails accurately, where `1 - kde_cdf` would round to 0.
+
+`kde_grid(&k, n = 512, cut = 3)` evaluates the density on R's grid: n equally spaced points from min(x) - cut * bandwidth to max(x) + cut * bandwidth. For points of your own, use `kde_evaluate`. Delete the returned slices.
+
+`kde_sample(&k, n)` draws from the estimate: an observation picked by weight, plus a draw from the kernel. It uses `context.random_generator`, so a seeded generator repeats the draws.
+
+Speed: each density or distribution value looks only at the observations within reach of the kernel (for the Gaussian, those whose terms are not below 1e-17 of the total). The 512-point grid of a Gaussian estimate takes about 2 ms for 1000 observations, 80 ms for 100,000 and 0.5 s for a million; building the estimate (sorting, bandwidth) takes about as long. Sheather-Jones takes 20 ms for 100,000 observations.
+
+### Several variables: gaussian_kde
+
+`gaussian_kde(points, factor, bw_factor, weights)` is scipy's `gaussian_kde`. Each row of `points` is one observation of d variables. The kernel is a d-dimensional normal density whose covariance is the data covariance (weighted as numpy's `cov` with `aweights`) times factor². The factor is Scott's neff^(-1/(d+4)) by default, Silverman's (neff (d+2) / 4)^(-1/(d+4)) with `factor = .Silverman`, or `bw_factor` when it is positive. neff, the effective number of observations, is n without weights and 1 / Σ w² with normalised weights.
+
+```odin
+waiting := []f64{79, 54, 74, 62, 85, 55, 88, 85, 51, 85, 54, 84, 78, 47, 83}
+pts := make([][]f64, len(eruptions))
+for i in 0 ..< len(pts) {
+    p := make([]f64, 2)
+    p[0], p[1] = eruptions[i], waiting[i]
+    pts[i] = p
+}
+g, _ := st.gaussian_kde(pts)
+defer st.gaussian_kde_destroy(&g)
+fmt.printf("factor %.4f, density at (4.5, 80): %.6f, at (2, 80): %.2e\n", g.factor,
+    st.gaussian_kde_pdf(&g, {4.5, 80}), st.gaussian_kde_pdf(&g, {2, 80}))
+```
+
+```
+factor 0.6368, density at (4.5, 80): 0.011312, at (2, 80): 9.00e-09
+```
+
+Long eruptions come after long waits: a 2-minute eruption after an 80-minute wait is almost impossible.
+
+The result holds `d`, `n`, `neff`, `factor`, the kernel `covariance` (d x d, row-major), the data and the normalised `weights` (nil when equal). `gaussian_kde_pdf`, `gaussian_kde_logpdf` and `gaussian_kde_evaluate` give the density; `gaussian_kde_sample(&g, n)` returns n draws as one slice of n * d values, draw i at `[i*d : (i+1)*d]`. `ok` is false for rows of different lengths, non-finite values, invalid weights, or a singular covariance: n <= d, or all points on a line or plane (scipy raises an error there).
+
+For one variable, `gaussian_kde` with rows of length 1 is scipy's univariate estimate; `kde` with `bandwidth = factor * sd` gives the same densities.
+
+## 22. Generalized linear models
 
 A generalized linear model relates the mean μ of a response to predictors through a link function: g(μ) = Xβ + offset. The response follows a distribution of the chosen family. `glm` fits it by iteratively reweighted least squares (Fisher scoring), like statsmodels' `GLM` and R's `glm`.
 
@@ -858,7 +1250,7 @@ The negative binomial's standard errors are those of the GLM at the estimated α
 
 The coefficients come from a QR decomposition of the weighted design at every step, not from the normal equations. Each step solves for the change in β from the working residuals, so data far from zero (values near 10^6) keep their digits.
 
-## 20. Survival analysis
+## 23. Survival analysis
 
 Survival data record how long subjects last until an event: death, relapse, failure, default. Some subjects are still event-free when the study ends or when they drop out. Their times are *censored*: the event lies somewhere after the last time they were seen. Every procedure here takes the times and an event flag per subject: `true` when the event happened at that time, `false` when the subject was censored then.
 
@@ -1016,7 +1408,7 @@ Prediction and output:
 
 The covariates are centred before fitting, so values far from zero (near 10^6) lose no digits in the information matrix. The partial likelihood, score and information are summed with compensated sums. Newton's method stops after a step below 1e-8 has been followed by one more step, which leaves the coefficients at full double precision.
 
-## 21. Linear mixed models
+## 24. Linear mixed models
 
 A linear mixed model is a regression for grouped data: repeated measurements of the same pigs, pupils in the same schools, readings from the same machines. Observations in one group share effects that a plain regression would treat as independent noise. The model is
 
@@ -1146,7 +1538,7 @@ Free `pred` and `pop` with `delete` (or pass an allocator).
 fit, ok := st.mixed_from_df(&df, "Weight", {"Time"}, "Pig", {"Time"})
 ```
 
-## 22. Power analysis
+## 25. Power analysis
 
 The power of a test is the probability that it rejects the null hypothesis when the true effect has a given size. Power analysis links four quantities: the effect size, the sample size, the significance level alpha and the power. Given any three, the fourth follows. The usual question before a study is how many observations give 80% or 90% power for the smallest effect worth finding.
 
@@ -1238,7 +1630,7 @@ fmt.printf("P(T > 1.9845) = %.4f\n", st.sf(t, 1.9845)) // 0.6969
 
 Likewise ANOVA and F tests use `Noncentral_F`, and chi-squared tests `Noncentral_Chi_Squared`. Use the distributions directly for tests the procedures above do not cover, such as unequal group sizes in an ANOVA (the noncentrality is Σ n_i (μ_i − μ)² / σ²).
 
-## 23. Accuracy and validation
+## 26. Accuracy and validation
 
 ### Distributions
 
@@ -1342,6 +1734,63 @@ The ANOVA data had 3 to 14 subjects, factors with 2 to 6 levels, and values near
 
 `stats_repeated_test` checks the repeated-measures ANOVA on two data sets published with R output by Howell: Nolen-Hoeksema and Morrow (one factor, with Greenhouse-Geisser 0.617 and Huynh-Feldt 0.693) and Bouton and Swartzentruber (two factors). It also checks a three-factor design near 10^6, DataFrame input with replicates, Friedman's test with and without ties, Page's test (exact with ties, 10 conditions, and the normal approximation), and the conventions.
 
+### Agreement and Dunn's test
+
+1,995 results were compared with exact rational values, with square roots and normal tails in 50-digit arithmetic (mpmath):
+- Cohen's kappa: 895 tables of 2 to 8 categories with 4 to 7.6 million subjects, empty categories and degenerate margins, all three weightings with and without scores, all alternatives and confidence levels 0.9 to 0.99.
+- Fleiss' kappa: 400 tables of 3 to 1,000 subjects, 2 to 50 raters and 2 to 8 categories.
+- Krippendorff's alpha: 400 data sets of 5 to 200 units with 2 to 7 raters, missing ratings and values up to 10^6, in all four metrics.
+- Dunn's test: 300 sets of 2 to 6 groups of 1 to 100 values, with and without ties, and all eight adjustments.
+
+The largest relative errors:
+
+| What | wotan | statsmodels 0.13.5 on the same cases |
+|---|---|---|
+| Cohen's kappa, kappa_max | 8.8e-15 | 9.6e-14 near kappa = 0 |
+| its standard errors and confidence limits | 1.2e-14 | 7.1e-8 in absolute terms where the exact value is 0 (perfect agreement on one side); `std_error0` NaN when one rater uses a single category |
+| its z and p-value | z 8.6e-15; p 1.1e-12 at p = 1.2e-297 (4.9e-13 at 2.4e-233) | 7.7e-10 at p = 3.8e-22 |
+| Fleiss' kappa | 0 | 6.4e-13 near kappa = 0 |
+| its standard error, z and p-value | 5.5e-13 at p = 5e-89 | (none) |
+| Krippendorff's alpha | 4.9e-14 | |
+| Dunn's test: mean ranks, differences, z, p, adjusted p | 2.6e-14 | |
+
+The kappas are computed from count differences such as n t_ii − r_i c_i, which are exact for whole counts, instead of as observed minus chance agreement, which cancel when kappa is near 0. The standard errors are computed as weighted variances, which cannot round below zero. A p-value from a z of about 37 inherits about z² times the rounding of z, as noted for the hypothesis tests above. scikit-learn's `cohen_kappa_score` gives the same kappas as wotan, to 7.8e-15.
+
+`stats_agreement_test` checks the coefficients on published data:
+- **Cohen's kappa:** the SAS example (kappa 0.4842, ASE 0.1380, z 3.2626), unweighted and with linear weights, and R's `irr::kappa2` on its anxiety data through DataFrame columns.
+- **Fleiss' kappa:** Wikipedia's example and `irr::kappam.fleiss` on Fleiss' diagnoses data (0.4302445, z = 17.65183).
+- **Randolph's kappa:** the values of Randolph's online calculator.
+- **Krippendorff's alpha:** Wikipedia's and Krippendorff's (2011) examples.
+- **Dunn's test:** the R Companion's Likert data against `FSA::dunnTest` and `PMCMRplus`.
+
+It also checks far tails (p = 6.5e-152), a table of 2.3 million subjects, NaN for undefined statistics and invalid input.
+
+### Permutation tests and the bootstrap
+
+| What | Reference | Cases | wotan | scipy 1.10 |
+|---|---|---|---|---|
+| exact permutation p-values: all three types, 1 to 3 samples, three alternatives, integer, decimal and continuous data | exact enumeration in rational arithmetic, the data as exact decimals | 310 | equal | its exact mode agrees on the 289 cases small enough for it |
+| Monte Carlo permutation p-values | exact p-values | 90 | within sampling error (largest deviation 2.4 standard deviations) | |
+| bootstrap intervals (BCa, percentile, basic) and standard errors, on given distributions; 1 to 3 samples, paired and unpaired; mean, standard deviation, median, differences, correlation | exact resample statistics, 40-digit BCa levels | 280 | 1.8e-14 | BCa: where resample statistics tie with the observed one, an end moved by up to 10% of the width in 7 of 81 cases and NaN in 1; basic 2.9e-10 for data near 10^6 (its statistic) |
+
+The statistic itself is your own procedure, so its rounding is yours as well. The prebuilt mean differences subtract one of the values before summing, so data near 10^6 lose nothing (statistic within 8.9e-16 of the exact value).
+
+Bootstrap coverage in 1000 simulated samples of 30, at 95%: for the mean of normal data, BCa 0.942, percentile 0.932, basic 0.943. For the mean of exponential data, BCa 0.937, percentile 0.916, basic 0.904. Under the null hypothesis, Monte Carlo p-values fell at or below 0.05 in 4.5% to 5.0% of 1000 runs.
+
+`stats_resampling_test` checks exact p-values on Student's sleep data, decimals with tied splits, a correlation and user statistics of one to three samples. It also checks Monte Carlo p-values against exact ones, bootstrap intervals against exact references, reproducibility from a seed, BCa coverage, and the conventions.
+
+### Kernel density estimation
+
+| What | Reference | Checks | wotan | scipy 1.10 / statsmodels 0.13.5 |
+|---|---|---|---|---|
+| pdf, cdf, sf, logpdf of the nine kernels, with and without weights, 1 to 250 observations, data near 0, 1e-8 and 1e6, at the data, between, on and just inside the ends of the kernels' support and in the far tails | 50-digit sums (mpmath) | 12,840 | 1.5e-15 (compact kernels); Gaussian 4e-15, and up to 1.7e-13 for values below 1e-30 far in the tails | statsmodels' `KDEUnivariate` (fft=False): 4e-15 for the Gaussian; 2.3e-13 for the tricube, whose constant 70/81 it rounds to 12 digits; near the ends of a compact kernel's support up to 6e-7 relative, and 0 where the density is 1e-20 just inside; its `cdf` integrates numerically, 8.5e-11. scipy's Gaussian on data near 1e6: 1e-8 (pdf), 3e-10 (logpdf) |
+| bandwidth rules (Silverman, Scott, Sheather-Jones ste and dpi, UCV, BCV), 2 to 3000 observations, data near 1e6, 37 to 1000 bins | exact rules on the same binned counts, roots and minima to 40 digits | 198 data sets | 1.3e-14 | |
+| gaussian_kde, 1 to 4 dimensions, weights, Scott, Silverman and fixed factors, data near 1e6 | 50-digit densities | 840 | 2.1e-15 (logpdf); pdf 2.7e-13 for values near 1e-165 | scipy's `gaussian_kde`: 1.5e-12 without an offset, 1e-8 for data near 1e6 (it whitens the points without centring them), logpdf 7e-11 |
+
+Values far in the tails inherit the rounding of the standardised distance t: a relative error of about t² · 1e-16, the same for every implementation in double precision.
+
+`stats_kde_test` checks every kernel on the first 15 eruptions of Old Faithful, the far tails and support edges, the bandwidth rules, R's published bandwidths for `rnorm(100)` after `set.seed(667478)`, `(672641)` and `(123456)` (bw.nrd 0.4040319 and bw.SJ dpi 0.5006905 to all printed digits; bw.ucv 0.4499177 and 0.5482419, bw.bcv 0.4500924 and 0.5070129 within R's search tolerance), `gaussian_kde` in 2 and 3 dimensions, the grid, draws from every kernel (Kolmogorov-Smirnov against `kde_cdf`) and invalid input. The R data were reproduced from R's Mersenne-Twister generator and inversion method; R's search algorithm (Brent's `optimize`), ported, reproduces R's printed cross-validation bandwidths from the same binned criteria.
+
 ### Generalized linear models
 
 57 models were fitted on generated data and compared with IRLS run to convergence in 40-digit mpmath, an implementation independent of this one. They covered:
@@ -1412,7 +1861,7 @@ statsmodels 0.13.5 has two further problems:
 
 `stats_power_test` checks 45 distribution values, 17 powers and 10 solutions against these references with a tolerance of 1e-12, and the conventions, draws and effect sizes.
 
-## 24. Quick reference
+## 27. Quick reference
 
 ### Distributions
 
@@ -1480,6 +1929,48 @@ Types: `Oneway_Variance`, `Oneway_Result`, `Anova_Type`, `Anova_Term`, `Anova_Ta
 | `anova_rm_summary(&r)` | the table as a string |
 
 Types: `Friedman_Result`, `Rm_Term`, `Rm_Anova_Result`.
+
+### Agreement and Dunn's test
+
+| Procedure | Returns |
+|---|---|
+| `cohen_kappa(table, weights, scores, alternative, confidence)` | `Kappa_Result`; `weights` is `.None`, `.Linear` or `.Quadratic` |
+| `cohen_kappa_from_df(&df, first, second, weights, alternative, confidence)` | `Kappa_Result` from two rater columns |
+| `fleiss_kappa(counts, method, alternative)` | `Fleiss_Result`; `method` is `.Fleiss` or `.Randolph` |
+| `fleiss_kappa_from_df(&df, raters, method, alternative)` | `Fleiss_Result` from one column per rater |
+| `krippendorff_alpha(x, metric)` | alpha; `metric` is `.Nominal`, `.Ordinal`, `.Interval` or `.Ratio` |
+| `krippendorff_alpha_from_df(&df, raters, metric)` | alpha from one column per rater |
+| `dunn_test(samples, adjust)` | `Dunn_Result` of `Dunn_Pair`s; free with `dunn_destroy` |
+
+Types: `Kappa_Weights`, `Kappa_Result`, `Fleiss_Method`, `Fleiss_Result`, `Alpha_Metric`, `Dunn_Pair`, `Dunn_Result`.
+
+### Permutation tests and the bootstrap
+
+| Procedure | Returns |
+|---|---|
+| `permutation_test(samples, statistic, user_data, type, alternative, n_resamples, keep_null)` | `Permutation_Result{statistic, p_value, exact, n_resamples, null_distribution}`; `type` is `.Independent`, `.Paired` or `.Pairings` |
+| `permutation_test_means(x, y, alternative, n_resamples)` | mean(x) - mean(y), independent samples |
+| `permutation_test_paired(x, y, alternative, n_resamples)` | mean of x[i] - y[i], signs exchanged |
+| `permutation_test_correlation(x, y, alternative, n_resamples)` | Pearson's r, pairings exchanged |
+| `bootstrap(samples, statistic, user_data, confidence, method, n_resamples, paired, keep_distribution)` | `Bootstrap_Result{statistic, ci_low, ci_high, standard_error, bootstrap_distribution}`; `method` is `.BCa`, `.Percentile` or `.Basic` |
+| `bootstrap_interval(samples, statistic, distribution, user_data, confidence, method, paired)` | `Bootstrap_Result` from a given bootstrap distribution |
+
+Types: `Statistic_Proc`, `Permutation_Type`, `Permutation_Result`, `Bootstrap_Method`, `Bootstrap_Result`; constant `PERMUTATION_ALL`.
+
+### Kernel density estimation
+
+| Procedure | Returns |
+|---|---|
+| `kde(x, options)` | `Kde`; `Kde_Options{kernel, rule, bandwidth, adjust, weights, bins}`; free with `kde_destroy` |
+| `kde_pdf`, `kde_logpdf`, `kde_cdf`, `kde_sf(&k, x)` | density, log density, lower and upper tail at x |
+| `kde_evaluate(&k, points)`, `kde_grid(&k, n, cut)` | densities; the grid returns `x` and `density` |
+| `kde_sample(&k, n)` | n draws |
+| `kde_bandwidth(x, rule, bins, lower, upper)` | a bandwidth (standard deviation of the kernel) |
+| `kernel_std(kernel)` | standard deviation of the kernel on [-1, 1]; statsmodels' bandwidth times it gives the bandwidth here |
+| `gaussian_kde(points, factor, bw_factor, weights)` | `Gaussian_Kde`; free with `gaussian_kde_destroy` |
+| `gaussian_kde_pdf`, `_logpdf(&g, x)`, `gaussian_kde_evaluate(&g, points)`, `gaussian_kde_sample(&g, n)` | densities; draws as n x d values |
+
+Types: `Kernel`, `Bandwidth_Rule`, `Kde_Options`, `Kde`, `Kde_Factor`, `Gaussian_Kde`.
 
 ### Generalized linear models
 

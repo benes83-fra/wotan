@@ -50,6 +50,7 @@ Wotan is a library for data analysis and quantitative finance in Odin. It starte
 - Hypothesis tests: t (Student, Welch, paired), z, binomial and proportion tests, chi-squared, Fisher's exact, Mann–Whitney, Wilcoxon, Kruskal–Wallis, Kolmogorov–Smirnov, Shapiro–Wilk, Anderson–Darling, Jarque–Bera, Levene, Bartlett, correlation tests; multiple-testing corrections
 - ANOVA: one-way (also Welch and Brown–Forsythe), factorial with Type I/II/III sums of squares, Tukey's HSD
 - Paired and repeated measures: sign test, McNemar, Bowker, Stuart–Maxwell, Cochran's Q, Friedman, Page's trend test, repeated-measures ANOVA with sphericity corrections
+- Nonparametric extras: Cohen's and Fleiss' kappa, Krippendorff's alpha, Dunn's test, permutation tests, bootstrap intervals (BCa), kernel density estimation with R's bandwidth rules
 - Generalized linear models: Gaussian, binomial, Poisson, gamma, inverse Gaussian and negative binomial families with any link, offsets and likelihood-ratio tests
 - Survival analysis: Kaplan–Meier, log-rank tests (with weights and strata), Cox proportional hazards
 - Linear mixed models (REML or ML) with random intercepts and slopes
@@ -307,7 +308,7 @@ wotan/
 ├── parquet/            Parquet format: Thrift metadata, encodings, Snappy
 ├── zstd/               Zstandard compression and decompression
 ├── linalg/             matrices and decompositions (LU, QR, SVD, eigen, Cholesky)
-├── stats/              distributions, hypothesis tests, ANOVA, repeated measures, GLMs, survival, mixed models, power
+├── stats/              distributions, hypothesis tests, ANOVA, repeated measures, agreement, resampling, KDE, GLMs, survival, mixed models, power
 ├── analytics/          time series, statistical tests, Kalman filters, GARCH
 │   └── ML/             classical machine learning
 ├── tensor/             autograd engine
