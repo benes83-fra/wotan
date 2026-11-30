@@ -4,6 +4,7 @@ The `stats` package holds classical statistics:
 - **Probability distributions** and the special functions behind them: densities, cumulative probabilities and their tails, quantiles, moments and random draws for fourteen distributions, among them the noncentral t, chi-squared and F.
 - **Hypothesis tests:** t- and z-tests, tests and intervals for proportions, chi-squared and Fisher's exact test, rank tests, Kolmogorov-Smirnov and normality tests, tests for equal variances, correlation tests, and corrections for multiple testing.
 - **Analysis of variance:** one-way ANOVA (classical, Welch, Brown-Forsythe), factorial ANOVA with Type I, II or III sums of squares, effect sizes, and Tukey's HSD comparisons.
+- **Paired and repeated measures:** sign test, McNemar, Bowker and marginal homogeneity tests for paired categories, Cochran's Q, Friedman's test with Kendall's W, Page's trend test, and repeated-measures ANOVA with Mauchly's test and Greenhouse-Geisser and Huynh-Feldt corrections.
 - **Generalized linear models:** Gaussian, binomial, Poisson, gamma, inverse Gaussian and negative binomial regression with any of eight links, offsets, likelihood-ratio tests and a summary table.
 - **Survival analysis:** Kaplan-Meier curves with confidence intervals, log-rank tests with several weightings, and Cox proportional hazards regression.
 - **Linear mixed models:** regression for grouped data with random intercepts and slopes, fitted by REML or ML.
@@ -29,12 +30,14 @@ All of it matches scipy.stats, statsmodels and R, at their accuracy or better.
 14. [Multiple testing](#14-multiple-testing)
 15. [Tests on DataFrame columns](#15-tests-on-dataframe-columns)
 16. [Analysis of variance](#16-analysis-of-variance)
-17. [Generalized linear models](#17-generalized-linear-models)
-18. [Survival analysis](#18-survival-analysis)
-19. [Linear mixed models](#19-linear-mixed-models)
-20. [Power analysis](#20-power-analysis)
-21. [Accuracy and validation](#21-accuracy-and-validation)
-22. [Quick reference](#22-quick-reference)
+17. [Paired and matched outcomes](#17-paired-and-matched-outcomes)
+18. [Repeated measures](#18-repeated-measures)
+19. [Generalized linear models](#19-generalized-linear-models)
+20. [Survival analysis](#20-survival-analysis)
+21. [Linear mixed models](#21-linear-mixed-models)
+22. [Power analysis](#22-power-analysis)
+23. [Accuracy and validation](#23-accuracy-and-validation)
+24. [Quick reference](#24-quick-reference)
 
 ## 1. Setup
 
@@ -43,7 +46,7 @@ import st "wotan/stats"
 import "core:fmt"
 ```
 
-The distributions and special functions allocate nothing except `sample`, which returns a slice to `delete`. The tests take slices and return their results by value; their scratch memory comes from `context.temp_allocator` and is released before they return. Only `p_adjust`, the DataFrame helpers of section 15, the ANOVA tables and Tukey's HSD (section 16) the GLM results (section 17), the survival results (section 18) and the mixed model results (section 19) return memory to free. The power calculations of section 20 allocate nothing.
+The distributions and special functions allocate nothing except `sample`, which returns a slice to `delete`. The tests take slices and return their results by value; their scratch memory comes from `context.temp_allocator` and is released before they return. Only `p_adjust`, the DataFrame helpers of section 15, the ANOVA tables and Tukey's HSD (section 16), `paired_table` (section 17), the repeated-measures ANOVA results (section 18), the GLM results (section 19), the survival results (section 20) and the mixed model results (section 21) return memory to free. The power calculations of section 22 allocate nothing.
 
 ## 2. Distributions as values
 
@@ -119,7 +122,7 @@ Degrees of freedom and shapes may be any positive real, not only integers. A den
 
 Where a moment does not exist, `mean` and `variance` follow scipy: `+Inf` where the integral diverges (the mean of t with df ≤ 1, the variance of t with 1 < df ≤ 2, F's mean for d2 ≤ 2 and variance for d2 ≤ 4) and NaN where it is undefined (the variance of t with df ≤ 1).
 
-The noncentral distributions are those of the t, chi-squared and F statistics when the null hypothesis is false, and the power calculations of section 20 are built on them. With `nc = 0` each is the central distribution. Their mean and variance are NaN where they do not exist (the mean of the noncentral t for df ≤ 1, its variance for df ≤ 2, the noncentral F's mean for d2 ≤ 2 and variance for d2 ≤ 4), as in scipy. A cdf or sf takes 1 to 100 µs, a quantile up to a few milliseconds.
+The noncentral distributions are those of the t, chi-squared and F statistics when the null hypothesis is false, and the power calculations of section 22 are built on them. With `nc = 0` each is the central distribution. Their mean and variance are NaN where they do not exist (the mean of the noncentral t for df ≤ 1, its variance for df ≤ 2, the noncentral F's mean for d2 ≤ 2 and variance for d2 ≤ 4), as in scipy. A cdf or sf takes 1 to 100 µs, a quantile up to a few milliseconds.
 
 ## 4. Discrete distributions
 
@@ -238,6 +241,8 @@ The data are Student's 1908 sleep data: extra hours of sleep of ten patients und
 | `Fisher_Result` | `odds_ratio`, `p_value` | `fisher_exact` |
 | `Correlation_Result` | `coefficient`, `p_value`, `ci_low`, `ci_high` | `pearson`, `spearman`, `kendall` |
 | `Anderson_Result` | `statistic`, `p_value`, `critical_values` | `anderson_darling` |
+| `Sign_Test_Result` | `statistic`, `p_value`, `n_pos`, `n_neg`, `n_zero` | `sign_test`, `sign_test_paired` |
+| `Friedman_Result` | `statistic`, `p_value`, `df`, `kendall_w` | `friedman` |
 
 ## 9. Means
 
@@ -521,7 +526,198 @@ Type II is the usual choice. It tests each main effect with full power when the 
 
 The sums of squares come from a QR decomposition of the design, not from subtracting two residual sums. A small effect beside a large residual keeps its digits. Unbalanced designs and empty cells are allowed. When a cell is empty, the interaction loses the degrees of freedom that the data cannot estimate, as in R.
 
-## 17. Generalized linear models
+## 17. Paired and matched outcomes
+
+These tests compare two or more measurements taken on the same subjects: before and after a treatment, two raters on the same cases, or several treatments that each subject receives. Pairing removes the differences between subjects, so these tests can detect smaller effects than the tests for independent samples. For paired numbers, see also `t_test_paired` (section 9) and `wilcoxon_signed_rank` (section 11).
+
+| Procedure | Tests | Like |
+|---|---|---|
+| `sign_test(x, mu)`, `sign_test_paired(x, y, mu)` | median of x (or of x[i] - y[i]) = mu, from the signs alone | statsmodels `sign_test`, R `SIGN.test` |
+| `mcnemar(table, exact, correction)` | 2 x 2 table of paired yes / no outcomes: did the share of "yes" change? | statsmodels `mcnemar`, R `mcnemar.test` |
+| `bowker(table)` | k x k table of paired categories: is it symmetric, count(i, j) = count(j, i)? | statsmodels `SquareTable.symmetry` |
+| `marginal_homogeneity(table, method)` | k x k table: do both measurements have the same distribution of categories? | statsmodels `SquareTable.homogeneity` |
+| `cochran_q(x)` | k yes / no treatments on the same subjects: equal success rates? | statsmodels `cochrans_q` |
+
+```odin
+drug1 := []f64{0.7, -1.6, -0.2, -1.2, -0.1, 3.4, 3.7, 0.8, 0.0, 2.0}
+drug2 := []f64{1.9, 0.8, 1.1, 0.1, -0.1, 4.4, 5.5, 1.6, 4.6, 3.4}
+s, _ := st.sign_test_paired(drug2, drug1)
+fmt.printf("sign test: %v up, %v down, %v tied, p = %.4g\n", s.n_pos, s.n_neg, s.n_zero, s.p_value)
+
+// approval of the president in two surveys of the same 1600 people
+// rows: first survey approve / disapprove; columns: second survey
+approval := []f64{794, 150, 86, 570}
+ex, _ := st.mcnemar(approval)
+cs, _ := st.mcnemar(approval, exact = false)
+fmt.printf("McNemar exact: p = %.4g; chi-squared %.4f, p = %.4g\n", ex.p_value, cs.statistic, cs.p_value)
+
+// unaided distance vision of 7477 women, right eye (rows) by left eye (columns),
+// grades best, second, third, worst
+vision := []f64{1520, 266, 124, 66, 234, 1512, 432, 78, 117, 362, 1772, 205, 36, 82, 179, 492}
+b, _ := st.bowker(vision)
+h, _ := st.marginal_homogeneity(vision)
+fmt.printf("Bowker: %.3f on %v df, p = %.4g\n", b.statistic, b.df, b.p_value)
+fmt.printf("Stuart-Maxwell: %.3f on %v df, p = %.4g\n", h.statistic, h.df, h.p_value)
+
+// 12 patients, 3 treatments, 1 = symptom gone
+q, _ := st.cochran_q({{1, 1, 0}, {1, 0, 0}, {1, 1, 1}, {0, 0, 0}, {1, 0, 1}, {1, 1, 0},
+                      {1, 0, 0}, {1, 1, 0}, {0, 1, 0}, {1, 0, 0}, {1, 1, 1}, {1, 0, 0}})
+fmt.printf("Cochran's Q: %.4f on %v df, p = %.4f\n", q.statistic, q.df, q.p_value)
+```
+
+```
+sign test: 9 up, 0 down, 1 tied, p = 0.003906
+McNemar exact: p = 3.716e-05; chi-squared 16.8178, p = 4.115e-05
+Bowker: 19.107 on 6 df, p = 0.003987
+Stuart-Maxwell: 11.957 on 3 df, p = 0.007533
+Cochran's Q: 8.2222 on 2 df, p = 0.0164
+```
+
+The approval table is Agresti's example of McNemar's test, and the vision table is Stuart's 1955 data, for which the literature gives 19.11 (Bowker) and 11.96 (Stuart-Maxwell).
+
+**Tables** are row-major slices of k * k counts: `table[i * k + j]` counts the subjects with category i in the first measurement and j in the second. The side k follows from the length, so a slice whose length is not a square gives `ok = false`. For McNemar's test the table is `{a, b, c, d}`, and only the discordant counts b (yes, then no) and c (no, then yes) matter.
+
+**The sign test** counts the values above (`n_pos`) and below (`n_neg`) mu; values equal to mu are dropped and counted in `n_zero`. The p-value is exact, from the binomial distribution with n_pos + n_neg trials and probability 1/2. `statistic` is (n_pos - n_neg) / 2, as in statsmodels. `.Greater` tests for a median above mu, or for x tending to be larger than y. Without any value different from mu, the p-value is NaN. The sign test uses only the direction of each difference, so it needs no assumption about their distribution, but it is less powerful than the Wilcoxon test when the differences are roughly symmetric.
+
+**McNemar's test** is exact by default, as in statsmodels: the binomial test of b against b + c trials, with statistic min(b, c) and p-value 2 P(X <= min(b, c)), capped at 1. The exact test needs whole counts. `exact = false` gives the chi-squared test with 1 degree of freedom, statistic (|b - c| - 1)² / (b + c), or (b - c)² / (b + c) with `correction = false`. Without discordant pairs (b + c = 0), the exact test gives p = 1 and the chi-squared test gives NaN.
+
+**Bowker's test** generalises McNemar's test to k categories. It has k (k - 1) / 2 degrees of freedom; a pair of cells that are both zero adds nothing to the statistic but still counts in the degrees of freedom, as in statsmodels.
+
+**Marginal homogeneity** asks a weaker question than symmetry: are the row totals equal to the column totals? Stuart-Maxwell (the default) estimates the covariance of the differences under the null; `.Bhapkar` estimates it without that assumption and gives a slightly larger statistic. Both have k - 1 degrees of freedom. A category that never occurs, or a table with all counts on the diagonal, makes the covariance singular and gives NaN. For a 2 x 2 table, Bowker's test, both homogeneity tests and Cochran's Q all equal McNemar's chi-squared test without correction.
+
+**Cochran's Q** takes one row per subject with one value per treatment, each 0 or 1. Every row needs the same number of values, at least 2. When every subject has the same outcome under all treatments, Q is NaN.
+
+**DataFrame input.** `paired_table` builds the square table from two columns holding the first and second measurement, both String or both Int / Bool. Its labels are the categories found in either column, sorted, so row i and column i are the same category even when a category appears in only one of the columns. Rows with a null in either column are left out. `cochran_q_from_df` takes one column per treatment, each Bool or numeric with values 0 and 1, and leaves out rows with a null or NaN in any of them:
+
+```odin
+t, _ := st.paired_table(&df, "before", "after")
+defer st.table_destroy(&t)
+sym, _ := st.bowker(t.counts)
+hom, _ := st.marginal_homogeneity(t.counts)
+
+q, _ := st.cochran_q_from_df(&df, {"treatment_a", "treatment_b", "treatment_c"})
+```
+
+For paired numeric columns, `paired_values` (section 15) gives the two slices for `sign_test_paired`.
+
+## 18. Repeated measures
+
+In a repeated-measures design every subject is measured under every condition: the same patients at several visits, the same participants in each version of a task. The subjects differ from each other far more than the conditions do, so the tests here compare the conditions *within* each subject. For two conditions, use the paired tests of sections 9 and 11 (`t_test_paired`, `wilcoxon_signed_rank`). For more, there are three tests:
+
+| Procedure | Question | Like |
+|---|---|---|
+| `friedman(x)` | do the conditions differ? Rank-based | scipy `friedmanchisquare`, R `friedman.test` |
+| `page_trend_test(x, predicted_ranks, method)` | do the values rise in a predicted order? Rank-based | scipy `page_trend_test` |
+| `anova_rm(y, subject, within, names)` | do the condition means differ? One or more within-subject factors | statsmodels `AnovaRM`; sphericity as R's `car::Anova` and `afex` |
+
+`friedman` and `page_trend_test` take the data as a table, `x[i][j]` for subject i under condition j, every row the same length. `anova_rm` takes long format, one value per row, so it can handle several factors.
+
+### Friedman's test and Kendall's W
+
+`friedman(x)` ranks the values within each subject, ties sharing the mean rank, and asks whether some conditions have higher ranks than others. It returns `Friedman_Result{statistic, p_value, df, kendall_w}`. The statistic is corrected for ties and compared with chi-squared on k - 1 degrees of freedom.
+
+`kendall_w` is Kendall's coefficient of concordance, `statistic / (n (k - 1))`. It runs from 0, when the subjects rank the conditions in unrelated orders, to 1, when they all rank them alike. It is the usual effect size to report with Friedman's test.
+
+### Page's trend test
+
+When the conditions have a natural order, such as doses, sessions or difficulty levels, and the question is whether the values *rise* along that order, Page's L test has more power than Friedman's. `page_trend_test(x)` assumes the columns are already in the predicted order of increasing values. Otherwise, `predicted_ranks` gives the predicted rank of each column, a permutation of 1 ..= k. L adds up the within-row ranks of each column times its predicted rank, so a large L supports the trend. The test is one-sided. For a falling trend, reverse the predicted ranks.
+
+| `method` | p-value |
+|---|---|
+| `.Auto` (default) | exact for k <= 8 conditions and at most 20 subjects (at most 12 when k > 3), otherwise normal |
+| `.Exact` | the exact permutation distribution; up to 10 conditions, any number of subjects |
+| `.Asymptotic` | the normal approximation with Page's mean and variance |
+
+The exact distribution treats each subject's ranks as randomly ordered, with that subject's ties as observed. Without ties this is Page's own distribution. With ties, scipy differs: it truncates L to an integer and ignores the ties. As a result its p-value can be several times too large. In scipy's own example it is 0.00182 where the exact value is 0.000384. The normal approximation has no tie correction, the same as in scipy.
+
+The exact computation enumerates the k! orderings of each distinct pattern of ranks. With 10 conditions, this takes about 60 ms per pattern.
+
+### Repeated-measures ANOVA
+
+`anova_rm(y, subject, within, names)` tests the within-subject factors and their interactions:
+- **`y[i]`** is a measurement.
+- **`subject[i]`** says whose measurement it is.
+- **`within[f][i]`** is its level in factor f.
+
+Subjects and levels can be any non-negative integers. Every subject needs exactly one value in every cell, so the design must be balanced. With `aggregate = true`, several values in one cell are averaged first, which matches statsmodels' `aggregate_func = "mean"`. A subject with a missing cell gives `ok = false`; leave such subjects out, or use a mixed model (section 21), which allows them.
+
+`anova_rm_from_df(&df, response, subject, within)` reads long-format columns from a DataFrame. The response is numeric, and the subject and factors are String, Int or Bool columns. Rows with a null are left out.
+
+Both return an `Rm_Anova_Result{terms, n_subjects, ss_subjects}`. Free it with `anova_rm_destroy`. `anova_rm_summary` formats it as a table. The terms are every factor and every interaction, in the order a, b, a:b. Each term is tested against its own interaction with the subjects, as in statsmodels' `AnovaRM`.
+
+| Field of `Rm_Term` | Meaning |
+|---|---|
+| `name` | the factor, or `"a:b"` for an interaction |
+| `df`, `df2` | numerator and error degrees of freedom; `df2 = df (subjects - 1)` |
+| `sum_sq`, `sum_sq_error` | sums of squares of the term and of its interaction with the subjects |
+| `f`, `p_value` | the F test, assuming sphericity |
+| `gg_epsilon`, `p_gg` | Greenhouse-Geisser epsilon, and the p-value with both df multiplied by it |
+| `hf_epsilon`, `p_hf` | Huynh-Feldt epsilon, and the p-value with both df multiplied by `min(hf_epsilon, 1)` |
+| `mauchly_w`, `mauchly_p` | Mauchly's test of sphericity |
+| `partial_eta_squared` | `sum_sq / (sum_sq + sum_sq_error)` |
+| `generalized_eta_squared` | `sum_sq` over itself plus every error sum of squares, the subjects included, as R's `ez` and `afex` |
+
+**Sphericity.** The F test assumes that the differences between any two conditions have the same variance. When some conditions are closer in time or in kind, this usually fails, and the F test then rejects too often. Mauchly's test checks the assumption, but it has little power in small samples, so many analysts correct the degrees of freedom whenever a factor has more than two levels:
+- **Greenhouse-Geisser** epsilon lies between 1 / df and 1, where 1 means the assumption holds. Multiplying both degrees of freedom by epsilon gives a conservative test.
+- **Huynh-Feldt** epsilon is less conservative. With within-subject factors only, its Lecoutre-corrected form, used by R's `car` and `afex`, is the same as Huynh and Feldt's original: `(n df ε_GG - 2) / (df (n - 1 - df ε_GG))` for n subjects. It is reported as computed and may exceed 1; `p_hf` caps it at 1, as `ezANOVA` and `afex` do.
+
+A term with one degree of freedom, a factor with two levels for example, is always spherical. Both epsilons are then 1, its corrected p-values equal `p_value`, and Mauchly's W is NaN. Mauchly's test also needs more subjects than the term has degrees of freedom; with fewer, W is NaN while the epsilons are still computed. Its p-value includes the second-order term of R's `mauchly.test`, which is why it differs slightly from SAS and SPSS.
+
+### Example: depression after an earthquake
+
+These are the data that Howell (*Statistical Methods for Psychology*) adapted from Nolen-Hoeksema and Morrow: depression scores of 25 students at five sessions three weeks apart. Sessions close in time correlate more than distant ones.
+
+```odin
+scores := [][]f64 {
+    {7, 10, 8, 14, 16}, {3, 4, 8, 5, 6}, {3, 4, 8, 15, 16}, {5, 5, 8, 10, 7}, {5, 7, 9, 7, 12},
+    {6, 7, 9, 7, 7}, {3, 9, 11, 8, 8}, {7, 9, 11, 8, 8}, {14, 10, 11, 8, 9}, {8, 3, 11, 8, 11},
+    {8, 12, 8, 8, 21}, {8, 10, 11, 9, 11}, {10, 10, 13, 10, 11}, {10, 11, 12, 6, 12}, {12, 11, 12, 19, 7},
+    {12, 12, 12, 12, 19}, {13, 12, 12, 13, 14}, {13, 12, 13, 13, 15}, {8, 12, 13, 13, 15}, {14, 10, 13, 14, 15},
+    {14, 14, 11, 15, 16}, {14, 14, 14, 7, 6}, {14, 14, 15, 11, 18}, {15, 14, 15, 10, 4}, {16, 17, 16, 21, 19},
+}
+fr, _ := st.friedman(scores)
+fmt.printf("Friedman: chi2 = %.3f, df = %v, p = %.5f, Kendall's W = %.3f\n", fr.statistic, fr.df, fr.p_value, fr.kendall_w)
+pg, _ := st.page_trend_test(scores)
+fmt.printf("Page:     L = %v, p = %.5f\n", pg.statistic, pg.p_value)
+
+// long format: one value per subject and session
+y: [dynamic]f64
+subject, session: [dynamic]int
+defer {delete(y); delete(subject); delete(session)}
+for row, s in scores {
+    for v, t in row {
+        append(&y, v)
+        append(&subject, s)
+        append(&session, t)
+    }
+}
+r, _ := st.anova_rm(y[:], subject[:], {session[:]}, {"session"})
+defer st.anova_rm_destroy(&r)
+t := r.terms[0]
+fmt.printf("F = %.3f, df = %v and %v, p = %.4f\n", t.f, t.df, t.df2, t.p_value)
+fmt.printf("Mauchly's W = %.4f, p = %.5f\n", t.mauchly_w, t.mauchly_p)
+fmt.printf("Greenhouse-Geisser: epsilon = %.3f, p = %.4f\n", t.gg_epsilon, t.p_gg)
+fmt.printf("Huynh-Feldt:        epsilon = %.3f, p = %.4f\n", t.hf_epsilon, t.p_hf)
+fmt.printf("generalized eta² = %.3f\n", t.generalized_eta_squared)
+fmt.print(st.anova_rm_summary(&r, context.temp_allocator))
+```
+
+```
+Friedman: chi2 = 21.148, df = 4, p = 0.00030, Kendall's W = 0.211
+Page:     L = 1217, p = 0.00012
+F = 2.726, df = 4 and 96, p = 0.0337
+Mauchly's W = 0.2736, p = 0.00066
+Greenhouse-Geisser: epsilon = 0.617, p = 0.0625
+Huynh-Feldt:        epsilon = 0.693, p = 0.0552
+generalized eta² = 0.050
+Repeated-measures ANOVA, 25 subjects
+Term             F  Num DF   Den DF     Pr > F  Pr > F GG  Pr > F HF  GG eps  HF eps Mauchly W  Mauchly p
+session     2.7260       4       96    0.03372    0.06251    0.05523  0.6168  0.6929    0.2736  0.0006566
+```
+
+The uncorrected F test is significant at 5%. Mauchly's test, however, rejects sphericity clearly, and after either correction the result is no longer significant. These are the numbers Howell reports from R. The rank tests are less affected by the unequal correlations: both find a change across the sessions, and Page's test finds a rising trend.
+
+## 19. Generalized linear models
 
 A generalized linear model relates the mean μ of a response to predictors through a link function: g(μ) = Xβ + offset. The response follows a distribution of the chosen family. `glm` fits it by iteratively reweighted least squares (Fisher scoring), like statsmodels' `GLM` and R's `glm`.
 
@@ -662,7 +858,7 @@ The negative binomial's standard errors are those of the GLM at the estimated α
 
 The coefficients come from a QR decomposition of the weighted design at every step, not from the normal equations. Each step solves for the change in β from the working residuals, so data far from zero (values near 10^6) keep their digits.
 
-## 18. Survival analysis
+## 20. Survival analysis
 
 Survival data record how long subjects last until an event: death, relapse, failure, default. Some subjects are still event-free when the study ends or when they drop out. Their times are *censored*: the event lies somewhere after the last time they were seen. Every procedure here takes the times and an event flag per subject: `true` when the event happened at that time, `false` when the subject was censored then.
 
@@ -820,7 +1016,7 @@ Prediction and output:
 
 The covariates are centred before fitting, so values far from zero (near 10^6) lose no digits in the information matrix. The partial likelihood, score and information are summed with compensated sums. Newton's method stops after a step below 1e-8 has been followed by one more step, which leaves the coefficients at full double precision.
 
-## 19. Linear mixed models
+## 21. Linear mixed models
 
 A linear mixed model is a regression for grouped data: repeated measurements of the same pigs, pupils in the same schools, readings from the same machines. Observations in one group share effects that a plain regression would treat as independent noise. The model is
 
@@ -950,7 +1146,7 @@ Free `pred` and `pop` with `delete` (or pass an allocator).
 fit, ok := st.mixed_from_df(&df, "Weight", {"Time"}, "Pig", {"Time"})
 ```
 
-## 20. Power analysis
+## 22. Power analysis
 
 The power of a test is the probability that it rejects the null hypothesis when the true effect has a given size. Power analysis links four quantities: the effect size, the sample size, the significance level alpha and the power. Given any three, the fourth follows. The usual question before a study is how many observations give 80% or 90% power for the smallest effect worth finding.
 
@@ -1042,7 +1238,7 @@ fmt.printf("P(T > 1.9845) = %.4f\n", st.sf(t, 1.9845)) // 0.6969
 
 Likewise ANOVA and F tests use `Noncentral_F`, and chi-squared tests `Noncentral_Chi_Squared`. Use the distributions directly for tests the procedures above do not cover, such as unequal group sizes in an ANOVA (the noncentrality is Σ n_i (μ_i − μ)² / σ²).
 
-## 21. Accuracy and validation
+## 23. Accuracy and validation
 
 ### Distributions
 
@@ -1118,6 +1314,34 @@ The data sets had values near 0 and near 5 x 10^5, and 2 to 70 observations.
 
 `stats_anova_test` checks one-way and factorial ANOVA on R's `PlantGrowth` and `ToothGrowth` data, also unbalanced. It checks the studentized range against Student's t and the integrals, Tukey's HSD against the integrals and R's `TukeyHSD`, and the conventions.
 
+### Paired and matched outcomes
+
+1,802 results were compared on generated data: sign tests with 1 to 5,000 values and ties at mu, McNemar tables with up to 6 million discordant pairs, Bowker and homogeneity tables with 2 to 7 categories (including empty categories, empty cell pairs and diagonal-only tables), and Cochran's Q with up to 5,000 subjects and 6 treatments. The references were exact rational statistics and binomial tails, with chi-squared tails in 50-digit arithmetic (mpmath). The largest relative errors over statistics, p-values and degrees of freedom:
+
+| Tests | wotan | statsmodels 0.13.5 on the same cases |
+|---|---|---|
+| sign test | 2.2e-13 | 4.6e-13 |
+| McNemar | 7.2e-14 | statistic Inf and p = 0 for a chi-squared test without discordant pairs |
+| Bowker | 1.1e-13 | 1.1e-13 |
+| Stuart-Maxwell, Bhapkar | 6.7e-13 | p-value as 1 - cdf: 2.3e-6 near 1e-12, 0 or 1e-14 noise below; finite statistics (up to 1.5e5) for 7 tables with a singular covariance |
+| Cochran's Q | 4.2e-14 | 4.2e-14 |
+
+`stats_paired_test` checks the tests on published data (Student's sleep data, Agresti's approval table, Stuart's vision data), far tails (McNemar with 2 million discordant pairs and p = 4.5e-20, Cochran's Q with p = 7.7e-26), the equalities for 2 x 2 tables, NaN for undefined statistics, invalid input and the DataFrame helpers.
+
+### Repeated measures
+
+| What | Reference | Cases | wotan | scipy 1.10 / statsmodels |
+|---|---|---|---|---|
+| Friedman: statistic, p, Kendall's W; with and without ties, 2 to 8 conditions | exact rational ranks, 40-digit chi-squared tails | 300 | 3.5e-15 | scipy's `friedmanchisquare` 2.3e-13 |
+| Page's L: exact p-values, with ties and predicted ranks | exact integer enumeration of the permutation distribution | 150 (85 with ties) | 2.4e-15 | scipy agrees without ties (4.6e-15); with ties it is 66% off in the worst random case and 4.7 times the exact value in its own documented example (truncated L, ties ignored) |
+| Page's L: normal approximation | 40-digit normal tail | 150 | 3.8e-15 | |
+| repeated-measures ANOVA, one to three within factors: sums of squares, F, p | exact rational sums of squares, 40-digit F tails | 220 (31 near 10^6, 24 with replicates) | 1.6e-14 | statsmodels' `AnovaRM` 6.5e-12; 2.8e-9 for values near 10^6 |
+| Greenhouse-Geisser and Huynh-Feldt epsilons and corrected p-values, Mauchly's W and p | exact rational covariance of the cells, 40-digit F and chi-squared tails | 220 | 2.9e-14 | (statsmodels has no sphericity corrections) |
+
+The ANOVA data had 3 to 14 subjects, factors with 2 to 6 levels, and values near 0 and near 10^6. The worst ANOVA error at the 10^6 offset was 8.4e-15.
+
+`stats_repeated_test` checks the repeated-measures ANOVA on two data sets published with R output by Howell: Nolen-Hoeksema and Morrow (one factor, with Greenhouse-Geisser 0.617 and Huynh-Feldt 0.693) and Bouton and Swartzentruber (two factors). It also checks a three-factor design near 10^6, DataFrame input with replicates, Friedman's test with and without ties, Page's test (exact with ties, 10 conditions, and the normal approximation), and the conventions.
+
 ### Generalized linear models
 
 57 models were fitted on generated data and compared with IRLS run to convergence in 40-digit mpmath, an implementation independent of this one. They covered:
@@ -1188,7 +1412,7 @@ statsmodels 0.13.5 has two further problems:
 
 `stats_power_test` checks 45 distribution values, 17 powers and 10 solutions against these references with a tolerance of 1e-12, and the conventions, draws and effect sizes.
 
-## 22. Quick reference
+## 24. Quick reference
 
 ### Distributions
 
@@ -1225,12 +1449,13 @@ Special functions: `gamma_p`, `gamma_q`, `gamma_pq`, `gamma_p_inv`, `gamma_q_inv
 | proportions | `binomial_test`, `proportion_ci`, `proportion_z_test_one_sample`, `proportion_z_test_two_sample` |
 | counts | `chi_square_test`, `chi_square_contingency`, `fisher_exact` |
 | ranks | `mann_whitney_u`, `wilcoxon_signed_rank`, `kruskal_wallis` |
+| paired outcomes | `sign_test`, `sign_test_paired`, `mcnemar`, `bowker`, `marginal_homogeneity` (`Homogeneity_Method`), `cochran_q` |
 | distributions | `ks_test_one_sample`, `ks_test_one_sample_fn`, `ks_test_two_sample` |
 | normality | `shapiro_wilk`, `anderson_darling`, `dagostino_pearson`, `skew_test`, `kurtosis_test`, `jarque_bera` |
 | variances | `levene`, `bartlett` |
 | correlation | `pearson`, `spearman`, `kendall` |
 | multiple testing | `p_adjust` |
-| DataFrame input | `column_values`, `paired_values`, `grouped_values` / `groups_destroy`, `crosstab` / `table_destroy` |
+| DataFrame input | `column_values`, `paired_values`, `grouped_values` / `groups_destroy`, `crosstab` / `table_destroy`, `paired_table`, `cochran_q_from_df` |
 
 ### Analysis of variance
 
@@ -1243,6 +1468,18 @@ Special functions: `gamma_p`, `gamma_q`, `gamma_pq`, `gamma_p_inv`, `gamma_q_inv
 | `studentized_range_cdf`, `_sf`, `_ppf`, `_isf` | the `Studentized_Range{k, df}` distribution |
 
 Types: `Oneway_Variance`, `Oneway_Result`, `Anova_Type`, `Anova_Term`, `Anova_Table`, `Tukey_Pair`, `Tukey_Result`, `Studentized_Range`.
+
+### Repeated measures
+
+| Procedure | Returns |
+|---|---|
+| `friedman(x)` | `Friedman_Result{statistic, p_value, df, kendall_w}`; `x[subject][condition]` |
+| `page_trend_test(x, predicted_ranks, method)` | `Test_Result` with L; one-sided for an increasing trend |
+| `anova_rm(y, subject, within, names, aggregate)` | `Rm_Anova_Result` of `Rm_Term`s; free with `anova_rm_destroy` |
+| `anova_rm_from_df(&df, response, subject, within, aggregate)` | `Rm_Anova_Result` from long-format DataFrame columns |
+| `anova_rm_summary(&r)` | the table as a string |
+
+Types: `Friedman_Result`, `Rm_Term`, `Rm_Anova_Result`.
 
 ### Generalized linear models
 
