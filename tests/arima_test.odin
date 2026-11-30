@@ -737,6 +737,7 @@ jarque_bera_test :: proc(allocator: mem.Allocator) {
 
 	// 1) Normal data (should NOT reject)
 	normal := make([]f64, T, allocator)
+	defer delete(normal, allocator)
 	for i in 0 ..< T {
 		normal[i] = rand.float64_normal(0.0, 1.0)
 	}
@@ -745,6 +746,7 @@ jarque_bera_test :: proc(allocator: mem.Allocator) {
 
 	// 2) Heavy-tailed data (should reject)
 	heavy := make([]f64, T, allocator)
+	defer delete(heavy, allocator)
 	for i in 0 ..< T {
 		// t-distribution with df=3 (very heavy tails)
 		heavy[i] = rand.float64_normal(0.0, 1.0) / math.sqrt_f64(rand.float64())
@@ -765,6 +767,7 @@ residual_diagnostics_test :: proc(allocator: mem.Allocator) {
 	T := 400
 
 	y := make([]f64, T, allocator)
+	defer delete(y, allocator)
 	e_prev := 0.0
 	y_prev := 0.0
 
@@ -777,6 +780,7 @@ residual_diagnostics_test :: proc(allocator: mem.Allocator) {
 
 	// --- 2) Fit ARIMA(1,0,1) ---
 	fit := analytic.arima_fit(y, 1, 0, 1, allocator)
+	defer {delete(fit.phi, allocator); delete(fit.theta, allocator)}
 	fmt.printf(
 		"Fitted ARIMA(1,0,1): phi=%.3f theta=%.3f sigma2=%.3f\n",
 		fit.phi[0],
@@ -792,8 +796,16 @@ residual_diagnostics_test :: proc(allocator: mem.Allocator) {
 		fit.sigma2,
 		allocator,
 	)
+	defer {
+		delete(F, allocator)
+		delete(Q, allocator)
+		delete(P0, allocator)
+		delete(H, allocator)
+		delete(R, allocator)
+		delete(x0, allocator)
+	}
 	v, S := analytic.kalman_filter_residuals(y, F, Q, P0, H, R, x0, N, allocator)
-	_ = S // not used here, but available
+	defer {delete(v, allocator); delete(S, allocator)}
 
 	// --- 4) Diagnostics ---
 	diag := analytic.df_residual_diagnostics(v, 20, 1 + 1, allocator) // dof_adj = p+q = 2

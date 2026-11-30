@@ -35,7 +35,9 @@ stationarity_reference_test :: proc(allocator: mem.Allocator) {
 
 	// --- acf / pacf ---
 	ac := ts.acf(y, 5)
+	defer delete(ac)
 	pc := ts.pacf(y, 5)
+	defer delete(pc)
 	ok_ac, ok_pc := true, true
 	for k in 1 ..= 5 {
 		if !close(ac[k], acf_ref[k - 1], 1e-12) do ok_ac = false

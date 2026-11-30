@@ -2271,7 +2271,8 @@ risk_var_reference_test :: proc(allocator: mem.Allocator) {
 				math.abs(bt.kupiec_pvalue - row[4]),
 			)
 		}
-		bt0 := fin.backtest_var(make([]f64, 1000), make([]f64, 1000), 0.99) // 0 == -0: no breach
+		zeros := make([]f64, 1000, context.temp_allocator)
+		bt0 := fin.backtest_var(zeros, zeros, 0.99) // 0 == -0: no breach
 		ok = ok && !bt0.passes_test
 		expect(
 			&passed,
