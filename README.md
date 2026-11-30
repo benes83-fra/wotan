@@ -48,7 +48,7 @@ Wotan is a library for data analysis and quantitative finance in Odin. It starte
 - Distributions: normal, log-normal, t, chi-squared, F, gamma, beta, exponential, binomial, Poisson, negative binomial, and noncentral t, chi-squared and F. Each has densities, tails and quantiles accurate far into the tails, moments and random draws
 - Special functions: incomplete gamma and beta functions and their inverses, digamma, trigamma
 - Hypothesis tests: t (Student, Welch, paired), z, binomial and proportion tests, chi-squared, Fisher's exact, Mann–Whitney, Wilcoxon, Kruskal–Wallis, Kolmogorov–Smirnov, Shapiro–Wilk, Anderson–Darling, Jarque–Bera, Levene, Bartlett, correlation tests; multiple-testing corrections
-- ANOVA: one-way (also Welch and Brown–Forsythe), factorial with Type I/II/III sums of squares, Tukey's HSD
+- ANOVA: one-way (also Welch and Brown–Forsythe), factorial with Type I/II/III sums of squares, Tukey's HSD, Games–Howell, Dunnett
 - Paired and repeated measures: sign test, McNemar, Bowker, Stuart–Maxwell, Cochran's Q, Friedman, Page's trend test, repeated-measures ANOVA with sphericity corrections
 - Nonparametric extras: Cohen's and Fleiss' kappa, Krippendorff's alpha, Dunn's test, permutation tests, bootstrap intervals (BCa), kernel density estimation with R's bandwidth rules
 - Generalized linear models: Gaussian, binomial, Poisson, gamma, inverse Gaussian and negative binomial families with any link, offsets and likelihood-ratio tests

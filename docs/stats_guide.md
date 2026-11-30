@@ -3,7 +3,7 @@
 The `stats` package holds classical statistics:
 - **Probability distributions** and the special functions behind them: densities, cumulative probabilities and their tails, quantiles, moments and random draws for fourteen distributions, among them the noncentral t, chi-squared and F.
 - **Hypothesis tests:** t- and z-tests, tests and intervals for proportions, chi-squared and Fisher's exact test, rank tests, Kolmogorov-Smirnov and normality tests, tests for equal variances, correlation tests, and corrections for multiple testing.
-- **Analysis of variance:** one-way ANOVA (classical, Welch, Brown-Forsythe), factorial ANOVA with Type I, II or III sums of squares, effect sizes, and Tukey's HSD comparisons.
+- **Analysis of variance:** one-way ANOVA (classical, Welch, Brown-Forsythe), factorial ANOVA with Type I, II or III sums of squares, effect sizes, and Tukey's HSD, Games-Howell and Dunnett comparisons.
 - **Paired and repeated measures:** sign test, McNemar, Bowker and marginal homogeneity tests for paired categories, Cochran's Q, Friedman's test with Kendall's W, Page's trend test, and repeated-measures ANOVA with Mauchly's test and Greenhouse-Geisser and Huynh-Feldt corrections.
 - **Agreement and resampling:** Cohen's kappa (also weighted), Fleiss' kappa, Krippendorff's alpha, Dunn's post-hoc test, permutation tests with any statistic, and bootstrap confidence intervals (BCa, percentile, basic).
 - **Kernel density estimation:** nine kernels, R's bandwidth rules (Silverman, Scott, Sheather-Jones, cross-validation), densities, tails and draws, and multivariate Gaussian estimates.
@@ -51,7 +51,7 @@ import st "wotan/stats"
 import "core:fmt"
 ```
 
-The distributions and special functions allocate nothing except `sample`, which returns a slice to `delete`. The tests take slices and return their results by value; their scratch memory comes from `context.temp_allocator` and is released before they return. Only `p_adjust`, the DataFrame helpers of section 15, the ANOVA tables and Tukey's HSD (section 16), `paired_table` (section 17), the repeated-measures ANOVA results (section 18), Dunn's test (section 19), the permutation and bootstrap results when they keep their distributions (section 20), the density estimates and the slices from `kde_evaluate`, `kde_grid`, `kde_sample` and `gaussian_kde_sample` (section 21), the GLM results (section 22), the survival results (section 23) and the mixed model results (section 24) return memory to free. The power calculations of section 25 allocate nothing.
+The distributions and special functions allocate nothing except `sample`, which returns a slice to `delete`. The tests take slices and return their results by value; their scratch memory comes from `context.temp_allocator` and is released before they return. Only `p_adjust`, the DataFrame helpers of section 15, the ANOVA tables, Tukey's HSD, Games-Howell and Dunnett results (section 16), `paired_table` (section 17), the repeated-measures ANOVA results (section 18), Dunn's test (section 19), the permutation and bootstrap results when they keep their distributions (section 20), the density estimates and the slices from `kde_evaluate`, `kde_grid`, `kde_sample` and `gaussian_kde_sample` (section 21), the GLM results (section 22), the survival results (section 23) and the mixed model results (section 24) return memory to free. The power calculations of section 25 allocate nothing.
 
 ## 2. Distributions as values
 
@@ -492,6 +492,61 @@ trt1 - trt2: -0.865  [-1.5562, -0.1738]  p = 0.0120
 These are R's `PlantGrowth` data. The overall test finds a difference, and Tukey's HSD places it between the two treatments.
 
 The p-values come from the `Studentized_Range` distribution, which is also usable on its own (section 3). Each p-value is a numerical double integral and takes a few milliseconds.
+
+### Games-Howell
+
+Tukey's HSD assumes that every group has the same variance. When the variances or the group sizes differ a lot, `games_howell(samples, confidence)` is the safer choice: it is to Tukey's HSD what Welch's test is to the classical ANOVA. Each pair of groups gets its own standard error and Welch-Satterthwaite degrees of freedom, and its p-value and interval come from the studentized range for k groups at those degrees of freedom. It returns a `Games_Howell_Result{pairs}`; free it with `games_howell_destroy`. Each `Games_Howell_Pair` holds:
+- `i`, `j` (i < j) and `diff = mean_i - mean_j`;
+- `std_error = sqrt((s_i²/n_i + s_j²/n_j) / 2)`, on the scale of the studentized range as in `tukey_hsd`, and the pair's `df`;
+- the studentized range `statistic = |diff| / std_error` and the adjusted `p_value`;
+- the simultaneous interval `ci_low`, `ci_high`.
+
+This is the test of R's `rstatix::games_howell_test` and `PMCMRplus::gamesHowellTest`. Like `TukeyHSD`, rstatix reports `mean_j - mean_i`. Every group needs two values. A pair of groups that are both constant has no standard error, and its statistic, p-value and interval are NaN.
+
+### Dunnett's test
+
+When several treatments are each compared with one control, and the treatments are not compared with each other, `dunnett(samples, control, alternative, confidence)` has more power than Tukey's HSD, which pays for comparisons nobody asked for. `control` is the index of the control group in `samples`. The test uses the pooled variance of all groups, as the classical ANOVA does. It returns a `Dunnett_Result{comparisons, control, df, mse, critical}`; free it with `dunnett_destroy`. Each `Dunnett_Comparison` holds:
+- `group`, the index of the treatment, and `diff = mean_treatment - mean_control`;
+- `std_error = sqrt(MSE (1/n_i + 1/n_control))` and the t `statistic = diff / std_error`;
+- the adjusted `p_value` and the simultaneous interval `ci_low`, `ci_high`.
+
+`critical` is the multiple of the standard error that the intervals use. With `.Greater`, the test asks whether treatments have larger means than the control, and the intervals are lower bounds (`ci_high` is +Inf); `.Less` is the mirror image.
+
+```odin
+// PlantGrowth again: ctrl, trt1, trt2 as above
+gh, _ := st.games_howell(groups)
+defer st.games_howell_destroy(&gh)
+for p in gh.pairs {
+    fmt.printf("%s - %s: %6.3f  df = %6.3f  [%7.4f, %7.4f]  p = %.4f\n", names[p.i], names[p.j], p.diff, p.df, p.ci_low, p.ci_high, p.p_value)
+}
+
+dn, _ := st.dunnett(groups, control = 0)
+defer st.dunnett_destroy(&dn)
+fmt.printf("critical value %.4f on %v df\n", dn.critical, dn.df)
+for c in dn.comparisons {
+    fmt.printf("%s - ctrl: %6.3f  t = %7.4f  [%7.4f, %7.4f]  p = %.4f\n", names[c.group], c.diff, c.statistic, c.ci_low, c.ci_high, c.p_value)
+}
+up, _ := st.dunnett(groups, control = 0, alternative = .Greater)
+defer st.dunnett_destroy(&up)
+for c in up.comparisons {
+    fmt.printf("%s > ctrl: p = %.4f, lower bound %.4f\n", names[c.group], c.p_value, c.ci_low)
+}
+```
+
+```
+ctrl - trt1:  0.371  df = 16.524  [-0.4301,  1.1721]  p = 0.4746
+ctrl - trt2: -0.494  df = 16.786  [-1.0886,  0.1006]  p = 0.1129
+trt1 - trt2: -0.865  df = 14.104  [-1.6165, -0.1135]  p = 0.0237
+critical value 2.3334 on 27 df
+trt1 - ctrl: -0.371  t = -1.3308  [-1.0215,  0.2795]  p = 0.3227
+trt2 - ctrl:  0.494  t =  1.7720  [-0.1565,  1.1445]  p = 0.1535
+trt1 > ctrl: p = 0.9680, lower bound -0.9278
+trt2 > ctrl: p = 0.0768, lower bound -0.0628
+```
+
+Games-Howell agrees with Tukey's HSD here, because the three variances are similar: only the two treatments differ. Neither treatment differs significantly from the control.
+
+The p-values and the critical value come from the multivariate t distribution of the statistics, whose correlations follow from the group sizes. wotan computes it by numerical integration to about 13 significant digits, also far in the tails. scipy's `dunnett` (from version 1.11) and R's `multcomp` and `DescTools` use randomized integration instead, so their p-values and intervals vary from run to run in the fourth digit. A test takes from 10 ms (one comparison) to a few hundred milliseconds (ten treatments of different sizes). Treatments of equal size cost no more than one, so balanced designs are fast.
 
 ### Factorial designs
 
@@ -1701,6 +1756,8 @@ The exact null distributions were also checked against integer counts of the arr
 | studentized range, k = 2 | Student's t, which it equals for k = 2 (mpmath) | 56 | 2.1e-14 | |
 | studentized range, k = 3 to 50, df 1 to 10^6 and +Inf, both tails | 30-digit double integrals | 19 | 2.2e-15 | 3.4e-8 at df = 2.5, 1.6e-5 at df = 10^6, 13 times too large at sf = 8.8e-16 |
 | Tukey's HSD p-values | 30-digit double integrals | 3 | 2.0e-15 | scipy's `tukey_hsd`: 1.6e-3 for small p-values |
+| Games-Howell: differences, standard errors, degrees of freedom, statistics; p-values and intervals | exact rational statistics; the studentized range at the exact df and statistic; 30-digit double integrals for the test data | 150 designs, 1,242 pairs; ToothGrowth (9 pairs) and a design near 10^6 against the integrals | 4.0e-15; a difference of two close means to 6.8e-15 of its standard error | rstatix agrees to its printed digits, but prints p = 0 for p = 1.3e-13 (R's `ptukey` upper tail as 1 - cdf) |
+| Dunnett: p-values, critical values and intervals, two- and one-sided, 1 to 5 treatments, balanced and unbalanced | 30-digit double integrals; for p below 1e-15 an independent adaptive double integral | 40 designs, 160 tails, p down to 2e-10; 7 test designs, p down to 7e-17 | 1.5e-14 | scipy's documented p-values are off by up to 1.1e-4 (randomized integration; 0.00593 for 0.00583); DescTools' interval ends by 5e-4 |
 
 The data sets had values near 0 and near 5 x 10^5, and 2 to 70 observations.
 
@@ -1914,9 +1971,11 @@ Special functions: `gamma_p`, `gamma_q`, `gamma_pq`, `gamma_p_inv`, `gamma_q_inv
 | `anova(y, factors, names, interactions, type)` | `Anova_Table`; `type` is `.I`, `.II` or `.III`; free with `anova_table_destroy` |
 | `anova_from_df(&df, response, factors, interactions, type)` | `Anova_Table` from DataFrame columns |
 | `tukey_hsd(samples, confidence)` | `Tukey_Result` of `Tukey_Pair`s; free with `tukey_destroy` |
+| `games_howell(samples, confidence)` | `Games_Howell_Result` of `Games_Howell_Pair`s; free with `games_howell_destroy` |
+| `dunnett(samples, control, alternative, confidence)` | `Dunnett_Result` of `Dunnett_Comparison`s; free with `dunnett_destroy` |
 | `studentized_range_cdf`, `_sf`, `_ppf`, `_isf` | the `Studentized_Range{k, df}` distribution |
 
-Types: `Oneway_Variance`, `Oneway_Result`, `Anova_Type`, `Anova_Term`, `Anova_Table`, `Tukey_Pair`, `Tukey_Result`, `Studentized_Range`.
+Types: `Oneway_Variance`, `Oneway_Result`, `Anova_Type`, `Anova_Term`, `Anova_Table`, `Tukey_Pair`, `Tukey_Result`, `Games_Howell_Pair`, `Games_Howell_Result`, `Dunnett_Comparison`, `Dunnett_Result`, `Studentized_Range`.
 
 ### Repeated measures
 

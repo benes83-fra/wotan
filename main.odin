@@ -595,6 +595,8 @@ main :: proc() {
 	free_all(context.temp_allocator)
 	test.stats_anova_test(context.temp_allocator)
 	free_all(context.temp_allocator)
+	test.stats_posthoc_test(context.temp_allocator)
+	free_all(context.temp_allocator)
 	test.stats_glm_test(context.temp_allocator)
 	free_all(context.temp_allocator)
 	test.stats_survival_test(context.temp_allocator)
