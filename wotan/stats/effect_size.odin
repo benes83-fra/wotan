@@ -658,10 +658,32 @@ _mono_root :: proc(fn: proc(data: rawptr, x: f64) -> f64, data: rawptr, x0, step
 		if math.is_inf(x) {return x}
 	}
 	if !found {return math.nan_f64()}
+	return _bracket_root_from(fn, data, a, b, fa, fb, 1e-17 * step0)
+}
+
+// The root of an increasing function inside [a, b], where it changes sign.
+@(private)
+_bracket_root :: proc(fn: proc(data: rawptr, x: f64) -> f64, data: rawptr, a, b: f64) -> f64 {
+	fa, fb := fn(data, a), fn(data, b)
+	if fa == 0 {return a}
+	if fb == 0 {return b}
+	return _bracket_root_from(fn, data, a, b, fa, fb, 1e-17 * (b - a))
+}
+
+// Illinois steps on the bracket [a, b] with fa < 0 < fb, with bisection
+// whenever the bracket shrinks too slowly; non-finite values only steer
+// the bracket
+@(private)
+_bracket_root_from :: proc(
+	fn: proc(data: rawptr, x: f64) -> f64,
+	data: rawptr,
+	a_in, b_in, fa_in, fb_in, abs_tol: f64,
+) -> f64 {
+	a, b, fa, fb := a_in, b_in, fa_in, fb_in
 	side := 0
 	width := b - a // the bracket three steps ago
 	for it in 0 ..< 400 {
-		if b - a <= 4e-16 * max(abs(a), abs(b)) || b - a <= 1e-17 * step0 {break}
+		if b - a <= 4e-16 * max(abs(a), abs(b)) || b - a <= abs_tol {break}
 		m := 0.5 * (a + b)
 		nx := m
 		if !math.is_inf(fa) && !math.is_inf(fb) {
