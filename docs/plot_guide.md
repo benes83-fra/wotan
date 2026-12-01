@@ -1,7 +1,7 @@
 # The `plot` package: a user guide
 
 `wotan/plot` draws charts and writes them as PNG files. It needs no external libraries: the rasteriser, the font and the PNG encoder are written in Odin. It provides:
-- line charts with one or several series, scatter plots, histograms, bar charts and heatmaps, each written by one procedure call;
+- line charts with one or several series, scatter plots, histograms, Q-Q plots, bar charts and heatmaps, each written by one procedure call;
 - configurable sizes, colours, fonts, line styles, grids, titles and axis labels;
 - axes with "nice" ticks, labels with consistent precision, and margins that grow to fit the labels;
 - anti-aliased lines and markers, and text in DejaVu Sans;
@@ -16,7 +16,7 @@ Every example was compiled and run against the current code; the images are the 
 2. [Configuration](#2-configuration)
 3. [Line charts](#3-line-charts)
 4. [Several series](#4-several-series)
-5. [Scatter plots and histograms](#5-scatter-plots-and-histograms)
+5. [Scatter plots, histograms and Q-Q plots](#5-scatter-plots-histograms-and-q-q-plots)
 6. [Bar charts](#6-bar-charts)
 7. [Heatmaps](#7-heatmaps)
 8. [Themes](#8-themes)
@@ -43,6 +43,7 @@ The chart procedures:
 | `multi_line_png(lines, path, config, allocator)` | several lines with a legend |
 | `scatter_png(&df, x_col, y_col, path, config, allocator)` | two `Float` columns of a DataFrame as points |
 | `histogram_png(&df, col, path, bins = 20, config, allocator)` | a histogram of a `Float` column |
+| `qq_png(theoretical, ordered, slope, intercept, path, config, allocator)` | a Q-Q (probability) plot with its reference line |
 | `bar_png(labels, values, path, config, allocator)` | one bar per label |
 | `heatmap_png(data, rows, cols, path, row_labels, col_labels, config, allocator)` | a matrix as coloured cells with a colour bar |
 
@@ -67,12 +68,12 @@ This gives the same chart as copying `DEFAULT_PLOT_CONFIG` and setting those fou
 | `width`, `height` | 800, 600 | image size in pixels |
 | `margin_left`, `margin_right`, `margin_top`, `margin_bottom` | 60, 20, 20, 40 | minimum margins. They grow to fit the tick labels, axis labels and title. |
 | `title`, `x_label`, `y_label` | "" | text above the plot and along the axes. On heatmaps the axis labels go below the column labels and left of the row labels. |
-| `point_color` | `RED` | the colour of scatter points and of the line in `line_png` |
-| `bar_color` | `BLUE` | bars and histogram bars |
+| `point_color` | `RED` | the colour of scatter and Q-Q points and of the line in `line_png` |
+| `bar_color` | `BLUE` | bars, histogram bars and the reference line of a Q-Q plot |
 | `axis_color` | dark grey | frame, ticks and text |
 | `bg_color` | `WHITE` | background |
 | `show_grid`, `grid_color` | false, zero | grid lines at the ticks. A zero `grid_color` follows the theme: a light tint of the axis colour over the background. |
-| `line_style` | `.Solid` | `.Solid`, `.Dashed` or `.Dotted`, for `line_png` |
+| `line_style` | `.Solid` | `.Solid`, `.Dashed` or `.Dotted`, for `line_png` and the reference line of a Q-Q plot |
 | `line_width` | 1.5 | line width in pixels |
 | `font_size`, `font_scale` | 0, 2 | body text size in pixels. 0 uses `font_scale` (1 to 5: 11, 13, 16, 20 or 24 px). Titles are 1.25 times larger and bold. |
 
@@ -150,7 +151,7 @@ ok := plot.multi_line_png(lines, DIR + "plot_multi.png", cfg)
 
 The dash pattern runs continuously along each line instead of restarting at every point, so short segments still show dashes. Overlapping parts of the same line are not blended twice.
 
-## 5. Scatter plots and histograms
+## 5. Scatter plots, histograms and Q-Q plots
 
 Both take a DataFrame and column names (see the [core user guide](core_guide.md)). The columns must be of type `Float`; for other column types the procedures return `false`.
 
@@ -190,6 +191,28 @@ How the two charts treat the data:
 - **Scatter.** Points with a NaN coordinate are skipped. The markers are slightly transparent, so dense regions look darker.
 - **Histogram bins.** The bins split the range from the smallest to the largest finite value into `bins` equal parts; the last bin includes the maximum, as in NumPy. NaN and infinite values are not counted.
 - **Histogram axes.** The x axis runs exactly over the bins, and the y axis starts at 0.
+
+### Q-Q plots
+
+`qq_png` draws a sample's sorted values against a distribution's quantiles, with a reference line across the plot. Points near the line mean the distribution fits. The data come from `stats.prob_plot`, which also fits the line. Here the annual maximum sea levels at Port Pirie are drawn against the generalized extreme value distribution fitted to them (see the stats guide, section 8):
+
+```odin
+fit, _ := stats.fit(port_pirie, stats.Gen_Extreme)    // import stats "wotan/stats"
+pp, _ := stats.prob_plot(port_pirie, fit.dist)
+defer stats.prob_plot_destroy(&pp)
+cfg := plot.PlotConfig {
+    width      = 640,
+    height     = 480,
+    title      = "Port Pirie annual maxima against the fitted GEV",
+    show_grid  = true,
+    line_style = .Dashed,
+}
+ok := plot.qq_png(pp.theoretical, pp.ordered, pp.slope, pp.intercept, DIR + "stats_qq_gev.png", cfg)
+```
+
+![65 annual maximum sea levels against the quantiles of the fitted GEV, close to a dashed reference line](images/stats_qq_gev.png)
+
+The points use `point_color` and the line uses `bar_color` and `line_style`. Empty axis labels become "Theoretical quantiles" and "Ordered values". A NaN slope leaves the line out. The procedure takes plain slices, so any pair of quantile and value slices can be drawn.
 
 ## 6. Bar charts
 
@@ -427,7 +450,7 @@ The fonts are embedded in the binary with `#load` and decoded once, on first use
 
 | Area | Procedures and types |
 |---|---|
-| Charts | `line_png`, `multi_line_png`, `scatter_png`, `histogram_png`, `bar_png`, `heatmap_png` |
+| Charts | `line_png`, `multi_line_png`, `scatter_png`, `histogram_png`, `qq_png`, `bar_png`, `heatmap_png` |
 | Configuration | `PlotConfig`, `DEFAULT_PLOT_CONFIG`, `config_resolve`, `LineData`, `LineStyle`, `Color`, `PALETTE`, `WHITE`, `BLACK`, `RED`, `BLUE`, `GREEN`, `ORANGE`, `PURPLE`, `BROWN`, `PINK`, `GRAY`, `OLIVE`, `CYAN` |
 | Images | `Image`, `image_new`, `image_clear`, `image_free`, `image_save_png`, `image_encode_png` |
 | Drawing | `draw_pixel`, `blend_pixel`, `draw_line`, `draw_line_segment`, `draw_rect`, `draw_char`, `draw_number`, `draw_text`, `draw_string`, `draw_string_vertical`, `H_Align`, `V_Align` |

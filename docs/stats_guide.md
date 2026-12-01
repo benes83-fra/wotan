@@ -1,7 +1,8 @@
 # Statistics guide (`stats`)
 
 The `stats` package holds classical statistics:
-- **Probability distributions** and the special functions behind them: densities, cumulative probabilities and their tails, quantiles, moments and random draws for fourteen distributions, among them the noncentral t, chi-squared and F.
+- **Probability distributions** and the special functions behind them: densities, cumulative probabilities and their tails, quantiles, moments and random draws for 25 distributions, among them the noncentral t, chi-squared and F, the Weibull, the extreme value distributions and the hypergeometric.
+- **Fitting distributions:** maximum likelihood estimates with standard errors for 18 distributions, and probability (Q-Q) plots.
 - **Hypothesis tests:** t- and z-tests, tests and intervals for proportions, chi-squared and Fisher's exact test, rank tests, Kolmogorov-Smirnov and normality tests, tests for equal variances, correlation tests, and corrections for multiple testing.
 - **Analysis of variance:** one-way ANOVA (classical, Welch, Brown-Forsythe), factorial ANOVA with Type I, II or III sums of squares, effect sizes, and Tukey's HSD, Games-Howell and Dunnett comparisons.
 - **Paired and repeated measures:** sign test, McNemar, Bowker and marginal homogeneity tests for paired categories, Cochran's Q, Friedman's test with Kendall's W, Page's trend test, and repeated-measures ANOVA with Mauchly's test and Greenhouse-Geisser and Huynh-Feldt corrections.
@@ -23,26 +24,27 @@ All of it matches scipy.stats, statsmodels and R, at their accuracy or better.
 5. [Tails and quantiles](#5-tails-and-quantiles)
 6. [Random draws](#6-random-draws)
 7. [Special functions](#7-special-functions)
-8. [Hypothesis tests: conventions](#8-hypothesis-tests-conventions)
-9. [Means](#9-means)
-10. [Proportions and counts](#10-proportions-and-counts)
-11. [Rank tests](#11-rank-tests)
-12. [Distribution and normality tests](#12-distribution-and-normality-tests)
-13. [Variances and correlation](#13-variances-and-correlation)
-14. [Multiple testing](#14-multiple-testing)
-15. [Tests on DataFrame columns](#15-tests-on-dataframe-columns)
-16. [Analysis of variance](#16-analysis-of-variance)
-17. [Paired and matched outcomes](#17-paired-and-matched-outcomes)
-18. [Repeated measures](#18-repeated-measures)
-19. [Agreement between raters and Dunn's test](#19-agreement-between-raters-and-dunns-test)
-20. [Permutation tests and the bootstrap](#20-permutation-tests-and-the-bootstrap)
-21. [Kernel density estimation](#21-kernel-density-estimation)
-22. [Generalized linear models](#22-generalized-linear-models)
-23. [Survival analysis](#23-survival-analysis)
-24. [Linear mixed models](#24-linear-mixed-models)
-25. [Power analysis](#25-power-analysis)
-26. [Accuracy and validation](#26-accuracy-and-validation)
-27. [Quick reference](#27-quick-reference)
+8. [Fitting distributions and probability plots](#8-fitting-distributions-and-probability-plots)
+9. [Hypothesis tests: conventions](#10-hypothesis-tests-conventions)
+10. [Means](#11-means)
+11. [Proportions and counts](#12-proportions-and-counts)
+12. [Rank tests](#13-rank-tests)
+13. [Distribution and normality tests](#14-distribution-and-normality-tests)
+14. [Variances and correlation](#15-variances-and-correlation)
+15. [Multiple testing](#16-multiple-testing)
+16. [Tests on DataFrame columns](#17-tests-on-dataframe-columns)
+17. [Analysis of variance](#18-analysis-of-variance)
+18. [Paired and matched outcomes](#19-paired-and-matched-outcomes)
+19. [Repeated measures](#20-repeated-measures)
+20. [Agreement between raters and Dunn's test](#21-agreement-between-raters-and-dunns-test)
+21. [Permutation tests and the bootstrap](#22-permutation-tests-and-the-bootstrap)
+22. [Kernel density estimation](#23-kernel-density-estimation)
+23. [Generalized linear models](#24-generalized-linear-models)
+24. [Survival analysis](#25-survival-analysis)
+25. [Linear mixed models](#26-linear-mixed-models)
+26. [Power analysis](#27-power-analysis)
+27. [Accuracy and validation](#28-accuracy-and-validation)
+28. [Quick reference](#29-quick-reference)
 
 ## 1. Setup
 
@@ -51,7 +53,7 @@ import st "wotan/stats"
 import "core:fmt"
 ```
 
-The distributions and special functions allocate nothing except `sample`, which returns a slice to `delete`. The tests take slices and return their results by value; their scratch memory comes from `context.temp_allocator` and is released before they return. Only `p_adjust`, the DataFrame helpers of section 15, the ANOVA tables, Tukey's HSD, Games-Howell and Dunnett results (section 16), `paired_table` (section 17), the repeated-measures ANOVA results (section 18), Dunn's test (section 19), the permutation and bootstrap results when they keep their distributions (section 20), the density estimates and the slices from `kde_evaluate`, `kde_grid`, `kde_sample` and `gaussian_kde_sample` (section 21), the GLM results (section 22), the survival results (section 23) and the mixed model results (section 24) return memory to free. The power calculations of section 25 allocate nothing.
+The distributions and special functions allocate nothing except `sample`, which returns a slice to `delete`. The tests take slices and return their results by value; their scratch memory comes from `context.temp_allocator` and is released before they return. The fits of section 8 return their results by value, while its probability plots return memory to free. Otherwise only `p_adjust`, the DataFrame helpers of section 16, the ANOVA tables, Tukey's HSD, Games-Howell and Dunnett results (section 17), `paired_table` (section 18), the repeated-measures ANOVA results (section 19), Dunn's test (section 20), the permutation and bootstrap results when they keep their distributions (section 21), the density estimates and the slices from `kde_evaluate`, `kde_grid`, `kde_sample` and `gaussian_kde_sample` (section 22), the GLM results (section 23), the survival results (section 24) and the mixed model results (section 25) return memory to free. The power calculations of section 26 allocate nothing.
 
 ## 2. Distributions as values
 
@@ -118,16 +120,53 @@ Invalid parameters, such as a standard deviation of 0, and probabilities outside
 | `Gamma` | `shape` > 0, `scale` > 0 (the rate is 1 / scale) | x ≥ 0 | `gamma(shape, scale = scale)` |
 | `Beta` | `a`, `b` > 0 | 0 ≤ x ≤ 1 | `beta(a, b)` |
 | `Exponential` | `rate` > 0 | x ≥ 0 | `expon(scale = 1 / rate)` |
+| `Uniform` | `low` < `high` | low ≤ x ≤ high | `uniform(low, high - low)` |
+| `Cauchy` | `loc`, `scale` > 0 | all reals | `cauchy(loc, scale)` |
+| `Laplace` | `loc`, `scale` > 0: density e^(-\|x - loc\| / scale) / (2 scale) | all reals | `laplace(loc, scale)` |
+| `Logistic` | `loc`, `scale` > 0 | all reals | `logistic(loc, scale)` |
+| `Gumbel` | `loc`, `scale` > 0: the largest-value extreme value distribution | all reals | `gumbel_r(loc, scale)` |
+| `Weibull` | `shape` > 0, `scale` > 0: cdf 1 - e^(-(x/scale)^shape) | x ≥ 0 | `weibull_min(shape, scale = scale)` |
+| `Gen_Extreme` | `shape` ξ, `loc`, `scale` > 0: cdf e^(-(1 + ξz)^(-1/ξ)), z = (x - loc) / scale | 1 + ξz > 0 | `genextreme(-shape, loc, scale)` |
+| `Pareto` | `shape` > 0, `scale` > 0: sf (scale / x)^shape | x ≥ scale | `pareto(shape, scale = scale)` |
+| `Gen_Pareto` | `shape` ξ, `loc`, `scale` > 0: sf (1 + ξz)^(-1/ξ) | z ≥ 0 (and z ≤ -1/ξ for ξ < 0) | `genpareto(shape, loc, scale)` |
 | `Studentized_Range` | `k` > 1 groups, `df` > 0 (`+Inf` allowed) | x ≥ 0 | `studentized_range(k, df)`; `cdf`, `sf`, `ppf` and `isf` only |
 | `Noncentral_T` | `df` > 0 (`+Inf` gives the normal with mean nc), noncentrality `nc` (any real) | all reals | `nct(df, nc)` |
 | `Noncentral_Chi_Squared` | `df` > 0, `nc` ≥ 0 | x ≥ 0 | `ncx2(df, nc)` |
 | `Noncentral_F` | `d1`, `d2` > 0, `nc` ≥ 0 | x ≥ 0 | `ncf(d1, d2, nc)` |
 
-Degrees of freedom and shapes may be any positive real, not only integers. A density that is infinite at the edge of its support, such as Gamma with shape below 1 at 0, is `+Inf` there.
+Degrees of freedom and shapes may be any positive real, not only integers. A density that is infinite at the edge of its support, such as Gamma or Weibull with shape below 1 at 0, is `+Inf` there.
 
-Where a moment does not exist, `mean` and `variance` follow scipy: `+Inf` where the integral diverges (the mean of t with df ≤ 1, the variance of t with 1 < df ≤ 2, F's mean for d2 ≤ 2 and variance for d2 ≤ 4) and NaN where it is undefined (the variance of t with df ≤ 1).
+The extreme value distributions:
+- **`Gen_Extreme`** is the distribution of block maxima, such as annual maximum floods or sea levels. Shape 0 is the Gumbel distribution. A positive shape gives the heavy-tailed Fréchet type, bounded below at loc - scale/ξ, and a negative shape the Weibull type, bounded above there.
+- **`Gen_Pareto`** is the distribution of the excesses over a high threshold (peaks over threshold). Shape 0 is the exponential distribution.
+- **Sign convention.** Both use the shape convention of R (evd, extRemes) and of extreme value theory. scipy's `genextreme` uses the opposite sign (c = -ξ); its `genpareto` uses the same one.
+- **Shapes near 0.** All of their formulas are evaluated through log1p and expm1, so a shape of 1e-9 gives the Gumbel or exponential values to full precision.
+- **Moments.** The GEV and Weibull means and variances use a series for log Γ(1 + t). Γ(1 + 2t) - Γ(1 + t)² loses most of its digits for a Weibull with a large shape or a GEV with a shape near 0; the series does not.
 
-The noncentral distributions are those of the t, chi-squared and F statistics when the null hypothesis is false, and the power calculations of section 25 are built on them. With `nc = 0` each is the central distribution. Their mean and variance are NaN where they do not exist (the mean of the noncentral t for df ≤ 1, its variance for df ≤ 2, the noncentral F's mean for d2 ≤ 2 and variance for d2 ≤ 4), as in scipy. A cdf or sf takes 1 to 100 µs, a quantile up to a few milliseconds.
+```odin
+w := st.Weibull{shape = 2, scale = 3}
+fmt.printf("Weibull(2, 3): P(X > 10) = %.6g, median %.6f, mean %.6f\n", st.sf(w, 10), st.ppf(w, 0.5), st.mean(w))
+g := st.Gen_Extreme{shape = 0.2, loc = 0, scale = 1}
+fmt.printf("GEV(0.2): 100-year level isf(0.01) = %.6f, lower end of the support %.1f\n", st.isf(g, 0.01), st.ppf(g, 0))
+c := st.Cauchy{loc = 0, scale = 1}
+fmt.printf("Cauchy: P(X < -1e10) = %.6g, mean %v\n", st.cdf(c, -1e10), st.mean(c))
+```
+
+```
+Weibull(2, 3): P(X > 10) = 1.49453e-05, median 2.497664, mean 2.658681
+GEV(0.2): 100-year level isf(0.01) = 7.546826, lower end of the support -5.0
+Cauchy: P(X < -1e10) = 3.1831e-11, mean NaN
+```
+
+Where a moment does not exist, `mean` and `variance` follow scipy:
+- **`+Inf` where the integral diverges:**
+  - the mean of t with df ≤ 1 and the variance of t with 1 < df ≤ 2;
+  - F's mean for d2 ≤ 2 and variance for d2 ≤ 4;
+  - the Pareto mean for shape ≤ 1 and variance for shape ≤ 2;
+  - the GEV and generalized Pareto mean for shape ≥ 1 and variance for shape ≥ 1/2.
+- **NaN where it is undefined:** the variance of t with df ≤ 1, and both moments of the Cauchy distribution.
+
+The noncentral distributions are those of the t, chi-squared and F statistics when the null hypothesis is false, and the power calculations of section 26 are built on them. With `nc = 0` each is the central distribution. Their mean and variance are NaN where they do not exist (the mean of the noncentral t for df ≤ 1, its variance for df ≤ 2, the noncentral F's mean for d2 ≤ 2 and variance for d2 ≤ 4), as in scipy. A cdf or sf takes 1 to 100 µs, a quantile up to a few milliseconds.
 
 ## 4. Discrete distributions
 
@@ -136,10 +175,26 @@ The noncentral distributions are those of the t, chi-squared and F statistics wh
 | `Binomial` | `n` ≥ 0 trials (int), success probability `p` | 0 .. n | `binom(n, p)` |
 | `Poisson` | mean `lambda` ≥ 0 | 0, 1, 2, ... | `poisson(lambda)` |
 | `Negative_Binomial` | `n` > 0 successes (any real), success probability `p` | the failures before the n-th success | `nbinom(n, p)` |
+| `Geometric` | success probability 0 < `p` ≤ 1 | the trials up to and including the first success: 1, 2, ... | `geom(p)` |
+| `Hypergeometric` | `population`, `successes`, `draws` (ints) | the successes among `draws` items drawn without replacement: max(0, draws - population + successes) .. min(draws, successes) | `hypergeom(population, successes, draws)` |
 
 The value is passed as an `f64`. `pmf` of a non-integer is 0, and `cdf` and `sf` round the value down, so `cdf(d, 2.5)` is `cdf(d, 2)`. The probabilities use Loader's saddle-point form, as R does. It keeps full precision where the factorials of the textbook formula overflow or cancel, for example for a binomial with ten million trials.
 
-`ppf(d, p)` is the smallest k with `cdf(k) ≥ p`, and `isf(d, q)` the smallest k with `sf(k) ≤ q`, both as in scipy. So `ppf(d, 0)` is -1, and `ppf(d, 1)` is n for the binomial and `+Inf` for the unbounded distributions. Quantiles are returned as `f64` for that reason.
+`ppf(d, p)` is the smallest k with `cdf(k) ≥ p`, and `isf(d, q)` the smallest k with `sf(k) ≤ q`, both as in scipy. So `ppf(d, 0)` is one below the smallest value: -1 for most, 0 for the geometric. `ppf(d, 1)` is the largest value: n for the binomial, min(draws, successes) for the hypergeometric, and `+Inf` for the unbounded distributions. Quantiles are returned as `f64` for that reason.
+
+For the number of failures before the first success, use `Negative_Binomial{1, p}` instead of `Geometric`. The hypergeometric probabilities are R's: the pmf from Loader's binomial terms, and each tail summed from its own end.
+
+```odin
+h := st.Hypergeometric{population = 52, successes = 4, draws = 5}
+fmt.printf("aces in a poker hand: P(none) = %.6f, P(at least 2) = %.6f\n", st.pmf(h, 0), st.sf(h, 1))
+geo := st.Geometric{p = 1.0 / 6}
+fmt.printf("rolls until a six: mean %v, P(more than 10) = %.6f\n", st.mean(geo), st.sf(geo, 10))
+```
+
+```
+aces in a poker hand: P(none) = 0.658842, P(at least 2) = 0.041684
+rolls until a six: mean 6, P(more than 10) = 0.161506
+```
 
 ## 5. Tails and quantiles
 
@@ -164,7 +219,9 @@ A quantile beyond the range of `f64` is `±Inf`. An example is the 1e-300 quanti
 | normal, log-normal | `core:math/rand`'s normal |
 | gamma | Marsaglia and Tsang's method; shapes below 1 by multiplying with U^(1/shape) |
 | chi-squared, beta, t, F | from gammas and normals |
-| exponential | inversion |
+| exponential, uniform, Cauchy, Laplace, logistic, Gumbel, Weibull, GEV, Pareto, generalized Pareto | inversion of the cdf |
+| geometric | inversion: ⌈log U / log(1 - p)⌉ |
+| hypergeometric | inversion: the quantile of a uniform draw |
 | Poisson | multiplying uniforms for a mean below 10, Hörmann's PTRS above |
 | binomial | inversion for n·min(p, 1 - p) below 10, Hörmann's BTRS above |
 | negative binomial | a Poisson draw with a gamma-distributed mean |
@@ -194,7 +251,146 @@ The incomplete gamma function uses its series below x = a + 1 and a continued fr
 
 The normal quantile is Acklam's approximation with one Halley step, accurate to the last bits.
 
-## 8. Hypothesis tests: conventions
+## 8. Fitting distributions and probability plots
+
+`fit(x, D)` fits distribution type `D` to a sample by maximum likelihood. It returns a `Fit_Result(D)` and `ok`. The example fits the generalized extreme value distribution to the 65 annual maximum sea levels at Port Pirie, South Australia (1923–1987, in metres). This is the example of Coles' *An Introduction to Statistical Modeling of Extreme Values* (2001):
+
+```odin
+port_pirie := []f64{4.03, 3.83, 3.65, 3.88, 4.01, 4.08, 4.18, 3.80, 4.36, 3.96, /* ... 65 values */}
+
+fit, ok := st.fit(port_pirie, st.Gen_Extreme)
+fmt.printf("shape %.4f (%.4f)  loc %.4f (%.4f)  scale %.4f (%.4f)\n",
+    fit.dist.shape, fit.se[0], fit.dist.loc, fit.se[1], fit.dist.scale, fit.se[2])
+fmt.printf("log-likelihood %.4f, AIC %.4f\n", fit.log_likelihood, fit.aic)
+fmt.printf("100-year return level %.4f m\n", st.isf(fit.dist, 0.01))
+
+gum, _ := st.fit(port_pirie, st.Gumbel)
+fmt.printf("Gumbel: loc %.4f, scale %.4f, AIC %.4f\n", gum.dist.loc, gum.dist.scale, gum.aic)
+```
+
+```
+shape -0.0501 (0.0983)  loc 3.8747 (0.0279)  scale 0.1980 (0.0202)
+log-likelihood 4.3391, AIC -2.6781
+100-year return level 4.6884 m
+Gumbel: loc 3.8694, scale 0.1949, AIC -4.4354
+```
+
+These are Coles' estimates:
+- location 3.87, scale 0.198 and shape -0.050, with standard errors 0.028, 0.020 and 0.098;
+- a 100-year return level of 4.69 m.
+
+The shape is within half a standard error of 0. The Gumbel distribution (shape 0) has the lower AIC, so the simpler model is enough.
+
+`fit.dist` is an ordinary distribution value, so every procedure of sections 2 to 6 applies to it. Above, `isf(fit.dist, 0.01)` is the level exceeded with probability 1% in a year.
+
+### The result
+
+| Field | Meaning |
+|---|---|
+| `dist` | the fitted distribution, a value of type `D` |
+| `se`, `cov` | standard errors and their covariance matrix, by field of `D` in order (for `Gen_Extreme`: shape, loc, scale); NaN for fixed parameters and unused fields |
+| `log_likelihood` | the maximized log-likelihood |
+| `aic`, `bic` | -2 log L + 2k and -2 log L + k log n, as R computes them |
+| `n`, `k` | the number of observations and of estimated parameters |
+| `converged` | the gradient vanishes and the Hessian is negative definite at the estimate |
+
+The standard errors come from the observed information: the inverse of minus the Hessian of the log-likelihood at the maximum. R's `fitdistr` and statsmodels do the same.
+
+### The distributions
+
+| Procedure | Estimate |
+|---|---|
+| `fit_normal`, `fit_log_normal` | the mean and the standard deviation with divisor n (of log x for the log-normal) |
+| `fit_exponential` | rate 1 / mean |
+| `fit_uniform` | the smallest and largest value |
+| `fit_laplace` | the median and the mean absolute deviation from it |
+| `fit_pareto` | scale = the smallest value, shape = n / Σ log(x / scale) |
+| `fit_poisson`, `fit_geometric` | λ = mean; p = 1 / mean |
+| `fit_binomial(x, trials)` | p = mean / trials, for a known number of trials |
+| `fit_gamma`, `fit_beta`, `fit_weibull` | numerical |
+| `fit_gumbel`, `fit_logistic`, `fit_cauchy` | numerical |
+| `fit_gen_extreme` | numerical |
+| `fit_gen_pareto(x, loc)` | numerical, for the excesses over a known threshold `loc` |
+| `fit_negative_binomial` | numerical, both n (any real > 0) and p |
+
+`fit(x, D)` calls the procedure for `D`. The binomial and the generalized Pareto distribution need an extra argument, so call `fit_binomial` and `fit_gen_pareto` directly.
+
+The procedures down to `fit_binomial` have closed forms. The others maximize the log-likelihood numerically:
+1. **Start:** a moment estimate. The GEV uses probability weighted moments and the gamma Minka's approximation.
+2. **L-BFGS** from there, with positive parameters on the log scale.
+3. **Newton steps** on the analytic gradient, until the estimate stops changing.
+
+**Parameters without standard errors.** The ends of the uniform and the Pareto scale sit on the edge of the data. The likelihood has no interior maximum in them, so they get no standard error (NaN).
+
+**The Laplace standard errors.** The Laplace location sits at a kink of the likelihood. Its standard errors come from the Fisher information instead: scale / √n for both parameters.
+
+`ok` is false when the data don't allow a fit:
+- fewer than two values (three for the GEV), or a NaN or infinite value;
+- values outside the support:
+  - x ≤ 0 for the gamma, Weibull, log-normal and Pareto;
+  - x outside (0, 1) for the beta;
+  - non-integers or negative counts for the discrete distributions;
+  - values below `loc` for the generalized Pareto;
+- all values equal;
+- a negative binomial sample whose variance (with divisor n) is at most its mean. Its likelihood keeps growing as n → ∞, which is the Poisson limit, so fit a Poisson instead.
+
+**No maximum in the interior.** Sometimes the likelihood has no maximum inside the parameter space. An example is a GEV fitted to very few points, whose likelihood is unbounded for shapes below -1. The fit then returns its last estimate with `converged = false`. The GEV and GPD estimates are regular, with the usual standard errors, for shapes above -1/2.
+
+### Choosing between distributions
+
+The AIC compares fits with different numbers of parameters; lower is better. The example uses the lifetimes, in millions of revolutions, of 23 ball bearings (Lieblein and Zelen, 1956):
+
+```
+weibull      AIC 231.38  Weibull{shape = 2.102058875194621, scale = 81.87833405163154}
+gamma        AIC 230.06  Gamma{shape = 4.025414617929466, scale = 17.942089121551575}
+log_normal   AIC 230.26  Log_Normal{mu = 4.1504544938938315, sigma = 0.5216493340456834}
+exponential  AIC 244.87  Exponential{rate = 0.013845746345926942}
+```
+
+The gamma, log-normal and Weibull fit about equally well. The exponential, a constant failure rate, does not.
+
+You can test the data against a fitted distribution with `ks_test_one_sample(x, fit.dist)` (section 13). The p-value is too large, though, because the parameters were estimated from the same data, so use it only as a rough check.
+
+### Probability plots
+
+`prob_plot(x, dist)` returns the data of a probability (Q-Q) plot, as `scipy.stats.probplot` does: the sample sorted, the distribution's quantiles at plotting positions, and a least-squares line through the points. A sample from the distribution lies close to the line. `plot.qq_png` draws it:
+
+```odin
+pp, _ := st.prob_plot(port_pirie, fit.dist)
+defer st.prob_plot_destroy(&pp)
+fmt.printf("probability plot: r = %.4f, slope %.4f, intercept %.4f\n", pp.r, pp.slope, pp.intercept)
+cfg := plot.PlotConfig {
+    width      = 640,
+    height     = 480,
+    title      = "Port Pirie annual maxima against the fitted GEV",
+    show_grid  = true,
+    line_style = .Dashed,
+}
+plot.qq_png(pp.theoretical, pp.ordered, pp.slope, pp.intercept, "stats_qq_gev.png", cfg)    // import plot "wotan/plot"
+```
+
+```
+probability plot: r = 0.9973, slope 1.0349, intercept -0.1360
+```
+
+![65 annual maximum sea levels against the quantiles of the fitted GEV, close to a dashed reference line](images/stats_qq_gev.png)
+
+| Field of `Prob_Plot` | Meaning |
+|---|---|
+| `theoretical` | the distribution's quantiles at the plotting positions |
+| `ordered` | the sample, sorted ascending |
+| `slope`, `intercept` | the least-squares line `ordered ≈ intercept + slope · theoretical` |
+| `r` | the correlation of the two, the probability plot correlation coefficient |
+
+Against a fitted distribution the line is close to the diagonal (slope 1, intercept 0). Against a standard location-scale distribution, such as `Normal{0, 1}`, the intercept and slope estimate the location and scale.
+
+The third argument picks the plotting positions:
+- `.Filliben` (the default) is scipy's choice: (i - 0.3175) / (n + 0.365), with 1 - 0.5^(1/n) and 0.5^(1/n) at the ends;
+- `.R_Ppoints` is R's `ppoints`, used by `qqnorm`: (i - a) / (n + 1 - 2a), with a = 3/8 for n ≤ 10 and 1/2 above.
+
+`plotting_positions(n, method)` returns the positions themselves. `prob_plot` needs at least two finite values. Free its result with `prob_plot_destroy`.
+
+## 9. Hypothesis tests: conventions
 
 Every test returns a result struct and `ok`:
 
@@ -252,7 +448,7 @@ The data are Student's 1908 sleep data: extra hours of sleep of ten patients und
 | `Fleiss_Result` | `kappa`, `std_error`, `statistic`, `p_value` | `fleiss_kappa` |
 | `Dunn_Result` | `pairs` (`Dunn_Pair`: `i`, `j`, `diff`, `std_error`, `statistic`, `p_value`, `p_adjusted`), `mean_ranks` | `dunn_test` |
 
-## 9. Means
+## 10. Means
 
 | Procedure | Tests | Like |
 |---|---|---|
@@ -265,7 +461,7 @@ The data are Student's 1908 sleep data: extra hours of sleep of ten patients und
 
 `estimate` is the mean or the difference of means, and the interval is around it. For data with a large common offset, such as prices near 10^6 that differ in the decimals, the means are taken relative to a value of the sample, so their difference keeps its digits.
 
-## 10. Proportions and counts
+## 11. Proportions and counts
 
 ```odin
 party := []f64{762, 327, 468, 484, 239, 477} // rows: women, men; columns: three parties
@@ -306,12 +502,12 @@ Mendel: 682 of 925, p = 0.3825, 95% CI [0.7077, 0.7654]
 
 **Chi-squared tests:**
 - `chi_square_test` with `expected = nil` tests equal frequencies. Given expected counts must have the same total as the observed ones. `ddof` lowers the degrees of freedom k - 1 for parameters estimated from the data.
-- `chi_square_contingency` takes the table row-major with its number of columns. `crosstab` (section 15) builds one from two DataFrame columns. A 2 x 2 table gets Yates' continuity correction unless `correction = false`. The optional `expected` slice receives the expected counts. Every row and column must have a positive total.
+- `chi_square_contingency` takes the table row-major with its number of columns. `crosstab` (section 16) builds one from two DataFrame columns. A 2 x 2 table gets Yates' continuity correction unless `correction = false`. The optional `expected` slice receives the expected counts. Every row and column must have a positive total.
 - Both take `divergence` for the Cressie-Read family: `.Pearson` (the usual statistic), `.Log_Likelihood` (the G-test), `.Freeman_Tukey`, `.Mod_Log_Likelihood`, `.Neyman`, `.Cressie_Read`.
 
 **Fisher's test** reports the sample odds ratio ad / (bc), as scipy does; R reports the conditional maximum-likelihood estimate instead. `.Less` tests for an odds ratio below 1. A table with a zero row or column total gives p = 1 and a NaN odds ratio.
 
-## 11. Rank tests
+## 12. Rank tests
 
 | Procedure | Tests | Auto is exact when |
 |---|---|---|
@@ -332,7 +528,7 @@ The asymptotic p-values correct for ties. The Mann-Whitney approximation applies
 
 **Exact distributions.** The exact Mann-Whitney distribution is counted in 128-bit integers while the number of arrangements fits (up to about 60 x 60 values), and in floating point beyond. The Wilcoxon and Kendall distributions are built in floating point for any size. All three agree with integer counts to about 1e-14. Asking for `method = .Exact` on data with ties ignores the ties.
 
-## 12. Distribution and normality tests
+## 13. Distribution and normality tests
 
 | Procedure | Tests | Like |
 |---|---|---|
@@ -355,7 +551,7 @@ The asymptotic p-values correct for ties. The Mann-Whitney approximation applies
 
 **Anderson-Darling** estimates the mean and standard deviation from the data. `critical_values[i]` belongs to the significance level `ANDERSON_LEVELS[i]` (15, 10, 5, 2.5 and 1 %): A² above it rejects normality at that level. `p_value` is D'Agostino and Stephens' approximation, as statsmodels' `normal_ad`.
 
-## 13. Variances and correlation
+## 14. Variances and correlation
 
 | Procedure | Tests | Like |
 |---|---|---|
@@ -371,7 +567,7 @@ The asymptotic p-values correct for ties. The Mann-Whitney approximation applies
 
 **Kendall** handles ties (tau-b). `.Auto` is exact without ties for up to 33 pairs; otherwise it uses the normal approximation with the variance corrected for ties. Its run time is O(n log n). Spearman and Kendall leave the interval NaN.
 
-## 14. Multiple testing
+## 15. Multiple testing
 
 `p_adjust(p, method)` returns the adjusted p-values in the original order; delete the slice. Hypothesis i is rejected at level α when its adjusted value is at most α. This is statsmodels' `multipletests` and R's `p.adjust`.
 
@@ -400,7 +596,7 @@ BH   [0.025, 0.05, 0.05, 0.025, 0.2]
 | `.BH` | false discovery rate | Benjamini-Hochberg |
 | `.BY` | false discovery rate | Benjamini-Yekutieli; any dependence |
 
-## 15. Tests on DataFrame columns
+## 16. Tests on DataFrame columns
 
 The tests take slices. These helpers take them from a DataFrame:
 
@@ -434,7 +630,7 @@ Levene (median): W = 4.4769, p = 0.0378
 
 For a contingency table, pass `t.counts` and `t.cols` of a `crosstab` result to `chi_square_contingency`.
 
-## 16. Analysis of variance
+## 17. Analysis of variance
 
 ### One-way
 
@@ -589,9 +785,9 @@ Type II is the usual choice. It tests each main effect with full power when the 
 
 The sums of squares come from a QR decomposition of the design, not from subtracting two residual sums. A small effect beside a large residual keeps its digits. Unbalanced designs and empty cells are allowed. When a cell is empty, the interaction loses the degrees of freedom that the data cannot estimate, as in R.
 
-## 17. Paired and matched outcomes
+## 18. Paired and matched outcomes
 
-These tests compare two or more measurements taken on the same subjects: before and after a treatment, two raters on the same cases, or several treatments that each subject receives. Pairing removes the differences between subjects, so these tests can detect smaller effects than the tests for independent samples. For paired numbers, see also `t_test_paired` (section 9) and `wilcoxon_signed_rank` (section 11).
+These tests compare two or more measurements taken on the same subjects: before and after a treatment, two raters on the same cases, or several treatments that each subject receives. Pairing removes the differences between subjects, so these tests can detect smaller effects than the tests for independent samples. For paired numbers, see also `t_test_paired` (section 10) and `wilcoxon_signed_rank` (section 12).
 
 | Procedure | Tests | Like |
 |---|---|---|
@@ -661,11 +857,11 @@ hom, _ := st.marginal_homogeneity(t.counts)
 q, _ := st.cochran_q_from_df(&df, {"treatment_a", "treatment_b", "treatment_c"})
 ```
 
-For paired numeric columns, `paired_values` (section 15) gives the two slices for `sign_test_paired`.
+For paired numeric columns, `paired_values` (section 16) gives the two slices for `sign_test_paired`.
 
-## 18. Repeated measures
+## 19. Repeated measures
 
-In a repeated-measures design every subject is measured under every condition: the same patients at several visits, the same participants in each version of a task. The subjects differ from each other far more than the conditions do, so the tests here compare the conditions *within* each subject. For two conditions, use the paired tests of sections 9 and 11 (`t_test_paired`, `wilcoxon_signed_rank`). For more, there are three tests:
+In a repeated-measures design every subject is measured under every condition: the same patients at several visits, the same participants in each version of a task. The subjects differ from each other far more than the conditions do, so the tests here compare the conditions *within* each subject. For two conditions, use the paired tests of sections 10 and 12 (`t_test_paired`, `wilcoxon_signed_rank`). For more, there are three tests:
 
 | Procedure | Question | Like |
 |---|---|---|
@@ -702,7 +898,7 @@ The exact computation enumerates the k! orderings of each distinct pattern of ra
 - **`subject[i]`** says whose measurement it is.
 - **`within[f][i]`** is its level in factor f.
 
-Subjects and levels can be any non-negative integers. Every subject needs exactly one value in every cell, so the design must be balanced. With `aggregate = true`, several values in one cell are averaged first, which matches statsmodels' `aggregate_func = "mean"`. A subject with a missing cell gives `ok = false`; leave such subjects out, or use a mixed model (section 24), which allows them.
+Subjects and levels can be any non-negative integers. Every subject needs exactly one value in every cell, so the design must be balanced. With `aggregate = true`, several values in one cell are averaged first, which matches statsmodels' `aggregate_func = "mean"`. A subject with a missing cell gives `ok = false`; leave such subjects out, or use a mixed model (section 25), which allows them.
 
 `anova_rm_from_df(&df, response, subject, within)` reads long-format columns from a DataFrame. The response is numeric, and the subject and factors are String, Int or Bool columns. Rows with a null are left out.
 
@@ -780,7 +976,7 @@ session     2.7260       4       96    0.03372    0.06251    0.05523  0.6168  0.
 
 The uncorrected F test is significant at 5%. Mauchly's test, however, rejects sphericity clearly, and after either correction the result is no longer significant. These are the numbers Howell reports from R. The rank tests are less affected by the unequal correlations: both find a change across the sessions, and Page's test finds a rising trend.
 
-## 19. Agreement between raters and Dunn's test
+## 20. Agreement between raters and Dunn's test
 
 When several people (or instruments, or models) classify or score the same subjects, the question is how far they agree beyond what chance alone would give. The agreement coefficients here are 1 for perfect agreement, 0 for agreement at the level expected by chance, and negative below that.
 
@@ -853,7 +1049,7 @@ The first table is the agreement example of SAS's PROC FREQ documentation, and t
 
 ### Cohen's kappa
 
-`cohen_kappa` takes the k x k table of the two raters' classifications as a row-major slice, like the tables of section 17: `table[i * k + j]` counts the subjects that the first rater put in category i and the second in category j. kappa compares the share of subjects on the diagonal with the share that two raters with these margins would reach by chance.
+`cohen_kappa` takes the k x k table of the two raters' classifications as a row-major slice, like the tables of section 18: `table[i * k + j]` counts the subjects that the first rater put in category i and the second in category j. kappa compares the share of subjects on the diagonal with the share that two raters with these margins would reach by chance.
 
 It returns a `Kappa_Result`:
 
@@ -893,10 +1089,10 @@ alpha is NaN when no unit has two values or when all values are equal.
 
 ### Dunn's test
 
-A significant Kruskal-Wallis test (section 11) says that some groups differ, not which ones. `dunn_test(samples, adjust)` compares every pair:
+A significant Kruskal-Wallis test (section 12) says that some groups differ, not which ones. `dunn_test(samples, adjust)` compares every pair:
 - It ranks all values together, ties getting their mean rank, as the Kruskal-Wallis test does.
 - For groups i and j, z is the difference of their mean ranks divided by its standard error under the null. The variance is corrected for ties.
-- The two-sided p-values are adjusted with `p_adjust` (section 14), by Holm's method unless `adjust` says otherwise.
+- The two-sided p-values are adjusted with `p_adjust` (section 15), by Holm's method unless `adjust` says otherwise.
 
 It returns a `Dunn_Result` to free with `dunn_destroy`. `mean_ranks` holds each group's mean rank, and `pairs` holds one `Dunn_Pair{i, j, diff, std_error, statistic, p_value, p_adjusted}` per pair, in the order (0, 1), (0, 2), ..., (1, 2), .... `diff` is the mean rank of group i minus that of group j, and `p_value` is unadjusted. When all values are equal, the statistics and p-values are NaN.
 
@@ -914,7 +1110,7 @@ f, _ := st.fleiss_kappa_from_df(&df, {"rater_a", "rater_b", "rater_c"})
 a, _ := st.krippendorff_alpha_from_df(&df, {"rater_a", "rater_b", "rater_c"}, .Ordinal)
 ```
 
-For Dunn's test, `grouped_values` (section 15) splits a column by groups:
+For Dunn's test, `grouped_values` (section 16) splits a column by groups:
 
 ```odin
 g, _ := st.grouped_values(&df, "score", "speaker")
@@ -923,7 +1119,7 @@ d, _ := st.dunn_test(g.samples)
 defer st.dunn_destroy(&d)
 ```
 
-## 20. Permutation tests and the bootstrap
+## 21. Permutation tests and the bootstrap
 
 The tests of the earlier sections each come with a formula for the distribution of their statistic. Resampling needs no such formula: it recomputes the statistic on rearranged or resampled copies of the data, and reads the answer from those values. This works for any statistic you can compute, such as a trimmed mean, a ratio of medians or a difference of two correlations, and it needs no assumption about the shape of the data.
 
@@ -1020,7 +1216,7 @@ The first two tests are exact. The two-sided p-value of the means is 7/429 = 0.0
 
 **Speed.** The statistic is called once per rearrangement or resample, so the cost is n_resamples times that of the statistic. A permutation test of two samples of 50 with 9999 rearrangements takes about 12 ms. A BCa bootstrap of 9999 resamples of 50 values takes about 6 ms. Scratch memory comes from `context.temp_allocator` and is released before they return; the statistic may use the temp allocator too.
 
-## 21. Kernel density estimation
+## 22. Kernel density estimation
 
 A kernel density estimate is a smooth version of a histogram. It places a small bump, the *kernel*, on every observation and averages them. The width of the bumps, the *bandwidth*, decides how smooth the result is. Too small a bandwidth gives a spike at every observation; too large a bandwidth hides the shape of the data, such as two peaks. Choosing the bandwidth matters far more than choosing the kernel.
 
@@ -1164,7 +1360,7 @@ The result holds `d`, `n`, `neff`, `factor`, the kernel `covariance` (d x d, row
 
 For one variable, `gaussian_kde` with rows of length 1 is scipy's univariate estimate; `kde` with `bandwidth = factor * sd` gives the same densities.
 
-## 22. Generalized linear models
+## 23. Generalized linear models
 
 A generalized linear model relates the mean μ of a response to predictors through a link function: g(μ) = Xβ + offset. The response follows a distribution of the chosen family. `glm` fits it by iteratively reweighted least squares (Fisher scoring), like statsmodels' `GLM` and R's `glm`.
 
@@ -1305,7 +1501,7 @@ The negative binomial's standard errors are those of the GLM at the estimated α
 
 The coefficients come from a QR decomposition of the weighted design at every step, not from the normal equations. Each step solves for the change in β from the working residuals, so data far from zero (values near 10^6) keep their digits.
 
-## 23. Survival analysis
+## 24. Survival analysis
 
 Survival data record how long subjects last until an event: death, relapse, failure, default. Some subjects are still event-free when the study ends or when they drop out. Their times are *censored*: the event lies somewhere after the last time they were seen. Every procedure here takes the times and an event flag per subject: `true` when the event happened at that time, `false` when the subject was censored then.
 
@@ -1463,7 +1659,7 @@ Prediction and output:
 
 The covariates are centred before fitting, so values far from zero (near 10^6) lose no digits in the information matrix. The partial likelihood, score and information are summed with compensated sums. Newton's method stops after a step below 1e-8 has been followed by one more step, which leaves the coefficients at full double precision.
 
-## 24. Linear mixed models
+## 25. Linear mixed models
 
 A linear mixed model is a regression for grouped data: repeated measurements of the same pigs, pupils in the same schools, readings from the same machines. Observations in one group share effects that a plain regression would treat as independent noise. The model is
 
@@ -1593,7 +1789,7 @@ Free `pred` and `pop` with `delete` (or pass an allocator).
 fit, ok := st.mixed_from_df(&df, "Weight", {"Time"}, "Pig", {"Time"})
 ```
 
-## 25. Power analysis
+## 26. Power analysis
 
 The power of a test is the probability that it rejects the null hypothesis when the true effect has a given size. Power analysis links four quantities: the effect size, the sample size, the significance level alpha and the power. Given any three, the fourth follows. The usual question before a study is how many observations give 80% or 90% power for the smallest effect worth finding.
 
@@ -1626,7 +1822,7 @@ Cohen's conventions for small, medium and large effects are d = 0.2, 0.5, 0.8; h
 
 These are statsmodels' `TTestPower`, `TTestIndPower`, `NormalIndPower`, `FTestAnovaPower` and `GofChisquarePower`. `power_f_test` with the default ncc = 1 is R's `pwr.f2.test` with f² = R² change / (1 − R²). alpha defaults to 0.05, `alternative` to `.Two_Sided`, and `ratio` to 1. The power is NaN for invalid arguments, such as alpha outside (0, 1) or a sample too small for one degree of freedom.
 
-The alternatives are those of the tests in section 8. For `.Greater` the power exceeds alpha only for d > 0, and for `.Less` only for d < 0. A two-sided test counts rejections in both tails. With no effect at all, the power equals alpha.
+The alternatives are those of the tests in section 9. For `.Greater` the power exceeds alpha only for d > 0, and for `.Less` only for d < 0. A two-sided test counts rejections in both tails. With no effect at all, the power equals alpha.
 
 ### Solving for the missing quantity
 
@@ -1685,7 +1881,7 @@ fmt.printf("P(T > 1.9845) = %.4f\n", st.sf(t, 1.9845)) // 0.6969
 
 Likewise ANOVA and F tests use `Noncentral_F`, and chi-squared tests `Noncentral_Chi_Squared`. Use the distributions directly for tests the procedures above do not cover, such as unequal group sizes in an ANOVA (the noncentrality is Σ n_i (μ_i − μ)² / σ²).
 
-## 26. Accuracy and validation
+## 27. Accuracy and validation
 
 ### Distributions
 
@@ -1718,6 +1914,31 @@ The random draws were tested against the cdf:
 - `norm_inv`, `kendall_tau` and `spearman_rho` in `finance`;
 - `digamma` in `tensor` and the GARCH t and GED likelihoods.
 
+The uniform, Cauchy, Laplace, logistic, Gumbel, Weibull, GEV, Pareto, generalized Pareto, geometric and hypergeometric distributions were compared with 50-digit mpmath: 4,762 values of every procedure.
+- **Continuous references:** their closed forms.
+- **Hypergeometric references:** term-by-term sums of the tails.
+- **Coverage:** probabilities down to 1e-300; GEV shapes of ±1e-9 and GPD shapes of 1e-7; Weibull shape 1000; densities at the ends of the support; hypergeometric populations up to 10^6.
+
+All but eight are within 1e-13. The eight are GEV lower-tail probabilities below 1e-296, within 3.7e-13. There the cdf is e^(-t) with t near 690, so one rounding of t already costs 1.5e-13.
+
+Two things keep these distributions accurate in the far tails:
+- **The rounding of the standardized value.** (x - loc) / scale is carried with its rounding error, by a two-sum and an fma residual. Without that, a Weibull with shape 1000 would lose 7e-11 at sf = 1e-300.
+- **The upper end of the support.** Next to the finite end of a GEV or generalized Pareto distribution, sf keeps its precision.
+
+Discrete quantiles and the draws were checked as for the other distributions. `stats_distributions_more_test` checks 802 of these values with a tolerance of 1e-12.
+
+### Fitting and probability plots
+
+29 fits of 18 distributions were compared with the maximum found at 40 digits: Newton's method in mpmath, with the standard errors from the 40-digit inverse observed information.
+- **Data:** the published datasets of section 8, Coles' daily rainfall over 30 mm, Bliss and Fisher's red mites, von Bortkiewicz's horse kicks, and fixed beta, GEV, GPD, geometric and Cauchy samples.
+- **Estimates and log-likelihoods:** within 2e-13.
+- **Standard errors:** within 1e-9. They come from Richardson-extrapolated differences of the analytic gradient.
+- **Published values:** the fits reproduce Coles' Port Pirie GEV and rainfall GPD with their standard errors, and Bliss and Fisher's negative binomial k = 1.025.
+- **scipy 1.10:** its `fit` never found a higher likelihood. On Port Pirie it stops 1.4e-7 below the maximum.
+- **Data far from 0:** data near 5e8 fit as well as the same data near 0.
+
+`prob_plot` matches scipy's `probplot` and R's `ppoints` to 4e-15. `stats_fit_test` checks all of this, with tolerances 1e-11 for the estimates and 1e-7 for the standard errors.
+
 ### Hypothesis tests
 
 5,051 results were compared on generated data: normal, skewed, heavy-tailed, with ties, and with a large common offset (values near 10^6 that differ in the decimals). Sample sizes ran from 2 to 20,000, and every alternative and option was covered. The references were:
@@ -1745,7 +1966,7 @@ The p-values were compared down to 1e-296. Below about 1e-200, a p-value from a 
 
 The exact null distributions were also checked against integer counts of the arrangements, permutations and lattice paths, at sizes beyond scipy's exact methods: Mann-Whitney 60 x 70, Wilcoxon with 80 differences, Kendall with 50 pairs and the one-sided two-sample Kolmogorov-Smirnov test with 1000 x 1500 values. They agree to 2.3e-14.
 
-`stats_tests_test` checks the tests on published data with known answers (Student's sleep data, Mendel's peas, the tea-tasting and twin-conviction tables, the Hollander & Wolfe examples of R's documentation), the exact distributions above, the conventions of section 8 and the DataFrame helpers.
+`stats_tests_test` checks the tests on published data with known answers (Student's sleep data, Mendel's peas, the tea-tasting and twin-conviction tables, the Hollander & Wolfe examples of R's documentation), the exact distributions above, the conventions of section 9 and the DataFrame helpers.
 
 ### Analysis of variance
 
@@ -1918,7 +2139,7 @@ statsmodels 0.13.5 has two further problems:
 
 `stats_power_test` checks 45 distribution values, 17 powers and 10 solutions against these references with a tolerance of 1e-12, and the conventions, draws and effect sizes.
 
-## 27. Quick reference
+## 28. Quick reference
 
 ### Distributions
 
@@ -1938,6 +2159,17 @@ statsmodels 0.13.5 has two further problems:
 | binomial | `Binomial{n, p}` | `binomial_` |
 | Poisson | `Poisson{lambda}` | `poisson_` |
 | negative binomial | `Negative_Binomial{n, p}` | `negative_binomial_` |
+| uniform | `Uniform{low, high}` | `uniform_` |
+| Cauchy | `Cauchy{loc, scale}` | `cauchy_` |
+| Laplace | `Laplace{loc, scale}` | `laplace_` |
+| logistic | `Logistic{loc, scale}` | `logistic_` |
+| Gumbel | `Gumbel{loc, scale}` | `gumbel_` |
+| Weibull | `Weibull{shape, scale}` | `weibull_` |
+| generalized extreme value | `Gen_Extreme{shape, loc, scale}` | `gen_extreme_` |
+| Pareto | `Pareto{shape, scale}` | `pareto_` |
+| generalized Pareto | `Gen_Pareto{shape, loc, scale}` | `gen_pareto_` |
+| geometric | `Geometric{p}` | `geometric_` |
+| hypergeometric | `Hypergeometric{population, successes, draws}` | `hypergeometric_` |
 
 | Group | Takes |
 |---|---|
@@ -1946,6 +2178,19 @@ statsmodels 0.13.5 has two further problems:
 | `cdf`, `sf`, `ppf`, `isf`, `mean`, `variance`, `random`, `sample` | all |
 
 Special functions: `gamma_p`, `gamma_q`, `gamma_pq`, `gamma_p_inv`, `gamma_q_inv`, `beta_inc`, `beta_inc_c`, `beta_inc_pair`, `beta_inc_inv`, `beta_inc_inv_pair`, `log_beta`, `log_gamma`, `expm1`, `log1pmx`, `erf_inv`, `erfc_inv`, `digamma`, `trigamma`.
+
+### Fitting and probability plots
+
+| Procedure | Returns |
+|---|---|
+| `fit(x, D)` | `Fit_Result(D)` for any of the types below but `Binomial` |
+| `fit_normal`, `fit_log_normal`, `fit_exponential`, `fit_gamma`, `fit_beta`, `fit_uniform`, `fit_laplace`, `fit_logistic`, `fit_cauchy`, `fit_gumbel`, `fit_weibull`, `fit_gen_extreme`, `fit_pareto`, `fit_poisson`, `fit_geometric`, `fit_negative_binomial` | `Fit_Result` of that distribution |
+| `fit_gen_pareto(x, loc)`, `fit_binomial(x, trials)` | with the fixed threshold or number of trials |
+| `prob_plot(x, dist, positions)` | `Prob_Plot{theoretical, ordered, slope, intercept, r}`; free with `prob_plot_destroy` |
+| `plotting_positions(n, method)` | the plotting positions (`.Filliben` or `.R_Ppoints`) |
+| `plot.qq_png(theoretical, ordered, slope, intercept, path, config)` | the plot as a PNG |
+
+Types: `Fit_Result`, `Prob_Plot`, `Plotting_Positions`.
 
 ### Hypothesis tests
 

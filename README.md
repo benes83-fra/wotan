@@ -45,7 +45,8 @@ Wotan is a library for data analysis and quantitative finance in Odin. It starte
 - Date, time and datetime arithmetic to the nanosecond; durations; time zones
 
 **Statistics** (`stats`)
-- Distributions: normal, log-normal, t, chi-squared, F, gamma, beta, exponential, binomial, Poisson, negative binomial, and noncentral t, chi-squared and F. Each has densities, tails and quantiles accurate far into the tails, moments and random draws
+- Distributions: normal, log-normal, t, chi-squared, F, gamma, beta, exponential, uniform, Cauchy, Laplace, logistic, Gumbel, Weibull, generalized extreme value, Pareto, generalized Pareto, binomial, Poisson, negative binomial, geometric, hypergeometric, and noncentral t, chi-squared and F. Each has densities, tails and quantiles accurate far into the tails, moments and random draws
+- Fitting distributions: maximum likelihood fits with standard errors and AIC for 18 distributions; probability (Q-Q) plots
 - Special functions: incomplete gamma and beta functions and their inverses, digamma, trigamma
 - Hypothesis tests: t (Student, Welch, paired), z, binomial and proportion tests, chi-squared, Fisher's exact, Mann–Whitney, Wilcoxon, Kruskal–Wallis, Kolmogorov–Smirnov, Shapiro–Wilk, Anderson–Darling, Jarque–Bera, Levene, Bartlett, correlation tests; multiple-testing corrections
 - ANOVA: one-way (also Welch and Brown–Forsythe), factorial with Type I/II/III sums of squares, Tukey's HSD, Games–Howell, Dunnett
@@ -100,7 +101,7 @@ Wotan is a library for data analysis and quantitative finance in Odin. It starte
 
 **Data sources and output** (`net`, `plot`)
 - Yahoo Finance prices, dividends, splits and option chains; one ticker as arrays or several matched by date; CBOE index histories such as the VIX ([data in and out guide](docs/data_io_guide.md))
-- PNG charts: line, multi-line, scatter, histogram, bar and heatmap
+- PNG charts: line, multi-line, scatter, histogram, Q-Q, bar and heatmap
 
 ## Getting started
 
@@ -308,7 +309,7 @@ wotan/
 ├── parquet/            Parquet format: Thrift metadata, encodings, Snappy
 ├── zstd/               Zstandard compression and decompression
 ├── linalg/             matrices and decompositions (LU, QR, SVD, eigen, Cholesky)
-├── stats/              distributions, hypothesis tests, ANOVA, repeated measures, agreement, resampling, KDE, GLMs, survival, mixed models, power
+├── stats/              distributions and fitting, hypothesis tests, ANOVA, repeated measures, agreement, resampling, KDE, GLMs, survival, mixed models, power
 ├── analytics/          time series, statistical tests, Kalman filters, GARCH
 │   └── ML/             classical machine learning
 ├── tensor/             autograd engine
