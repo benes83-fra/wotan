@@ -164,6 +164,7 @@ Disc_Target :: struct {
 binomial_ppf :: proc(d: Binomial, p: f64) -> f64 {
 	if !_binom_ok(d) || math.is_nan(p) || p < 0 || p > 1 {return math.nan_f64()}
 	if p == 0 {return -1}
+	if p == 1 {return f64(d.n)}
 	dd := d
 	t := Disc_Target{&dd, p}
 	fn :: proc(data: rawptr, k: f64) -> bool {
@@ -182,6 +183,7 @@ binomial_ppf :: proc(d: Binomial, p: f64) -> f64 {
 binomial_isf :: proc(d: Binomial, q: f64) -> f64 {
 	if !_binom_ok(d) || math.is_nan(q) || q < 0 || q > 1 {return math.nan_f64()}
 	if q == 1 {return -1}
+	if q == 0 {return f64(d.n)}
 	dd := d
 	t := Disc_Target{&dd, q}
 	fn :: proc(data: rawptr, k: f64) -> bool {

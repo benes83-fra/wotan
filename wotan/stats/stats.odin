@@ -5,7 +5,7 @@
 // Beta, Exponential, Uniform, Cauchy, Laplace, Logistic, Gumbel, Weibull,
 // Gen_Extreme (GEV), Pareto, Gen_Pareto, and the noncentral Noncentral_T,
 // Noncentral_Chi_Squared, Noncentral_F. Discrete: Binomial, Poisson,
-// Negative_Binomial.
+// Negative_Binomial, Geometric, Hypergeometric.
 // Each distribution is a struct of its parameters, for example
 // stats.Student_T{df = 5}, with procedures named after it
 // (student_t_cdf(d, x), ...) and the groups below, which take any of them:
@@ -68,12 +68,16 @@ pmf :: proc {
 	binomial_pmf,
 	poisson_pmf,
 	negative_binomial_pmf,
+	geometric_pmf,
+	hypergeometric_pmf,
 }
 
 logpmf :: proc {
 	binomial_logpmf,
 	poisson_logpmf,
 	negative_binomial_logpmf,
+	geometric_logpmf,
+	hypergeometric_logpmf,
 }
 
 cdf :: proc {
@@ -101,6 +105,8 @@ cdf :: proc {
 	binomial_cdf,
 	poisson_cdf,
 	negative_binomial_cdf,
+	geometric_cdf,
+	hypergeometric_cdf,
 }
 
 sf :: proc {
@@ -128,6 +134,8 @@ sf :: proc {
 	binomial_sf,
 	poisson_sf,
 	negative_binomial_sf,
+	geometric_sf,
+	hypergeometric_sf,
 }
 
 ppf :: proc {
@@ -155,6 +163,8 @@ ppf :: proc {
 	binomial_ppf,
 	poisson_ppf,
 	negative_binomial_ppf,
+	geometric_ppf,
+	hypergeometric_ppf,
 }
 
 isf :: proc {
@@ -182,6 +192,8 @@ isf :: proc {
 	binomial_isf,
 	poisson_isf,
 	negative_binomial_isf,
+	geometric_isf,
+	hypergeometric_isf,
 }
 
 mean :: proc {
@@ -208,6 +220,8 @@ mean :: proc {
 	binomial_mean,
 	poisson_mean,
 	negative_binomial_mean,
+	geometric_mean,
+	hypergeometric_mean,
 }
 
 variance :: proc {
@@ -234,6 +248,8 @@ variance :: proc {
 	binomial_variance,
 	poisson_variance,
 	negative_binomial_variance,
+	geometric_variance,
+	hypergeometric_variance,
 }
 
 random :: proc {
@@ -260,6 +276,8 @@ random :: proc {
 	binomial_random,
 	poisson_random,
 	negative_binomial_random,
+	geometric_random,
+	hypergeometric_random,
 }
 
 sample :: proc {
@@ -286,4 +304,6 @@ sample :: proc {
 	binomial_sample,
 	poisson_sample,
 	negative_binomial_sample,
+	geometric_sample,
+	hypergeometric_sample,
 }
