@@ -11,6 +11,8 @@ The `stats` package holds classical statistics:
 - **Generalized linear models:** Gaussian, binomial, Poisson, gamma, inverse Gaussian and negative binomial regression with any of eight links, offsets, likelihood-ratio tests and a summary table.
 - **Survival analysis:** Kaplan-Meier curves with confidence intervals, log-rank tests with several weightings, and Cox proportional hazards regression.
 - **Linear mixed models:** regression for grouped data with random intercepts and slopes, fitted by REML or ML.
+- **Effect sizes and equivalence tests:** standardized mean differences, η², ω² and ε², Cramér's V, odds ratios, risk ratios and risk differences, all with confidence intervals; equivalence tests (TOST) for means and proportions.
+- **Stratified tables and robust statistics:** the Cochran-Mantel-Haenszel and Breslow-Day tests; trimmed means and Yuen's tests, the MAD, Qn and Sn scale estimators, and Huber and Tukey M-estimators.
 - **Power analysis:** power and sample size for t-, z-, ANOVA, chi-squared and F tests, solving for whichever quantity is missing.
 
 All of it matches scipy.stats, statsmodels and R, at their accuracy or better.
@@ -25,26 +27,30 @@ All of it matches scipy.stats, statsmodels and R, at their accuracy or better.
 6. [Random draws](#6-random-draws)
 7. [Special functions](#7-special-functions)
 8. [Fitting distributions and probability plots](#8-fitting-distributions-and-probability-plots)
-9. [Hypothesis tests: conventions](#10-hypothesis-tests-conventions)
-10. [Means](#11-means)
-11. [Proportions and counts](#12-proportions-and-counts)
-12. [Rank tests](#13-rank-tests)
-13. [Distribution and normality tests](#14-distribution-and-normality-tests)
-14. [Variances and correlation](#15-variances-and-correlation)
-15. [Multiple testing](#16-multiple-testing)
-16. [Tests on DataFrame columns](#17-tests-on-dataframe-columns)
-17. [Analysis of variance](#18-analysis-of-variance)
-18. [Paired and matched outcomes](#19-paired-and-matched-outcomes)
-19. [Repeated measures](#20-repeated-measures)
-20. [Agreement between raters and Dunn's test](#21-agreement-between-raters-and-dunns-test)
-21. [Permutation tests and the bootstrap](#22-permutation-tests-and-the-bootstrap)
-22. [Kernel density estimation](#23-kernel-density-estimation)
-23. [Generalized linear models](#24-generalized-linear-models)
-24. [Survival analysis](#25-survival-analysis)
-25. [Linear mixed models](#26-linear-mixed-models)
-26. [Power analysis](#27-power-analysis)
-27. [Accuracy and validation](#28-accuracy-and-validation)
-28. [Quick reference](#29-quick-reference)
+9. [Hypothesis tests: conventions](#9-hypothesis-tests-conventions)
+10. [Means](#10-means)
+11. [Proportions and counts](#11-proportions-and-counts)
+12. [Rank tests](#12-rank-tests)
+13. [Distribution and normality tests](#13-distribution-and-normality-tests)
+14. [Variances and correlation](#14-variances-and-correlation)
+15. [Multiple testing](#15-multiple-testing)
+16. [Tests on DataFrame columns](#16-tests-on-dataframe-columns)
+17. [Analysis of variance](#17-analysis-of-variance)
+18. [Paired and matched outcomes](#18-paired-and-matched-outcomes)
+19. [Repeated measures](#19-repeated-measures)
+20. [Agreement between raters and Dunn's test](#20-agreement-between-raters-and-dunns-test)
+21. [Permutation tests and the bootstrap](#21-permutation-tests-and-the-bootstrap)
+22. [Kernel density estimation](#22-kernel-density-estimation)
+23. [Generalized linear models](#23-generalized-linear-models)
+24. [Survival analysis](#24-survival-analysis)
+25. [Linear mixed models](#25-linear-mixed-models)
+26. [Effect sizes with confidence intervals](#26-effect-sizes-with-confidence-intervals)
+27. [Equivalence tests](#27-equivalence-tests)
+28. [Stratified 2 x 2 tables](#28-stratified-2-x-2-tables)
+29. [Robust statistics](#29-robust-statistics)
+30. [Power analysis](#30-power-analysis)
+31. [Accuracy and validation](#31-accuracy-and-validation)
+32. [Quick reference](#32-quick-reference)
 
 ## 1. Setup
 
@@ -53,7 +59,7 @@ import st "wotan/stats"
 import "core:fmt"
 ```
 
-The distributions and special functions allocate nothing except `sample`, which returns a slice to `delete`. The tests take slices and return their results by value; their scratch memory comes from `context.temp_allocator` and is released before they return. The fits of section 8 return their results by value, while its probability plots return memory to free. Otherwise only `p_adjust`, the DataFrame helpers of section 16, the ANOVA tables, Tukey's HSD, Games-Howell and Dunnett results (section 17), `paired_table` (section 18), the repeated-measures ANOVA results (section 19), Dunn's test (section 20), the permutation and bootstrap results when they keep their distributions (section 21), the density estimates and the slices from `kde_evaluate`, `kde_grid`, `kde_sample` and `gaussian_kde_sample` (section 22), the GLM results (section 23), the survival results (section 24) and the mixed model results (section 25) return memory to free. The power calculations of section 26 allocate nothing.
+The distributions and special functions allocate nothing except `sample`, which returns a slice to `delete`. The tests take slices and return their results by value; their scratch memory comes from `context.temp_allocator` and is released before they return. The fits of section 8 return their results by value, while its probability plots return memory to free. Otherwise only `p_adjust`, the DataFrame helpers of section 16, the ANOVA tables, Tukey's HSD, Games-Howell and Dunnett results (section 17), `paired_table` (section 18), the repeated-measures ANOVA results (section 19), Dunn's test (section 20), the permutation and bootstrap results when they keep their distributions (section 21), the density estimates and the slices from `kde_evaluate`, `kde_grid`, `kde_sample` and `gaussian_kde_sample` (section 22), the GLM results (section 23), the survival results (section 24) and the mixed model results (section 25) return memory to free. The power calculations of section 30 allocate nothing.
 
 ## 2. Distributions as values
 
@@ -166,7 +172,7 @@ Where a moment does not exist, `mean` and `variance` follow scipy:
   - the GEV and generalized Pareto mean for shape ≥ 1 and variance for shape ≥ 1/2.
 - **NaN where it is undefined:** the variance of t with df ≤ 1, and both moments of the Cauchy distribution.
 
-The noncentral distributions are those of the t, chi-squared and F statistics when the null hypothesis is false, and the power calculations of section 26 are built on them. With `nc = 0` each is the central distribution. Their mean and variance are NaN where they do not exist (the mean of the noncentral t for df ≤ 1, its variance for df ≤ 2, the noncentral F's mean for d2 ≤ 2 and variance for d2 ≤ 4), as in scipy. A cdf or sf takes 1 to 100 µs, a quantile up to a few milliseconds.
+The noncentral distributions are those of the t, chi-squared and F statistics when the null hypothesis is false, and the power calculations of section 30 are built on them. With `nc = 0` each is the central distribution. Their mean and variance are NaN where they do not exist (the mean of the noncentral t for df ≤ 1, its variance for df ≤ 2, the noncentral F's mean for d2 ≤ 2 and variance for d2 ≤ 4), as in scipy. A cdf or sf takes 1 to 100 µs, a quantile up to a few milliseconds.
 
 ## 4. Discrete distributions
 
@@ -1789,7 +1795,334 @@ Free `pred` and `pop` with `delete` (or pass an allocator).
 fit, ok := st.mixed_from_df(&df, "Weight", {"Time"}, "Pig", {"Time"})
 ```
 
-## 26. Power analysis
+## 26. Effect sizes with confidence intervals
+
+A p-value says whether an effect can be told apart from no effect. An effect size says how large the effect is, and its confidence interval how precisely the data pin it down. The procedures of this section return an `Effect_Size` and `ok`:
+
+| Field | Meaning |
+|---|---|
+| `estimate` | the effect size |
+| `ci_low`, `ci_high` | its confidence interval |
+
+Like the tests, they take `alternative` and `confidence` (0.95 by default). `.Greater` gives a lower bound, with the upper end at the largest possible value; `.Less` gives an upper bound. The estimates and intervals follow R's effectsize package. `ok` is false when the input cannot be used: too few values, a non-finite value, a confidence level outside (0, 1).
+
+### Standardized mean differences
+
+The example compares the fuel consumption, in miles per gallon, of the 13 cars with a manual and the 19 with an automatic transmission in R's mtcars data (Motor Trend, 1974):
+
+```odin
+manual := []f64{21.0, 21.0, 22.8, 32.4, 30.4, 33.9, 27.3, 26.0, 30.4, 15.8, 19.7, 15.0, 21.4}
+automatic := []f64{21.4, 18.7, 18.1, 14.3, 24.4, 22.8, 19.2, 17.8, 16.4, 17.3, 15.2, 10.4, 10.4,
+    14.7, 21.5, 15.5, 15.2, 13.3, 19.2}
+d, _ := st.smd_two_sample(manual, automatic)
+g, _ := st.smd_two_sample(manual, automatic, .Hedges_G)
+fmt.printf("Cohen's d %.3f [%.3f, %.3f]\n", d.estimate, d.ci_low, d.ci_high)
+fmt.printf("Hedges' g %.3f [%.3f, %.3f]\n", g.estimate, g.ci_low, g.ci_high)
+```
+
+```
+Cohen's d 1.478 [0.671, 2.266]
+Hedges' g 1.441 [0.654, 2.209]
+```
+
+The manual cars go 1.48 standard deviations further per gallon. The interval is wide because the groups are small.
+
+`smd_two_sample(x, y, kind, pooled_sd, mu)` divides mean(x) - mean(y) - mu by a standard deviation that depends on `kind`:
+
+| `Smd_Kind` | Divides by |
+|---|---|
+| `.Cohens_D` (default) | the pooled standard deviation; with `pooled_sd = false`, √((s1² + s2²) / 2) |
+| `.Hedges_G` | as d, then multiplied by J(df) = Γ(df/2) / (√(df/2) Γ((df - 1)/2)), which removes most of d's upward bias in small samples |
+| `.Glass_Delta` | the standard deviation of y, the control group |
+
+`smd_one_sample(x, mu)` is (mean(x) - mu) / sd(x). `smd_paired(x, y)` is the same for the differences x[i] - y[i], often called d_z. Glass's Δ needs two samples, and Hedges' g needs more than 1 degree of freedom.
+
+**The interval.** The t statistic behind d has a noncentral t distribution. The interval is the range of noncentralities under which the observed t is in neither tail, scaled back to the units of d. With `pooled_sd = false` the degrees of freedom are Welch's.
+
+`cohen_d` and `cohen_d_one_sample` (section 30) give the plain point estimate, for planning a study.
+
+### Proportion of variance explained
+
+These effect sizes come from an F statistic and its degrees of freedom. The example is R's PlantGrowth data: the dried weights of plants under a control and two treatments, 10 plants each.
+
+```odin
+ctrl := []f64{4.17, 5.58, 5.18, 6.11, 4.50, 4.61, 5.17, 4.53, 5.33, 5.14}
+trt1 := []f64{4.81, 4.17, 4.41, 3.59, 5.87, 3.83, 6.03, 4.89, 4.32, 4.69}
+trt2 := []f64{6.31, 5.12, 5.54, 5.50, 5.37, 5.29, 4.92, 6.15, 5.80, 5.26}
+a, _ := st.anova_oneway({ctrl, trt1, trt2})
+eta, _ := st.eta_squared_from_f(a.statistic, a.df, a.df2)
+omega, _ := st.omega_squared_from_f(a.statistic, a.df, a.df2)
+fmt.printf("F = %.3f on %v and %v df, p = %.4f
+", a.statistic, a.df, a.df2, a.p_value)
+fmt.printf("eta² %.3f [%.3f, %.3f]   omega² %.3f [%.3f, %.3f]
+", eta.estimate, eta.ci_low, eta.ci_high,
+    omega.estimate, omega.ci_low, omega.ci_high)
+```
+
+```
+F = 4.846 on 2 and 27 df, p = 0.0159
+eta² 0.264 [0.011, 0.490]   omega² 0.204 [0.000, 0.434]
+```
+
+| Procedure | Estimate |
+|---|---|
+| `eta_squared_from_f(f, df, df2)` | partial η² = f df / (f df + df2) |
+| `omega_squared_from_f(f, df, df2)` | partial ω² = max(0, (f - 1) df / (f df + df2 + 1)), less biased than η² |
+| `epsilon_squared_from_f(f, df, df2)` | partial ε² = max(0, (f - 1) df / (f df + df2)), the adjusted η² |
+
+For a term of a factorial ANOVA, pass the term's `f` and `df` and the residual `df`. The `Anova_Term` fields already hold the point estimates; these procedures add the intervals.
+
+**The interval** inverts the noncentral F distribution of the statistic: it takes the noncentralities λ under which the observed F is in neither tail and converts them to λ / (λ + df2). When F is small, the lower end is 0. For ω² and ε² the interval is that of η² at the F that matches the estimate, as in effectsize.
+
+effectsize reports these intervals one-sided by default (`alternative = "greater"`). Pass `.Greater` for the same intervals:
+
+```odin
+eg, _ := st.eta_squared_from_f(a.statistic, a.df, a.df2, .Greater)
+fmt.printf("eta² one-sided %.3f [%.3f, %.3f]
+", eg.estimate, eg.ci_low, eg.ci_high)
+```
+
+```
+eta² one-sided 0.264 [0.035, 1.000]
+```
+
+`cohen_f` (section 30) turns η² into Cohen's f. Applied to both ends of the interval, it gives the interval of f.
+
+### Contingency tables
+
+The example table has the groups in the rows (treatment, control) and the outcome in the columns (event, no event). There are 15 events among 40 treated patients and 25 among 40 controls:
+
+```odin
+trial := [2][2]int{{15, 25}, {25, 15}}
+orw, _ := st.odds_ratio(trial)
+orc, _ := st.odds_ratio(trial, .Conditional)
+rr, _ := st.risk_ratio(trial)
+rd, _ := st.risk_difference(trial)
+v, _ := st.cramers_v([]f64{15, 25, 25, 15}, 2)
+fmt.printf("odds ratio %.3f [%.3f, %.3f], conditional %.3f [%.3f, %.3f]
+",
+    orw.estimate, orw.ci_low, orw.ci_high, orc.estimate, orc.ci_low, orc.ci_high)
+fmt.printf("risk ratio %.3f [%.3f, %.3f], risk difference %.3f [%.3f, %.3f], V %.3f [%.3f, %.3f]
+",
+    rr.estimate, rr.ci_low, rr.ci_high, rd.estimate, rd.ci_low, rd.ci_high, v.estimate, v.ci_low, v.ci_high)
+```
+
+```
+odds ratio 0.360 [0.146, 0.890], conditional 0.365 [0.132, 0.974]
+risk ratio 0.600 [0.376, 0.957], risk difference -0.250 [-0.438, -0.031], V 0.225 [0.000, 0.458]
+```
+
+| Procedure | Estimate and interval |
+|---|---|
+| `odds_ratio(table, .Wald)` | the sample odds ratio ad / (bc); exp(log OR ± z √(1/a + 1/b + 1/c + 1/d)) |
+| `odds_ratio(table, .Conditional)` | R's `fisher.test`: the conditional maximum likelihood estimate and its exact interval |
+| `risk_ratio(table)` | (a / (a + b)) / (c / (c + d)); the normal interval of its log |
+| `risk_difference(table, method)` | a / (a + b) - c / (c + d); Newcombe's interval (default) or Wald's |
+| `cramers_v(observed, cols, adjust)` | √(χ² / (n (min(r, c) - 1))) for an r x c table; the interval inverts the noncentral χ² distribution |
+
+Some properties of these measures:
+- **Orientation.** The risk ratio and the risk difference compare the rows, with the event in the first column. The odds ratio is the same either way round.
+- **Zero cells.** With a zero count, the Wald intervals of the odds ratio and the risk ratio are [0, +Inf]. The conditional odds ratio still gives a finite end where the data allow: with a = 0 the estimate is 0, and the upper end is finite.
+- **Sample and conditional odds ratios.** `fisher_exact` (section 11) reports the sample odds ratio, as scipy does. `.Conditional` gives R's estimate, which is closer to 1.
+- **Cramér's V** uses Pearson's χ² without a continuity correction. `adjust` (the default) applies Bergsma's bias correction, as effectsize does, so small associations can give V = 0. Unadjusted, V of a 2 x 2 table is |φ|.
+
+## 27. Equivalence tests
+
+An ordinary test cannot show that two treatments are the same: a large p-value only says the data do not tell them apart. An equivalence test turns the question around:
+1. Choose the equivalence region (low, upp): the differences too small to matter.
+2. The null hypothesis is that the effect lies outside the region, at or below low or at or above upp.
+3. Two one-sided tests (TOST) check each side. Rejecting both shows equivalence. The p-value is the larger of the two one-sided p-values.
+
+Equivalence at level α holds exactly when the 1 - 2α confidence interval lies inside (low, upp). The interval defaults to 90%, the one that matches α = 0.05.
+
+The example compares the control and the first treatment of the PlantGrowth data above:
+
+```odin
+for b in ([]f64{0.5, 1.0}) {
+    t, _ := st.tost_two_sample(ctrl, trt1, -b, b)
+    fmt.printf("TOST ctrl - trt1 in (-%.1f, %.1f): p = %.4f (lower %.4f, upper %.4f), 90%% CI [%.3f, %.3f]\n",
+        b, b, t.p_value, t.p_lower, t.p_upper, t.ci_low, t.ci_high)
+}
+```
+
+```
+TOST ctrl - trt1 in (-0.5, 0.5): p = 0.3420 (lower 0.0063, upper 0.3420), 90% CI [-0.172, 0.914]
+TOST ctrl - trt1 in (-1.0, 1.0): p = 0.0300 (lower 0.0002, upper 0.0300), 90% CI [-0.172, 0.914]
+```
+
+The weights are equivalent within ±1 at the 5% level, but not within ±0.5: the interval reaches 0.914.
+
+| Field of `Tost_Result` | Meaning |
+|---|---|
+| `p_value` | max(`p_lower`, `p_upper`): equivalence at level α when below α |
+| `p_lower`, `statistic_lower` | the test of effect ≤ low against effect > low |
+| `p_upper`, `statistic_upper` | the test of effect ≥ upp against effect < upp |
+| `df` | degrees of freedom of the t reference; 0 for z and binomial tests |
+| `estimate`, `std_error` | the effect and its standard error (NaN for the exact binomial test) |
+| `ci_low`, `ci_high` | the confidence interval at `confidence` |
+
+| Procedure | Effect | Tests |
+|---|---|---|
+| `tost_one_sample(x, low, upp)` | mean | t |
+| `tost_paired(x, y, low, upp)` | mean of x[i] - y[i] | t (statsmodels `ttost_paired`) |
+| `tost_two_sample(x, y, low, upp, equal_var)` | mean(x) - mean(y) | Welch's t by default, or pooled (statsmodels `ttost_ind`) |
+| `tost_z_one_sample`, `tost_z_two_sample` | as above | z (statsmodels `ztost`) |
+| `tost_proportion(k, n, low, upp)` | k / n | exact binomial, Clopper-Pearson interval (statsmodels `binom_tost`) |
+| `tost_proportions_two_sample(k1, n1, k2, n2, low, upp, method)` | k1/n1 - k2/n2 | z (statsmodels `tost_proportions_2indep`) |
+
+The bounds are in the units of the effect. For bounds in standard deviations, such as d = ±0.3, multiply them by the standard deviation.
+
+For two proportions, `method` chooses the test:
+- **`.Score`** (the default) is the Miettinen-Nurminen score test, the usual choice for equivalence and non-inferiority trials. Its variance comes from the proportions that maximize the likelihood under each bound.
+- **`.Wald`** uses the variance at the observed proportions.
+- **`.Agresti_Caffo`** adds one success and one failure to each group first. It is statsmodels' default.
+
+The interval is the one the chosen test inverts:
+
+```odin
+tp, _ := st.tost_proportions_two_sample(152, 200, 147, 200, -0.1, 0.1)
+fmt.printf("TOST proportions: diff %.3f, p = %.4f, 90%% CI [%.4f, %.4f]
+", tp.estimate, tp.p_value, tp.ci_low, tp.ci_high)
+```
+
+```
+TOST proportions: diff 0.025, p = 0.0423, 90% CI [-0.0466, 0.0965]
+```
+
+## 28. Stratified 2 x 2 tables
+
+Two binary variables are often measured in several strata: centres of a trial, age groups, departments. Adding the tables up can mislead when the strata differ, which is Simpson's paradox. The Cochran-Mantel-Haenszel test asks whether the variables are associated within the strata. The Breslow-Day test asks whether the odds ratio is the same in all of them.
+
+The classic example is the 1973 graduate admissions at UC Berkeley, by department (R's UCBAdmissions). Each table has admitted and rejected applicants in the rows and men and women in the columns:
+
+```odin
+ucb := [][2][2]int {
+    {{512, 89}, {313, 19}},     // department A
+    {{353, 17}, {207, 8}},
+    {{120, 202}, {205, 391}},
+    {{138, 131}, {279, 244}},
+    {{53, 94}, {138, 299}},
+    {{22, 24}, {351, 317}},     // department F
+}
+c, _ := st.cmh_test(ucb)
+fmt.printf("CMH X² = %.4f, p = %.4f, common odds ratio %.7f [%.7f, %.7f]\n",
+    c.statistic, c.p_value, c.odds_ratio, c.ci_low, c.ci_high)
+ce, _ := st.cmh_test(ucb, exact = true)
+fmt.printf("exact: S = %v, p = %.4f, %.5f [%.5f, %.5f]
+", ce.statistic, ce.p_value, ce.odds_ratio, ce.ci_low, ce.ci_high)
+bd, _ := st.breslow_day_test(ucb)
+fmt.printf("Breslow-Day X² = %.4f on %v df, p = %.6f
+", bd.statistic, bd.df, bd.p_value)
+```
+
+```
+CMH X² = 1.4269, p = 0.2323, common odds ratio 0.9046968 [0.7719074, 1.0603298]
+exact: S = 1198, p = 0.2278, 0.90507 [0.76973, 1.06343]
+Breslow-Day X² = 18.8255 on 5 df, p = 0.002071
+```
+
+The table of all departments together has an odds ratio of 1.84: men were admitted more often. Within the departments the common odds ratio is 0.90, with an interval that contains 1, so there is no sign that men were favoured. Women applied more often to the departments that admitted few applicants. The Breslow-Day test shows that the departments differ: in department A the odds ratio is 0.35, while in the others it is between 0.80 and 1.22.
+
+| Field of `Cmh_Result` | Meaning |
+|---|---|
+| `statistic` | the Mantel-Haenszel χ² on 1 degree of freedom; for the exact test, the sum of the top-left counts |
+| `p_value` | |
+| `odds_ratio` | the Mantel-Haenszel common odds ratio Σ (ad / n) / Σ (bc / n); for the exact test, the conditional maximum likelihood estimate |
+| `ci_low`, `ci_high` | the Robins-Breslow-Greenland interval of the common odds ratio; for the exact test, the exact interval |
+
+`cmh_test(tables, correction, exact, alternative, confidence)` works as R's `mantelhaen.test`:
+- **Continuity correction.** By default, ½ is subtracted from |Σ (a - E[a])| before squaring, but only when that sum is at least ½.
+- **One-sided alternatives.** `.Less` and `.Greater` use the signed square root of the statistic as a z statistic. `.Greater` tests for a common odds ratio above 1.
+- **`exact = true`.** The test uses the exact distribution of Σ a given all the margins, the convolution of the strata's hypergeometric distributions. The two-sided p-value adds the outcomes no more likely than the observed one.
+
+Every stratum needs at least 2 observations.
+
+`breslow_day_test(tables, tarone)` compares each top-left count with its expectation under the common odds ratio, on K - 1 degrees of freedom; `tarone` subtracts Tarone's correction. A stratum with an empty row or column makes the statistic NaN.
+
+## 29. Robust statistics
+
+A few wild values can dominate the mean and the standard deviation. The example is MASS's chem data: 24 determinations of copper in wholemeal flour, in parts per million, one of them 28.95. The mean is 4.28 and the standard deviation 5.30; the median is 3.385.
+
+```odin
+chem := []f64{2.90, 3.10, 3.40, 3.40, 3.70, 3.70, 2.80, 2.50, 2.40, 2.40, 2.70, 2.20,
+    5.28, 3.37, 3.03, 3.03, 28.95, 3.77, 3.40, 2.20, 3.50, 3.60, 3.70, 3.70}
+tm, _ := st.trimmed_mean(chem)
+m, _ := st.mad(chem)
+q, _ := st.qn_scale(chem)
+s, _ := st.sn_scale(chem)
+h, _ := st.huber_location(chem)
+h2, _ := st.huber_proposal2(chem)
+tk, _ := st.tukey_biweight_location(chem)
+fmt.printf("20%% trimmed mean %.4f; MAD %.4f, Qn %.4f, Sn %.4f
+", tm, m, q, s)
+fmt.printf("Huber %.4f (scale %.4f), proposal 2 %.4f (scale %.4f), biweight %.4f
+",
+    h.location, h.scale, h2.location, h2.scale, tk.location)
+tt, _ := st.trimmed_t_test_one_sample(chem, 3)
+ot, _ := st.t_test_one_sample(chem, 3)
+fmt.printf("trimmed t: t = %.3f, df %v, p = %.4f, CI [%.3f, %.3f]
+", tt.statistic, tt.df, tt.p_value, tt.ci_low, tt.ci_high)
+fmt.printf("ordinary t: t = %.3f, p = %.4f, CI [%.3f, %.3f]
+", ot.statistic, ot.p_value, ot.ci_low, ot.ci_high)
+```
+
+```
+20% trimmed mean 3.2394; MAD 0.5263, Qn 0.6330, Sn 0.7990
+Huber 3.2067 (scale 0.5263), proposal 2 3.2055 (scale 0.6737), biweight 3.1443
+trimmed t: t = 1.485, df 15, p = 0.1583, CI [2.896, 3.583]
+ordinary t: t = 1.184, p = 0.2485, CI [2.044, 6.517]
+```
+
+The robust estimates of location all lie near 3.2, and those of scale near 0.5 to 0.8. The ordinary t interval is more than six times as wide as the trimmed one, because the single outlier inflates the standard deviation.
+
+### Trimmed means and Yuen's tests
+
+| Procedure | Result |
+|---|---|
+| `trimmed_mean(x, trim)` | the mean without the ⌊trim n⌋ lowest and highest values (R's `mean(x, trim)`, scipy's `trim_mean`) |
+| `winsorized_variance(x, trim)` | the variance after setting those values to the nearest remaining one (WRS2's `winvar`) |
+| `trimmed_t_test_one_sample(x, mu, trim)` | the test of a trimmed mean (WRS2's `trimci`) |
+| `trimmed_t_test_paired(x, y, mu, trim)` | Yuen's test for dependent samples (WRS2's `yuend`) |
+| `trimmed_t_test_two_sample(x, y, mu, trim)` | Yuen's test (WRS2's `yuen`, scipy's `ttest_ind(trim = ...)`) |
+
+The tests return the `Mean_Test_Result` of section 10. `trim` is 0.2 by default and must be below 0.5. With `trim = 0` they are the ordinary one-sample and Welch t-tests. Details:
+- **Standard errors** come from the winsorized variances. The one-sample test divides by (1 - 2 trim) √n, as WRS2 does.
+- **Degrees of freedom** are h - 1 with h = n - 2⌊trim n⌋ values left; the two-sample test uses Welch-type degrees of freedom.
+- **The paired test** compares the trimmed means of x and y, not the trimmed mean of the differences.
+
+### Scale
+
+| Procedure | Estimate | Efficiency at the normal | Breakdown |
+|---|---|---|---|
+| `mad(x, constant)` | median of \|x - median\|, times 1.4826 | 37% | 50% |
+| `qn_scale(x, finite_correction)` | the first quartile of the \|x_i - x_j\|, i < j | 82% | 50% |
+| `sn_scale(x, finite_correction)` | the low median over i of the low median over j of \|x_i - x_j\| | 58% | 50% |
+
+The breakdown point is the share of the data that can be moved arbitrarily far before the estimate follows.
+
+Each is scaled to estimate the standard deviation of normal data:
+- **MAD.** `mad` uses the exact constant `MAD_NORMAL` = 1 / Φ⁻¹(3/4) = 1.482602..., as scipy does. R's `mad` uses 1.4826, so pass `constant = 1.4826` for R's values, or 1 for the raw MAD.
+- **Qn and Sn.** With `finite_correction`, they are robustbase's `Qn` and `Sn`, with its small-sample corrections. Without, Qn is statsmodels' `qn_scale` and Sn robustbase's `Sn(x, finite.corr = FALSE)`.
+
+Qn and Sn are computed exactly in O(n log n): 10^6 values take under a second.
+
+### M-estimators of location
+
+| Procedure | Estimate |
+|---|---|
+| `huber_location(x, k, scale)` | μ with Σ ψ((x - μ) / scale) = 0, ψ(r) = max(-k, min(k, r)), k = 1.5 (MASS's `huber`) |
+| `huber_proposal2(x, k)` | location and scale together, Huber's proposal 2 (MASS's `hubers`) |
+| `tukey_biweight_location(x, c, scale)` | the redescending biweight, ψ(r) = r (1 - (r/c)²)² for \|r\| < c; c = 4.685 gives 95% efficiency |
+
+They return an `M_Estimate{location, scale, converged}`. How they work:
+- **The scale.** `scale = 0` (the default) uses `mad(x)`. MASS's `huber` uses R's `mad`, so pass `scale = mad(x, 1.4826)` to reproduce it.
+- **Huber with a fixed scale** is solved exactly, not to a tolerance.
+- **The biweight** starts from the median and gives values more than c scales from the estimate no weight at all.
+- **Proposal 2.** It solves Σ ψ(r)² = (n - 1) β as MASS does. statsmodels' `robust.scale.Huber` uses n instead of n - 1.
+
+`ok` is false when the MAD is 0, which happens when more than half of the values are equal.
+
+## 30. Power analysis
 
 The power of a test is the probability that it rejects the null hypothesis when the true effect has a given size. Power analysis links four quantities: the effect size, the sample size, the significance level alpha and the power. Given any three, the fourth follows. The usual question before a study is how many observations give 80% or 90% power for the smallest effect worth finding.
 
@@ -1806,7 +2139,7 @@ The procedures take Cohen's standardised effect sizes:
 
 Cohen's conventions for small, medium and large effects are d = 0.2, 0.5, 0.8; h the same; f = 0.1, 0.25, 0.4; w = 0.1, 0.3, 0.5. They are a last resort; an effect size from earlier studies or from the smallest difference that matters is better.
 
-`cohen_d` and `cohen_d_one_sample` return (d, ok), with ok = false for too few values or a non-finite one. `cohen_w` normalises both sets of cell probabilities (or counts) to add up to 1, and returns ok = false for cells that do not match or a zero null probability. `cohen_h` and `cohen_f` return NaN for arguments outside [0, 1].
+`cohen_d` and `cohen_d_one_sample` return (d, ok), with ok = false for too few values or a non-finite one. For effect sizes with confidence intervals, see section 26. `cohen_w` normalises both sets of cell probabilities (or counts) to add up to 1, and returns ok = false for cells that do not match or a zero null probability. `cohen_h` and `cohen_f` return NaN for arguments outside [0, 1].
 
 ### Power of a test
 
@@ -1881,7 +2214,7 @@ fmt.printf("P(T > 1.9845) = %.4f\n", st.sf(t, 1.9845)) // 0.6969
 
 Likewise ANOVA and F tests use `Noncentral_F`, and chi-squared tests `Noncentral_Chi_Squared`. Use the distributions directly for tests the procedures above do not cover, such as unequal group sizes in an ANOVA (the noncentrality is Σ n_i (μ_i − μ)² / σ²).
 
-## 27. Accuracy and validation
+## 31. Accuracy and validation
 
 ### Distributions
 
@@ -2139,7 +2472,45 @@ statsmodels 0.13.5 has two further problems:
 
 `stats_power_test` checks 45 distribution values, 17 powers and 10 solutions against these references with a tolerance of 1e-12, and the conventions, draws and effect sizes.
 
-## 28. Quick reference
+### Effect sizes and equivalence tests
+
+277 effect sizes were compared with references computed with mpmath at 25 to 40 digits. The references solve for the ends of each interval with the noncentral t from its integral, the noncentral F and χ² from their Poisson mixtures, and the noncentral hypergeometric distribution summed exactly.
+- **Standardized mean differences (65):** Cohen's d, Hedges' g and Glass's Δ on samples of 3 to 1400 values, with data near 1e6 and effects up to d = 5.
+- **Proportion of variance (78):** η², ω² and ε² for F from 0.3 to 60.
+- **Cramér's V (14):** with and without the bias correction.
+- **2 x 2 tables (120):** odds ratios, risk ratios and risk differences, with zero cells.
+
+All are within 2.4e-14. Two published results agree:
+- **R's effectsize** gives d = -1.48 [-2.27, -0.67] for mtcars.
+- **R's fisher.test examples** (tea tasting, convictions) agree to within R's tolerance.
+
+R finds the ends of these intervals with `optim` or `uniroot`, to about 1e-5 or 1e-4 relative; wotan solves them to full precision. statsmodels' `Table2x2` and `confint_proportions_2indep` agree with the references to 1.5e-15.
+
+65 equivalence tests (t, z, exact binomial, and two proportions by the score, Wald and Agresti-Caffo tests) agree with 50-digit references within 8.6e-14. For the score test, the references maximize the likelihood under each bound directly.
+
+statsmodels 0.13.5 gets `tost_proportions_2indep` wrong in two ways:
+- **The p-value.** It returns the smaller of the two one-sided p-values as the TOST p-value, instead of the larger.
+- **The score test.** Its Farrington-Manning cubic has the count of the second group where the formula needs its size. Its constrained estimates, and so its p-values, are therefore wrong for nonzero bounds: by 1e-4 relative for 500/1000 against 520/1000, and by up to 70% in small samples.
+
+Elsewhere statsmodels agrees to 7e-10, the accuracy of scipy's t distribution. `stats_effect_size_test` checks all of these with a tolerance of 1e-12.
+
+### Stratified 2 x 2 tables
+
+56 Cochran-Mantel-Haenszel and Breslow-Day results were compared with 40-digit mpmath values. The exact distributions were convolved in exact arithmetic. The data cover 7 sets of strata: large counts, strong associations, a stratum with an empty column, and a sum of deviations below ½, where the correction is not applied.
+- **Accuracy:** all are within 4.3e-14.
+- **R's mantelhaen.test** examples, penicillin in rabbits and UCBAdmissions, agree. So does the Breslow-Day test of DescTools on UCBAdmissions.
+- **statsmodels' StratifiedTable** agrees within 4e-14, but it always subtracts the continuity correction. `stats_effect_size_test` checks these results too.
+
+### Robust statistics
+
+193 values were compared with 40-digit mpmath computations on the definitions of R's WRS2, MASS and robustbase. Qn and Sn were computed by brute force over all pairs, and the M-estimators were solved to 40 digits.
+- **Data:** normal data, gross outliers, t with 2 degrees of freedom, values near 1e6, integers with many ties, n = 5 and n = 2000, and every n from 2 to 13 for the finite-sample corrections of Qn and Sn.
+- **Accuracy:** all are within 2.8e-14.
+- **scipy and statsmodels:** scipy's `trim_mean`, `ttest_ind(trim = ...)` and `median_abs_deviation`, and statsmodels' `qn_scale`, agree with the references within 6e-15.
+
+`stats_robust_test` checks these values with a tolerance of 1e-12. It also checks that Qn and Sn equal the order statistics of all 1.1 million pairs of 1500 values with ties.
+
+## 32. Quick reference
 
 ### Distributions
 
@@ -2317,6 +2688,41 @@ Types: `Km_Conf_Type`, `Km_Options`, `Km_Result`, `Logrank_Weight`, `Logrank_Opt
 | `mixed_summary(&res)` | the summary table as a string |
 
 Types: `Mixed_Method`, `Mixed_Options`, `Mixed_Result`.
+
+### Effect sizes
+
+| Procedure | Estimate (all return `Effect_Size{estimate, ci_low, ci_high}`) |
+|---|---|
+| `smd_two_sample(x, y, kind, pooled_sd, mu)` | Cohen's d, Hedges' g or Glass's Δ (`Smd_Kind`) |
+| `smd_one_sample(x, mu, kind)`, `smd_paired(x, y, mu, kind)` | d or g of one sample or of the differences |
+| `eta_squared_from_f`, `omega_squared_from_f`, `epsilon_squared_from_f` (f, df, df2) | partial η², ω², ε² |
+| `cramers_v(observed, cols, adjust)` | Cramér's V |
+| `odds_ratio(table, method)` | Wald or conditional (`Odds_Ratio_Method`) odds ratio |
+| `risk_ratio(table)`, `risk_difference(table, method)` | risk ratio; risk difference (`Risk_Difference_Method`) |
+
+### Equivalence tests
+
+| Procedure | Returns `Tost_Result` for |
+|---|---|
+| `tost_one_sample`, `tost_paired`, `tost_two_sample` | means, t-tests |
+| `tost_z_one_sample`, `tost_z_two_sample` | means, z-tests |
+| `tost_proportion`, `tost_proportions_two_sample` | a proportion (exact); two proportions (`Proportion_Diff_Method`) |
+
+### Stratified 2 x 2 tables
+
+| Procedure | Returns |
+|---|---|
+| `cmh_test(tables, correction, exact)` | `Cmh_Result`: the Cochran-Mantel-Haenszel test and the common odds ratio |
+| `breslow_day_test(tables, tarone)` | `Test_Result`: equal odds ratios across the strata |
+
+### Robust statistics
+
+| Procedure | Returns |
+|---|---|
+| `trimmed_mean`, `winsorized_variance` | (value, ok) |
+| `trimmed_t_test_one_sample`, `trimmed_t_test_paired`, `trimmed_t_test_two_sample` | `Mean_Test_Result` |
+| `mad`, `qn_scale`, `sn_scale` | (scale, ok) |
+| `huber_location`, `huber_proposal2`, `tukey_biweight_location` | `M_Estimate{location, scale, converged}` |
 
 ### Power analysis
 

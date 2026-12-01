@@ -55,6 +55,8 @@ Wotan is a library for data analysis and quantitative finance in Odin. It starte
 - Generalized linear models: Gaussian, binomial, Poisson, gamma, inverse Gaussian and negative binomial families with any link, offsets and likelihood-ratio tests
 - Survival analysis: Kaplan–Meier, log-rank tests (with weights and strata), Cox proportional hazards
 - Linear mixed models (REML or ML) with random intercepts and slopes
+- Effect sizes with confidence intervals (d, g, η², ω², Cramér's V, odds and risk ratios), equivalence tests (TOST), Cochran–Mantel–Haenszel and Breslow–Day tests
+- Robust statistics: trimmed means and Yuen's tests, MAD, Qn and Sn, Huber and Tukey M-estimators
 - Power analysis and sample sizes for t, z, ANOVA, chi-squared and F tests; Cohen's effect sizes
 - Works on slices and directly on DataFrame columns
 
@@ -309,7 +311,7 @@ wotan/
 ├── parquet/            Parquet format: Thrift metadata, encodings, Snappy
 ├── zstd/               Zstandard compression and decompression
 ├── linalg/             matrices and decompositions (LU, QR, SVD, eigen, Cholesky)
-├── stats/              distributions and fitting, hypothesis tests, ANOVA, repeated measures, agreement, resampling, KDE, GLMs, survival, mixed models, power
+├── stats/              distributions and fitting, hypothesis tests, effect sizes, robust statistics, ANOVA, repeated measures, agreement, resampling, KDE, GLMs, survival, mixed models, power
 ├── analytics/          time series, statistical tests, Kalman filters, GARCH
 │   └── ML/             classical machine learning
 ├── tensor/             autograd engine
