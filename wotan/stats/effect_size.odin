@@ -521,14 +521,21 @@ _or_conditional :: proc(
 		x     = f64(a),
 	}
 	for &v, i in h.logdc {v = _hyper_logpmf(hy, f64(lo + i))}
+	return _cond_or(&h, alternative, confidence)
+}
+
+// conditional maximum likelihood estimate of ψ and its exact interval from
+// the central distribution in h (fisher.test and mantelhaen.test in R)
+@(private)
+_cond_or :: proc(h: ^_Nhyper, alternative: Alternative, confidence: f64) -> (res: Effect_Size) {
 	// the estimate solves E[X] = x
-	switch a {
-	case lo:
+	switch h.x {
+	case h.lo:
 		res.estimate = 0
-	case hi:
+	case h.hi:
 		res.estimate = math.inf_f64(1)
 	case:
-		res.estimate = math.exp(_mono_root(_nhyper_mean_gap, &h, 0, 1))
+		res.estimate = math.exp(_mono_root(_nhyper_mean_gap, h, 0, 1))
 	}
 	lower_end :: proc(h: ^_Nhyper, alpha: f64) -> f64 {
 		if h.x == h.lo {return 0}
@@ -545,11 +552,11 @@ _or_conditional :: proc(
 	switch alternative {
 	case .Two_Sided:
 		alpha := (1 - confidence) / 2
-		res.ci_low, res.ci_high = lower_end(&h, alpha), upper_end(&h, alpha)
+		res.ci_low, res.ci_high = lower_end(h, alpha), upper_end(h, alpha)
 	case .Greater:
-		res.ci_low, res.ci_high = lower_end(&h, 1 - confidence), math.inf_f64(1)
+		res.ci_low, res.ci_high = lower_end(h, 1 - confidence), math.inf_f64(1)
 	case .Less:
-		res.ci_low, res.ci_high = 0, upper_end(&h, 1 - confidence)
+		res.ci_low, res.ci_high = 0, upper_end(h, 1 - confidence)
 	}
 	return
 }
