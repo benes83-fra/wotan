@@ -497,6 +497,9 @@ Mendel: 682 of 925, p = 0.3825, 95% CI [0.7077, 0.7654]
 | `chi_square_test(observed, expected, ddof)` | goodness of fit | scipy `chisquare`, `power_divergence` |
 | `chi_square_contingency(observed, cols)` | independence of rows and columns | scipy `chi2_contingency` |
 | `fisher_exact({{a, b}, {c, d}})` | exact test for a 2 x 2 table | scipy `fisher_exact` |
+| `poisson_test(x, t, rate)` | exact test of a Poisson rate, with the exact interval of the rate | R `poisson.test` |
+| `poisson_test_two_sample(x1, t1, x2, t2, ratio)` | exact test of the ratio of two rates, with its interval | R `poisson.test` with two counts |
+| `cochran_armitage_test(x, n, scores)` | trend in proportions over ordered groups | R `prop.trend.test`, DescTools `CochranArmitageTest` |
 
 **The two-sided binomial and Fisher p-values** add the probabilities of all outcomes no more likely than the observed one, as scipy and R do.
 
@@ -515,6 +518,27 @@ Mendel: 682 of 925, p = 0.3825, 95% CI [0.7077, 0.7654]
 
 **Fisher's test** reports the sample odds ratio ad / (bc), as scipy does; R reports the conditional maximum-likelihood estimate instead. `.Less` tests for an odds ratio below 1. A table with a zero row or column total gives p = 1 and a NaN odds ratio.
 
+**Poisson rates and trends.** The examples of R's documentation: 137 cancer deaths among Welsh nickel workers where 24.19893 were expected, the lung cancer rates of Fredericia against three other Danish cities, and the share of smokers in four groups of patients:
+
+```odin
+smr, _ := st.poisson_test(137, 24.19893)
+fmt.printf("SMR %.3f, p = %.3g, 95%% CI [%.3f, %.3f]\n", smr.estimate, smr.p_value, smr.ci_low, smr.ci_high)
+rr, _ := st.poisson_test_two_sample(11, 800, 6 + 8 + 7, 1083 + 1050 + 878)
+fmt.printf("rate ratio %.3f, p = %.4f, 95%% CI [%.3f, %.3f]\n", rr.estimate, rr.p_value, rr.ci_low, rr.ci_high)
+trend, _ := st.cochran_armitage_test({83, 90, 129, 70}, {86, 93, 136, 82})
+fmt.printf("trend: z = %.4f (X² = %.4f), p = %.5f\n", trend.statistic, trend.statistic * trend.statistic, trend.p_value)
+```
+
+```
+SMR 5.661, p = 2.85e-56, 95% CI [4.753, 6.693]
+rate ratio 1.971, p = 0.0797, 95% CI [0.858, 4.277]
+trend: z = -2.8679 (X² = 8.2249), p = 0.00413
+```
+
+- **Poisson tests.** `poisson_test` takes x events in time (or exposure) t and tests rate · t as the mean; the interval of the rate comes from gamma quantiles. `poisson_test_two_sample` conditions on x1 + x2, which makes x1 binomial: it tests that the ratio of the rates is `ratio`, and its interval of the rate ratio is exact. `.Greater` means a larger rate (ratio). `expected` holds the expected count, of the first sample for two; R prints (x1 + x2) · ratio · t1 / (t1 + ratio · t2) there, which is not the expected count unless the ratio is 1.
+- **Two-sided p-values.** `two_sided_method` is `.Minlike` by default, adding the outcomes no more likely than the observed one as R does; `.Central` doubles the smaller tail.
+- **Cochran-Armitage.** The scores default to 1, 2, ..., k. The statistic is z, signed so that `.Greater` means a proportion rising with the score; z² is the X² of R's `prop.trend.test`.
+
 ## 12. Rank tests
 
 | Procedure | Tests | Auto is exact when |
@@ -522,6 +546,9 @@ Mendel: 682 of 925, p = 0.3825, 95% CI [0.7077, 0.7654]
 | `mann_whitney_u(x, y)` | x and y come from the same distribution (Wilcoxon rank-sum) | a sample has at most 8 values and there are no ties |
 | `wilcoxon_signed_rank(x, y)` | the differences x - y (or x alone, with `y = nil`) are symmetric about 0 | at most 50 differences, without zeros or ties |
 | `kruskal_wallis(samples)` | k samples come from the same distribution | (chi-squared approximation) |
+| `median_test(samples, ties)` | k samples have the same median (Mood's median test) | (chi-squared of the 2 x k table) |
+| `brunner_munzel_test(x, y)` | P(X < Y) + P(X = Y)/2 = 1/2, without assuming equal spreads | (t approximation) |
+| `jonckheere_terpstra_test(samples)` | samples in a given order do not tend to increase | at most 100 values and no ties |
 
 **The statistics:**
 - `mann_whitney_u` reports U for x: the number of pairs with x[i] > y[j], ties counting 1/2. `.Greater` tests for x tending to be larger.
@@ -533,6 +560,28 @@ The asymptotic p-values correct for ties. The Mann-Whitney approximation applies
 - `.Wilcox` (default): drop them.
 - `.Pratt`: rank them, then drop them.
 - `.Zsplit`: split their ranks between the two sums.
+
+**Ordered alternatives and unequal spreads.** Scores of three dose groups:
+
+```odin
+low := []f64{40, 35, 38, 43, 44, 41}
+mid := []f64{38, 40, 47, 44, 40, 42}
+high := []f64{48, 40, 45, 43, 46, 44}
+jt, _ := st.jonckheere_terpstra_test({low, mid, high}, .Greater)
+fmt.printf("Jonckheere-Terpstra: JT = %v, p = %.4f\n", jt.statistic, jt.p_value)
+bm, _ := st.brunner_munzel_test(low, high)
+fmt.printf("Brunner-Munzel: W = %.4f, df = %.2f, p = %.4f, P(X < Y) + P(X = Y)/2 = %.3f [%.3f, %.3f]\n",
+    bm.statistic, bm.df, bm.p_value, bm.estimate, bm.ci_low, bm.ci_high)
+```
+
+```
+Jonckheere-Terpstra: JT = 79, p = 0.0203
+Brunner-Munzel: W = 3.0053, df = 8.93, p = 0.0150, P(X < Y) + P(X = Y)/2 = 0.847 [0.586, 1.109]
+```
+
+- **Jonckheere-Terpstra** counts the pairs from samples i < j with the earlier value below the later one, ties as 1/2 (R's clinfun and DescTools). `.Greater` tests for values rising with the order of the samples. Without ties the exact distribution is used up to 100 values. With ties the normal approximation uses the variance corrected for ties; clinfun and DescTools use the variance without ties, which gives larger p-values.
+- **Brunner-Munzel** compares the placements of each sample among the other; it remains valid when the spreads differ, where the Mann-Whitney test does not. The statistic is positive when y tends to be larger (as scipy and R's lawstat), while `.Greater` means x tends to be larger (scipy's convention). `use_t = false` compares with the normal distribution. The estimate and its interval are lawstat's; the interval is not clipped to [0, 1]. When one sample lies entirely above the other, the statistic is infinite and the p-value NaN, as in scipy.
+- **Mood's median test** counts each sample above and below the grand median and tests the table with `chi_square_contingency`. Values equal to the median count as below (`ties = .Below`, scipy's default), above, or not at all; `correction` and `divergence` are passed on. A table with an empty row or column gives `ok = false`, where scipy raises an error.
 
 **Exact distributions.** The exact Mann-Whitney distribution is counted in 128-bit integers while the number of arrangements fits (up to about 60 x 60 values), and in floating point beyond. The Wilcoxon and Kendall distributions are built in floating point for any size. All three agree with integer counts to about 1e-14. Asking for `method = .Exact` on data with ties ignores the ties.
 
@@ -548,6 +597,10 @@ The asymptotic p-values correct for ties. The Mann-Whitney approximation applies
 | `dagostino_pearson(x)` | normality from skewness and kurtosis together, 8 or more values | scipy `normaltest` |
 | `skew_test(x)`, `kurtosis_test(x)` | normal skewness, normal kurtosis | scipy `skewtest`, `kurtosistest` |
 | `jarque_bera(x)` | normality from skewness and kurtosis, for large samples | scipy `jarque_bera` |
+| `cramer_von_mises(x, dist)`, `cramer_von_mises_fn(x, cdf)` | x comes from `dist` (Cramér-von Mises) | scipy `cramervonmises` |
+| `cramer_von_mises_two_sample(x, y, method)` | x and y come from the same distribution | scipy `cramervonmises_2samp` |
+| `anderson_ksamp(samples, midrank)` | k samples come from the same distribution | scipy `anderson_ksamp` |
+| `runs_test(x, threshold)` | the order of the values is random (Wald-Wolfowitz) | R randtests `runs.test` |
 
 **Kolmogorov-Smirnov.**
 - The one-sample test uses the exact distribution of D for any n, by the algorithms scipy uses: Durbin's matrix, Pomeranz's recursion and the Pelz-Good series. `.Asymptotic` uses Kolmogorov's limit.
@@ -556,6 +609,14 @@ The asymptotic p-values correct for ties. The Mann-Whitney approximation applies
 - The one-sided two-sample test stays exact for sizes where scipy's exact method overflows and falls back to an approximation (1000 x 1500, say).
 
 **Shapiro-Wilk** uses Royston's algorithm (AS R94), computed in double precision throughout as R does. scipy's version runs in single precision, so its W differs from R's and this one by up to about 1e-6 (6e-5 for 5000 values), and its p-values by up to a few percent for large samples. Samples above 5000 are accepted; the p-value approximation was fitted up to 5000.
+
+**Cramér-von Mises.**
+- The one-sample p-value uses Csörgő and Faraway's finite-sample correction of the limiting distribution, as scipy. wotan sums its series to full precision; scipy stops at terms below 1e-7, which leaves p-values near 1e-9 far in the tail where the true value is much smaller. p is 1 minus a distribution function, so small p-values are accurate to about 1e-15 absolute.
+- The two-sample test is exact when neither sample has more than 20 values, counting the lattice paths of the two samples as scipy does; this distribution assumes no ties. Larger samples use the limiting distribution of the normalised statistic.
+
+**k-sample Anderson-Darling** returns Scholz and Stephens' statistic normalised by its mean and standard deviation, `midrank = true` (the default) for data with ties. `critical_values` are those of the significance levels 25, 10, 5, 2.5, 1, 0.5 and 0.1 %. The p-value is interpolated from them as scipy does and lies in [0.001, 0.25]; a statistic beyond the table gets the bound.
+
+**Runs test.** The values are split at `threshold`, the median by default (`threshold` NaN); values equal to it are dropped, as R's randtests. `.Less` means fewer runs than expected (clustering or a trend), `.Greater` more (alternation). The p-value is exact up to 50 values, otherwise normal; `correction` subtracts 1/2 from |R - E[R]|. statsmodels' `runstest_1samp` splits at x ≥ the mean instead, and its continuity correction moves the statistic away from 0 when 0 < R - E[R] < 1/2. The result also holds the number of runs, the counts above and below the threshold, and E[R] and Var(R).
 
 **Anderson-Darling** estimates the mean and standard deviation from the data. `critical_values[i]` belongs to the significance level `ANDERSON_LEVELS[i]` (15, 10, 5, 2.5 and 1 %): A² above it rejects normality at that level. `p_value` is D'Agostino and Stephens' approximation, as statsmodels' `normal_ad`.
 
@@ -568,10 +629,40 @@ The asymptotic p-values correct for ties. The Mann-Whitney approximation applies
 | `pearson(x, y)` | zero linear correlation; r with a Fisher-z interval | scipy `pearsonr` |
 | `spearman(x, y)` | zero rank correlation (rho); t approximation | scipy `spearmanr` |
 | `kendall(x, y)` | zero rank correlation (tau-b) | scipy `kendalltau` |
+| `fligner_killeen(samples, center)` | equal spreads, robust to non-normal data; chi-squared | scipy `fligner`, R `fligner.test` |
+| `ansari_bradley(x, y, alternative, method)` | equal scales (Ansari-Bradley) | scipy `ansari` |
+| `mood_test(x, y)` | equal scales (Mood), z statistic | scipy `mood` |
+| `partial_correlation(x, y, covariates, spearman)` | zero partial correlation given covariates; t test | R ppcor `pcor.test` |
+| `compare_correlations(r1, n1, r2, n2)` | two correlations of independent samples are equal; Fisher's z | R psych `r.test` |
+| `compare_dependent_correlations(r12, r13, r23, n)` | two correlations sharing a variable are equal; Williams' t | R psych `r.test` |
+| `compare_dependent_correlations_nonoverlapping(r12, r34, r13, r14, r23, r24, n)` | two correlations of one sample without a shared variable are equal; Steiger's z | R psych `r.test` |
 
 **Levene.** `center` is `.Median` by default (the Brown-Forsythe test, robust to non-normal data). `.Mean` gives Levene's original test. `.Trimmed` uses the trimmed mean and trims the samples by `proportion_to_cut` at each end. Bartlett's test is more powerful for normal data but misleading otherwise.
 
 **Pearson** tests with the exact distribution of r for normal data. Its interval uses Fisher's z and needs 4 pairs. scipy 1.10.0's one-sided p-values are wrong for negative r; these are correct.
+
+**Scale tests.**
+- `fligner_killeen` ranks the absolute deviations from each sample's centre (`Levene_Center`, the median by default as R's `fligner.test`) and turns the ranks into normal scores.
+- `ansari_bradley` sums the scores min(r, N + 1 - r) of x; `.Greater` means x has the larger scale. It is exact when both samples have fewer than 55 values and there are no ties (scipy's rule; R's is 50), and its exact two-sided p-value doubles the smaller tail, as scipy (R splits at the centre of the distribution). Otherwise the normal approximation, corrected for ties.
+- `mood_test` reports z for Mood's statistic; with ties it uses scipy's correction (Mielke's), where R's `mood.test` uses plain midranks.
+
+**Partial and compared correlations.** Two measurements that both grow with age:
+
+```odin
+x := []f64{2.1, 3.4, 1.9, 4.8, 3.3, 5.1, 2.7, 4.0, 3.6, 4.4}
+y := []f64{1.8, 3.1, 2.4, 4.1, 2.9, 4.9, 2.2, 3.5, 3.9, 4.0}
+age := []f64{25, 34, 28, 45, 37, 52, 30, 41, 39, 47}
+r, _ := st.pearson(x, y)
+pc, _ := st.partial_correlation(x, y, {age})
+fmt.printf("r = %.3f; given age r = %.3f, t = %.3f on %v df, p = %.3f\n", r.coefficient, pc.coefficient, pc.statistic, pc.df, pc.p_value)
+```
+
+```
+r = 0.940; given age r = 0.035, t = 0.092 on 7 df, p = 0.929
+```
+
+- `partial_correlation` correlates the residuals of x and y after least-squares regression on the covariates (`covariates[j]` holds covariate j); `spearman = true` ranks every variable first. The t test on n - 2 - g degrees of freedom (g covariates) is ppcor's; the interval uses Fisher's z with standard error 1/√(n - 3 - g).
+- The comparisons take correlations and sample sizes and return a z or t statistic, signed so that `.Greater` means the first correlation is larger; psych's `r.test` reports |z| for independent samples. `compare_dependent_correlations_nonoverlapping` uses the mean of r12 and r34 in the covariance unless `pooled = false`.
 
 **Kendall** handles ties (tau-b). `.Auto` is exact without ties for up to 33 pairs; otherwise it uses the normal approximation with the variance corrected for ties. Its run time is O(n log n). Spearman and Kendall leave the interval NaN.
 
@@ -2507,6 +2598,13 @@ The p-values were compared down to 1e-296. Below about 1e-200, a p-value from a 
 
 The exact null distributions were also checked against integer counts of the arrangements, permutations and lattice paths, at sizes beyond scipy's exact methods: Mann-Whitney 60 x 70, Wilcoxon with 80 differences, Kendall with 50 pairs and the one-sided two-sample Kolmogorov-Smirnov test with 1000 x 1500 values. They agree to 2.3e-14.
 
+The tests added later were compared with 40-digit computations on the algorithms of R and scipy, with exact rational ranks and exact integer counts for their discrete distributions: 131 Poisson and Cochran-Armitage tests (within 1.0e-14), 180 median, Brunner-Munzel and Jonckheere-Terpstra tests (1.8e-14), 225 Fligner-Killeen, Ansari-Bradley and Mood tests (3.3e-15), 101 Cramér-von Mises, k-sample Anderson-Darling and runs tests (1.2e-13; one-sample Cramér-von Mises p-values to 1.2e-15 absolute) and 91 partial correlations and comparisons of correlations (1.3e-13). Along the way:
+- **scipy 1.10** agrees within 2.4e-14 for `median_test`, `brunnermunzel`, `fligner`, `mood`, `anderson_ksamp` and `cramervonmises_2samp`. Its exact `ansari` p-value is off by 1.7e-7 at 54 x 54 values, and its one-sample `cramervonmises` reports p = 6e-10 where the true value is near 0.
+- **statsmodels 0.13.5's** `test_poisson_2indep` (exact-cond) agrees within 1.1e-13, but stops with a ZeroDivisionError when the second count is 0.
+- **R's** `poisson.test` reports a wrong expected count for a null ratio other than 1 (see section 11).
+
+`stats_tests_more_test` checks all of these with a tolerance of 1e-12, and that the Jonckheere-Terpstra test on two samples is the exact Mann-Whitney test and the Cochran-Armitage test on two groups is Pearson's chi-squared.
+
 `stats_tests_test` checks the tests on published data with known answers (Student's sleep data, Mendel's peas, the tea-tasting and twin-conviction tables, the Hollander & Wolfe examples of R's documentation), the exact distributions above, the conventions of section 9 and the DataFrame helpers.
 
 ### Analysis of variance
@@ -2793,13 +2891,14 @@ Types: `Fit_Result`, `Prob_Plot`, `Plotting_Positions`.
 |---|---|
 | means | `t_test_one_sample`, `t_test_paired`, `t_test_two_sample`, `z_test_one_sample`, `z_test_two_sample` |
 | proportions | `binomial_test`, `proportion_ci`, `proportion_z_test_one_sample`, `proportion_z_test_two_sample` |
-| counts | `chi_square_test`, `chi_square_contingency`, `fisher_exact` |
-| ranks | `mann_whitney_u`, `wilcoxon_signed_rank`, `kruskal_wallis` |
+| counts | `chi_square_test`, `chi_square_contingency`, `fisher_exact`, `poisson_test`, `poisson_test_two_sample` (`Two_Sided_Method`), `cochran_armitage_test` |
+| ranks | `mann_whitney_u`, `wilcoxon_signed_rank`, `kruskal_wallis`, `median_test` (`Median_Ties`), `brunner_munzel_test`, `jonckheere_terpstra_test` |
 | paired outcomes | `sign_test`, `sign_test_paired`, `mcnemar`, `bowker`, `marginal_homogeneity` (`Homogeneity_Method`), `cochran_q` |
-| distributions | `ks_test_one_sample`, `ks_test_one_sample_fn`, `ks_test_two_sample` |
+| distributions | `ks_test_one_sample`, `ks_test_one_sample_fn`, `ks_test_two_sample`, `cramer_von_mises`, `cramer_von_mises_fn`, `cramer_von_mises_two_sample`, `anderson_ksamp` |
+| randomness | `runs_test` |
 | normality | `shapiro_wilk`, `anderson_darling`, `dagostino_pearson`, `skew_test`, `kurtosis_test`, `jarque_bera` |
-| variances | `levene`, `bartlett` |
-| correlation | `pearson`, `spearman`, `kendall` |
+| variances and scale | `levene`, `bartlett`, `fligner_killeen`, `ansari_bradley`, `mood_test` |
+| correlation | `pearson`, `spearman`, `kendall`, `partial_correlation`, `compare_correlations`, `compare_dependent_correlations`, `compare_dependent_correlations_nonoverlapping` |
 | multiple testing | `p_adjust` |
 | DataFrame input | `column_values`, `paired_values`, `grouped_values` / `groups_destroy`, `crosstab` / `table_destroy`, `paired_table`, `cochran_q_from_df` |
 
