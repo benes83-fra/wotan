@@ -13,6 +13,7 @@ The `stats` package holds classical statistics:
 - **Linear mixed models:** regression for grouped data with random intercepts and slopes, fitted by REML or ML.
 - **Effect sizes and equivalence tests:** standardized mean differences, η², ω² and ε², Cramér's V, odds ratios, risk ratios and risk differences, all with confidence intervals; equivalence tests (TOST) for means and proportions.
 - **Stratified tables and robust statistics:** the Cochran-Mantel-Haenszel and Breslow-Day tests; trimmed means and Yuen's tests, the MAD, Qn and Sn scale estimators, and Huber and Tukey M-estimators.
+- **Meta-analysis:** fixed- and random-effects models with seven estimators of the between-study variance, meta-regression, subgroups, effect sizes from summary data, Mantel-Haenszel and Peto pooling, tests for small-study effects, trim-and-fill, forest and funnel plots.
 - **Power analysis:** power and sample size for t-, z-, ANOVA, chi-squared and F tests, solving for whichever quantity is missing.
 
 All of it matches scipy.stats, statsmodels and R, at their accuracy or better.
@@ -48,9 +49,10 @@ All of it matches scipy.stats, statsmodels and R, at their accuracy or better.
 27. [Equivalence tests](#27-equivalence-tests)
 28. [Stratified 2 x 2 tables](#28-stratified-2-x-2-tables)
 29. [Robust statistics](#29-robust-statistics)
-30. [Power analysis](#30-power-analysis)
-31. [Accuracy and validation](#31-accuracy-and-validation)
-32. [Quick reference](#32-quick-reference)
+30. [Meta-analysis](#30-meta-analysis)
+31. [Power analysis](#31-power-analysis)
+32. [Accuracy and validation](#32-accuracy-and-validation)
+33. [Quick reference](#33-quick-reference)
 
 ## 1. Setup
 
@@ -59,7 +61,7 @@ import st "wotan/stats"
 import "core:fmt"
 ```
 
-The distributions and special functions allocate nothing except `sample`, which returns a slice to `delete`. The tests take slices and return their results by value; their scratch memory comes from `context.temp_allocator` and is released before they return. The fits of section 8 return their results by value, while its probability plots return memory to free. Otherwise only `p_adjust`, the DataFrame helpers of section 16, the ANOVA tables, Tukey's HSD, Games-Howell and Dunnett results (section 17), `paired_table` (section 18), the repeated-measures ANOVA results (section 19), Dunn's test (section 20), the permutation and bootstrap results when they keep their distributions (section 21), the density estimates and the slices from `kde_evaluate`, `kde_grid`, `kde_sample` and `gaussian_kde_sample` (section 22), the GLM results (section 23), the survival results (section 24) and the mixed model results (section 25) return memory to free. The power calculations of section 30 allocate nothing.
+The distributions and special functions allocate nothing except `sample`, which returns a slice to `delete`. The tests take slices and return their results by value; their scratch memory comes from `context.temp_allocator` and is released before they return. The fits of section 8 return their results by value, while its probability plots return memory to free. Otherwise only `p_adjust`, the DataFrame helpers of section 16, the ANOVA tables, Tukey's HSD, Games-Howell and Dunnett results (section 17), `paired_table` (section 18), the repeated-measures ANOVA results (section 19), Dunn's test (section 20), the permutation and bootstrap results when they keep their distributions (section 21), the density estimates and the slices from `kde_evaluate`, `kde_grid`, `kde_sample` and `gaussian_kde_sample` (section 22), the GLM results (section 23), the survival results (section 24), the mixed model results (section 25) and, in section 30, the effect sizes, meta-regressions, predictions, subgroups, trim-and-fill and leave-one-out results return memory to free. The power calculations of section 31 allocate nothing.
 
 ## 2. Distributions as values
 
@@ -172,7 +174,7 @@ Where a moment does not exist, `mean` and `variance` follow scipy:
   - the GEV and generalized Pareto mean for shape ≥ 1 and variance for shape ≥ 1/2.
 - **NaN where it is undefined:** the variance of t with df ≤ 1, and both moments of the Cauchy distribution.
 
-The noncentral distributions are those of the t, chi-squared and F statistics when the null hypothesis is false, and the power calculations of section 30 are built on them. With `nc = 0` each is the central distribution. Their mean and variance are NaN where they do not exist (the mean of the noncentral t for df ≤ 1, its variance for df ≤ 2, the noncentral F's mean for d2 ≤ 2 and variance for d2 ≤ 4), as in scipy. A cdf or sf takes 1 to 100 µs, a quantile up to a few milliseconds.
+The noncentral distributions are those of the t, chi-squared and F statistics when the null hypothesis is false, and the power calculations of section 31 are built on them. With `nc = 0` each is the central distribution. Their mean and variance are NaN where they do not exist (the mean of the noncentral t for df ≤ 1, its variance for df ≤ 2, the noncentral F's mean for d2 ≤ 2 and variance for d2 ≤ 4), as in scipy. A cdf or sf takes 1 to 100 µs, a quantile up to a few milliseconds.
 
 ## 4. Discrete distributions
 
@@ -1839,7 +1841,7 @@ The manual cars go 1.48 standard deviations further per gallon. The interval is 
 
 **The interval.** The t statistic behind d has a noncentral t distribution. The interval is the range of noncentralities under which the observed t is in neither tail, scaled back to the units of d. With `pooled_sd = false` the degrees of freedom are Welch's.
 
-`cohen_d` and `cohen_d_one_sample` (section 30) give the plain point estimate, for planning a study.
+`cohen_d` and `cohen_d_one_sample` (section 31) give the plain point estimate, for planning a study.
 
 ### Proportion of variance explained
 
@@ -1852,10 +1854,8 @@ trt2 := []f64{6.31, 5.12, 5.54, 5.50, 5.37, 5.29, 4.92, 6.15, 5.80, 5.26}
 a, _ := st.anova_oneway({ctrl, trt1, trt2})
 eta, _ := st.eta_squared_from_f(a.statistic, a.df, a.df2)
 omega, _ := st.omega_squared_from_f(a.statistic, a.df, a.df2)
-fmt.printf("F = %.3f on %v and %v df, p = %.4f
-", a.statistic, a.df, a.df2, a.p_value)
-fmt.printf("eta² %.3f [%.3f, %.3f]   omega² %.3f [%.3f, %.3f]
-", eta.estimate, eta.ci_low, eta.ci_high,
+fmt.printf("F = %.3f on %v and %v df, p = %.4f\n", a.statistic, a.df, a.df2, a.p_value)
+fmt.printf("eta² %.3f [%.3f, %.3f]   omega² %.3f [%.3f, %.3f]\n", eta.estimate, eta.ci_low, eta.ci_high,
     omega.estimate, omega.ci_low, omega.ci_high)
 ```
 
@@ -1878,15 +1878,14 @@ effectsize reports these intervals one-sided by default (`alternative = "greater
 
 ```odin
 eg, _ := st.eta_squared_from_f(a.statistic, a.df, a.df2, .Greater)
-fmt.printf("eta² one-sided %.3f [%.3f, %.3f]
-", eg.estimate, eg.ci_low, eg.ci_high)
+fmt.printf("eta² one-sided %.3f [%.3f, %.3f]\n", eg.estimate, eg.ci_low, eg.ci_high)
 ```
 
 ```
 eta² one-sided 0.264 [0.035, 1.000]
 ```
 
-`cohen_f` (section 30) turns η² into Cohen's f. Applied to both ends of the interval, it gives the interval of f.
+`cohen_f` (section 31) turns η² into Cohen's f. Applied to both ends of the interval, it gives the interval of f.
 
 ### Contingency tables
 
@@ -1899,11 +1898,9 @@ orc, _ := st.odds_ratio(trial, .Conditional)
 rr, _ := st.risk_ratio(trial)
 rd, _ := st.risk_difference(trial)
 v, _ := st.cramers_v([]f64{15, 25, 25, 15}, 2)
-fmt.printf("odds ratio %.3f [%.3f, %.3f], conditional %.3f [%.3f, %.3f]
-",
+fmt.printf("odds ratio %.3f [%.3f, %.3f], conditional %.3f [%.3f, %.3f]\n",
     orw.estimate, orw.ci_low, orw.ci_high, orc.estimate, orc.ci_low, orc.ci_high)
-fmt.printf("risk ratio %.3f [%.3f, %.3f], risk difference %.3f [%.3f, %.3f], V %.3f [%.3f, %.3f]
-",
+fmt.printf("risk ratio %.3f [%.3f, %.3f], risk difference %.3f [%.3f, %.3f], V %.3f [%.3f, %.3f]\n",
     rr.estimate, rr.ci_low, rr.ci_high, rd.estimate, rd.ci_low, rd.ci_high, v.estimate, v.ci_low, v.ci_high)
 ```
 
@@ -1981,8 +1978,7 @@ The interval is the one the chosen test inverts:
 
 ```odin
 tp, _ := st.tost_proportions_two_sample(152, 200, 147, 200, -0.1, 0.1)
-fmt.printf("TOST proportions: diff %.3f, p = %.4f, 90%% CI [%.4f, %.4f]
-", tp.estimate, tp.p_value, tp.ci_low, tp.ci_high)
+fmt.printf("TOST proportions: diff %.3f, p = %.4f, 90%% CI [%.4f, %.4f]\n", tp.estimate, tp.p_value, tp.ci_low, tp.ci_high)
 ```
 
 ```
@@ -2008,11 +2004,9 @@ c, _ := st.cmh_test(ucb)
 fmt.printf("CMH X² = %.4f, p = %.4f, common odds ratio %.7f [%.7f, %.7f]\n",
     c.statistic, c.p_value, c.odds_ratio, c.ci_low, c.ci_high)
 ce, _ := st.cmh_test(ucb, exact = true)
-fmt.printf("exact: S = %v, p = %.4f, %.5f [%.5f, %.5f]
-", ce.statistic, ce.p_value, ce.odds_ratio, ce.ci_low, ce.ci_high)
+fmt.printf("exact: S = %v, p = %.4f, %.5f [%.5f, %.5f]\n", ce.statistic, ce.p_value, ce.odds_ratio, ce.ci_low, ce.ci_high)
 bd, _ := st.breslow_day_test(ucb)
-fmt.printf("Breslow-Day X² = %.4f on %v df, p = %.6f
-", bd.statistic, bd.df, bd.p_value)
+fmt.printf("Breslow-Day X² = %.4f on %v df, p = %.6f\n", bd.statistic, bd.df, bd.p_value)
 ```
 
 ```
@@ -2053,17 +2047,13 @@ s, _ := st.sn_scale(chem)
 h, _ := st.huber_location(chem)
 h2, _ := st.huber_proposal2(chem)
 tk, _ := st.tukey_biweight_location(chem)
-fmt.printf("20%% trimmed mean %.4f; MAD %.4f, Qn %.4f, Sn %.4f
-", tm, m, q, s)
-fmt.printf("Huber %.4f (scale %.4f), proposal 2 %.4f (scale %.4f), biweight %.4f
-",
+fmt.printf("20%% trimmed mean %.4f; MAD %.4f, Qn %.4f, Sn %.4f\n", tm, m, q, s)
+fmt.printf("Huber %.4f (scale %.4f), proposal 2 %.4f (scale %.4f), biweight %.4f\n",
     h.location, h.scale, h2.location, h2.scale, tk.location)
 tt, _ := st.trimmed_t_test_one_sample(chem, 3)
 ot, _ := st.t_test_one_sample(chem, 3)
-fmt.printf("trimmed t: t = %.3f, df %v, p = %.4f, CI [%.3f, %.3f]
-", tt.statistic, tt.df, tt.p_value, tt.ci_low, tt.ci_high)
-fmt.printf("ordinary t: t = %.3f, p = %.4f, CI [%.3f, %.3f]
-", ot.statistic, ot.p_value, ot.ci_low, ot.ci_high)
+fmt.printf("trimmed t: t = %.3f, df %v, p = %.4f, CI [%.3f, %.3f]\n", tt.statistic, tt.df, tt.p_value, tt.ci_low, tt.ci_high)
+fmt.printf("ordinary t: t = %.3f, p = %.4f, CI [%.3f, %.3f]\n", ot.statistic, ot.p_value, ot.ci_low, ot.ci_high)
 ```
 
 ```
@@ -2122,7 +2112,225 @@ They return an `M_Estimate{location, scale, converged}`. How they work:
 
 `ok` is false when the MAD is 0, which happens when more than half of the values are equal.
 
-## 30. Power analysis
+## 30. Meta-analysis
+
+A meta-analysis pools the results of several studies of the same question. Each study contributes an estimate yi, such as a log risk ratio or a mean difference, and its sampling variance vi, the square of its standard error. The procedures follow R's metafor package.
+
+The example is metafor's classic data set: 13 trials of the BCG vaccine against tuberculosis. Each trial gives a 2 x 2 table of vaccinated and control participants with and without tuberculosis. The trials were run at different latitudes, and their allocation of participants was random, alternating or systematic.
+
+```odin
+bcg := [][2][2]int {
+    {{4, 119}, {11, 128}},           // {{vaccinated TB, no TB}, {control TB, no TB}}
+    {{6, 300}, {29, 274}},
+    {{3, 228}, {11, 209}},
+    {{62, 13536}, {248, 12619}},
+    {{33, 5036}, {47, 5761}},
+    {{180, 1361}, {372, 1079}},
+    {{8, 2537}, {10, 619}},
+    {{505, 87886}, {499, 87892}},
+    {{29, 7470}, {45, 7232}},
+    {{17, 1699}, {65, 1600}},
+    {{186, 50448}, {141, 27197}},
+    {{5, 2493}, {3, 2338}},
+    {{27, 16886}, {29, 17825}},
+}
+ablat := []f64{44, 55, 42, 52, 13, 44, 19, 13, 27, 42, 18, 33, 33}    // absolute latitude
+alloc := []string{"random", "random", "random", "random", "alternate", "alternate", "random",
+    "random", "random", "systematic", "systematic", "systematic", "systematic"}
+
+yi, vi, _ := st.effect_sizes_binary(bcg, .Log_Risk_Ratio)
+defer delete(yi)
+defer delete(vi)
+
+m, _ := st.meta_analysis(yi, vi)    // REML random-effects model
+fmt.printf("pooled log RR %.4f (SE %.4f), z = %.2f, 95%% CI [%.4f, %.4f]\n",
+    m.estimate, m.std_error, m.statistic, m.ci_low, m.ci_high)
+fmt.printf("risk ratio %.3f [%.3f, %.3f], prediction interval [%.3f, %.3f]\n",
+    math.exp(m.estimate), math.exp(m.ci_low), math.exp(m.ci_high), math.exp(m.pi_low), math.exp(m.pi_high))
+fmt.printf("tau² = %.4f [%.4f, %.4f], I² = %.1f%% [%.1f, %.1f], Q(%v) = %.2f, p = %.2g\n",
+    m.tau2, m.tau2_ci_low, m.tau2_ci_high, m.i2, m.i2_ci_low, m.i2_ci_high, m.q_df, m.q, m.q_p_value)
+```
+
+```
+pooled log RR -0.7145 (SE 0.1798), z = -3.97, 95% CI [-1.0669, -0.3622]
+risk ratio 0.489 [0.344, 0.696], prediction interval [0.155, 1.549]
+tau² = 0.3132 [0.1197, 1.1115], I² = 92.2% [81.9, 97.7], Q(12) = 152.23, p = 2e-26
+```
+
+Vaccination roughly halves the risk of tuberculosis, but the trials disagree far more than chance allows: Q is huge and 92% of the variability comes from real differences between the trials. The prediction interval for the effect in a new trial runs from a strong benefit to none at all.
+
+### The random-effects model
+
+The random-effects model takes each estimate to be yi = μ + ui + ei: the true effect of study i, μ + ui, scatters around μ with variance τ², and ei is sampling error with the known variance vi. The estimate of μ weights the studies by 1/(vi + τ²). `meta_analysis(yi, vi, options)` returns a `Meta_Result`:
+
+| Field | Meaning |
+|---|---|
+| `estimate`, `std_error`, `statistic`, `p_value` | the pooled estimate and its z test (t with Knapp-Hartung) |
+| `ci_low`, `ci_high` | its confidence interval |
+| `pi_low`, `pi_high` | the prediction interval for the true effect of a new study, estimate ± crit √(SE² + τ²) |
+| `tau2`, `tau2_se` | the between-study variance τ² and its standard error |
+| `tau2_ci_low`, `tau2_ci_high` | the Q-profile interval of τ² |
+| `i2`, `h2` (with intervals) | I², the share of the total variability due to heterogeneity in %, and H², total over sampling variability |
+| `q`, `q_df`, `q_p_value` | Cochran's Q test of homogeneity, with weights 1/vi on k - 1 df |
+| `df`, `k` | k - 1 with Knapp-Hartung (0 for z) and the number of studies |
+
+`Meta_Options` has three fields, all with zero-value defaults:
+- **`method`.** The estimator of τ²: `.REML` (the default, as in metafor), `.ML`, `.DL` (DerSimonian-Laird), `.PM` (Paule-Mandel, which equals metafor's empirical Bayes estimator), `.HE` (Hedges), `.SJ` (Sidik-Jonkman), `.HS` (Hunter-Schmidt), or `.Fixed` for the fixed-effect model with τ² = 0.
+- **`knapp_hartung`.** Tests and intervals use the t distribution on k - 1 df with the Knapp-Hartung variance, which keeps the error rate near its nominal level when there are few studies.
+- **`confidence`.** The level of every interval; 0 means 0.95.
+
+Every estimator is solved to full precision. metafor stops its iterations at a tolerance of 1e-5 and its root searches at 1.2e-4, so its τ² can differ from wotan's in the fourth or fifth digit. For the CLASP trials, its maximum likelihood τ = 0.0023 is where the iteration stops; the likelihood is largest at τ² = 0, which wotan returns.
+
+### Meta-regression and subgroups
+
+Moderators explain part of the heterogeneity. The effect of the vaccine depends strongly on the latitude of the trial:
+
+```odin
+r, _ := st.meta_regression(yi, vi, {ablat}, {"ablat"})
+defer st.meta_regression_destroy(&r)
+fmt.printf("slope per degree %.4f [%.4f, %.4f], QM = %.2f, p = %.2g\n",
+    r.coefficients[1], r.ci_low[1], r.ci_high[1], r.qm, r.qm_p_value)
+fmt.printf("residual tau² = %.4f, R² = %.1f%%, QE(%v) = %.2f, p = %.4f\n", r.tau2, r.r2, r.qe_df, r.qe, r.qe_p_value)
+p, _ := st.meta_predict(&r, {{10, 50}})
+defer delete(p)
+for q, i in p {
+    fmt.printf("latitude %v: risk ratio %.3f [%.3f, %.3f]\n", 10 if i == 0 else 50,
+        math.exp(q.estimate), math.exp(q.ci_low), math.exp(q.ci_high))
+}
+
+s, _ := st.meta_subgroups(yi, vi, alloc)
+defer st.meta_subgroups_destroy(&s)
+for l, i in s.labels {
+    fmt.printf("%-10s k = %v: %.4f [%.4f, %.4f]\n", l, s.results[i].k, s.results[i].estimate,
+        s.results[i].ci_low, s.results[i].ci_high)
+}
+fmt.printf("subgroup differences: Q(%v) = %.2f, p = %.3f\n", s.q_between_df, s.q_between, s.q_between_p_value)
+```
+
+```
+slope per degree -0.0291 [-0.0432, -0.0150], QM = 16.36, p = 5.2e-05
+residual tau² = 0.0763, R² = 75.6%, QE(11) = 30.73, p = 0.0012
+latitude 10: risk ratio 0.961 [0.667, 1.386]
+latitude 50: risk ratio 0.300 [0.214, 0.420]
+alternate  k = 2: -0.5408 [-1.0927, 0.0111]
+random     k = 7: -0.9710 [-1.5118, -0.4301]
+systematic k = 4: -0.4242 [-1.1293, 0.2809]
+subgroup differences: Q(2) = 1.86, p = 0.394
+```
+
+Latitude explains three quarters of τ². Near the equator the vaccine shows no effect; at 50° it cuts the risk by 70%. The allocation method does not explain the differences.
+
+`meta_regression(yi, vi, x, names, options, no_intercept)` takes the moderators as columns, `x[j]` holding moderator j for every study, as `glm` does. The `Meta_Regression_Result` has, besides the coefficients with their standard errors, tests, intervals and covariance:
+- **`qm`, `qm_df`, `qm_p_value`.** The omnibus test of the moderators, all coefficients but the intercept: χ², or F on (`qm_df`, `qm_df2`) degrees of freedom with Knapp-Hartung.
+- **`qe`, `qe_df`, `qe_p_value`.** The test of the heterogeneity the moderators leave, on k - p df.
+- **`tau2`, `i2`, `h2`.** The residual heterogeneity, with the Q-profile interval of τ².
+- **`r2`.** The share of τ² explained, 100 (τ²₀ - τ²) / τ²₀ with τ²₀ from the model without moderators (metafor's pseudo R²); NaN without intercept or moderators.
+
+`meta_predict(&r, x)` gives the mean effect for new moderator values with its confidence and prediction intervals. `meta_regression_from_df` takes DataFrame columns, with String moderators in treatment coding as `glm_from_df`.
+
+Without intercept, metafor still estimates τ² from the yi centred at their mean, which changes the model when the moderators cannot reproduce a constant; wotan uses the yi themselves.
+
+`meta_subgroups(yi, vi, groups, options)` fits a separate model in each subgroup, each with its own τ², and tests whether the subgroup estimates differ with Cochran's Q of the estimates, on G - 1 df. For a τ² shared by the subgroups, use the subgroup as a String moderator of `meta_regression_from_df`. `meta_subgroups_from_df` takes the groups from a String, Int or Bool column.
+
+### Effect sizes from summary data
+
+The `effect_sizes_*` procedures turn the summary data of each study into yi and vi, as metafor's `escalc`. They return two slices to `delete`:
+
+| Procedure | Measures (`yi`) | Variance (`vi`) |
+|---|---|---|
+| `effect_sizes_binary(tables, measure, add)` | log odds ratio, log risk ratio, risk difference, Peto's log odds ratio | the large-sample variances |
+| `effect_sizes_means(m1, sd1, n1, m2, sd2, n2, measure)` | Hedges' g (pooled SD, exact correction), mean difference, log ratio of means | |
+| `effect_sizes_correlations(r, n, fisher_z)` | Fisher's z = atanh(r), or r | 1/(n - 3), or (1 - r²)²/(n - 1) |
+| `effect_sizes_proportions(x, n, measure, add)` | proportion, log proportion, logit | |
+| `effect_sizes_rates(x1, t1, x2, t2, measure, add)` | log rate ratio, rate difference of person-time data | |
+
+Tables are {{a, b}, {c, d}} as in section 28: the rows are the groups, the columns event and no event. A table with a zero cell gets `add` (default ½) added to all four cells; a proportion or a pair of rates with a zero count gets it added to both counts. A study whose effect is undefined gets NaN in yi and vi.
+
+### Mantel-Haenszel and Peto
+
+For 2 x 2 tables with few events, the Mantel-Haenszel and Peto methods pool the counts directly, without the large-sample variances of each table:
+
+```odin
+mh, _ := st.meta_mantel_haenszel(bcg, .Risk_Ratio)
+pe, _ := st.meta_peto(bcg)
+fmt.printf("Mantel-Haenszel log RR %.4f [%.4f, %.4f]; Peto log OR %.4f [%.4f, %.4f]\n",
+    mh.estimate, mh.ci_low, mh.ci_high, pe.estimate, pe.ci_low, pe.ci_high)
+```
+
+```
+Mantel-Haenszel log RR -0.4537 [-0.5308, -0.3766]; Peto log OR -0.4744 [-0.5541, -0.3948]
+```
+
+Both are fixed-effect methods: with the strong heterogeneity of the BCG trials they give much narrower intervals than the random-effects model.
+
+`meta_mantel_haenszel(tables, measure, correct, confidence)` pools odds ratios, risk ratios or risk differences, as metafor's `rma.mh`. For odds ratios, the `Meta_Mh_Result` also has the Cochran-Mantel-Haenszel test (`correct` subtracts ½, always, as `rma.mh`; the `cmh_test` of section 28 follows `mantelhaen.test` instead) and the Breslow-Day and Tarone tests of equal odds ratios. `meta_mantel_haenszel_rates` does the same for person-time data. `meta_peto(tables)` is Peto's one-step odds ratio. Ratios are on the log scale. Q, I² and H² come from the `escalc` estimates of the tables with events, around the pooled estimate.
+
+### Small-study effects and sensitivity
+
+Small studies with large effects are a warning sign of publication bias:
+
+```odin
+eg, _ := st.egger_test(yi, vi)
+bg, _ := st.begg_test(yi, vi)
+tf, _ := st.trim_and_fill(yi, vi)
+defer st.trim_fill_destroy(&tf)
+fmt.printf("Egger z = %.3f, p = %.3f; Begg tau = %.3f, p = %.3f\n", eg.statistic, eg.p_value, bg.coefficient, bg.p_value)
+fmt.printf("trim-and-fill: %v missing on the %v, adjusted %.4f [%.4f, %.4f]\n",
+    tf.k0, tf.side, tf.result.estimate, tf.result.ci_low, tf.result.ci_high)
+
+loo, _ := st.meta_leave_one_out(yi, vi)
+defer delete(loo)
+lo, hi := loo[0].estimate, loo[0].estimate
+for q in loo {lo, hi = min(lo, q.estimate), max(hi, q.estimate)}
+fmt.printf("leave-one-out estimates from %.4f to %.4f\n", lo, hi)
+```
+
+```
+Egger z = -0.803, p = 0.422; Begg tau = 0.026, p = 0.952
+trim-and-fill: 1 missing on the Right, adjusted -0.6571 [-1.0070, -0.3072]
+leave-one-out estimates from -0.7948 to -0.6284
+```
+
+Neither test finds asymmetry, trim-and-fill adds a single study, and no single trial changes the conclusion.
+
+| Procedure | Result |
+|---|---|
+| `egger_test(yi, vi, options, classic)` | Egger's regression test: the meta-regression on the standard errors √vi (metafor's `regtest`); `limit_estimate` is the effect of a study with standard error 0. `classic` is Egger's weighted least squares with a t test. |
+| `begg_test(yi, vi)` | Begg and Mazumdar's rank test: Kendall's τ of the standardized estimates and the variances, exact without ties (metafor's `ranktest`) |
+| `trim_and_fill(yi, vi, options, estimator, side)` | Duval and Tweedie's trim-and-fill with the L0, R0 or Q0 estimator: the number of missing studies `k0` (with its standard error), the imputed studies and the meta-analysis including them |
+| `meta_leave_one_out(yi, vi, options)` | the meta-analysis without each study in turn (a slice to `delete`) |
+
+`trim_and_fill` picks the side opposite to the sign of the √vi slope unless `side` says otherwise, as metafor's `trimfill`. Its final fit keeps the Knapp-Hartung option, which metafor drops. Q0 can fail to give a real number of missing studies; `ok` is false then, where metafor stops with an error.
+
+### Forest and funnel plots
+
+`plot.forest_png(labels, estimates, ci_low, ci_high, path, weights, summary, reference, config)` draws a forest plot: each study's interval with a square sized by √weight, the labels on the left and "estimate [low, high]" on the right. An optional `Forest_Summary` adds the pooled estimate as a diamond, with the prediction interval as a line through it:
+
+```odin
+n := len(yi)
+labels := make([]string, n)
+cl := make([]f64, n)
+ch := make([]f64, n)
+wt := make([]f64, n)
+for i in 0 ..< n {
+    labels[i] = fmt.tprintf("Trial %d", i + 1)
+    h := 1.959963984540054 * math.sqrt(vi[i])
+    cl[i], ch[i], wt[i] = yi[i] - h, yi[i] + h, 1 / (vi[i] + m.tau2)
+}
+sum := plot.Forest_Summary{label = "RE model", estimate = m.estimate, ci_low = m.ci_low,
+    ci_high = m.ci_high, pi_low = m.pi_low, pi_high = m.pi_high, show_pi = true}
+cfg := plot.DEFAULT_PLOT_CONFIG
+cfg.x_label = "Log risk ratio"
+plot.forest_png(labels, yi, cl, ch, "bcg_forest.png", weights = wt, summary = &sum, config = cfg)
+```
+
+![Forest plot of the 13 BCG trials: log risk ratios with 95% intervals, squares sized by weight, and the random-effects diamond at -0.71 with its prediction interval](images/stats_meta_forest.png)
+
+`plot.funnel_png(yi, sei, estimate, path, filled, crit, config)` plots the estimates against their standard errors, 0 at the top, with the region estimate ± 1.96 SE in which 95% of the studies would lie without heterogeneity or bias. Studies flagged in `filled`, such as those `trim_and_fill` imputes, are drawn as open circles.
+
+Ratios belong on the log scale in both plots; exponentiate the slices first for a plot on the ratio scale.
+
+## 31. Power analysis
 
 The power of a test is the probability that it rejects the null hypothesis when the true effect has a given size. Power analysis links four quantities: the effect size, the sample size, the significance level alpha and the power. Given any three, the fourth follows. The usual question before a study is how many observations give 80% or 90% power for the smallest effect worth finding.
 
@@ -2214,7 +2422,7 @@ fmt.printf("P(T > 1.9845) = %.4f\n", st.sf(t, 1.9845)) // 0.6969
 
 Likewise ANOVA and F tests use `Noncentral_F`, and chi-squared tests `Noncentral_Chi_Squared`. Use the distributions directly for tests the procedures above do not cover, such as unequal group sizes in an ANOVA (the noncentrality is Σ n_i (μ_i − μ)² / σ²).
 
-## 31. Accuracy and validation
+## 32. Accuracy and validation
 
 ### Distributions
 
@@ -2510,7 +2718,23 @@ Elsewhere statsmodels agrees to 7e-10, the accuracy of scipy's t distribution. `
 
 `stats_robust_test` checks these values with a tolerance of 1e-12. It also checks that Qn and Sn equal the order statistics of all 1.1 million pairs of 1500 values with ties.
 
-## 32. Quick reference
+### Meta-analysis
+
+Every result was compared with 40-digit mpmath computations on the definitions of R's metafor. The references solve each estimator of τ² and each Q-profile bound to 40 digits, and compute the traces of the meta-regression with explicit matrices.
+- **Meta-analyses (228):** 14 data sets (BCG as risk and odds ratios, CLASP, Normand, Molloy, Raudenbush, Hackshaw, estimates near 1e6, a dominant study, 300 studies, no heterogeneity, equal estimates, 2 studies and 1), every estimator with z and Knapp-Hartung tests. All are within 3.2e-14.
+- **Meta-regressions (161):** 10 designs, among them dummy moderators, models without intercept and estimates near 1e6, with predictions. All are within 4.3e-13; the worst is the BCG model on latitude and year, whose design is ill-conditioned.
+- **Subgroups (16), effect sizes and Mantel-Haenszel and Peto analyses (67, with 1,038 values), small-study effects (64):** within 1.7e-15, 1.1e-13 and 1.5e-14.
+
+The published results agree to the digits printed: metafor's tests and analysis examples (BCG, DerSimonian and Kacker's CLASP table, Raudenbush 2009, van Houwelingen 2002, Rothman 2008, Egger 2001) and Stata's `metan` on BCG. The exceptions come from metafor's tolerances, and the 40-digit references side with wotan:
+- **CLASP, maximum likelihood:** metafor's τ = 0.0023 is where its iteration stops; the estimate is τ² = 0.
+- **BCG, DerSimonian-Laird:** the lower bound of I² is 81.9206, not 81.9177.
+- **van Houwelingen's meta-regression:** R² is 98.6780, not 98.6691, since R² magnifies the error of the small τ² = 0.0040.
+
+statsmodels 0.13.5's `combine_effects` does not truncate the DerSimonian-Laird τ² at 0, so with little heterogeneity its estimate moves (by 6% on one of the data sets above) and I² can be -∞. Its Q loses digits for estimates near 1e6 (152.125 instead of 152.233), and its Paule-Mandel iteration stops at about 1e-6. Elsewhere it agrees to 4e-16.
+
+`stats_meta_test` checks all of these with a tolerance of 1e-12.
+
+## 33. Quick reference
 
 ### Distributions
 
@@ -2723,6 +2947,21 @@ Types: `Mixed_Method`, `Mixed_Options`, `Mixed_Result`.
 | `trimmed_t_test_one_sample`, `trimmed_t_test_paired`, `trimmed_t_test_two_sample` | `Mean_Test_Result` |
 | `mad`, `qn_scale`, `sn_scale` | (scale, ok) |
 | `huber_location`, `huber_proposal2`, `tukey_biweight_location` | `M_Estimate{location, scale, converged}` |
+
+### Meta-analysis
+
+| Procedure | Returns |
+|---|---|
+| `meta_analysis(yi, vi, options)` | `Meta_Result` |
+| `meta_regression(yi, vi, x, names, options, no_intercept)`, `meta_regression_from_df` | `Meta_Regression_Result` (`meta_regression_destroy`) |
+| `meta_predict(&r, x)` | `[]Meta_Prediction` |
+| `meta_subgroups(yi, vi, groups, options)`, `meta_subgroups_from_df` | `Meta_Subgroup_Result` (`meta_subgroups_destroy`) |
+| `effect_sizes_binary`, `effect_sizes_means`, `effect_sizes_correlations`, `effect_sizes_proportions`, `effect_sizes_rates` | (yi, vi, ok) |
+| `meta_mantel_haenszel(tables, measure, correct)`, `meta_mantel_haenszel_rates`, `meta_peto(tables)` | `Meta_Mh_Result` |
+| `egger_test(yi, vi, options, classic)`, `begg_test(yi, vi)` | `Egger_Result`, `Correlation_Result` |
+| `trim_and_fill(yi, vi, options, estimator, side)` | `Trim_Fill_Result` (`trim_fill_destroy`) |
+| `meta_leave_one_out(yi, vi, options)` | `[]Meta_Result` |
+| `plot.forest_png`, `plot.funnel_png` | the plot as a PNG |
 
 ### Power analysis
 
