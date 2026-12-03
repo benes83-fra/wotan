@@ -112,19 +112,50 @@ _ml_uncentre :: proc(
 	ta := context.temp_allocator
 	ct := make([]f64, d * d, ta)
 	if !_spd_inverse(slice.clone(info, ta), ct, d) {for &v in ct {v = math.nan_f64()}}
-	T := make([]f64, d * d, ta)
-	for j in 0 ..< d {T[j * d + j] = 1}
-	params = make([]f64, d, allocator)
+	return _ml_uncentre_params(
+		theta,
+		starts,
+		shifts,
+		allocator,
+	), _ml_uncentre_cov(ct, starts, shifts, allocator)
+}
+
+// the parameters of _ml_uncentre
+@(private)
+_ml_uncentre_params :: proc(
+	theta: []f64,
+	starts: []int,
+	shifts: [][]f64,
+	allocator := context.allocator,
+) -> []f64 {
+	params := make([]f64, len(theta), allocator)
 	copy(params, theta)
 	for sh, b in shifts {
 		s0 := starts[b]
 		if len(sh) == 0 || sh[0] != 1 {continue}
 		s := _Sum{theta[s0], 0}
-		for j in 1 ..< len(sh) {
-			T[s0 * d + s0 + j] = -sh[j]
-			_sum_add(&s, -sh[j] * theta[s0 + j])
-		}
+		for j in 1 ..< len(sh) {_sum_add(&s, -sh[j] * theta[s0 + j])}
 		params[s0] = _sum(s)
+	}
+	return params
+}
+
+// T C T' for a covariance ct of the centred coefficients (as _ml_uncentre)
+@(private)
+_ml_uncentre_cov :: proc(
+	ct: []f64,
+	starts: []int,
+	shifts: [][]f64,
+	allocator := context.allocator,
+) -> []f64 {
+	d := int(math.sqrt(f64(len(ct))) + 0.5)
+	ta := context.temp_allocator
+	T := make([]f64, d * d, ta)
+	for j in 0 ..< d {T[j * d + j] = 1}
+	for sh, b in shifts {
+		s0 := starts[b]
+		if len(sh) == 0 || sh[0] != 1 {continue}
+		for j in 1 ..< len(sh) {T[s0 * d + s0 + j] = -sh[j]}
 	}
 	tc := make([]f64, d * d, ta)
 	for i in 0 ..< d {for j in 0 ..< d {
@@ -132,13 +163,26 @@ _ml_uncentre :: proc(
 			for k in 0 ..< d {if T[i * d + k] != 0 {s += T[i * d + k] * ct[k * d + j]}}
 			tc[i * d + j] = s
 		}}
-	cov = make([]f64, d * d, allocator)
+	cov := make([]f64, d * d, allocator)
 	for i in 0 ..< d {for j in 0 ..< d {
 			s := 0.0
 			for k in 0 ..< d {if T[j * d + k] != 0 {s += tc[i * d + k] * T[j * d + k]}}
 			cov[i * d + j] = s
 		}}
-	return params, cov
+	return cov
+}
+
+// a scale sigma that collapsed to 0: below 1e-8 times the (weighted)
+// standard deviation of the responses y, the observed values fitted
+// exactly, where the likelihood grows without bound
+@(private)
+_scale_collapsed :: proc(sigma: f64, y, wq: []f64) -> bool {
+	sw, m := 0.0, 0.0
+	for v, i in y {sw += wq[i]; m += wq[i] * v}
+	m /= sw
+	ss := 0.0
+	for v, i in y {ss += wq[i] * (v - m) * (v - m)}
+	return sigma < 1e-8 * math.sqrt(ss / sw)
 }
 
 // standard errors, z statistics, two-sided normal p-values and intervals
@@ -170,7 +214,8 @@ _ml_table :: proc(
 // Response, the design columns of two models with their own predictor
 // lists (String predictors as dummy columns name[T.label]), optional weight
 // and offset columns, and an optional extra numeric column (extra = "" for
-// none), all on the rows without a null in any used column.
+// none), all on the rows without a null in any used column. yvals and
+// rows_out as for _regression_frame.
 @(private)
 _two_part_frame :: proc(
 	df: ^w.DataFrame,
@@ -180,6 +225,8 @@ _two_part_frame :: proc(
 	weights: string,
 	offset: string,
 	extra: string,
+	yvals: []f64 = nil,
+	rows_out: ^[]int = nil,
 ) -> (
 	y: []f64,
 	xa: [][]f64,
@@ -203,7 +250,15 @@ _two_part_frame :: proc(
 	if extra != "" {add(&all, extra)}
 	cols: [][]f64
 	nm: []string
-	y, cols, nm, wv, ov = _regression_frame(df, response, all[:], weights, offset) or_return
+	y, cols, nm, wv, ov = _regression_frame(
+		df,
+		response,
+		all[:],
+		weights,
+		offset,
+		yvals,
+		rows_out,
+	) or_return
 	// the design columns of each source column, in order
 	Span :: struct {
 		lo, hi: int,

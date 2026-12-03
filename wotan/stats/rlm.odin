@@ -749,7 +749,8 @@ _uncentre_cov :: proc(ct, shift: []f64) -> []f64 {
 // response, numeric design columns with String predictors as dummies, and
 // optional weight and offset columns, from a DataFrame without the rows that
 // have a null in any used column. With yvals (one value per row, NaN to
-// drop the row) the response column is not read.
+// drop the row) the response column is not read. rows_out (optional)
+// receives the indices of the rows kept.
 @(private)
 _regression_frame :: proc(
 	df: ^w.DataFrame,
@@ -758,6 +759,7 @@ _regression_frame :: proc(
 	weights: string,
 	offset := "",
 	yvals: []f64 = nil,
+	rows_out: ^[]int = nil,
 ) -> (
 	y: []f64,
 	cols: [][]f64,
@@ -815,6 +817,7 @@ _regression_frame :: proc(
 	rows := make([dynamic]int, 0, ta)
 	for k, i in keep {if k {append(&rows, i)}}
 	nr := len(rows)
+	if rows_out != nil {rows_out^ = rows[:]}
 	y = make([]f64, nr, ta)
 	for r, i in rows {
 		if yvals != nil {y[i] = yvals[r]} else {y[i], _ = w.column_at_numeric(yc, r)}

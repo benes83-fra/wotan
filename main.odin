@@ -613,6 +613,8 @@ main :: proc() {
 	free_all(context.temp_allocator)
 	test.stats_regression_test(context.temp_allocator)
 	free_all(context.temp_allocator)
+	test.stats_regression_more_test(context.temp_allocator)
+	free_all(context.temp_allocator)
 	test.stats_glm_test(context.temp_allocator)
 	free_all(context.temp_allocator)
 	test.stats_survival_test(context.temp_allocator)

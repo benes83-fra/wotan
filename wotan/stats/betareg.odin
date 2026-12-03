@@ -139,6 +139,9 @@ betareg :: proc(
 	res.n, res.nobs = n, nobs
 	res.df_resid = nobs - f64(d)
 	res.iterations, res.converged = iters, conv
+	// a singular information (flat in some direction, as where the
+	// probabilities saturate) means the maximum is at infinity
+	if !_all_finite(res.std_errors) {res.converged = false}
 	res.log_likelihood = llf
 	res.aic = -2 * llf + 2 * f64(d)
 	res.bic = -2 * llf + f64(d) * math.ln(nobs)

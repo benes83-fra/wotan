@@ -710,6 +710,9 @@ _zero_count :: proc(
 		res.ci_low[j] = res.params[j] - crit * se
 		res.ci_high[j] = res.params[j] + crit * se
 	}
+	// a singular information (flat in some direction, as where the
+	// probabilities saturate) means the maximum is at infinity
+	if !_all_finite(res.std_errors) {res.converged = false}
 	// fitted values from the centred coordinates
 	res.fitted = make([]f64, n, allocator)
 	res.zero_prob = make([]f64, n, allocator)

@@ -57,7 +57,7 @@ Tobit_Result :: struct {
 	aic:                 f64,
 	bic:                 f64, // with log(nobs)
 	iterations:          int,
-	converged:           bool,
+	converged:           bool, // false when the maximum is at infinity (sigma collapsing to 0)
 }
 
 // Fits the responses y on the columns x[j] named names[j]. Returns ok =
@@ -141,6 +141,7 @@ tobit :: proc(
 	_, _ = _wqr(m.cols, wq, nil) or_return
 	max_iter := o.max_iter if o.max_iter > 0 else 200
 	theta, llf, iters, conv := _tobit_fit(&m, wq, max_iter) or_return
+	if _scale_collapsed(math.exp(theta[p]), m.y, wq) {conv = false}
 
 	grad := make([]f64, d, ta)
 	hess := make([]f64, d * d, ta)
@@ -158,6 +159,9 @@ tobit :: proc(
 	res.n, res.nobs = n, nobs
 	res.df_resid = nobs - f64(d)
 	res.iterations, res.converged = iters, conv
+	// a singular information (flat in some direction, as where the
+	// probabilities saturate) means the maximum is at infinity
+	if !_all_finite(res.std_errors) {res.converged = false}
 	res.log_likelihood = llf
 	res.aic = -2 * llf + 2 * f64(d)
 	res.bic = -2 * llf + f64(d) * math.ln(nobs)

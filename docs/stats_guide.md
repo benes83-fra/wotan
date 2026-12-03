@@ -10,6 +10,7 @@ The `stats` package holds classical statistics:
 - **Kernel density estimation:** nine kernels, R's bandwidth rules (Silverman, Scott, Sheather-Jones, cross-validation), densities, tails and draws, and multivariate Gaussian estimates.
 - **Generalized linear models:** Gaussian, binomial, Poisson, gamma, inverse Gaussian and negative binomial regression with any of eight links, offsets, likelihood-ratio tests and a summary table.
 - **Quantile, robust, ordinal and multinomial regression:** exact quantile regression with R's standard errors, M-estimation with four ψ functions, ordered logit, probit and other cumulative link models, and the multinomial logit.
+- **Count, censored, bounded, survival and clustered regression:** zero-inflated and hurdle count models, Tobit, beta regression, parametric survival (accelerated failure time) models with right, left and interval censoring, and generalized estimating equations.
 - **Survival analysis:** Kaplan-Meier curves with confidence intervals, log-rank tests with several weightings, and Cox proportional hazards regression.
 - **Linear mixed models:** regression for grouped data with random intercepts and slopes, fitted by REML or ML.
 - **Effect sizes and equivalence tests:** standardized mean differences, η², ω² and ε², Cramér's V, odds ratios, risk ratios and risk differences, all with confidence intervals; equivalence tests (TOST) for means and proportions.
@@ -55,8 +56,9 @@ All of it matches scipy.stats, statsmodels and R, at their accuracy or better.
 31. [Power analysis](#31-power-analysis)
 32. [Multivariate statistics](#32-multivariate-statistics)
 33. [Quantile, robust, ordinal and multinomial regression](#33-quantile-robust-ordinal-and-multinomial-regression)
-34. [Accuracy and validation](#34-accuracy-and-validation)
-35. [Quick reference](#35-quick-reference)
+34. [Count, censored, bounded, survival and clustered regression](#34-count-censored-bounded-survival-and-clustered-regression)
+35. [Accuracy and validation](#35-accuracy-and-validation)
+36. [Quick reference](#36-quick-reference)
 
 ## 1. Setup
 
@@ -65,7 +67,7 @@ import st "wotan/stats"
 import "core:fmt"
 ```
 
-The distributions and special functions allocate nothing except `sample`, which returns a slice to `delete`. The tests take slices and return their results by value; their scratch memory comes from `context.temp_allocator` and is released before they return. The fits of section 8 return their results by value, while its probability plots return memory to free. Otherwise only `p_adjust`, the DataFrame helpers of section 16, the ANOVA tables, Tukey's HSD, Games-Howell and Dunnett results (section 17), `paired_table` (section 18), the repeated-measures ANOVA results (section 19), Dunn's test (section 20), the permutation and bootstrap results when they keep their distributions (section 21), the density estimates and the slices from `kde_evaluate`, `kde_grid`, `kde_sample` and `gaussian_kde_sample` (section 22), the GLM results (section 23) and the regressions of section 33, the survival results (section 24), the mixed model results (section 25) and, in section 30, the effect sizes, meta-regressions, predictions, subgroups, trim-and-fill and leave-one-out results return memory to free. The power calculations of section 31 allocate nothing.
+The distributions and special functions allocate nothing except `sample`, which returns a slice to `delete`. The tests take slices and return their results by value; their scratch memory comes from `context.temp_allocator` and is released before they return. The fits of section 8 return their results by value, while its probability plots return memory to free. Otherwise only `p_adjust`, the DataFrame helpers of section 16, the ANOVA tables, Tukey's HSD, Games-Howell and Dunnett results (section 17), `paired_table` (section 18), the repeated-measures ANOVA results (section 19), Dunn's test (section 20), the permutation and bootstrap results when they keep their distributions (section 21), the density estimates and the slices from `kde_evaluate`, `kde_grid`, `kde_sample` and `gaussian_kde_sample` (section 22), the GLM results (section 23) and the regressions of sections 33 and 34, the survival results (section 24), the mixed model results (section 25) and, in section 30, the effect sizes, meta-regressions, predictions, subgroups, trim-and-fill and leave-one-out results return memory to free. The power calculations of section 31 allocate nothing.
 
 ## 2. Distributions as values
 
@@ -2856,7 +2858,267 @@ age 30: 0.816 0.183 0.001; age 60: 0.000 0.035 0.965
 
 `params`, `std_errors` and the other coefficient slices are (K−1) × p, row k−1 for category k; `names` labels the p columns and `categories` the categories. The fit is Newton's method to the exact maximum (multinom stops its BFGS search at a relative change of 1e-8). The result holds the intercept-only model, the likelihood-ratio test, McFadden's pseudo-R², AIC, BIC and the fitted probabilities (n × K). With two categories the model is the logistic GLM of section 23. `mnlogit_from_df` takes the response labels in the order of `levels`, the first being the baseline. Separation gives `converged = false`, as for `polr`.
 
-## 34. Accuracy and validation
+## 34. Count, censored, bounded, survival and clustered regression
+
+These models cover responses that the GLMs of section 23 handle poorly:
+- counts with more zeros than a Poisson or negative binomial allows;
+- values censored at a limit;
+- proportions strictly between 0 and 1;
+- survival times with censoring;
+- observations grouped in clusters.
+
+They take the response and predictor columns as the GLMs do, and each has a `_from_df` version that turns String predictors into indicators `name[T.label]` and drops rows with a null. The results own their slices; free them with the model's `_destroy`.
+
+Except for GEE, the models are fitted by maximum likelihood, using Newton's method with the exact derivatives. They stop at the maximum itself rather than at an optimizer's tolerance, so their estimates are the limits that R's packages approach; the standard errors are the inverse observed information unless stated otherwise. When the likelihood keeps rising toward infinite coefficients, `converged` is false. This happens with separation, with a scale that collapses to 0, or with a negative binomial that has no overdispersion.
+
+### Zero-inflated and hurdle count models
+
+`zeroinfl(y, x, names, z, zero_names, options)` and `hurdle(y, x, names, z, zero_names, options)` add a binary "zero part" with its own regressors z to a count model with mean μ = exp(xβ + offset) (R's `pscl::zeroinfl` and `pscl::hurdle`, statsmodels' `ZeroInflatedPoisson` and `ZeroInflatedNegativeBinomialP`):
+
+- zero-inflated: P(Y = 0) = π + (1 − π) f(0) and P(Y = y) = (1 − π) f(y), where π = F(zγ) is the probability of an extra zero;
+- hurdle: P(Y = 0) = 1 − F(zγ) and P(Y = y) = F(zγ) f(y) / (1 − f(0)), where F(zγ) is the probability of a positive count.
+
+Pass the same columns as x and z to use the same regressors in both parts, or `nil` for a zero part with only an intercept.
+
+```odin
+fish := []f64{0, 1, 3, 0, 0, 2, 0, 7, 0, 2, 0, 0, 5, 1, 0, 0, 4, 1, 0, 9, 0, 0, 0, 2, 6, 0, 1, 0, 0, 3}
+people := []f64{1, 2, 4, 1, 2, 3, 1, 4, 2, 3, 1, 2, 4, 2, 1, 3, 3, 1, 2, 4, 1, 3, 2, 1, 4, 2, 2, 1, 3, 3}
+camper := []f64{0, 0, 1, 0, 1, 0, 0, 1, 1, 1, 0, 0, 1, 1, 0, 1, 1, 0, 0, 1, 0, 1, 0, 0, 1, 0, 1, 0, 1, 1}
+zi, _ := st.zeroinfl(fish, {people}, {"people"}, {camper}, {"camper"})
+defer st.zero_count_destroy(&zi)
+for name, j in zi.names {
+    fmt.printf("%-16s %8.4f  se %.4f\n", name, zi.params[j], zi.std_errors[j])
+}
+fmt.printf("log-likelihood %.4f, AIC %.4f, converged %v\n", zi.log_likelihood, zi.aic, zi.converged)
+mean, p0, _ := st.zero_count_predict(&zi, {[]f64{2}}, {[]f64{0}})
+defer delete(mean)
+defer delete(p0)
+fmt.printf("2 people, no camper: E(fish) %.4f, P(0) %.4f\n", mean[0], p0[0])
+h, _ := st.hurdle(fish, {people}, {"people"}, {camper}, {"camper"})
+defer st.zero_count_destroy(&h)
+fmt.printf("hurdle: log-likelihood %.4f, AIC %.4f\n", h.log_likelihood, h.aic)
+```
+
+```
+count_Intercept   -2.4306  se 0.9998
+count_people       1.0513  se 0.2632
+zero_Intercept    -1.1636  se 2.4820
+zero_camper       -0.5402  se 2.3737
+log-likelihood -37.0685, AIC 82.1370, converged true
+2 people, no camper: E(fish) 0.5489, P(0) 0.6088
+hurdle: log-likelihood -38.4797, AIC 84.9593
+```
+
+`params` holds the count coefficients, then the zero-part coefficients, then `log(theta)` for the negative binomial. The names carry the prefixes `count_` and `zero_`, as R's `coef()` does, and `n_count` and `n_zero` give the sizes of the two parts.
+
+`Zero_Count_Options`:
+
+| Field | Meaning |
+|---|---|
+| `dist` | `.Poisson` (default), `.Negative_Binomial` (variance μ + μ²/θ, θ estimated) or `.Geometric` (θ = 1) |
+| `link` | inverse link F of the zero part: `.Logit` (default), `.Probit`, `.Cloglog`, `.Loglog`, `.Cauchit` |
+| `weights` | frequency weights |
+| `offset`, `zero_offset` | added to xβ and to zγ |
+| `no_intercept`, `zero_no_intercept` | leave out the constant of either part |
+| `confidence`, `max_iter` | as for the GLMs |
+
+The result also holds θ, the expected count (`fitted`), the probability of a zero (`zero_prob`) and μ (`count_mean`) of each observation, and AIC and BIC. `zero_count_predict(&res, x, z, offset, zero_offset)` gives the expected count and P(Y = 0) of new rows. `zeroinfl_from_df` and `hurdle_from_df` take two predictor lists and optional weight, offset and zero-offset columns.
+
+The hurdle's zero part is an ordinary binary regression of y > 0. Its count part uses only the positive counts, so the two parts are fitted independently. The zero-inflated likelihood mixes them and can have more than one maximum: for example, many extra zeros with little overdispersion, or the reverse. wotan therefore fits it from three starting points and keeps the highest maximum:
+- pscl's start (Poisson regression, logistic regression of the zero indicator, θ = 1);
+- the plain count regression with little inflation;
+- a mix of the two.
+
+In small samples, the likelihood can keep rising toward infinite coefficients. This happens when a combination of the zero-part regressors separates some zeros, or when there are no more positive counts than count coefficients. Such fits return `converged = false`. pscl stops at a finite point in these cases. With the negative binomial, data without overdispersion send θ to infinity: the fit then stops with `converged = false`, and its coefficients equal the Poisson model's.
+
+### Tobit regression
+
+`tobit(y, x, names, options)` fits the censored normal regression (R's `AER::tobit`, which is `survreg` with a Gaussian distribution; Stata's `tobit`). The latent y* = xβ + offset + σε is observed as the limit when it falls beyond it:
+
+```odin
+hours := []f64{0, 18.5, 0, 22, 31.4, 6.2, 0, 40.2, 0, 11.3, 17.3, 45.8, 0, 0, 26.9, 0, 34.1, 0, 12.6, 38.2}
+educ := []f64{10, 12, 9, 16, 14, 11, 8, 18, 12, 10, 15, 17, 9, 11, 13, 10, 18, 8, 14, 16}
+t, _ := st.tobit(hours, {educ}, {"educ"})
+defer st.tobit_destroy(&t)
+for name, j in t.names {
+    fmt.printf("%-10s %8.4f  se %.4f\n", name, t.params[j], t.std_errors[j])
+}
+fmt.printf("sigma %.4f, %d censored, %d observed, LR %.4f (p %.2e)\n",
+           t.scale, t.n_left, t.n_uncensored, t.lr_statistic, t.lr_p_value)
+```
+
+```
+Intercept  -61.8275  se 12.2013
+educ         5.7860  se 0.8682
+log(scale)   2.2517  se 0.2124
+sigma 9.5037, 8 censored, 12 observed, LR 28.0466 (p 1.18e-07)
+```
+
+`Tobit_Options.censoring` is `.Left` (default; values ≤ `left`, which is 0 by default as in AER), `.Right` (values ≥ `right`) or `.Both`. The options also take weights, an offset, `no_intercept`, `confidence` and `max_iter`.
+
+`params` ends with log σ, as in R's output. The result also holds:
+- σ itself (`scale`);
+- the counts of censored and uncensored rows;
+- the latent means (`fitted`);
+- the likelihood-ratio test against the intercept-only model;
+- the Wald test of all slopes that AER's `summary` prints;
+- AIC and BIC.
+
+`tobit_predict(&res, x)` gives latent means. Without any censored value the fit is least squares, with σ² = RSS / n. The scale is identified as long as some values are uncensored, or values sit at both limits.
+
+### Beta regression
+
+`betareg(y, x, names, z, precision_names, options)` models responses strictly between 0 and 1, such as rates and shares (R's `betareg`, statsmodels' `BetaModel`): y has a beta distribution with mean μ = F(xβ + offset) and precision φ = exp(zγ), so Var(y) = μ(1 − μ) / (1 + φ). With `z = nil` the precision is constant.
+
+```odin
+share := []f64{0.18, 0.24, 0.05, 0.52, 0.33, 0.12, 0.41, 0.44, 0.21, 0.55, 0.16, 0.47, 0.13, 0.26, 0.63, 0.31}
+price := []f64{3.1, 2.2, 3.6, 1.5, 2.4, 2.9, 1.2, 2.0, 3.3, 0.9, 2.6, 1.8, 3.8, 2.1, 1.1, 2.7}
+b, _ := st.betareg(share, {price}, {"price"}, nil, nil)
+defer st.betareg_destroy(&b)
+for name, j in b.names {
+    fmt.printf("%-20s %8.4f  se %.4f\n", name, b.params[j], b.std_errors[j])
+}
+fmt.printf("phi %.4f (se %.4f), pseudo R2 %.4f\n", b.phi, b.phi_std_error, b.pseudo_r2)
+```
+
+```
+Intercept              1.1791  se 0.2635
+price                 -0.8913  se 0.1169
+precision_Intercept    3.5747  se 0.3502
+phi 35.6839 (se 12.4982), pseudo R2 0.7839
+```
+
+The precision coefficients are on the log scale and named `precision_...`. When the precision is constant, `phi` and `phi_std_error` give it on its own scale, the "(phi)" row of R's summary.
+
+`Betareg_Options`:
+- `link`: any of the five links of the zero part above, logit by default.
+- `weights` and `offset`.
+- `no_intercept` and `precision_no_intercept`.
+- `observed_information`: by default the standard errors come from the expected information, as in betareg. Set this to use the observed information, statsmodels' default.
+
+The result also holds:
+- μ and φ of each observation (`fitted`, `precision`);
+- betareg's pseudo-R², the squared correlation of xβ + offset with F⁻¹(y);
+- the likelihood-ratio test against a constant mean and precision (when both parts have an intercept);
+- AIC and BIC.
+
+`betareg_predict(&res, x, z)` gives μ and φ of new rows.
+
+### Parametric survival regression
+
+`survreg(time, status, x, names, options)` fits the accelerated failure time model (R's `survival::survreg`):
+
+log T = xβ + offset + σW,
+
+where W has the extreme value (Weibull, exponential), normal (log-normal) or logistic (log-logistic) distribution. The Gaussian and logistic models use T itself rather than log T. `status` codes each observation as in survival's `Surv(type = "interval")`:
+- 0, right-censored at `time`;
+- 1, an event at `time`;
+- 2, left-censored at `time`;
+- 3, interval-censored between `time` and `options.time2`.
+
+The constants `SURV_RIGHT_CENSORED`, `SURV_EVENT`, `SURV_LEFT_CENSORED` and `SURV_INTERVAL_CENSORED` name the codes.
+
+```odin
+months := []f64{5, 8, 12, 3, 22, 15, 9, 30, 18, 7, 26, 11, 14, 4, 20, 33}
+status := []int{1, 1, 0, 1, 1, 1, 0, 0, 1, 1, 0, 1, 1, 1, 0, 0}
+dose := []f64{1, 2, 3, 1, 4, 3, 2, 4, 3, 1, 4, 2, 3, 1, 3, 4}
+s, _ := st.survreg(months, status, {dose}, {"dose"})
+defer st.survreg_destroy(&s)
+for name, j in s.names {
+    fmt.printf("%-10s %8.4f  se %.4f\n", name, s.params[j], s.std_errors[j])
+}
+fmt.printf("Weibull shape %.4f, log-likelihood %.4f\n", 1 / s.scale[0], s.log_likelihood)
+med, _ := st.survreg_predict(&s, {[]f64{1, 4}})
+defer delete(med)
+fmt.printf("median survival: dose 1 %.2f months, dose 4 %.2f months\n", med[0], med[1])
+```
+
+```
+Intercept    1.0658  se 0.1626
+dose         0.6344  se 0.0700
+log(scale)  -1.5284  se 0.2531
+Weibull shape 4.6110, log-likelihood -26.3965
+median survival: dose 1 5.06 months, dose 4 33.91 months
+```
+
+A positive coefficient lengthens survival. In the Weibull model the shape of R's `dweibull` is 1/σ and its scale is exp(xβ + offset). The exponential is the Weibull with σ = 1.
+
+`Survreg_Options`:
+
+| Field | Meaning |
+|---|---|
+| `dist` | `.Weibull` (default), `.Exponential`, `.Log_Normal`, `.Log_Logistic`, `.Gaussian`, `.Logistic` |
+| `time2` | upper ends of the interval-censored rows |
+| `strata` | stratum 0 … S−1 of each row; each stratum gets its own scale, named `log(scale)[k]` |
+| `scale` | a fixed σ (0 = estimated) |
+| `weights`, `offset`, `no_intercept`, `confidence`, `max_iter` | as above |
+
+The log-likelihood is that of the times, as survreg reports it: for the log-scale distributions it includes −log t of each exact time. The result also holds the scales, the linear predictors, the counts by status, the likelihood-ratio test against the intercept-only model (with the same strata), AIC and BIC. `survreg_predict(&res, x, p, offset, strata)` gives the p-quantile of the survival time, the median by default.
+
+`survreg_from_df(&df, time, status, predictors, options, time2, weights, offset, strata)` reads:
+- a numeric status column, or a Bool column of events;
+- a `time2` column, which may be null except on interval-censored rows;
+- a strata column with any labels.
+
+### Generalized estimating equations
+
+`gee(y, x, names, groups, family, options)` fits a GLM mean to clustered or longitudinal data (R's `gee`, statsmodels' `GEE`). Observations with the same `groups` id form a cluster, in data order. The estimating equations
+
+Σᵢ Dᵢᵀ Vᵢ⁻¹ (yᵢ − μᵢ) = 0,  Vᵢ = φ Aᵢ^½ R(α) Aᵢ^½
+
+use a working correlation R between the observations of a cluster. The robust (sandwich) standard errors remain valid when R is wrong.
+
+```odin
+patient := []int{1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 6, 6, 6, 6, 7, 7, 7, 7, 8, 8, 8, 8}
+week := []f64{0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3}
+treated := []f64{1, 1, 1, 1, 0, 0, 0, 0, 1, 1, 1, 1, 0, 0, 0, 0, 1, 1, 1, 1, 0, 0, 0, 0, 1, 1, 1, 1, 0, 0, 0, 0}
+symptom := []f64{1, 1, 0, 0, 1, 1, 1, 1, 1, 0, 0, 0, 1, 1, 0, 1, 0, 1, 0, 0, 1, 1, 1, 0, 1, 1, 1, 0, 0, 1, 1, 1}
+g, _ := st.gee(symptom, {week, treated}, {"week", "treated"}, patient, .Binomial, {correlation = .Exchangeable})
+defer st.gee_destroy(&g)
+p := len(g.params)
+for name, j in g.names {
+    fmt.printf("%-10s %8.4f  robust se %.4f  naive se %.4f\n",
+               name, g.params[j], g.std_errors[j], math.sqrt(g.cov_naive[j * p + j]))
+}
+fmt.printf("exchangeable correlation %.4f, scale %.4f, %d clusters\n", g.alpha, g.scale, g.n_clusters)
+```
+
+```
+Intercept    2.8665  robust se 1.1758  naive se 1.1551
+week        -0.8390  robust se 0.4845  naive se 0.5066
+treated     -1.9439  robust se 0.7515  naive se 0.8265
+exchangeable correlation -0.1308, scale 1.3072, 8 clusters
+```
+
+`Gee_Options`:
+
+| Field | Meaning |
+|---|---|
+| `link` | as for the GLMs (default: the family's canonical link) |
+| `correlation` | `.Independence` (default), `.Exchangeable`, `.AR1`, `.Unstructured`; AR(1) and unstructured go by position within the cluster |
+| `cov` | the covariance behind `std_errors` and the tests: `.Robust` (default), `.Naive` (model based), `.Bias_Reduced` (the sandwich of Mancl and DeRouen, for few clusters) |
+| `scale` | a fixed φ (0 = estimated) |
+| `nb_alpha` | α of the negative binomial's variance μ + αμ² (default 1, as statsmodels) |
+| `offset`, `no_intercept`, `confidence`, `max_iter` | as for the GLMs |
+
+The estimators are those of R's `gee` package, computed from the Pearson residuals e:
+- the scale φ = Σe² / (N − p), estimated for every family;
+- exchangeable: α = Σᵢ Σⱼ<ₖ eᵢⱼeᵢₖ / (φ (Σᵢ nᵢ(nᵢ−1)/2 − p)), the same as statsmodels;
+- AR(1) and unstructured: gee's moment ratios ("AR-M" with M = 1).
+
+statsmodels fixes φ = 1 for the binomial and Poisson. Set `scale = 1` to match it; the robust covariance does not depend on φ.
+
+The estimates are iterated to the exact fixed point, where gee stops at a relative change of 1e-3 by default. A working correlation that is not positive definite (an exchangeable α below −1/(m − 1)) is still used whenever it can be inverted, as gee does. In very small samples the iteration may have no fixed point; then `converged` is false.
+
+The result holds:
+- the robust and naive covariances;
+- φ and α;
+- the working correlation matrix of the largest cluster;
+- the fitted means and the number of clusters.
+
+`gee_predict(&res, x)` gives means of new rows. `gee_from_df(&df, response, predictors, groups, family, options, offset)` takes the cluster column by name (String, Int or Bool).
+
+## 35. Accuracy and validation
 
 ### Distributions
 
@@ -3193,7 +3455,22 @@ statsmodels 0.13.5's `combine_effects` does not truncate the DerSimonian-Laird �
 
 `stats_regression_test` checks these against the references and published values, with a tolerance of 1e-12 for the references.
 
-## 35. Quick reference
+### Count, censored, bounded, survival and clustered regression
+
+The references maximize the textbook likelihood in 60-digit mpmath, with derivatives by central differences (step 1e-20, exact to about 1e-35), so they are independent of wotan's derivative formulas. They start from a multi-start scipy search for the global maximum.
+
+- **Zero-inflated and hurdle models (46 cases):** all three count distributions, all five zero links, weights, both offsets, data near 1e6. Coefficients agree within 5e-13 and standard errors within 2e-13; the largest errors come from ill-conditioned fits, such as a nearly separated zero part. Stata's zero-inflated Poisson fits of `randhie` (20,190 observations; logit, probit and offset), from statsmodels' test results, agree to their printed digits. The NMES hurdle negative binomial in pscl's vignette differs by up to 1.4e-6 from its 6 printed decimals: the 30-digit gradient is 0.1 at pscl's values and 1.5e-11 at wotan's, so pscl's BFGS stops short. The vignette's Table 2 hurdle and zero-inflated fits agree to their 3 decimals.
+- **Tobit and beta regression (40 cases):**
+  - Coverage: all censoring types, all links, precision regressors, both informations, φ from 0.6 to 5e4, data near 1e6.
+  - Against the references: coefficients within 7e-14, standard errors within 4e-13, log-likelihoods within 3e-15. At φ = 5e4 the rounding of the data alone moves φ by about ε√φ, which bounds the agreement there.
+  - R's betareg fit of the methylation data, stored at full precision in statsmodels' tests: log-likelihood, AIC, BIC, null log-likelihood and LR test within 4e-14; coefficients and standard errors to R's 9 printed digits.
+  - FoodExpenditure (betareg) and AER's `Affairs` Tobit fits agree to their printed digits.
+- **Parametric survival (36 cases):** all six distributions; right, left and interval censoring; strata, weights, offsets, fixed scales, data near 1e6. Coefficients and standard errors agree within 2.4e-15 and log-likelihoods within 4e-16. Fourteen survreg fits from the survival package's own test outputs agree to their printed digits, including per-stratum scales, interval and weighted interval censoring, and a SAS comparison. R's quantile predictions for the motor data agree to 1e-7, the limit of survreg's stopping rule.
+- **GEE (30 cases):** against R gee's estimating equations solved at 40 digits with general matrix inverses; six families, four correlations, three covariances. Coefficients agree within 5e-14, standard errors within 3e-15. R gee's fits stored in statsmodels' tests agree within 2e-13 (R's tolerance 1e-8) and 1e-7 (R's default tolerance 1e-3), including its AR(1) estimator. statsmodels' GEE at a strict tolerance agrees within 9e-15 for all three covariances. statsmodels computes in the uncentred design, and with predictors near 1e6 its standard errors lose about three digits.
+
+`stats_regression_more_test` checks these against the references (tolerance 1e-12) and the published values. The NMES hurdle model uses tolerance 2e-6 because of pscl's early stop.
+
+## 36. Quick reference
 
 ### Distributions
 
@@ -3464,3 +3741,20 @@ Effect sizes: `cohen_d`, `cohen_d_one_sample`, `cohen_h`, `cohen_f`, `cohen_w`.
 | `mnlogit_predict(&res, x)` | category probabilities, n x K |
 
 Types: `Quantreg_Se`, `Quantreg_Options`, `Quantreg_Result`, `Rlm_Norm`, `Rlm_Scale`, `Rlm_Cov`, `Rlm_Options`, `Rlm_Result`, `Ordinal_Link`, `Polr_Options`, `Polr_Result`, `Mnlogit_Options`, `Mnlogit_Result`.
+
+### Count, censored, bounded, survival and clustered regression
+
+| Procedure | Returns |
+|---|---|
+| `zeroinfl(y, x, names, z, zero_names, options)`, `hurdle(...)`, `zeroinfl_from_df(&df, response, predictors, zero_predictors, options, weights, offset, zero_offset)`, `hurdle_from_df(...)` | `Zero_Count_Result`; free with `zero_count_destroy` |
+| `zero_count_predict(&res, x, z, offset, zero_offset)` | expected counts and P(Y = 0) of new rows |
+| `tobit(y, x, names, options)`, `tobit_from_df(&df, response, predictors, options, weights, offset)` | `Tobit_Result`; free with `tobit_destroy` |
+| `tobit_predict(&res, x, offset)` | latent means of new rows |
+| `betareg(y, x, names, z, precision_names, options)`, `betareg_from_df(&df, response, predictors, precision_predictors, options, weights, offset)` | `Betareg_Result`; free with `betareg_destroy` |
+| `betareg_predict(&res, x, z, offset)` | means and precisions of new rows |
+| `survreg(time, status, x, names, options)`, `survreg_from_df(&df, time, status, predictors, options, time2, weights, offset, strata)` | `Survreg_Result`; free with `survreg_destroy` |
+| `survreg_predict(&res, x, p, offset, strata)` | p-quantiles of the survival time of new rows |
+| `gee(y, x, names, groups, family, options)`, `gee_from_df(&df, response, predictors, groups, family, options, offset)` | `Gee_Result`; free with `gee_destroy` |
+| `gee_predict(&res, x, offset)` | means of new rows |
+
+Types and constants: `Count_Dist`, `Zero_Count_Options`, `Zero_Count_Result`, `Tobit_Censoring`, `Tobit_Options`, `Tobit_Result`, `Betareg_Options`, `Betareg_Result`, `Survreg_Dist`, `Survreg_Options`, `Survreg_Result`, `SURV_RIGHT_CENSORED`, `SURV_EVENT`, `SURV_LEFT_CENSORED`, `SURV_INTERVAL_CENSORED`, `Gee_Correlation`, `Gee_Cov`, `Gee_Options`, `Gee_Result`.
