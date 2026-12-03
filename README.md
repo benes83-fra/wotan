@@ -48,7 +48,7 @@ Wotan is a library for data analysis and quantitative finance in Odin. It starte
 - Distributions: normal, log-normal, t, chi-squared, F, gamma, beta, exponential, uniform, Cauchy, Laplace, logistic, Gumbel, Weibull, generalized extreme value, Pareto, generalized Pareto, binomial, Poisson, negative binomial, geometric, hypergeometric, and noncentral t, chi-squared and F. Each has densities, tails and quantiles accurate far into the tails, moments and random draws
 - Fitting distributions: maximum likelihood fits with standard errors and AIC for 18 distributions; probability (Q-Q) plots
 - Special functions: incomplete gamma and beta functions and their inverses, digamma, trigamma
-- Hypothesis tests: t (Student, Welch, paired), z, binomial and proportion tests, chi-squared, Fisher's exact, Mann–Whitney, Wilcoxon, Kruskal–Wallis, Kolmogorov–Smirnov, Shapiro–Wilk, Anderson–Darling, Jarque–Bera, Levene, Bartlett, correlation tests; Poisson and Cochran–Armitage trend tests, Mood's median, Brunner–Munzel and Jonckheere–Terpstra tests, Fligner–Killeen, Ansari–Bradley and Mood scale tests, Cramér–von Mises, k-sample Anderson–Darling and runs tests, partial correlation and comparisons of correlations; multiple-testing corrections
+- Hypothesis tests: t (Student, Welch, paired), z, binomial and proportion tests, chi-squared, Fisher's exact, Mann–Whitney, Wilcoxon, Kruskal–Wallis, Kolmogorov–Smirnov, Shapiro–Wilk, Shapiro–Francia, Anderson–Darling, Jarque–Bera, Levene, Bartlett, correlation tests; Poisson and Cochran–Armitage trend tests, Mood's median, Brunner–Munzel and Jonckheere–Terpstra tests, Fligner–Killeen, Ansari–Bradley and Mood scale tests, Cramér–von Mises, k-sample Anderson–Darling and runs tests, partial correlation and comparisons of correlations; multiple-testing corrections
 - ANOVA: one-way (also Welch and Brown–Forsythe), factorial with Type I/II/III sums of squares, Tukey's HSD, Games–Howell, Dunnett
 - Paired and repeated measures: sign test, McNemar, Bowker, Stuart–Maxwell, Cochran's Q, Friedman, Page's trend test, repeated-measures ANOVA with sphericity corrections
 - Nonparametric extras: Cohen's and Fleiss' kappa, Krippendorff's alpha, Dunn's test, permutation tests, bootstrap intervals (BCa), kernel density estimation with R's bandwidth rules
@@ -59,6 +59,7 @@ Wotan is a library for data analysis and quantitative finance in Odin. It starte
 - Robust statistics: trimmed means and Yuen's tests, MAD, Qn and Sn, Huber and Tukey M-estimators
 - Meta-analysis: random-effects models (REML, DerSimonian-Laird, Paule-Mandel and more), meta-regression, subgroups, effect sizes from summary data, Mantel-Haenszel and Peto, Egger, Begg and trim-and-fill, forest and funnel plots
 - Power analysis and sample sizes for t, z, ANOVA, chi-squared and F tests; Cohen's effect sizes
+- Multivariate: normal and t probabilities, Hotelling's T² (also with unequal covariances), MANOVA, Box's M, Mardia, Henze–Zirkler and Royston normality tests, Bartlett's sphericity test
 - Works on slices and directly on DataFrame columns
 
 **Time series and linear algebra** (`analytics`, `linalg`)
@@ -312,7 +313,7 @@ wotan/
 ├── parquet/            Parquet format: Thrift metadata, encodings, Snappy
 ├── zstd/               Zstandard compression and decompression
 ├── linalg/             matrices and decompositions (LU, QR, SVD, eigen, Cholesky)
-├── stats/              distributions and fitting, hypothesis tests, effect sizes, robust statistics, meta-analysis, ANOVA, repeated measures, agreement, resampling, KDE, GLMs, survival, mixed models, power
+├── stats/              distributions and fitting, hypothesis tests, effect sizes, robust statistics, meta-analysis, ANOVA, repeated measures, agreement, resampling, KDE, GLMs, survival, mixed models, power, multivariate
 ├── analytics/          time series, statistical tests, Kalman filters, GARCH
 │   └── ML/             classical machine learning
 ├── tensor/             autograd engine

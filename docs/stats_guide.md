@@ -15,6 +15,7 @@ The `stats` package holds classical statistics:
 - **Stratified tables and robust statistics:** the Cochran-Mantel-Haenszel and Breslow-Day tests; trimmed means and Yuen's tests, the MAD, Qn and Sn scale estimators, and Huber and Tukey M-estimators.
 - **Meta-analysis:** fixed- and random-effects models with seven estimators of the between-study variance, meta-regression, subgroups, effect sizes from summary data, Mantel-Haenszel and Peto pooling, tests for small-study effects, trim-and-fill, forest and funnel plots.
 - **Power analysis:** power and sample size for t-, z-, ANOVA, chi-squared and F tests, solving for whichever quantity is missing.
+- **Multivariate statistics:** multivariate normal and t probabilities, Hotelling's T² (also with unequal covariances), MANOVA with all four statistics, Box's M, the Mardia, Henze-Zirkler and Royston tests of multivariate normality, and Bartlett's test of sphericity.
 
 All of it matches scipy.stats, statsmodels and R, at their accuracy or better.
 
@@ -51,8 +52,9 @@ All of it matches scipy.stats, statsmodels and R, at their accuracy or better.
 29. [Robust statistics](#29-robust-statistics)
 30. [Meta-analysis](#30-meta-analysis)
 31. [Power analysis](#31-power-analysis)
-32. [Accuracy and validation](#32-accuracy-and-validation)
-33. [Quick reference](#33-quick-reference)
+32. [Multivariate statistics](#32-multivariate-statistics)
+33. [Accuracy and validation](#33-accuracy-and-validation)
+34. [Quick reference](#34-quick-reference)
 
 ## 1. Setup
 
@@ -593,6 +595,7 @@ Brunner-Munzel: W = 3.0053, df = 8.93, p = 0.0150, P(X < Y) + P(X = Y)/2 = 0.847
 | `ks_test_one_sample_fn(x, cdf)` | the same, for a cdf procedure of your own | |
 | `ks_test_two_sample(x, y)` | x and y come from the same distribution | scipy `ks_2samp` |
 | `shapiro_wilk(x)` | normality, 3 or more values | R `shapiro.test`, scipy `shapiro` |
+| `shapiro_francia(x)` | normality, 5 to 5000 values; more power than Shapiro-Wilk for heavy tails | R `nortest::sf.test` |
 | `anderson_darling(x)` | normality, with critical values | scipy `anderson`, statsmodels `normal_ad` |
 | `dagostino_pearson(x)` | normality from skewness and kurtosis together, 8 or more values | scipy `normaltest` |
 | `skew_test(x)`, `kurtosis_test(x)` | normal skewness, normal kurtosis | scipy `skewtest`, `kurtosistest` |
@@ -2513,7 +2516,181 @@ fmt.printf("P(T > 1.9845) = %.4f\n", st.sf(t, 1.9845)) // 0.6969
 
 Likewise ANOVA and F tests use `Noncentral_F`, and chi-squared tests `Noncentral_Chi_Squared`. Use the distributions directly for tests the procedures above do not cover, such as unequal group sizes in an ANOVA (the noncentrality is Σ n_i (μ_i − μ)² / σ²).
 
-## 32. Accuracy and validation
+## 32. Multivariate statistics
+
+The procedures of this section work on several variables measured together. Observations are rows: `x[i]` is observation i, and every row has the same length p. Groups of observations are `[][][]f64`, so `groups[g][i]` is observation i of group g.
+
+### Normal and t probabilities
+
+`mvn_probability(lower, upper, mean, cov, options)` is the probability that a multivariate normal vector lies in the box `lower ≤ X ≤ upper`. `cov` is the covariance matrix, row-major p x p. `lower = nil` means no lower bounds, and `mean = nil` the zero vector; infinite bounds are allowed. `mvn_cdf(x, mean, cov)` is the probability below `x`. `mvt_probability(lower, upper, loc, scale, df, options)` and `mvt_cdf` do the same for the multivariate t with `df` degrees of freedom and scale matrix `scale`.
+
+```odin
+cov := []f64{1, 0.6, 0.6, 1}
+r, _ := st.mvn_cdf([]f64{1, 0.5}, nil, cov)
+fmt.printf("P(X1 <= 1, X2 <= 0.5) = %.15f (%v)\n", r.probability, r.method)
+
+eq := []f64 {          // four t variables, correlations 0.5
+    1, 0.5, 0.5, 0.5,
+    0.5, 1, 0.5, 0.5,
+    0.5, 0.5, 1, 0.5,
+    0.5, 0.5, 0.5, 1,
+}
+t, _ := st.mvt_probability([]f64{-2.4, -2.4, -2.4, -2.4}, []f64{2.4, 2.4, 2.4, 2.4}, nil, eq, 20)
+fmt.printf("P(all |T_i| <= 2.4) = %.15f (%v)\n", t.probability, t.method)
+
+blk := []f64 {         // a chain of correlations: no exact method
+    1, 0.6, 0, 0,
+    0.6, 1, 0, 0.2,
+    0, 0, 1, -0.3,
+    0, 0.2, -0.3, 1,
+}
+l, _ := st.mvn_cdf([]f64{1, 0.5, 0, 1.5}, nil, blk)
+fmt.printf("lattice: %.6f, error %.1e, %d evaluations\n", l.probability, l.error, l.evaluations)
+```
+
+```
+P(X1 <= 1, X2 <= 0.5) = 0.641828990063871 (Quadrature)
+P(all |T_i| <= 2.4) = 0.917069770168100 (Quadrature)
+lattice: 0.295252, error 8.0e-06, 95232 evaluations
+```
+
+There are two methods, and `Mvn_Options.method = .Auto` (the default) picks one:
+- **Quadrature.** An exact calculation to about 13 significant digits, also far in the tails. It covers two variables, three normal variables, and correlations of one-factor form ρ_ij = λ_i λ_j for any number of variables. The one-factor form includes equal correlations and the comparisons of Dunnett's test with a control.
+- **Lattice.** Genz's randomized lattice rule, the method of R's mvtnorm, for every other correlation matrix. `Mvn_Result.error` estimates its error (3.5 standard errors), usually within a factor of 2 of the true error. It stops at `abs_tol` (default 1e-5), at `rel_tol` relative to the probability, or after `max_evaluations` (default 1,000,000). The shifts come from `seed`, so the same call gives the same result.
+
+Singular correlation matrices are accepted. Examples are correlations of ±1 and the correlations of all pairwise differences of k means. A matrix that is not positive semidefinite gives ok = false. Forcing `.Quadrature` on a correlation it does not cover also gives ok = false.
+
+| Field of `Mvn_Result` | Meaning |
+|---|---|
+| `probability` | |
+| `error` | estimated absolute error |
+| `evaluations` | integrand evaluations of the lattice rule (0 for quadrature) |
+| `method` | `.Quadrature` or `.Lattice` |
+
+### Hotelling's T²
+
+`hotelling_one_sample(x, mu, confidence, intervals)` tests whether the mean vector is `mu` (nil: zero). `hotelling_two_sample(x, y, mu, equal_cov, confidence, intervals)` tests whether the difference of the mean vectors is `mu`. They are the multivariate t-tests: one test for all variables at once, with the correlations between them taken into account.
+
+```odin
+a := [][]f64{{-0.03, 0.16}, {-1.1, -0.65}, {-0.1, -0.81}, {0.85, -0.94}, {-0.45, -2.21}, {0.5, 0.87}}
+b := [][]f64{{0.92, 3.55}, {1.24, -0.95}, {2.96, -0.24}, {1.09, 1.01}, {-0.58, 1.12}, {0.65, 0.63}, {-0.38, 1.09}}
+h, _ := st.hotelling_two_sample(a, b)
+defer st.hotelling_destroy(&h)
+fmt.printf("T² = %.4f, F = %.4f on (%v, %v) df, p = %.4f\n", h.t2, h.statistic, h.df1, h.df2, h.p_value)
+for j in 0 ..< 2 {
+    fmt.printf("  variable %d: difference %.4f [%.4f, %.4f]\n", j, h.estimate[j], h.ci_low[j], h.ci_high[j])
+}
+hu, _ := st.hotelling_two_sample(a, b, equal_cov = false)
+defer st.hotelling_destroy(&hu)
+fmt.printf("unequal covariances: F = %.4f on (%v, %.3f) df, p = %.4f\n", hu.statistic, hu.df1, hu.df2, hu.p_value)
+h1, _ := st.hotelling_one_sample(b, []f64{0, 0}, intervals = .Bonferroni)
+defer st.hotelling_destroy(&h1)
+fmt.printf("one sample: T² = %.4f, p = %.4f\n", h1.t2, h1.p_value)
+```
+
+```
+T² = 8.5243, F = 3.8747 on (2, 10) df, p = 0.0568
+  variable 0: difference -0.8979 [-2.5419, 0.7462]
+  variable 1: difference -1.4838 [-3.5864, 0.6188]
+unequal covariances: F = 3.8717 on (2, 9.242) df, p = 0.0601
+one sample: T² = 9.7071, p = 0.0902
+```
+
+- **Pooled covariances.** By default the two samples share one covariance matrix, and (n1 + n2 - p - 1) / (p (n1 + n2 - 2)) T² follows F(p, n1 + n2 - p - 1), as statsmodels' `test_mvmean_2indep`. The one-sample test uses F(p, n - p), as `test_mvmean`.
+- **`equal_cov = false`.** The covariances may differ, the multivariate Behrens-Fisher problem. T² uses S1/n1 + S2/n2, with the degrees of freedom of Krishnamoorthy and Yu (2004). With one variable this is Welch's t-test.
+- **Simultaneous intervals.** `ci_low` and `ci_high` hold jointly for all p variables at the confidence level. `.Scheffe` (the default) takes them from the T² distribution: they also hold for every linear combination, so they widen with p. `.Bonferroni` uses t quantiles at (1 - confidence) / (2p), which are narrower when only the p variables matter. Under `equal_cov = false` each variable gets Welch's degrees of freedom.
+
+statsmodels' `confint_mvmean(simult = true)` divides the covariance by n where Johnson and Wichern, the source it cites, divide by n - 1. Its intervals are therefore narrower by a factor of sqrt((n - 1) / n). wotan follows Johnson and Wichern.
+
+| Field of `Hotelling_Result` | Meaning |
+|---|---|
+| `t2` | Hotelling's T² |
+| `statistic`, `df1`, `df2`, `p_value` | T² scaled to F, its degrees of freedom, the p-value |
+| `estimate` | the mean vector, or the difference of means x - y |
+| `ci_low`, `ci_high` | simultaneous confidence intervals per variable |
+
+The slices are freed with `hotelling_destroy`. The tests need more observations than variables (two-sample pooled: n1 + n2 > p + 1) and a nonsingular covariance.
+
+### MANOVA and Box's M
+
+`manova_oneway(groups)` is the one-way analysis of variance for several variables: do the mean vectors of the groups differ? It gives all four classical statistics, computed from the eigenvalues λ of E⁻¹H, where H is the between-groups and E the within-groups matrix of cross-products. `box_m(groups)` tests whether the groups' covariance matrices are equal, an assumption of MANOVA.
+
+```odin
+c := [][]f64 {
+    {-0.26, -3.41}, {2.03, -0.47}, {0.64, 2.5}, {1.74, 1.0},
+    {1.67, -1.06}, {1.35, 1.57}, {1.36, -0.4}, {-3.15, -1.06},
+}
+m, _ := st.manova_oneway([][][]f64{a, b, c})
+for s in st.Manova_Statistic {
+    x := m.tests[s]
+    fmt.printf("%-16v %8.4f  F = %.4f on (%v, %v) df, p = %.4f\n", s, x.value, x.statistic, x.df1, x.df2, x.p_value)
+}
+bm, _ := st.box_m([][][]f64{a, b, c})
+fmt.printf("Box's M = %.4f: chi² = %.4f on %v df, p = %.4f; F = %.4f, p = %.4f\n",
+    bm.m, bm.chi2, bm.df_chi2, bm.p_chi2, bm.statistic, bm.p_value)
+```
+
+```
+Pillai             0.2131  F = 1.0735 on (4, 36) df, p = 0.3839
+Wilks              0.7917  F = 1.0528 on (4, 34) df, p = 0.3947
+Hotelling_Lawley   0.2569  F = 1.0277 on (4, 32) df, p = 0.4080
+Roy                0.2302  F = 2.0722 on (2, 18) df, p = 0.1549
+Box's M = 7.6730: chi² = 6.4151 on 6 df, p = 0.3783; F = 1.0678, p = 0.3794
+```
+
+| Statistic | Value | Notes |
+|---|---|---|
+| `.Pillai` | Σ λ/(1 + λ) | the most robust to unequal covariances; R's default |
+| `.Wilks` | Π 1/(1 + λ) | small values reject; Rao's F |
+| `.Hotelling_Lawley` | Σ λ | |
+| `.Roy` | max λ | its F is an upper bound, so its p-value is a lower bound |
+
+The F approximations are those of R's `summary.manova`. SAS and statsmodels use McKeon's approximation for the Hotelling-Lawley trace when the error degrees of freedom exceed p + 1, so their F and p for it differ a little. With two groups all four statistics give the same F as Hotelling's pooled two-sample test, and with one variable the F of the one-way ANOVA. `Manova_Result` also holds `df_hypothesis` (groups - 1) and `df_error` (observations - groups). MANOVA needs at least p + groups observations.
+
+Box's M has a chi-squared and an F approximation, as statsmodels' `test_cov_oneway`; every group needs more observations than variables. The test is very sensitive to non-normality, so a small p-value may come from heavy tails rather than from unequal covariances.
+
+### Multivariate normality and sphericity
+
+| Procedure | Tests | Like |
+|---|---|---|
+| `mardia(x)` | multivariate skewness and kurtosis (`Mardia_Result`) | R `MVN::mvn(mvn_test = "mardia")` |
+| `henze_zirkler(x)` | multivariate normality, from the characteristic function | R `MVN::mvn(mvn_test = "hz")` |
+| `royston(x)` | multivariate normality from each variable's Shapiro-Wilk or Shapiro-Francia W, 4 to 2000 observations | R `MVN::mvn(mvn_test = "royston")` |
+| `bartlett_sphericity(x)` | the variables are uncorrelated (the correlation matrix is the identity) | statsmodels `test_cov_diagonal`, R `psych::cortest.bartlett` |
+
+```odin
+all := make([dynamic][]f64, 0, 21)
+append(&all, ..a)
+append(&all, ..b)
+append(&all, ..c)
+md, _ := st.mardia(all[:])
+fmt.printf("Mardia skewness %.4f (statistic %.4f, p = %.4f), kurtosis %.4f (z = %.4f, p = %.4f)\n",
+    md.skewness, md.skew_statistic, md.skew_p_value, md.kurtosis, md.kurt_statistic, md.kurt_p_value)
+hz, _ := st.henze_zirkler(all[:])
+fmt.printf("Henze-Zirkler %.4f, p = %.4f\n", hz.statistic, hz.p_value)
+ro, _ := st.royston(all[:])
+fmt.printf("Royston H = %.4f on %.4f df, p = %.4f\n", ro.statistic, ro.df, ro.p_value)
+bs, _ := st.bartlett_sphericity(all[:])
+fmt.printf("Bartlett's sphericity %.4f on %v df, p = %.4f\n", bs.statistic, bs.df, bs.p_value)
+```
+
+```
+Mardia skewness 0.8421 (statistic 2.9473, p = 0.5667), kurtosis 8.1703 (z = 0.0976, p = 0.9223)
+Henze-Zirkler 0.2732, p = 0.8062
+Royston H = 2.3427 on 2.0010 df, p = 0.3101
+Bartlett's sphericity 0.9219 on 1 df, p = 0.3370
+```
+
+- **Mardia.** The skewness b1,p is referred to chi-squared on p(p + 1)(p + 2)/6 degrees of freedom; below 20 observations its statistic has a small-sample correction. The kurtosis b2,p is p(p + 2) under normality, and its z statistic is two-sided.
+- **Henze-Zirkler.** Large values reject; the p-value comes from a log-normal approximation.
+- **Royston.** Each variable's W is Shapiro-Francia when its kurtosis exceeds 3 and Shapiro-Wilk otherwise. The W values are combined into H on e degrees of freedom (in `df`), where e is the equivalent number of independent variables. With one variable e = 1.
+- **Bartlett's sphericity.** Often used before a factor analysis, which needs correlated variables.
+
+`shapiro_francia(x)` (section 13) is the univariate test behind Royston's.
+
+The covariances of Mardia and Henze-Zirkler have divisor n, as in MVN. The four tests need more observations than variables and no constant variable.
+
+## 33. Accuracy and validation
 
 ### Distributions
 
@@ -2832,7 +3009,16 @@ statsmodels 0.13.5's `combine_effects` does not truncate the DerSimonian-Laird �
 
 `stats_meta_test` checks all of these with a tolerance of 1e-12.
 
-## 33. Quick reference
+### Multivariate statistics
+
+- **Normal and t probabilities (449 cases):** bivariate (correlations -0.999 to 0.9999, tails down to 1e-222), trivariate, one-factor designs of up to 10 variables, t with 1 to 10,000 degrees of freedom, singular correlations and block-diagonal designs. The references are mpmath integrals of 20 to 90 digits: Plackett's identity, a positive single integral for bivariate tails, one-factor integrals and chi mixtures for t. Every quadrature result is within 1e-12, and probabilities below the smallest double are 0. The lattice rule converges to the references (errors of 3e-9 at a tolerance of 1e-8); its error estimate is exceeded by at most a factor of 2.1, as is usual for this 3.5-standard-error rule.
+- **Hotelling's T² (240 cases):** statsmodels 0.13.5's tests agree within 3e-12, Krishnamoorthy-Yu within 5e-14 of the published formula, and with one variable SciPy's Welch test within 1e-12. scipy's `t.isf` is off by up to 4e-9 (mpmath confirms wotan's quantiles to 6e-16). statsmodels' simultaneous intervals are narrower by exactly sqrt((n - 1) / n), as described above.
+- **MANOVA and Box's M (56 cases):** Pillai, Wilks and Roy agree with statsmodels within 5e-12, the Hotelling-Lawley F with R's formula within 1e-12, and Box's M with statsmodels within 3e-14. For one variable all four F tests equal the one-way ANOVA within 2e-14. statsmodels' F p-value for Box's M is off by 7e-10 when the denominator has a million degrees of freedom (mpmath sides with wotan).
+- **Normality and sphericity (88 cases):** Mardia, Henze-Zirkler, Royston, Shapiro-Francia and Bartlett's sphericity test agree with ports of R's MVN 6.3 and nortest code and with statsmodels within 1e-11, and within 5e-10 for p-values from 1e-29 down to 1e-160. With scipy's single-precision Shapiro-Wilk, Royston's H differs by 3e-4, which comes from scipy's W.
+
+`stats_multivariate_test` checks these against 30-digit evaluations of the formulas, with a tolerance of 1e-12.
+
+## 34. Quick reference
 
 ### Distributions
 
@@ -3075,3 +3261,16 @@ Types: `Mixed_Method`, `Mixed_Options`, `Mixed_Result`.
 | F test | `power_f_test(f, df_num, df_denom, alpha, ncc)` | `solve_power_f_test(df_num, ...)` |
 
 Effect sizes: `cohen_d`, `cohen_d_one_sample`, `cohen_h`, `cohen_f`, `cohen_w`.
+
+### Multivariate statistics
+
+| Procedure | Returns |
+|---|---|
+| `mvn_probability(lower, upper, mean, cov, options)`, `mvn_cdf(x, mean, cov, options)` | `Mvn_Result` |
+| `mvt_probability(lower, upper, loc, scale, df, options)`, `mvt_cdf(x, loc, scale, df, options)` | `Mvn_Result` |
+| `hotelling_one_sample(x, mu, confidence, intervals)` | `Hotelling_Result` (`hotelling_destroy`) |
+| `hotelling_two_sample(x, y, mu, equal_cov, confidence, intervals)` | `Hotelling_Result` (`hotelling_destroy`) |
+| `manova_oneway(groups)` | `Manova_Result` |
+| `box_m(groups)` | `Box_M_Result` |
+| `mardia(x)` | `Mardia_Result` |
+| `henze_zirkler(x)`, `royston(x)`, `bartlett_sphericity(x)` | `Test_Result` |
