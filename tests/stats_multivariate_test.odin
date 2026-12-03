@@ -29,7 +29,8 @@ import "core:mem"
 // - Mardia, Henze-Zirkler, Royston (the code of R's MVN 6.3),
 //   Shapiro-Francia (nortest) and Bartlett's sphericity test against
 //   30-digit evaluations; Royston's Shapiro-Wilk W from wotan's
-//   shapiro_wilk (checked against R in stats_tests_test).
+//   shapiro_wilk (checked against R in stats_tests_test), whose W for the
+//   two columns is checked against R's swilk algorithm in 40 digits.
 // - ok = false for invalid input.
 @(private = "file")
 _prel :: proc(got, want: f64) -> f64 {
@@ -7496,8 +7497,11 @@ stats_multivariate_test :: proc(allocator: mem.Allocator) {
 		expect(
 			&passed,
 			&total,
-			ok5 && ok6 && esw == 0 && er <= TOL,
-			"Royston: Shapiro-Wilk and Shapiro-Francia branches, equivalent df",
+			ok5 && ok6 && esw <= TOL && er <= TOL,
+			fmt.tprintf(
+				"Royston: Shapiro-Wilk and Shapiro-Francia branches, equivalent df (W worst %.1e)",
+				esw,
+			),
 		)
 		c2 := make([]f64, len(n2))
 		for i in 0 ..< len(n2) {c2[i] = n2[i][0]}

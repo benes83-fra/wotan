@@ -84,7 +84,7 @@ permutation_test :: proc(
 		if len(s) < 2 || !_all_finite(s) {return {}, false}
 		if type != .Independent && len(s) != len(samples[0]) {return {}, false}
 	}
-	w.TEMP_GUARD()
+	w.TEMP_GUARD(ignore = _is_temp(allocator))
 
 	st := _Perm_State {
 		samples   = samples,
@@ -248,7 +248,7 @@ bootstrap :: proc(
 ) {
 	if !_bootstrap_valid(samples, statistic, confidence, paired) ||
 	   n_resamples < 2 {return {}, false}
-	w.TEMP_GUARD()
+	w.TEMP_GUARD(ignore = _is_temp(allocator))
 	k := len(samples)
 	work := make([][]f64, k, context.temp_allocator)
 	for s, j in samples {work[j] = make([]f64, len(s), context.temp_allocator)}

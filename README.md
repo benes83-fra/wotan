@@ -20,7 +20,7 @@ Wotan is a library for data analysis and quantitative finance in Odin. It starte
 
 > **Status:** Wotan covers a lot of ground, but it is still a work in progress. APIs can change between commits and documentation is thin in places. Most modules are checked against reference implementations (QuantLib, statsmodels, SciPy, R, scikit-learn, PyTorch, Hugging Face, and high-precision mpmath values) in the test suite. Bug reports and feedback are very welcome.
 >
-> **Compiler:** Wotan needs Odin **dev-2026-11 or newer**. Older compilers fail to build it. See [Requirements](#requirements).
+> **Compiler:** Wotan needs Odin **dev-2026-12 or newer**. Older compilers fail to build it. See [Requirements](#requirements).
 
 ## Contents
 
@@ -113,9 +113,10 @@ Wotan is a library for data analysis and quantitative finance in Odin. It starte
 
 ### Requirements
 
-- The [Odin](https://odin-lang.org/docs/install/) compiler, version **dev-2026-11 or newer**. Check yours with `odin version`.
-  - Older compilers cannot build Wotan. The Excel reader and the PNG tests use `core:compress/deflate`, and that package only exists from dev-2026-11 onwards.
-  - With dev-2026-11, `odin check .` reports no errors or warnings.
+- The [Odin](https://odin-lang.org/docs/install/) compiler, version **dev-2026-12 or newer**. Check yours with `odin version`.
+  - Older compilers cannot build Wotan. The Excel reader, the Parquet gzip codec and the PNG tests use `core:compress/deflate` with the procedure names it has from dev-2026-12 onwards (`decompress_raw_from_bytes`, `compress_gzip_to_dynamic` and so on).
+  - With dev-2026-12, `odin check .` reports no errors or warnings.
+  - Build Wotan's static or dynamic library with the same compiler as the program that links it. Odin's own calling convention, used by Wotan's procedures, changed in dev-2026-12, so a library built with an older compiler cannot be called from code built with a newer one.
 - libcurl, used through Odin's `vendor:curl` package. It is only needed for the `net` package (Yahoo Finance and HTTP).
 - Optional: the wgpu-native library, used through Odin's `vendor:wgpu` package. It is only needed by programs that import the `gpu` package; the Windows build of Odin ships it (see the [gpu guide](docs/gpu_guide.md#1-setup)).
 

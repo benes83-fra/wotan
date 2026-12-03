@@ -2,7 +2,7 @@
 
 This is an overview of the test and example procedures in [`tests/`](../tests/). Each file has one or more procedures with the signature `proc(allocator: mem.Allocator)`. They are called from `main.odin` as `test.<name>(allocator)`. To choose which tests run, comment the calls in `main.odin` in or out.
 
-Wotan needs Odin **dev-2026-11 or newer** (see the [README](../Readme.md#requirements)).
+Wotan needs Odin **dev-2026-12 or newer** (see the [README](../Readme.md#requirements)).
 
 There are three kinds of test:
 
