@@ -136,33 +136,11 @@ quantreg :: proc(
 	// whose cross products are well conditioned also for data far from 0,
 	// and mapped back by beta = T beta~: beta_0 = beta~_0 - sum c_j beta~_j.
 	mc := m
-	shift := make([]f64, p, ta)
-	if icpt && p > 1 {
-		mc.cols = make([][]f64, p, ta)
-		mc.cols[0] = m.cols[0]
-		for c, j in x {
-			cn := _center(c)
-			shift[j + 1] = cn.c + cn.m
-			col := make([]f64, n, ta)
-			for i in 0 ..< n {col[i] = (wts[i] if wts != nil else 1) * (c[i] - shift[j + 1])}
-			mc.cols[j + 1] = col
-		}
-		_rq_rows(&mc)
-	}
+	shift: []f64
+	mc.cols, shift = _centred_design(x, wts, icpt, n)
+	_rq_rows(&mc)
 	ct, bw, sparsity := _rq_cov(&mc, tau, options, r)
-	cov := make([]f64, p * p, ta)
-	for i in 0 ..< p {
-		for j in 0 ..< p {
-			s := ct[i * p + j]
-			if i == 0 {for k in 1 ..< p {s -= shift[k] * ct[k * p + j]}}
-			cov[i * p + j] = s
-		}
-	}
-	for i in 0 ..< p {
-		s := cov[i * p]
-		for k in 1 ..< p {s -= cov[i * p + k] * shift[k]}
-		cov[i * p] = s
-	}
+	cov := _uncentre_cov(ct, shift)
 
 	res.tau, res.se, res.intercept = tau, options.se, icpt
 	res.n, res.df_resid = n, f64(n - p)
@@ -220,65 +198,10 @@ quantreg_from_df :: proc(
 	ok: bool,
 ) {
 	w.TEMP_GUARD(ignore = _is_temp(allocator))
-	ta := context.temp_allocator
-	yc := _numeric_column(df, response) or_return
-	nrow := yc.len
-	keep := make([]bool, nrow, ta)
-	for i in 0 ..< nrow {_, null := w.column_at_numeric(yc, i); keep[i] = !null}
-	wc: ^w.Column
-	if weights != "" {
-		wc = _numeric_column(df, weights) or_return
-		for i in 0 ..< nrow {_, null := w.column_at_numeric(wc, i); if null {keep[i] = false}}
-	}
-	Pred :: struct {
-		num:    ^w.Column,
-		codes:  []int,
-		labels: []string,
-	}
-	preds := make([]Pred, len(predictors), ta)
-	for name, j in predictors {
-		idx, found := df.name_to_index[name]
-		if !found {return {}, false}
-		c := &df.columns[idx]
-		if c.type == .String {
-			codes, labels := _group_codes(df, name, ta) or_return
-			preds[j] = {nil, codes, labels}
-			for i in 0 ..< nrow {if codes[i] < 0 {keep[i] = false}}
-		} else {
-			num := _numeric_column(df, name) or_return
-			preds[j] = {num, nil, nil}
-			for i in 0 ..< nrow {_, null := w.column_at_numeric(num, i); if null {keep[i] = false}}
-		}
-	}
-	rows := make([dynamic]int, 0, ta)
-	for k, i in keep {if k {append(&rows, i)}}
-	nr := len(rows)
-	y := make([]f64, nr, ta)
-	for r, i in rows {y[i], _ = w.column_at_numeric(yc, r)}
-	cols := make([dynamic][]f64, 0, ta)
-	names := make([dynamic]string, 0, ta)
-	for pr, j in preds {
-		if pr.num != nil {
-			c := make([]f64, nr, ta)
-			for r, i in rows {c[i], _ = w.column_at_numeric(pr.num, r)}
-			append(&cols, c)
-			append(&names, predictors[j])
-			continue
-		}
-		for l in 1 ..< len(pr.labels) {
-			c := make([]f64, nr, ta)
-			for r, i in rows {c[i] = 1 if pr.codes[r] == l else 0}
-			append(&cols, c)
-			append(&names, fmt.tprintf("%s[T.%s]", predictors[j], pr.labels[l]))
-		}
-	}
+	y, cols, names, wv, _ := _regression_frame(df, response, predictors, weights) or_return
 	opts := options
-	opts.weights = nil
-	if wc != nil {
-		opts.weights = make([]f64, nr, ta)
-		for r, i in rows {opts.weights[i], _ = w.column_at_numeric(wc, r)}
-	}
-	return quantreg(y, cols[:], names[:], tau, opts, allocator)
+	opts.weights = wv
+	return quantreg(y, cols, names, tau, opts, allocator)
 }
 
 quantreg_destroy :: proc(r: ^Quantreg_Result, allocator := context.allocator) {

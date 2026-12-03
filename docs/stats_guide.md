@@ -9,6 +9,7 @@ The `stats` package holds classical statistics:
 - **Agreement and resampling:** Cohen's kappa (also weighted), Fleiss' kappa, Krippendorff's alpha, Dunn's post-hoc test, permutation tests with any statistic, and bootstrap confidence intervals (BCa, percentile, basic).
 - **Kernel density estimation:** nine kernels, R's bandwidth rules (Silverman, Scott, Sheather-Jones, cross-validation), densities, tails and draws, and multivariate Gaussian estimates.
 - **Generalized linear models:** Gaussian, binomial, Poisson, gamma, inverse Gaussian and negative binomial regression with any of eight links, offsets, likelihood-ratio tests and a summary table.
+- **Quantile, robust, ordinal and multinomial regression:** exact quantile regression with R's standard errors, M-estimation with four ψ functions, ordered logit, probit and other cumulative link models, and the multinomial logit.
 - **Survival analysis:** Kaplan-Meier curves with confidence intervals, log-rank tests with several weightings, and Cox proportional hazards regression.
 - **Linear mixed models:** regression for grouped data with random intercepts and slopes, fitted by REML or ML.
 - **Effect sizes and equivalence tests:** standardized mean differences, η², ω² and ε², Cramér's V, odds ratios, risk ratios and risk differences, all with confidence intervals; equivalence tests (TOST) for means and proportions.
@@ -53,8 +54,9 @@ All of it matches scipy.stats, statsmodels and R, at their accuracy or better.
 30. [Meta-analysis](#30-meta-analysis)
 31. [Power analysis](#31-power-analysis)
 32. [Multivariate statistics](#32-multivariate-statistics)
-33. [Accuracy and validation](#33-accuracy-and-validation)
-34. [Quick reference](#34-quick-reference)
+33. [Quantile, robust, ordinal and multinomial regression](#33-quantile-robust-ordinal-and-multinomial-regression)
+34. [Accuracy and validation](#34-accuracy-and-validation)
+35. [Quick reference](#35-quick-reference)
 
 ## 1. Setup
 
@@ -63,7 +65,7 @@ import st "wotan/stats"
 import "core:fmt"
 ```
 
-The distributions and special functions allocate nothing except `sample`, which returns a slice to `delete`. The tests take slices and return their results by value; their scratch memory comes from `context.temp_allocator` and is released before they return. The fits of section 8 return their results by value, while its probability plots return memory to free. Otherwise only `p_adjust`, the DataFrame helpers of section 16, the ANOVA tables, Tukey's HSD, Games-Howell and Dunnett results (section 17), `paired_table` (section 18), the repeated-measures ANOVA results (section 19), Dunn's test (section 20), the permutation and bootstrap results when they keep their distributions (section 21), the density estimates and the slices from `kde_evaluate`, `kde_grid`, `kde_sample` and `gaussian_kde_sample` (section 22), the GLM results (section 23), the survival results (section 24), the mixed model results (section 25) and, in section 30, the effect sizes, meta-regressions, predictions, subgroups, trim-and-fill and leave-one-out results return memory to free. The power calculations of section 31 allocate nothing.
+The distributions and special functions allocate nothing except `sample`, which returns a slice to `delete`. The tests take slices and return their results by value; their scratch memory comes from `context.temp_allocator` and is released before they return. The fits of section 8 return their results by value, while its probability plots return memory to free. Otherwise only `p_adjust`, the DataFrame helpers of section 16, the ANOVA tables, Tukey's HSD, Games-Howell and Dunnett results (section 17), `paired_table` (section 18), the repeated-measures ANOVA results (section 19), Dunn's test (section 20), the permutation and bootstrap results when they keep their distributions (section 21), the density estimates and the slices from `kde_evaluate`, `kde_grid`, `kde_sample` and `gaussian_kde_sample` (section 22), the GLM results (section 23) and the regressions of section 33, the survival results (section 24), the mixed model results (section 25) and, in section 30, the effect sizes, meta-regressions, predictions, subgroups, trim-and-fill and leave-one-out results return memory to free. The power calculations of section 31 allocate nothing.
 
 ## 2. Distributions as values
 
@@ -2690,7 +2692,171 @@ Bartlett's sphericity 0.9219 on 1 df, p = 0.3370
 
 The covariances of Mardia and Henze-Zirkler have divisor n, as in MVN. The four tests need more observations than variables and no constant variable.
 
-## 33. Accuracy and validation
+## 33. Quantile, robust, ordinal and multinomial regression
+
+These models complete the GLMs of section 23. They take the response and the predictor columns as the GLMs do: `x[j]` is predictor j, a slice with one value per observation, named `names[j]`. Each has a `_from_df` version for DataFrame columns, which turns String predictors into indicators `name[T.label]` and drops rows with a null. The results own their slices; free them with the model's `_destroy`.
+
+### Quantile regression
+
+`quantreg(y, x, names, tau, options)` fits the tau-quantile of y as a linear function of the predictors (R's `quantreg::rq`, statsmodels' `QuantReg`). The fit minimizes Σ ρ_τ(yᵢ − xᵢβ), where ρ_τ(u) = u (τ − [u < 0]); tau = 0.5 gives least absolute deviations, the median regression.
+
+```odin
+income := []f64{420, 541, 901, 639, 750, 945, 829, 979, 1309, 1492, 502, 1184, 2132, 863, 1045, 682}
+food := []f64{255, 310, 485, 403, 433, 553, 518, 543, 637, 879, 281, 610, 1009, 465, 582, 359}
+for tau in ([]f64{0.5, 0.9}) {
+    r, _ := st.quantreg(food, {income}, {"income"}, tau)
+    defer st.quantreg_destroy(&r)
+    fmt.printf("tau %.1f: ", tau)
+    for name, j in r.names {
+        fmt.printf("%s %.4f (se %.4f)  ", name, r.params[j], r.std_errors[j])
+    }
+    fmt.printf("R1 %.4f, unique %v\n", r.pseudo_r2, r.unique)
+}
+q, _ := st.quantreg(food, {income}, {"income"}, 0.5, {se = .Ker})
+defer st.quantreg_destroy(&q)
+fmt.printf("ker standard errors: %.4f %.4f; passes through rows %v\n", q.std_errors[0], q.std_errors[1], q.basis)
+```
+
+```
+tau 0.5: Intercept 87.0318 (se 37.3852)  income 0.4417 (se 0.0512)  R1 0.7891, unique true
+tau 0.9: Intercept 46.4185 (se 26.1673)  income 0.5580 (se 0.0268)  R1 0.8580, unique true
+ker standard errors: 77.0540 0.0772; passes through rows [2, 11]
+```
+
+The coefficients are the exact minimum, found by a simplex method like R's default `method = "br"`. The fitted plane passes through p observations, listed in `basis`. When other coefficients reach the same minimum, `unique` is false (R warns "Solution may be nonunique"), and the coefficients are one of the minimizing solutions, which need not be R's. This happens with tied data, and in an intercept-only fit when n·tau is a whole number. statsmodels' `QuantReg` only approximates the minimum (it reweights least squares); its coefficients differ from the exact ones by up to about 1e-7.
+
+`Quantreg_Options`:
+
+| Field | Meaning |
+|---|---|
+| `se` | `.Nid` (default): Huber sandwich with a local sparsity estimate from fits at tau ± h, R's `se = "nid"`; `.Iid`: assumes identically distributed errors, R's `"iid"`; `.Ker`: Powell's kernel sandwich, R's `"ker"` |
+| `weights` | positive case weights; R multiplies the rows of x and y by them |
+| `no_intercept` | leave out the constant |
+| `bofinger` | Bofinger's bandwidth instead of Hall and Sheather's (R's `hs = FALSE`) |
+| `confidence` | level of the intervals (default 0.95) |
+
+The standard errors are those of R's `summary.rq`. R's default for n ≤ 1000 is a different kind of interval, the inversion of a rank test, which wotan does not compute; R's default for larger n is `"nid"`. The t statistics and p-values use n − p degrees of freedom, as R does. For `.Iid`, R estimates the sparsity from a median regression of a few ordered residuals; with small n that fit is often not unique, so R's value then depends on its simplex path.
+
+The result also holds the minimized objective, the objective of the intercept-only model and Koenker and Machado's pseudo-R² `1 - objective / objective_null`, the `bandwidth` of the sparsity estimate and, for `.Iid`, the `sparsity`. `quantreg_predict(&res, x)` gives the fitted quantiles of new rows.
+
+### Robust regression
+
+`rlm(y, x, names, options)` fits a regression that down-weights outliers (statsmodels' `RLM`, R's `MASS::rlm`). It solves Σ ψ((yᵢ − xᵢβ)/s) xᵢ = 0 together with an equation for the scale s.
+
+```odin
+air := []f64{80, 80, 75, 62, 62, 62, 62, 62, 58, 58, 58, 58, 58, 58, 50, 50, 50, 50, 50, 56, 70}
+water := []f64{27, 27, 25, 24, 22, 23, 24, 24, 23, 18, 18, 17, 18, 19, 18, 18, 19, 19, 20, 20, 20}
+acid := []f64{89, 88, 90, 87, 87, 87, 93, 93, 87, 80, 89, 88, 82, 93, 89, 86, 72, 79, 80, 82, 91}
+loss := []f64{42, 37, 37, 28, 18, 18, 19, 20, 15, 14, 14, 13, 11, 12, 8, 7, 8, 8, 9, 15, 15}
+h, _ := st.rlm(loss, {air, water, acid}, {"air", "water", "acid"})
+defer st.rlm_destroy(&h)
+for name, j in h.names {
+    fmt.printf("%-9s %9.4f  se %.4f  p %.4f\n", name, h.params[j], h.std_errors[j], h.p_values[j])
+}
+fmt.printf("scale %.4f, weight of row 21 %.4f\n", h.scale, h.weights[20])
+b, _ := st.rlm(loss, {air, water, acid}, {"air", "water", "acid"},
+               {norm = .Tukey_Bisquare, scale = .Mad_Mass, cov = .Mass_XtX})
+defer st.rlm_destroy(&b)
+fmt.printf("bisquare, MASS settings: %.4f %.4f %.4f %.4f, scale %.4f\n",
+           b.params[0], b.params[1], b.params[2], b.params[3], b.scale)
+```
+
+```
+Intercept  -41.0265  se 9.7919  p 0.0000
+air          0.8294  se 0.1110  p 0.0000
+water        0.9261  se 0.3029  p 0.0022
+acid        -0.1278  se 0.1286  p 0.3203
+scale 2.4405, weight of row 21 0.3681
+bisquare, MASS settings: -42.2853 0.9276 0.6507 -0.1123, scale 2.2819
+```
+
+`Rlm_Options`:
+
+| Field | Meaning |
+|---|---|
+| `norm` | ψ function: `.Huber` (default, k = 1.345), `.Tukey_Bisquare` (c = 4.685), `.Hampel` (a, b, c = 2, 4, 8), `.Andrew_Wave` (a = 1.339) |
+| `tuning` | the constants above; zeros keep the defaults |
+| `scale` | `.Mad` (default): median \|r\| / Φ⁻¹(3/4), as statsmodels; `.Mad_Mass`: median \|r\| / 0.6745, as `MASS::rlm`; `.Huber_Proposal2`: Huber's proposal 2, MASS's `scale.est = "Huber"` and statsmodels' `HuberScale` |
+| `scale_k` | the constant of proposal 2 (default 1.345, MASS's `k2`; statsmodels' `HuberScale` uses 2.5) |
+| `cov` | `.H1` (default), `.H2`, `.H3`: statsmodels' covariances; `.Mass_XtX`, `.Mass_XtWX`: those of MASS's `summary.rlm` |
+| `weights` | inverse-variance weights, MASS's `wt.method = "inv.var"` |
+| `no_intercept`, `confidence`, `max_iter` | as for the GLMs |
+
+Both packages reweight least squares from the least-squares fit and stop early: statsmodels when the deviance changes by less than 1e-8, MASS when the residuals change by less than 1e-4. wotan follows the same path and then solves the estimating equations exactly, so its estimates are their limit. They agree with statsmodels to about 1e-8 and with MASS to about 1e-4. The bisquare, Hampel and Andrew ψ functions redescend to 0, so the solution need not be unique; like both packages, wotan returns the one reached from least squares. The statistics are z values with normal p-values, as statsmodels reports them. `weights` holds each observation's final weight ψ(u)/u; row 21 above, the largest residual, counts a third. When more than half the data lie exactly on the fit, the scale is 0, `converged` is true and the standard errors are NaN.
+
+statsmodels 0.13.5's `Hampel` norm has two sign errors: `psi(-3)` returns +2 and `psi_deriv` is positive on the descending part. Its coefficients are unaffected (the weights are right), but its standard errors are wrong when residuals fall between b and c.
+
+### Ordinal regression
+
+`polr(y, x, names, options)` fits the cumulative link model for ordered categories (R's `MASS::polr`, statsmodels' `OrderedModel`):
+
+P(Y ≤ k) = F(ζₖ − xβ − offset),  k = 0 … K−2.
+
+`y` holds the category of each observation, 0 to K−1, and every category must occur. The thresholds ζ take the place of an intercept. A positive coefficient shifts the distribution toward the higher categories.
+
+```odin
+dose := []f64{0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 1.2, 2.2}
+male := []f64{0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 0, 1, 0, 1, 0, 1, 1, 0}
+resp := []int{0, 0, 1, 0, 2, 2, 0, 1, 0, 1, 2, 1, 0, 0, 1, 2, 2, 2, 1, 1} // none, partial, full
+o, _ := st.polr(resp, {dose, male}, {"dose", "male"})
+defer st.polr_destroy(&o)
+for name, j in o.names {
+    fmt.printf("%-6s %8.4f  se %.4f\n", name, o.params[j], o.std_errors[j])
+}
+fmt.printf("log-likelihood %.4f, LR test %.4f (p %.4f)\n", o.log_likelihood, o.lr_statistic, o.lr_p_value)
+pr, _ := st.polr_predict(&o, {[]f64{2.0}, []f64{0}})
+defer delete(pr)
+fmt.printf("dose 2, female: P(none, partial, full) = %.4f %.4f %.4f\n", pr[0], pr[1], pr[2])
+```
+
+```
+dose     2.8579  se 0.9466
+male     0.3188  se 1.0054
+0|1      3.8066  se 1.6177
+1|2      6.8289  se 2.2704
+log-likelihood -13.7557, LR test 16.3312 (p 0.0003)
+dose 2, female: P(none, partial, full) = 0.1291 0.6236 0.2473
+```
+
+`params` holds β, then the K−1 thresholds; `names` labels them, the thresholds as "0|1", "1|2" (or with the response labels from `polr_from_df`). `Polr_Options.link` is `.Logit` (default, the proportional odds model), `.Probit`, `.Cloglog` (F(x) = 1 − exp(−eˣ)), `.Loglog` (F(x) = exp(−e⁻ˣ)) or `.Cauchit`; `weights` are frequency weights and `offset` is added to xβ. The fit is Newton's method with the exact derivatives. R's polr stops its BFGS search early (6e-4 from the maximum in R's own example) and takes standard errors from a numerical Hessian; wotan's standard errors are the inverse observed information at the exact maximum. The result also holds the thresholds-only model, the likelihood-ratio test against it, AIC, BIC and the fitted probabilities of each observation (`fitted`, n × K). When a category boundary is perfectly separated by the predictors, the maximum lies at infinity and `converged` is false.
+
+`polr_from_df(&df, response, predictors, options, levels, weights, offset)` reads a String, Int or Bool response. Ordered labels rarely sort alphabetically, so pass their order in `levels`, as in `levels = {"low", "mid", "high"}`; rows with other labels are dropped.
+
+### Multinomial logit
+
+`mnlogit(y, x, names, options)` fits unordered categories (statsmodels' `MNLogit`, R's `nnet::multinom`, Stata's `mlogit`). Category 0 is the baseline, and each other category k has its own coefficients:
+
+P(Y = k) = exp(xβₖ) / (1 + Σₗ exp(xβₗ)).
+
+```odin
+age := []f64{23, 35, 41, 52, 29, 61, 47, 33, 58, 26, 44, 39, 55, 31, 65, 28, 50, 37, 42, 60}
+mode := []int{0, 1, 1, 2, 0, 2, 1, 0, 2, 0, 1, 1, 2, 1, 2, 0, 1, 0, 2, 2} // bike, bus, car
+m, _ := st.mnlogit(mode, {age}, {"age"})
+defer st.mnlogit_destroy(&m)
+p := len(m.names)
+for k in 1 ..< m.levels {
+    fmt.printf("category %d vs 0: ", k)
+    for name, j in m.names {
+        fmt.printf("%s %.4f (se %.4f)  ", name, m.params[(k - 1) * p + j], m.std_errors[(k - 1) * p + j])
+    }
+    fmt.println()
+}
+fmt.printf("pseudo R2 %.4f, LR %.4f on %v df\n", m.pseudo_r2, m.lr_statistic, m.df_model)
+mp, _ := st.mnlogit_predict(&m, {[]f64{30, 60}})
+defer delete(mp)
+fmt.printf("age 30: %.3f %.3f %.3f; age 60: %.3f %.3f %.3f\n", mp[0], mp[1], mp[2], mp[3], mp[4], mp[5])
+```
+
+```
+category 1 vs 0: Intercept -12.4205 (se 6.5653)  age 0.3641 (se 0.1914)  
+category 2 vs 0: Intercept -26.3965 (se 9.7124)  age 0.6523 (se 0.2427)  
+pseudo R2 0.5929, LR 25.9958 on 2 df
+age 30: 0.816 0.183 0.001; age 60: 0.000 0.035 0.965
+```
+
+`params`, `std_errors` and the other coefficient slices are (K−1) × p, row k−1 for category k; `names` labels the p columns and `categories` the categories. The fit is Newton's method to the exact maximum (multinom stops its BFGS search at a relative change of 1e-8). The result holds the intercept-only model, the likelihood-ratio test, McFadden's pseudo-R², AIC, BIC and the fitted probabilities (n × K). With two categories the model is the logistic GLM of section 23. `mnlogit_from_df` takes the response labels in the order of `levels`, the first being the baseline. Separation gives `converged = false`, as for `polr`.
+
+## 34. Accuracy and validation
 
 ### Distributions
 
@@ -3018,7 +3184,16 @@ statsmodels 0.13.5's `combine_effects` does not truncate the DerSimonian-Laird �
 
 `stats_multivariate_test` checks these against 30-digit evaluations of the formulas, with a tolerance of 1e-12.
 
-## 34. Quick reference
+### Quantile, robust, ordinal and multinomial regression
+
+- **Quantile regression (108 cases):** the references are HiGHS linear-programming solutions polished to the exact optimal vertex with 40-digit arithmetic and certified optimal, and R's `summary.rq` standard errors (from the quantreg 5.97 source) evaluated in mpmath. n from 15 to 3,000, tau from 0.05 to 0.95, weights, no intercept, data near 1e6, tied data. The coefficients are exact; objectives, standard errors and p-values agree within 4e-15, intervals within 4e-14. 2,000 random designs with heavy ties all reach the optimum. R's published `barro` fits (quantreg's tests) agree to their 8 digits. statsmodels' `QuantReg` reweights least squares and is 1e-9 to 3e-7 from the minimum.
+- **Robust regression (72 cases):** all four ψ functions, the three scale equations and the five covariances, against 40-digit solutions of the estimating equations reached from the same reweighting path. Agreement within 2.4e-15; statsmodels' estimates within 3e-9, the limit of its stopping rule. On `stackloss`, SAS's published values agree to their 4 decimals. R's `MASS::rlm` values differ by up to 9e-5: replaying MASS's iterations with its 1e-4 stopping rule reproduces R's printed values to 1e-8, so R reports a point short of the solution.
+- **Ordinal regression (35 cases):** all five links, 2 to 6 categories, weights, offsets, thresholds only, data near 1e6. Against 50-digit maxima, coefficients, standard errors and probabilities agree within 4e-14 and the likelihoods within 3e-15. R's published `polr` fits of `ologit_ucla` are up to 6e-4 from the maximum (their log-likelihood is 3e-7 lower); statsmodels' `OrderedModel` with a strict tolerance agrees with wotan to 1e-7.
+- **Multinomial logit (12 cases):** against 50-digit maxima within 3.2e-14. Stata 11's `mlogit` on `anes96` (944 observations, 7 categories, 36 coefficients) agrees to its printed digits: standard errors within 5e-9, the log-likelihood within 4e-11. With two categories both `polr` and `mnlogit` equal the logistic GLM.
+
+`stats_regression_test` checks these against the references and published values, with a tolerance of 1e-12 for the references.
+
+## 35. Quick reference
 
 ### Distributions
 
@@ -3274,3 +3449,18 @@ Effect sizes: `cohen_d`, `cohen_d_one_sample`, `cohen_h`, `cohen_f`, `cohen_w`.
 | `box_m(groups)` | `Box_M_Result` |
 | `mardia(x)` | `Mardia_Result` |
 | `henze_zirkler(x)`, `royston(x)`, `bartlett_sphericity(x)` | `Test_Result` |
+
+### Quantile, robust, ordinal and multinomial regression
+
+| Procedure | Returns |
+|---|---|
+| `quantreg(y, x, names, tau, options)`, `quantreg_from_df(&df, response, predictors, tau, options, weights)` | `Quantreg_Result`; free with `quantreg_destroy` |
+| `quantreg_predict(&res, x)` | fitted quantiles of new rows |
+| `rlm(y, x, names, options)`, `rlm_from_df(&df, response, predictors, options, weights)` | `Rlm_Result`; free with `rlm_destroy` |
+| `rlm_predict(&res, x)` | fitted values of new rows |
+| `polr(y, x, names, options)`, `polr_from_df(&df, response, predictors, options, levels, weights, offset)` | `Polr_Result`; free with `polr_destroy` |
+| `polr_predict(&res, x, offset)` | category probabilities, n x K |
+| `mnlogit(y, x, names, options)`, `mnlogit_from_df(&df, response, predictors, options, levels, weights)` | `Mnlogit_Result`; free with `mnlogit_destroy` |
+| `mnlogit_predict(&res, x)` | category probabilities, n x K |
+
+Types: `Quantreg_Se`, `Quantreg_Options`, `Quantreg_Result`, `Rlm_Norm`, `Rlm_Scale`, `Rlm_Cov`, `Rlm_Options`, `Rlm_Result`, `Ordinal_Link`, `Polr_Options`, `Polr_Result`, `Mnlogit_Options`, `Mnlogit_Result`.

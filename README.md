@@ -53,6 +53,7 @@ Wotan is a library for data analysis and quantitative finance in Odin. It starte
 - Paired and repeated measures: sign test, McNemar, Bowker, Stuart–Maxwell, Cochran's Q, Friedman, Page's trend test, repeated-measures ANOVA with sphericity corrections
 - Nonparametric extras: Cohen's and Fleiss' kappa, Krippendorff's alpha, Dunn's test, permutation tests, bootstrap intervals (BCa), kernel density estimation with R's bandwidth rules
 - Generalized linear models: Gaussian, binomial, Poisson, gamma, inverse Gaussian and negative binomial families with any link, offsets and likelihood-ratio tests
+- Quantile regression (exact, with R's standard errors), robust M-regression (Huber, bisquare, Hampel, Andrew), ordinal regression (ordered logit, probit and other links), multinomial logit
 - Survival analysis: Kaplan–Meier, log-rank tests (with weights and strata), Cox proportional hazards
 - Linear mixed models (REML or ML) with random intercepts and slopes
 - Effect sizes with confidence intervals (d, g, η², ω², Cramér's V, odds and risk ratios), equivalence tests (TOST), Cochran–Mantel–Haenszel and Breslow–Day tests
@@ -313,7 +314,7 @@ wotan/
 ├── parquet/            Parquet format: Thrift metadata, encodings, Snappy
 ├── zstd/               Zstandard compression and decompression
 ├── linalg/             matrices and decompositions (LU, QR, SVD, eigen, Cholesky)
-├── stats/              distributions and fitting, hypothesis tests, effect sizes, robust statistics, meta-analysis, ANOVA, repeated measures, agreement, resampling, KDE, GLMs, survival, mixed models, power, multivariate
+├── stats/              distributions and fitting, hypothesis tests, effect sizes, robust statistics, meta-analysis, ANOVA, repeated measures, agreement, resampling, KDE, GLMs, quantile, robust, ordinal and multinomial regression, survival, mixed models, power, multivariate
 ├── analytics/          time series, statistical tests, Kalman filters, GARCH
 │   └── ML/             classical machine learning
 ├── tensor/             autograd engine
