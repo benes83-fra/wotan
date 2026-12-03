@@ -31,7 +31,7 @@ png_compress_test :: proc(allocator: mem.Allocator) {
 		defer delete(z, allocator)
 		out := make([dynamic]u8, 0, len(data) + 16, allocator)
 		defer delete(out)
-		if err := deflate.inflate_zlib(&out, z); err != nil {return false, 0}
+		if err := deflate.decompress_zlib_from_bytes(&out, z); err != nil {return false, 0}
 		if len(out) != len(data) {return false, 0}
 		for v, i in data {if out[i] != v {return false, 0}}
 		return true, f64(len(z)) / max(f64(len(data)), 1)

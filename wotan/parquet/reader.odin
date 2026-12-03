@@ -838,7 +838,7 @@ _decompress :: proc(st: ^Chunk_State, src: []u8, n: int) -> ([]u8, bool) {
 		return st.scratch[:], true
 	case .Gzip:
 		clear(&st.scratch)
-		if deflate.inflate_gzip_from_bytes(&st.scratch, src, expected_output_size = n) !=
+		if deflate.decompress_gzip_from_bytes(&st.scratch, src, expected_output_size = n) !=
 		   nil {return nil, false}
 		if len(st.scratch) != n {return nil, false}
 		return st.scratch[:], true

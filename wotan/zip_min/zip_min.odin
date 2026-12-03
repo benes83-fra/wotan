@@ -170,7 +170,7 @@ read_local_and_inflate :: proc(
 	// deflate
 	if compression_method == 8 {
 		buf := make([dynamic]u8, 0, max(uncompressed_size, 0), allocator)
-		err := deflate.inflate_raw(
+		err := deflate.decompress_raw_from_bytes(
 			&buf,
 			comp,
 			expected_output_size = uncompressed_size,

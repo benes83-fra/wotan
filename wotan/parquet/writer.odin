@@ -474,7 +474,7 @@ _emit_page :: proc(
 	case .Gzip:
 		level := deflate.Deflate_Level.Default
 		if wr.level != 0 {level = deflate.Deflate_Level(clamp(wr.level, 1, 9))}
-		if deflate.deflate_gzip_to_dynamic(&wr.packed, body, level) !=
+		if deflate.compress_gzip_to_dynamic(&wr.packed, body, level) !=
 		   nil {return _fail("gzip compression failed")}
 		payload = wr.packed[:]
 	case .Lz4:
