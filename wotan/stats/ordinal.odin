@@ -342,6 +342,8 @@ _polr_newton :: proc(
 		lambda := 0.0
 		diag := 0.0
 		for j in 0 ..< d {diag = max(diag, abs(hess[j * d + j]))}
+		// a Hessian that overflowed would never become positive definite
+		if math.is_nan(diag) || math.is_inf(diag) {return llf, iters, false, true}
 		for {
 			for i in 0 ..< d * d {a[i] = -hess[i]}
 			for j in 0 ..< d {a[j * d + j] += lambda; step[j] = grad[j]}
