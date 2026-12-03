@@ -110,7 +110,7 @@ quantreg :: proc(
 	fit := _rq_solve(&m, tau, nil) or_return
 	params := fit.beta
 	r := make([]f64, n, ta)
-	_rq_residuals(&m, params, r)
+	_rq_residuals(&m, params, r, fit.beta_lo)
 	for k in fit.basis {r[k] = 0}
 	obj := _rq_objective(r, tau)
 
@@ -126,7 +126,7 @@ quantreg :: proc(
 		_rq_rows(&mn)
 		if nf, nok := _rq_solve(&mn, tau, nil); nok {
 			rn := make([]f64, n, ta)
-			_rq_residuals(&mn, nf.beta, rn)
+			_rq_residuals(&mn, nf.beta, rn, nf.beta_lo)
 			for k in nf.basis {rn[k] = 0}
 			null_obj = _rq_objective(rn, tau)
 		}
@@ -335,6 +335,7 @@ _Rq :: struct {
 @(private)
 _Rq_Fit :: struct {
 	beta:       []f64,
+	beta_lo:    []f64, // the rounding remainder: the vertex is beta + beta_lo
 	basis:      []int,
 	unique:     bool,
 	iterations: int,
@@ -351,9 +352,13 @@ _rq_rows :: proc(m: ^_Rq) {
 }
 
 @(private)
-_rq_residuals :: proc(m: ^_Rq, beta, r: []f64) {
+_rq_residuals :: proc(m: ^_Rq, beta, r: []f64, beta_lo: []f64 = nil) {
 	p := m.p
-	for i in 0 ..< m.n {r[i] = _rq_resid2(m.rows[i * p:][:p], beta, m.y[i])}
+	for i in 0 ..< m.n {
+		row := m.rows[i * p:][:p]
+		r[i] = _rq_resid2(row, beta, m.y[i])
+		if beta_lo != nil {for v, j in row {r[i] -= v * beta_lo[j]}}
+	}
 }
 
 // y - row·beta with the products and the sum carried in double-double
@@ -476,6 +481,53 @@ _Rq_Break :: struct {
 	nd: bool, // the residual is non-zero
 }
 
+// Weighted selection along an edge: in the order of (t, j), the first
+// breakpoint at which the slopes a crossed so far (itself included) reach
+// need. Rearranges bp so that the breakpoints before the returned position
+// are exactly those crossed before it; -1 when the slopes never reach need.
+// Expected linear time (quickselect with a median-of-three pivot).
+@(private)
+_rq_wselect :: proc(bp: []_Rq_Break, need: f64) -> int {
+	less :: #force_inline proc(x, y: _Rq_Break) -> bool {return(
+			x.t < y.t ||
+			x.t == y.t && x.j < y.j \
+		)}
+	need := need
+	lo, hi := 0, len(bp)
+	// The sums of different groupings round differently: when the slopes
+	// left of a pivot reached need but the search inside them falls short by
+	// a rounding, that pivot is the stop (the slope there is 0 to rounding).
+	cand := -1
+	for lo < hi {
+		// median of three as the pivot, moved to hi - 1
+		mid := lo + (hi - lo) / 2
+		if less(bp[mid], bp[lo]) {bp[mid], bp[lo] = bp[lo], bp[mid]}
+		if less(bp[hi - 1], bp[lo]) {bp[hi - 1], bp[lo] = bp[lo], bp[hi - 1]}
+		if less(bp[mid], bp[hi - 1]) {bp[mid], bp[hi - 1] = bp[hi - 1], bp[mid]}
+		piv := bp[hi - 1]
+		store := lo
+		sum := 0.0
+		for i in lo ..< hi - 1 {
+			if less(bp[i], piv) {
+				sum += bp[i].a
+				bp[i], bp[store] = bp[store], bp[i]
+				store += 1
+			}
+		}
+		bp[hi - 1], bp[store] = bp[store], bp[hi - 1]
+		if sum >= need {
+			hi = store
+			cand = store
+		} else if sum + piv.a >= need {
+			return store
+		} else {
+			need -= sum + piv.a
+			lo = store + 1
+		}
+	}
+	return cand
+}
+
 // Exact minimum of sum rho_tau(y - X beta) by a simplex method over bases h
 // of p observations with X_h beta = y_h (Barrodale and Roberts' algorithm):
 // from a vertex, release the basis observation whose edge descends most
@@ -506,18 +558,26 @@ _rq_solve :: proc(m: ^_Rq, tau: f64, start: []int) -> (fit: _Rq_Fit, ok: bool) {
 	since := 0 // pivots since B was inverted afresh
 	bland := false
 	unique := true
+	// Ties (more than p zero residuals) make degenerate vertices, where
+	// steps of length 0 can cycle. On the first such step y is perturbed by
+	// tiny distinct amounts, which removes the ties; at the optimum the data
+	// are restored and the search continues from that basis, the perturbed
+	// signs telling on which side each tied observation is counted.
+	yv := m.y
+	yp: []f64
+	perturbs := 0
 	for {
 		for i in 0 ..< p {
 			s := 0.0
-			for k in 0 ..< p {s += b[i * p + k] * m.y[h[k]]}
+			for k in 0 ..< p {s += b[i * p + k] * yv[h[k]]}
 			beta[i] = s
 		}
 		for j in 0 ..< n {
 			row := m.rows[j * p:][:p]
-			s, mag := 0.0, abs(m.y[j])
+			s, mag := 0.0, abs(yv[j])
 			for v, i in row {t := v * beta[i]; s += t; mag += abs(t)}
 			if inb[j] {r[j] = 0; continue}
-			r[j] = m.y[j] - s
+			r[j] = yv[j] - s
 			zt[j] = 16 * EPS * mag
 			if r[j] >
 			   zt[j] {lab[j] = 1} else if r[j] < -zt[j] {lab[j] = -1} else if lab[j] == 0 {lab[j] = 1}
@@ -545,18 +605,25 @@ _rq_solve :: proc(m: ^_Rq, tau: f64, start: []int) -> (fit: _Rq_Fit, ok: bool) {
 				if g <= tol {unique = false}
 				if g >= -tol {continue}
 				if bland {
-					if best < 0 || h[k] < h[best] {best, best_s, best_g = k, s, g}
+					// lowest variable index: u_i = 2i, v_i = 2i + 1 (s = 1 releases v)
+					vi := 2 * h[k] + (1 if s == 1 else 0)
+					if best < 0 ||
+					   vi <
+						   2 * h[best] + (1 if best_s == 1 else 0) {best, best_s, best_g = k, s, g}
 				} else if best < 0 || g < best_g {best, best_s, best_g = k, s, g}
 			}
 		}
 		if best < 0 {
-			if since == 0 {break}
-			// confirm with a fresh inverse
-			_rq_invert(m, h, b) or_return
-			since = 0
-			continue
+			if since != 0 {
+				// confirm with a fresh inverse
+				_rq_invert(m, h, b) or_return
+				since = 0
+				continue
+			}
+			if raw_data(yv) != raw_data(m.y) {yv = m.y; continue}
+			break
 		}
-		if fit.iterations >= max_iter {break}
+		if fit.iterations >= max_iter {return {}, false}
 		fit.iterations += 1
 		k, s := best, f64(best_s)
 		// breakpoints along the edge beta + t s b_k: r_j(t) = r_j - t a_j
@@ -564,26 +631,37 @@ _rq_solve :: proc(m: ^_Rq, tau: f64, start: []int) -> (fit: _Rq_Fit, ok: bool) {
 		for j in 0 ..< n {
 			if inb[j] {continue}
 			row := m.rows[j * p:][:p]
-			a := 0.0
-			for v, i in row {a += v * b[i * p + k]}
+			a, mag := 0.0, 0.0
+			for v, i in row {t := v * b[i * p + k]; a += t; mag += abs(t)}
 			a *= s
-			if a == 0 {continue}
+			// a slope that is 0 up to rounding (x_j a combination of basis
+			// rows) would make a pivot on noise
+			if abs(a) <= 1e-12 * mag {continue}
 			if abs(r[j]) <= zt[j] {
 				if (lab[j] > 0) == (a > 0) {append(&bp, _Rq_Break{0, j, abs(a), false})}
 			} else if (r[j] > 0) == (a > 0) {
 				append(&bp, _Rq_Break{r[j] / a, j, abs(a), true})
 			}
 		}
-		slice.sort_by(bp[:], proc(x, y: _Rq_Break) -> bool {
-			return x.t < y.t || x.t == y.t && x.j < y.j
-		})
-		g := best_g
 		stop := -1
-		for e, q in bp {
-			g += e.a
-			if g >= 0 {stop = q; break}
+		if bland {
+			// textbook ratio test: the first breakpoint, ties by index
+			for e, q in bp {
+				if stop < 0 || e.t < bp[stop].t || e.t == bp[stop].t && e.j < bp[stop].j {stop = q}
+			}
+			if stop >= 0 {bp[0], bp[stop] = bp[stop], bp[0]; stop = 0}
+		} else {
+			stop = _rq_wselect(bp[:], -best_g)
 		}
-		if stop < 0 {return {}, false} 	// unbounded: only by rounding
+		if stop < 0 {
+			// the slopes never turn: only by rounding at a degenerate vertex
+			if raw_data(yv) != raw_data(m.y) || perturbs >= 3 {return {}, false}
+			if yp == nil {yp = make([]f64, n, ta)}
+			_rq_perturb(m, yp, r, beta, perturbs)
+			perturbs += 1
+			yv = yp
+			continue
+		}
 		for q in 0 ..< stop {j := bp[q].j; lab[j] = -lab[j]}
 		jin := bp[stop].j
 		out := h[k]
@@ -592,6 +670,12 @@ _rq_solve :: proc(m: ^_Rq, tau: f64, start: []int) -> (fit: _Rq_Fit, ok: bool) {
 		inb[jin] = true
 		h[k] = jin
 		bland = bp[stop].t == 0
+		if bland && raw_data(yv) == raw_data(m.y) && perturbs < 3 {
+			if yp == nil {yp = make([]f64, n, ta)}
+			_rq_perturb(m, yp, r, beta, perturbs)
+			perturbs += 1
+			yv = yp
+		}
 		// replace row k of X_h by x_jin: B' = B - b_k (u - e_k)ᵀ / u_k
 		row := m.rows[jin * p:][:p]
 		for l in 0 ..< p {
@@ -606,25 +690,52 @@ _rq_solve :: proc(m: ^_Rq, tau: f64, start: []int) -> (fit: _Rq_Fit, ok: bool) {
 			b[i * p + k] = bk
 		}
 		since += 1
-		if since >= 32 {
+		if since >= 32 || p * p <= n {
 			_rq_invert(m, h, b) or_return
 			since = 0
 		}
 	}
 	// iterative refinement of X_h beta = y_h (X_h is ill-conditioned for
-	// data far from 0, near 1e6 say)
-	for _ in 0 ..< 2 {
-		for k in 0 ..< p {u[k] = _rq_resid2(m.rows[h[k] * p:][:p], beta, m.y[h[k]])}
+	// data far from 0, near 1e6 say): one step into beta, then the rounding
+	// remainder of beta kept as beta_lo, so that the residuals of the exact
+	// vertex come out right even where y is large and they are small
+	lo := make([]f64, p, ta)
+	for step in 0 ..< 3 {
+		for k in 0 ..< p {
+			row := m.rows[h[k] * p:][:p]
+			u[k] = _rq_resid2(row, beta, m.y[h[k]])
+			for v, i in row {u[k] -= v * lo[i]}
+		}
 		for i in 0 ..< p {
 			s := 0.0
 			for k in 0 ..< p {s += b[i * p + k] * u[k]}
-			beta[i] += s
+			if step == 0 {beta[i] += s} else {lo[i] += s}
 		}
 	}
 	fit.beta = beta
+	fit.beta_lo = lo
 	fit.basis = h
 	fit.unique = unique
 	return fit, true
+}
+
+// y + distinct offsets of about 1e-9 (1e-12, 1e-15 on later calls) of the
+// mean absolute residual, at least 1e-11 of the size of the terms of the
+// observation, so they stand out of the rounding
+@(private)
+_rq_perturb :: proc(m: ^_Rq, yp, r, beta: []f64, count: int) {
+	n, p := m.n, m.p
+	s := 0.0
+	for v in r {s += abs(v)}
+	s = s / f64(n) if s > 0 else 1
+	level := 1e-9 * math.pow(1e-3, f64(count))
+	for j in 0 ..< n {
+		row := m.rows[j * p:][:p]
+		mag := abs(m.y[j])
+		for v, i in row {mag += abs(v * beta[i])}
+		f := math.mod(f64(j + 1) * 0.6180339887498949, 1.0) - 0.5
+		yp[j] = m.y[j] + f * (level * s + 1e-11 * mag)
+	}
 }
 
 // R's bandwidth.rq with alpha = 0.05
@@ -711,7 +822,7 @@ _rq_cov :: proc(
 		for i in 0 ..< n {
 			row := m.rows[i * p:][:p]
 			d := 0.0
-			for v, j in row {d += v * (hi.beta[j] - lo.beta[j])}
+			for v, j in row {d += v * ((hi.beta[j] - lo.beta[j]) + (hi.beta_lo[j] - lo.beta_lo[j]))}
 			f[i] = max(0, 2 * h / (d - EPS_R))
 		}
 		return _rq_sandwich(m, f, tau), bw, sparsity
