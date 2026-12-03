@@ -876,7 +876,14 @@ _glm_cov :: proc(m: ^_Glm_Model, mu, muc, dmu: []f64) -> (cov: []f64, ok: bool) 
 	n, p := len(mu), len(m.cols)
 	wt := make([]f64, n, context.temp_allocator)
 	for i in 0 ..< n {wt[i] = m.prior[i] * dmu[i] * dmu[i] / _variance(m.family, mu[i], muc[i], m.alpha)}
-	r, _ := _wqr(m.cols, wt, nil) or_return
+	return _wqr_inv(m.cols, wt)
+}
+
+// (Xᵀ W X)⁻¹ from the Householder R of sqrt(W) X: R⁻¹ R⁻ᵀ
+@(private)
+_wqr_inv :: proc(cols: [][]f64, wt: []f64) -> (cov: []f64, ok: bool) {
+	p := len(cols)
+	r, _ := _wqr(cols, wt, nil) or_return
 	ri := make([]f64, p * p, context.temp_allocator) // R⁻¹, upper
 	for j in 0 ..< p {
 		ri[j * p + j] = 1 / r[j * p + j]
