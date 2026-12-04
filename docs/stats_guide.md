@@ -11,7 +11,7 @@ The `stats` package holds classical statistics:
 - **Generalized linear models:** Gaussian, binomial, Poisson, gamma, inverse Gaussian and negative binomial regression with any of eight links, offsets, likelihood-ratio tests and a summary table.
 - **Quantile, robust, ordinal and multinomial regression:** exact quantile regression with R's standard errors, M-estimation with four ψ functions, ordered logit, probit and other cumulative link models, and the multinomial logit.
 - **Count, censored, bounded, survival and clustered regression:** zero-inflated and hurdle count models, Tobit, beta regression, parametric survival (accelerated failure time) models with right, left and interval censoring, and generalized estimating equations.
-- **Survival analysis:** Kaplan-Meier curves with confidence intervals, log-rank tests with several weightings, and Cox proportional hazards regression.
+- **Survival analysis:** Kaplan-Meier and Nelson-Aalen curves with confidence intervals, log-rank tests with several weightings, Cox proportional hazards regression with time-varying covariates, case weights and robust variances, Cox residuals and the test of proportional hazards, and competing risks: cumulative incidence, Gray's test and Fine-Gray regression.
 - **Linear mixed models:** regression for grouped data with random intercepts and slopes, fitted by REML or ML.
 - **Effect sizes and equivalence tests:** standardized mean differences, η², ω² and ε², Cramér's V, odds ratios, risk ratios and risk differences, all with confidence intervals; equivalence tests (TOST) for means and proportions.
 - **Stratified tables and robust statistics:** the Cochran-Mantel-Haenszel and Breslow-Day tests; trimmed means and Yuen's tests, the MAD, Qn and Sn scale estimators, and Huber and Tukey M-estimators.
@@ -57,8 +57,9 @@ All of it matches scipy.stats, statsmodels and R, at their accuracy or better.
 32. [Multivariate statistics](#32-multivariate-statistics)
 33. [Quantile, robust, ordinal and multinomial regression](#33-quantile-robust-ordinal-and-multinomial-regression)
 34. [Count, censored, bounded, survival and clustered regression](#34-count-censored-bounded-survival-and-clustered-regression)
-35. [Accuracy and validation](#35-accuracy-and-validation)
-36. [Quick reference](#36-quick-reference)
+35. [Survival analysis II: time-varying covariates, diagnostics and competing risks](#35-survival-analysis-ii-time-varying-covariates-diagnostics-and-competing-risks)
+36. [Accuracy and validation](#36-accuracy-and-validation)
+37. [Quick reference](#37-quick-reference)
 
 ## 1. Setup
 
@@ -67,7 +68,7 @@ import st "wotan/stats"
 import "core:fmt"
 ```
 
-The distributions and special functions allocate nothing except `sample`, which returns a slice to `delete`. The tests take slices and return their results by value; their scratch memory comes from `context.temp_allocator` and is released before they return. The fits of section 8 return their results by value, while its probability plots return memory to free. Otherwise only `p_adjust`, the DataFrame helpers of section 16, the ANOVA tables, Tukey's HSD, Games-Howell and Dunnett results (section 17), `paired_table` (section 18), the repeated-measures ANOVA results (section 19), Dunn's test (section 20), the permutation and bootstrap results when they keep their distributions (section 21), the density estimates and the slices from `kde_evaluate`, `kde_grid`, `kde_sample` and `gaussian_kde_sample` (section 22), the GLM results (section 23) and the regressions of sections 33 and 34, the survival results (section 24), the mixed model results (section 25) and, in section 30, the effect sizes, meta-regressions, predictions, subgroups, trim-and-fill and leave-one-out results return memory to free. The power calculations of section 31 allocate nothing.
+The distributions and special functions allocate nothing except `sample`, which returns a slice to `delete`. The tests take slices and return their results by value; their scratch memory comes from `context.temp_allocator` and is released before they return. The fits of section 8 return their results by value, while its probability plots return memory to free. Otherwise only `p_adjust`, the DataFrame helpers of section 16, the ANOVA tables, Tukey's HSD, Games-Howell and Dunnett results (section 17), `paired_table` (section 18), the repeated-measures ANOVA results (section 19), Dunn's test (section 20), the permutation and bootstrap results when they keep their distributions (section 21), the density estimates and the slices from `kde_evaluate`, `kde_grid`, `kde_sample` and `gaussian_kde_sample` (section 22), the GLM results (section 23) and the regressions of sections 33 and 34, the survival results (sections 24 and 35), the mixed model results (section 25) and, in section 30, the effect sizes, meta-regressions, predictions, subgroups, trim-and-fill and leave-one-out results return memory to free. The power calculations of section 31 allocate nothing.
 
 ## 2. Distributions as values
 
@@ -1617,6 +1618,8 @@ lr, _ := st.logrank_test(weeks, relapsed, group)  // do the curves of the groups
 cox, _ := st.cox_ph(weeks, relapsed, {treated, age}, {"treated", "age"})  // hazard ratios
 ```
 
+Section 35 adds (start, stop] data with time-varying covariates, case weights and robust variances, the Nelson-Aalen estimator, Cox residuals, the test of proportional hazards, and competing risks.
+
 The examples use Freireich's leukemia trial: weeks in remission for 21 patients on 6-mercaptopurine (6-MP) and 21 on placebo.
 
 ### Kaplan-Meier curves
@@ -1720,7 +1723,7 @@ fmt.printf("S(10 | placebo) = %.4f, S(10 | 6-MP) = %.4f\n", st.cox_survival(&cox
 ```
 Cox proportional hazards model (Efron ties)
 Observations: 42    Events: 30
-Log partial likelihood: -85.0084    Null: -93.1843    AIC: 172.017    Concordance: 0.6898
+Log partial likelihood: -85.0084    Null: -93.1843    AIC: 172.017    Concordance: 0.6900
 Iterations: 6
                  coef   exp(coef)     std err         z     P>|z|      [lower      upper]
 placebo         1.572       4.817      0.4124     3.812  0.000138      0.7638        2.38
@@ -1737,6 +1740,7 @@ Patients on placebo relapse at 4.8 times the rate of those on 6-MP at any time. 
 |---|---|
 | `ties` | how events at the same time enter the likelihood: `.Efron` (default, R) or `.Breslow` (statsmodels' default, SAS, Stata). They agree when there are few ties |
 | `strata` | stratum of each subject: every stratum gets its own baseline hazard, β is shared |
+| `entry`, `weights`, `cluster`, `variance` | (start, stop] rows, case weights and the robust variance: see section 35 |
 | `confidence` | level of the intervals; 0 means 0.95 |
 | `max_iter` | Newton iterations; 0 means 50 |
 
@@ -1746,18 +1750,20 @@ Patients on placebo relapse at 4.8 times the rate of those on 6-MP at any time. 
 |---|---|
 | `names`, `params`, `hazard_ratios`, `std_errors`, `statistics`, `p_values`, `ci_low`, `ci_high` | per covariate; z statistics, intervals of β |
 | `cov` | covariance of β, p x p row-major |
+| `robust`, `model_std_errors`, `robust_score_test` | whether the robust variance is used, the standard errors from the inverse information, R's robust score test (section 35) |
 | `log_likelihood`, `null_log_likelihood`, `aic` | log partial likelihood at β and at β = 0; AIC = −2 llf + 2p |
 | `lr_test`, `wald_test`, `score_test` | the three tests of β = 0, χ² with p df. With one group indicator, the score test is the log-rank test |
-| `concordance` | Harrell's C: among pairs whose order of events is known, the share where the subject with the higher risk score has the event first (ties in the score count half). 0.5 is no better than chance |
+| `concordance` | Harrell's C as in R: among pairs whose order of events is known, the share where the subject with the higher risk score has the event first (ties in the score count half, pairs weigh the product of their weights). A subject censored at the time of another's event counts as lasting longer. 0.5 is no better than chance |
 | `baseline_time`, `baseline_cumhaz`, `baseline_stratum`, `strata` | Breslow's estimate of the cumulative baseline hazard H₀(t) at x = 0, a step per event time and stratum |
 | `n`, `events`, `iterations`, `converged` | |
+| `data` | a copy of the fitted data, for `cox_residuals` and `cox_zph` |
 
 Prediction and output:
 - **`cox_predict(&res, x)`** returns the relative risks exp(xᵀβ) of new subjects (x as at fitting, one slice per covariate).
 - **`cox_survival(&res, x, t, stratum = 0)`** returns S(t | x) = exp(−H₀(t) exp(xᵀβ)) for one subject; `stratum` is the label used in `options.strata`.
 - **`cox_summary(&res, allocator)`** returns the table above as a string.
 
-`cox_ph_from_df(&df, time, event, covariates, options, strata = "")` takes DataFrame columns. Int, Float and Bool covariates enter as numbers. A String covariate with L labels enters as L − 1 indicators named `"name[T.label]"` against its first label in sorted order, as in `glm_from_df`. Rows with a null in a column used are left out.
+`cox_ph_from_df(&df, time, event, covariates, options, strata = "", entry = "", weights = "", cluster = "")` takes DataFrame columns. Int, Float and Bool covariates enter as numbers. A String covariate with L labels enters as L − 1 indicators named `"name[T.label]"` against its first label in sorted order, as in `glm_from_df`. Rows with a null in a column used are left out.
 
 `converged = false` with `ok = true` means a coefficient runs off to infinity. This happens when a covariate separates the subjects with events from the others, e.g. everyone in one group has the event before anyone in the other. The result holds the last iterate, NaN standard errors and NaN Wald test. `ok = false` is reserved for input that cannot be fitted: slices of different lengths, non-finite values, no events, collinear or constant covariates.
 
@@ -3118,7 +3124,300 @@ The result holds:
 
 `gee_predict(&res, x)` gives means of new rows. `gee_from_df(&df, response, predictors, groups, family, options, offset)` takes the cluster column by name (String, Int or Bool).
 
-## 35. Accuracy and validation
+## 35. Survival analysis II: time-varying covariates, diagnostics and competing risks
+
+This section extends the survival analysis of section 24:
+- **Cox models on (start, stop] rows:** delayed entry and covariates that change over time.
+- **Case weights and robust variances** for weighted data and for subjects with several rows or several events.
+- **The Nelson-Aalen estimator** of the cumulative hazard.
+- **Cox residuals and the test of proportional hazards:** how well the model fits, and which subjects drive it.
+- **Competing risks:** cumulative incidence curves, Gray's test and Fine-Gray regression, for subjects who can fail from one of several causes.
+
+```odin
+res, _ := st.cox_ph(stop, event, {age, transplant}, {"age", "transplant"}, {entry = start})  // time-varying covariates
+zph, _ := st.cox_zph(&res)                       // proportional hazards?
+mart, _ := st.cox_residuals(&res, .Martingale)
+ci, _ := st.cumulative_incidence(months, cause, {group = sex})   // competing risks
+fg, _ := st.fine_gray(months, cause, {age, male}, {"age", "male"})
+```
+
+### (start, stop] data: delayed entry and time-varying covariates
+
+`Cox_Options.entry` gives every row the start of its interval: row i is at risk on (entry[i], time[i]], as in R's `Surv(start, stop, event)`. This covers two situations:
+- **Delayed entry (left truncation):** a subject joins the study some time after the origin of the time scale, e.g. at the first visit after diagnosis. It is in no risk set before its entry.
+- **Time-varying covariates:** a subject whose covariates change gets one row per interval in which they are constant. Only the last row carries the event.
+
+The Stanford heart transplant data (R's `jasa1`) are the classical example. Patients join the waiting list at time 0, and some receive a heart later. A patient transplanted at day 35 has two rows: (0, 35] with `transplant = 0` and no event, and (35, end] with `transplant = 1` and the event or censoring at the end. The 103 patients give 170 rows; `age` is centred at 48 years and `year` counts years since 1967.
+
+```odin
+res, _ := st.cox_ph(stop, event, {age, year, surgery, transplant}, {"age", "year", "surgery", "transplant"},
+                    {entry = start})
+defer st.cox_destroy(&res)
+fmt.print(st.cox_summary(&res, context.temp_allocator))
+```
+
+```
+Cox proportional hazards model (Efron ties)
+Observations: 170    Events: 75
+Log partial likelihood: -290.565    Null: -298.121    AIC: 589.131    Concordance: 0.6355
+Iterations: 6
+                  coef   exp(coef)     std err         z     P>|z|      [lower      upper]
+age            0.02719       1.028     0.01371     1.983    0.0474    0.000314     0.05407
+year           -0.1464      0.8638     0.07047    -2.077    0.0378     -0.2845   -0.008253
+surgery        -0.6371      0.5288      0.3672    -1.735    0.0828      -1.357     0.08263
+transplant    -0.01288      0.9872      0.3133    -0.041     0.967      -0.627      0.6012
+Likelihood ratio        15.11 on 4 df, p = 0.004474
+Wald                    14.49 on 4 df, p = 0.005878
+Score (log-rank)        15.03 on 4 df, p = 0.004632
+```
+
+Once age, calendar year and prior surgery are accounted for, a transplant shows no effect on the hazard (hazard ratio 0.99). Comparing transplanted with non-transplanted patients directly would be wrong: patients who die early never get the chance of a transplant. The (start, stop] rows count each patient as untransplanted until the day of the transplant.
+
+The risk set at an event time t holds the rows of the stratum with entry < t ≤ time. A row whose interval starts exactly at t is not at risk at t. `n` counts rows and `events` counts the rows with an event, unweighted.
+
+The options of section 24 gain four fields:
+
+| Field | Meaning |
+|---|---|
+| `entry` | start of each row's interval (nil = at risk from the start); must be below the row's time |
+| `weights` | case weights, finite and > 0 (nil = all 1) |
+| `cluster` | subject (or other cluster) of each row for the robust variance (nil = each row its own cluster) |
+| `variance` | `.Auto` (default), `.Model` or `.Robust`: the covariance behind the standard errors, intervals and Wald test |
+
+`cox_ph_from_df(&df, time, event, covariates, options, strata = "", entry = "", weights = "", cluster = "")` takes them as column names. The DataFrame columns replace `options.strata`, `options.entry`, `options.weights` and `options.cluster`, which are ignored there. `res.data.rows` holds the data frame row of each fitted row, since rows with a null are left out.
+
+### Case weights and the robust variance
+
+With `weights`, row i counts w_i times in the partial likelihood. With Breslow's ties a whole-number weight is the same as repeating the row. Efron's method gives the tied events of a time their mean weight, as R does. Repeating a row that ties with an event adds tied events, which changes Efron's correction, so weights and repeated rows then differ slightly.
+
+The robust (sandwich) variance of Lin and Wei does not rely on the model's own information matrix. It is the variance to use when the rows of a subject are not independent: several events per subject, weights that are not frequencies, or clustered subjects. It is D′D, where D holds the dfbeta residuals (below) summed per cluster.
+
+`variance = .Auto` follows R's rule: robust when `cluster` is given or a weight is not a whole number, else the model variance. With the robust variance:
+- `std_errors`, `cov`, the intervals, z statistics and the Wald test use it;
+- `model_std_errors` keeps the standard errors from the inverse information;
+- `robust_score_test` holds R's robust score test.
+
+The likelihood-ratio and score tests assume independent rows either way.
+
+The Andersen-Gill model treats recurrent events as (start, stop] rows of one subject. In R's `bladder2` data, 85 patients with bladder cancer have 112 tumour recurrences in 178 rows. The covariates are the treatment (`rx`: 1 = thiotepa, 0 = placebo), the size of the largest initial tumour and the number of initial tumours. Each patient is a cluster:
+
+```odin
+ag, _ := st.cox_ph(stop, event, {rx, size, number}, {"rx", "size", "number"},
+                   {entry = start, cluster = id, ties = .Breslow})
+defer st.cox_destroy(&ag)
+fmt.print(st.cox_summary(&ag, context.temp_allocator))
+```
+
+```
+Cox proportional hazards model (Breslow ties)
+Observations: 178    Events: 112
+Log partial likelihood: -453.243    Null: -461.629    AIC: 912.485    Concordance: 0.6343
+Iterations: 6
+                 coef   exp(coef)     std err   robust se         z     P>|z|      [lower      upper]
+rx            -0.4598      0.6314         0.2       0.258    -1.782    0.0747     -0.9655      0.0459
+size         -0.04256      0.9583     0.06903     0.07555    -0.563     0.573     -0.1906      0.1055
+number         0.1716       1.187     0.04733     0.06131     2.799   0.00512     0.05147      0.2918
+Likelihood ratio        16.77 on 3 df, p = 0.000787
+Wald                    11.76 on 3 df, p = 0.008256
+Score (log-rank)        18.57 on 3 df, p = 0.0003355
+Robust score            11.44 on 3 df, p = 0.009588
+```
+
+These are R's results for this model. The robust standard errors are 9% to 30% larger than the model ones: the recurrences of one patient are correlated, and the model variance ignores that. With the model variance alone, the effect of thiotepa would look significant at 2.2% instead of 7.5%.
+
+The result also holds the fitted data in `data` (`Cox_Data`: times, entries, weights, events, strata and covariates). The diagnostics below need no inputs besides the result; `cox_destroy` frees the copy.
+
+### The Nelson-Aalen estimator
+
+`nelson_aalen(time, event, options)` estimates the cumulative hazard H(t) = Σ d/n over the event times up to t, as R's `survfit(stype = 2)`. It also estimates the survival function exp(−H(t)) (the Breslow or Fleming-Harrington estimate). This is the step-function analogue of a Cox model without covariates; it lies a little above the Kaplan-Meier curve. Free the result with `na_destroy`.
+
+```odin
+na, _ := st.nelson_aalen(weeks[:21], relapse[:21])   // the 6-MP group
+defer st.na_destroy(&na)
+for t, i in na.time {
+    if na.n_events[i] == 0 {continue}
+    fmt.printf("%6.0f %8.0f %7.0f %9.4f %8.4f %9.4f   %.4f  %.4f\n", t, na.n_at_risk[i], na.n_events[i],
+               na.cumhaz[i], na.std_error[i], na.survival[i], na.ci_low[i], na.ci_high[i])
+}
+```
+
+```
+  time  at risk  events    H(t)   std err  exp(-H)   [95% interval]
+     6       21       3    0.1429   0.0825    0.8669   0.7375  1.0000
+     7       17       1    0.2017   0.1013    0.8174   0.6702  0.9969
+    10       15       1    0.2683   0.1213    0.7646   0.6029  0.9698
+    13       12       1    0.3517   0.1471    0.7035   0.5272  0.9387
+    16       11       1    0.4426   0.1730    0.6424   0.4577  0.9016
+    22        7       1    0.5854   0.2243    0.5569   0.3588  0.8644
+    23        6       1    0.7521   0.2795    0.4714   0.2726  0.8152
+```
+
+`Na_Options` is all zeros by default:
+
+| Field | Meaning |
+|---|---|
+| `ties` | `.Nelson_Aalen` (default): d/n per time; `.Fleming_Harrington`: the d tied events leave one at a time, Σ_{l<d} 1/(n − l) (R's `ctype = 2`) |
+| `entry` | delayed entry, as in `kaplan_meier` |
+| `conf_type`, `confidence` | the interval of exp(−H), formed like those of `kaplan_meier` with the standard error of H as that of log S |
+
+`Na_Result` holds `time`, `n_at_risk`, `n_events`, `n_censored`, `cumhaz`, `std_error` (of H: √(Σ d/n²), or Σ 1/(n − l)² for Fleming-Harrington), `survival`, `ci_low`, `ci_high`, the median of exp(−H) with its interval, `n` and `events`. One row per distinct time, as in `Km_Result`.
+
+### Cox residuals
+
+`cox_residuals(&res, type, collapse = nil)` returns the residuals of a fit (R's `residuals.coxph`) in a `Cox_Residuals`: `values` (rows × columns, row-major), `rows`, `columns` and `row`, the fitted row of each result row. Free it with `cox_residuals_destroy`.
+
+| `type` | Columns | What it shows |
+|---|---|---|
+| `.Martingale` | 1 | events minus expected events: δ − exp(xᵀβ) H₀ over the row's interval. Plotted against a covariate left out of the model, it shows the covariate's functional form |
+| `.Deviance` | 1 | the martingale residual made more symmetric: sign(m) √(−2 (m + δ log(δ − m))). Large values flag subjects the model fits badly |
+| `.Score` | one per covariate | each row's contribution to the score at β̂ |
+| `.Schoenfeld` | one per covariate | per event: the covariate minus its risk-weighted mean at the event time. Rows by stratum, then time; `time` and `stratum` hold them |
+| `.Scaled_Schoenfeld` | one per covariate | Schoenfeld × V × events + β̂ (V the model covariance): estimates of β(t). A trend over time means the effect is not proportional |
+| `.Dfbeta` | one per covariate | the approximate change in β̂ when the row is left out: weight × score × V |
+| `.Dfbetas` | one per covariate | dfbeta divided by the standard errors |
+
+The residuals follow R's weighting: martingale, deviance, score and Schoenfeld residuals are not multiplied by the case weights; dfbeta and dfbetas are. With Efron's ties a subject that fails gets only its share of the hazard jump at its own time, as in R.
+
+`collapse` sums the rows of each label, e.g. the rows of one subject in (start, stop] data. The result then has one row per label, in increasing order (in `row`). Deviance residuals are formed from the summed martingale residuals and events, as in R. A subject with more than one event can then give NaN, as in R; the formula assumes at most one event. The Schoenfeld kinds take no collapse.
+
+```odin
+dfb, _ := st.cox_residuals(&cox, .Dfbeta)          // the leukemia fit of section 24
+defer st.cox_residuals_destroy(&dfb)
+mart, _ := st.cox_residuals(&res, .Martingale, id)  // the heart fit, one row per patient
+defer st.cox_residuals_destroy(&mart)
+```
+
+The largest dfbeta of the leukemia fit belongs to the placebo patient who relapsed at week 23, the longest placebo remission: leaving them out would raise the coefficient from 1.572 by 0.133. The collapsed martingale residuals of the heart fit have 103 rows, one per patient.
+
+### Testing proportional hazards
+
+The Cox model assumes that the hazard ratio of a covariate does not change with time. `cox_zph(&res, transform)` tests this, as R's `cox.zph`. For each covariate it is the score test of adding x · g(t) to the model, with g a function of time. A small p-value means the effect changes with time. The GLOBAL row tests all covariates at once. Free the result with `cox_zph_destroy`.
+
+```odin
+zph, _ := st.cox_zph(&res)          // the heart fit
+defer st.cox_zph_destroy(&zph)
+for t, j in zph.tests {
+    fmt.printf("%-10s %8.4f %3v %8.4f\n", zph.names[j], t.statistic, t.df, t.p_value)
+}
+```
+
+```
+age          0.8687   1   0.3513
+year         1.7154   1   0.1903
+surgery      0.0977   1   0.7546
+transplant   0.1874   1   0.6651
+GLOBAL       3.4418   4   0.4868
+```
+
+Nothing suggests non-proportional hazards in the heart data. For the leukemia fit of section 24 the test gives χ² = 0.0229 (p = 0.88).
+
+| `transform` | g(t) |
+|---|---|
+| `.Km` (default, R's) | 1 − the Kaplan-Meier estimate just before t |
+| `.Rank` | the rank of t among all times |
+| `.Identity` | t |
+| `.Log` | log t; ok = false if a time is not above 0 |
+
+g is centred at its mean over the events. `Cox_Zph_Result` holds:
+- `names` (the covariates, then "GLOBAL") and `tests`;
+- the plotting data, one row per event by stratum then time: `time`, `x` (the transformed times) and `y` (the scaled Schoenfeld residuals + β̂, rows × covariates, an estimate of β(t));
+- `stratum` and `var`.
+
+Plotting `y[, j]` against `x` shows how the effect of covariate j changes. With strata, the residuals are scaled within each stratum and are NaN for a covariate that is constant in the stratum, as in R.
+
+There is one test per column, as R's `cox.zph(terms = FALSE)`. A String covariate's indicator columns are tested separately, not as one term.
+
+### Competing risks
+
+When subjects can fail from several causes, the failure from one cause prevents the others: a patient who dies cannot progress to cancer afterwards. One minus the Kaplan-Meier curve of one cause, with the other causes treated as censorings, then overstates the probability of that cause. It describes a world without the other causes. The cumulative incidence F_k(t) = P(T ≤ t, cause k) is the probability that a subject fails from cause k by time t in the world as it is. The incidences of all causes and the overall survival add to 1.
+
+The procedures take an integer cause per subject: 0 = censored, any other value = the cause of failure. The examples use R's `mgus2`: 1384 patients with monoclonal gammopathy of undetermined significance (MGUS), followed for progression to a plasma cell malignancy (PCM, cause 1) or death without progression (cause 2), times in months.
+
+### Cumulative incidence and Gray's test
+
+`cumulative_incidence(time, cause, options)` estimates F_k(t) for every cause, per group with `options.group`, as R's `cmprsk::cuminc`. The estimate is the Aalen-Johansen estimator; its variance is cmprsk's. With several groups it runs Gray's test of equal incidence curves per cause: χ² with groups − 1 df, stratified with `options.strata`, weighted by (1 − F(t−))^ρ with `options.rho`. Free the result with `cif_destroy`.
+
+```odin
+ci, _ := st.cumulative_incidence(months, cause, {group = sex})   // sex: 0 = female, 1 = male
+defer st.cif_destroy(&ci)
+for &c in ci.curves {
+    f10, v10 := st.cif_at(&c, 120)
+    f20, v20 := st.cif_at(&c, 240)
+    fmt.printf("cause %d, %s: F(120) = %.4f (se %.4f), F(240) = %.4f (se %.4f)\n", c.cause,
+               "male" if c.group == 1 else "female", f10, math.sqrt(v10), f20, math.sqrt(v20))
+}
+for t in ci.tests {fmt.printf("Gray's test, cause %d: chi2 = %.4f, p = %.4g\n", t.cause, t.statistic, t.p_value)}
+```
+
+```
+cause 1, female: F(120) = 0.0739 (se 0.0108), F(240) = 0.1049 (se 0.0143)
+cause 1, male: F(120) = 0.0553 (se 0.0087), F(240) = 0.0957 (se 0.0136)
+cause 2, female: F(120) = 0.4805 (se 0.0208), F(240) = 0.6953 (se 0.0238)
+cause 2, male: F(120) = 0.5752 (se 0.0190), F(240) = 0.7481 (se 0.0208)
+Gray's test, cause 1: chi2 = 1.1945, p = 0.2744
+Gray's test, cause 2: chi2 = 11.6513, p = 0.0006416
+```
+
+About 10% of the patients progress within 20 years, while 70% die first. Men die without progression more often (p = 0.0006); the difference in progression is not significant.
+
+`Cif_Result` holds `causes`, `groups` (labels in increasing order), `curves` (by cause, then group) and `tests` (one per cause; nil with one group). A `Cif_Curve` holds the `group`, the `cause`, the `time`s of that cause in the group with the `estimate` and `variance` after each, `n`, `events` and `last_time`, the group's largest time. `cif_at(&curve, t)` returns the estimate and variance at t: 0 before the first time, NaN after `last_time`.
+
+`cumulative_incidence_from_df(&df, time, cause, group = "", strata = "", rho = 0)` takes DataFrame columns. The cause column is Int or Float with whole-number codes; group and strata are Int, Bool or String columns, numbered in sorted order. It returns the group labels as a second value.
+
+### Fine-Gray regression
+
+`fine_gray(time, cause, x, names, options)` fits the proportional subdistribution hazards model of Fine and Gray, as R's `cmprsk::crr`. It models the cumulative incidence of one cause directly: F(t | x) = 1 − exp(−H₀(t) exp(xᵀβ)). exp(β) is the subdistribution hazard ratio. It acts on the incidence the way a hazard ratio acts on survival, combining the effect on the cause with the effect on the competing causes.
+
+The fit is a weighted Cox model. Subjects that failed from a competing cause stay in the risk sets after their failure, with weight G(t−)/G(T−), where G is the Kaplan-Meier estimate of the censoring distribution. Ties are handled by Breslow's method. The standard errors are cmprsk's sandwich, which includes the variation from estimating G. Free the result with `fine_gray_destroy`.
+
+```odin
+fg, _ := st.fine_gray(months, cause, {age, male}, {"age", "male"}, {cause = 1})   // progression
+defer st.fine_gray_destroy(&fg)
+for nm, j in fg.names {
+    fmt.printf("%-5s coef %8.5f  sHR %.4f  se %.5f  p %.4g  [%.4f, %.4f]\n", nm, fg.params[j], fg.hazard_ratios[j],
+               fg.std_errors[j], fg.p_values[j], fg.ci_low[j], fg.ci_high[j])
+}
+fmt.printf("F(240 | age 70, male) = %.4f\n", st.fine_gray_cif(&fg, {70, 1}, 240))
+```
+
+```
+age   coef -0.01734  sHR 0.9828  se 0.00574  p 0.00251  [-0.0286, -0.0061]
+male  coef -0.26004  sHR 0.7710  se 0.18568  p 0.1614  [-0.6240, 0.1039]
+F(240 | age 70, male) = 0.0869
+```
+
+Older patients have a lower incidence of progression (subdistribution hazard ratio 0.98 per year). Age does not protect against PCM: older patients die without progression sooner, so fewer of them live to progress. The same model for death without progression (cause 2) gives a ratio of 1.06 per year of age and 1.45 for men.
+
+`Fine_Gray_Options` is all zeros by default:
+
+| Field | Meaning |
+|---|---|
+| `cause` | the cause of interest; 0 means 1. Every other nonzero code is a competing cause |
+| `confidence` | level of the intervals; 0 means 0.95 |
+| `max_iter` | Newton iterations; 0 means 50 |
+
+`Fine_Gray_Result` holds:
+
+| Field | Content |
+|---|---|
+| `names`, `params`, `hazard_ratios`, `std_errors`, `statistics`, `p_values`, `ci_low`, `ci_high` | per covariate, from the sandwich covariance `cov` |
+| `model_std_errors` | from the inverse information alone (cmprsk's `invinf`) |
+| `log_likelihood`, `null_log_likelihood` | the log pseudo partial likelihood at β̂ and at β = 0 |
+| `wald_test` | β′ cov⁻¹ β, χ² with p df |
+| `baseline_time`, `baseline_cumhaz` | the cumulative subdistribution hazard H₀ at x = 0, at the times of the cause |
+| `n`, `events`, `competing`, `cause`, `iterations`, `converged` | |
+
+`fine_gray_cif(&res, x, t)` returns F(t | x) for one subject (R's `predict.crr`). `fine_gray_from_df(&df, time, cause, covariates, options)` takes DataFrame columns, with String covariates as indicator columns as in `cox_ph_from_df`.
+
+Conventions:
+- **One censoring distribution** is estimated for all subjects; cmprsk's `cengroup` (separate censoring distributions per group) is not offered.
+- **Time-dependent covariate functions** (cmprsk's `cov2` and `tf`) are not offered.
+- **No competing events:** the model is the Cox model with Breslow's ties, and its sandwich is Cox's robust variance.
+- **A covariate that separates** the failures of the cause from the others gives `converged = false` with NaN standard errors, as in `cox_ph`.
+
+`ok = false` marks input that cannot be fitted: different lengths, non-finite values, no failure from the cause, collinear columns.
+
+## 36. Accuracy and validation
 
 ### Distributions
 
@@ -3331,7 +3630,7 @@ Eight datasets were compared with 50-digit mpmath implementations of the same es
 - the leukemia, AML and Stanford heart transplant data;
 - five generated sets of 120 to 400 subjects with heavy ties, up to 4 groups and 3 strata, delayed entry, and covariates near 10^6.
 
-They covered every interval type of `kaplan_meier`, all log-rank weights with and without strata, and Cox fits with both ties methods. The largest relative error was 7.9e-16 for the Kaplan-Meier tables, 1.4e-15 for the log-rank statistics and 4.6e-15 for the Cox results (coefficients, standard errors, partial likelihoods, the three tests, concordance and the baseline hazard).
+They covered every interval type of `kaplan_meier`, all log-rank weights with and without strata, and Cox fits with both ties methods. The largest relative error was 7.9e-16 for the Kaplan-Meier tables, 1.4e-15 for the log-rank statistics and 4.6e-15 for the Cox results (coefficients, standard errors, partial likelihoods, the three tests and the baseline hazard). The concordances are checked as exact fractions under R's rule, and against R's printed counts for `lung` (exact to 1e-15).
 
 statsmodels 0.13.5 agrees to 1e-14 on ordinary data. With covariates near 10^6 its `PHReg` does not centre them: its standard errors were off by 1.3e-4 and its coefficients by 2.5e-9. Its `baseline_cumulative_hazard` reports H₀ just before each event time (H₀(t−)), so its values are shifted by one event time against R's `basehaz` and the values here.
 
@@ -3470,7 +3769,22 @@ The references maximize the textbook likelihood in 60-digit mpmath, with derivat
 
 `stats_regression_more_test` checks these against the references (tolerance 1e-12) and the published values. The NMES hurdle model uses tolerance 2e-6 because of pscl's early stop.
 
-## 36. Quick reference
+### Survival analysis II
+
+The references are 60-digit mpmath implementations written from the definitions: risk sets found by brute force for every event time, and cmprsk's Fortran loops for its variances and Gray's test. They are independent of wotan's single-sweep algorithms.
+
+- **(start, stop] Cox fits (25 cases):** delayed entry, time-varying rows, integer and fractional weights, strata, heavy ties, both tie methods, covariates near 1e6. Coefficients, standard errors, likelihoods, the three tests, concordance and baseline agree within 5.3e-15. R's own test outputs agree to their printed digits: Kalbfleisch and Prentice's six models for the Stanford heart transplant data, the weighted `testw1` fits, `ovarian` with strata, and the Andersen-Gill fit of `bladder2` with its robust standard errors and robust score test. The concordance of `lung` with `ph.ecog` equals R's printed counts (8392, 4258, 7137) to 1e-15.
+- **Nelson-Aalen (6 cases):** both tie methods, all interval types, delayed entry: within 3.7e-15.
+- **Residuals and `cox_zph` (18 cases):** every residual type, collapsed residuals, the robust variance and robust score test, and all four transforms agree within 2.4e-14, relative to the size of each residual vector. A `cox_zph` statistic that is nearly 0 (2e-12) is limited by the cancellation in its score: absolute error 4e-22. R's weighted residuals (`testw1`, and `testw3` with its rows collapsed per subject) agree to their printed digits. So do the closed forms of R's `zph` test for Breslow and Efron ties, the identity and log transforms, a start time of 0 and doubled strata, which agree to 1e-15.
+- **Cumulative incidence and Gray's test (8 cases):** groups, strata, three causes, ρ from 0 to 2: within 6.6e-14. The largest errors are in cmprsk's variance formula, which subtracts nearly equal terms. cmprsk's own test outputs agree to their 7 printed digits: incidence tables with variances, and eight Gray statistics with strata, missing groups and subsets. Their data were rebuilt with R's `RNGversion("1.6.2")` generator, reimplemented in Python, which reproduces them exactly.
+- **Fine-Gray (8 cases):** the cause of interest 1 or 2, three causes, no censoring, covariates near 1e6. Coefficients, sandwich and model standard errors, pseudo likelihoods and baseline agree within 6.1e-16. The reference forms the sandwich with cmprsk's O(n³) nested loops; wotan's sums give the same in O(n p) after sorting. cmprsk's `crr` fits on its test data agree to their 4 printed digits.
+- **Identities:** whole-number weights equal repeated rows (Breslow ties). Splitting rows into (start, stop] pieces changes nothing, including the residuals collapsed per subject and `cox_zph`. Fine-Gray without competing events equals Cox with Breslow ties and the robust variance. The incidences of all causes and the Kaplan-Meier survival add to 1.
+
+100,000 rows with 5 covariates fit in 0.15 s (0.2 s with entry times, 0.3 s with the robust variance). `cox_zph` takes 0.2 s, the cumulative incidence with Gray's test 0.025 s, and Fine-Gray with 4 covariates 0.1 s.
+
+`stats_survival_more_test` checks these against the references (tolerance 1e-12) and R's printed values (half a unit in the last printed digit).
+
+## 37. Quick reference
 
 ### Distributions
 
@@ -3631,7 +3945,7 @@ Types: `Alternative`, `Method`, `Test_Result`, `Mean_Test_Result`, `Binomial_Tes
 | `logrank_test(time, event, group, options)` | `Logrank_Result`: χ², df, p, observed and expected events; free with `logrank_destroy` |
 | `logrank_test_from_df(&df, time, event, group, options, strata)` | the same from DataFrame columns, plus the group labels |
 | `cox_ph(time, event, x, names, options)` | `Cox_Result`; free with `cox_destroy` |
-| `cox_ph_from_df(&df, time, event, covariates, options, strata)` | `Cox_Result` from DataFrame columns, String covariates as indicators |
+| `cox_ph_from_df(&df, time, event, covariates, options, strata, entry, weights, cluster)` | `Cox_Result` from DataFrame columns, String covariates as indicators |
 | `cox_predict(&res, x)` | relative risks exp(xᵀβ) |
 | `cox_survival(&res, x, t, stratum)` | S(t \| x) from Breslow's baseline |
 | `cox_summary(&res)` | the summary table as a string |
@@ -3758,3 +4072,17 @@ Types: `Quantreg_Se`, `Quantreg_Options`, `Quantreg_Result`, `Rlm_Norm`, `Rlm_Sc
 | `gee_predict(&res, x, offset)` | means of new rows |
 
 Types and constants: `Count_Dist`, `Zero_Count_Options`, `Zero_Count_Result`, `Tobit_Censoring`, `Tobit_Options`, `Tobit_Result`, `Betareg_Options`, `Betareg_Result`, `Survreg_Dist`, `Survreg_Options`, `Survreg_Result`, `SURV_RIGHT_CENSORED`, `SURV_EVENT`, `SURV_LEFT_CENSORED`, `SURV_INTERVAL_CENSORED`, `Gee_Correlation`, `Gee_Cov`, `Gee_Options`, `Gee_Result`.
+
+### Survival analysis II
+
+| Procedure | Returns |
+|---|---|
+| `nelson_aalen(time, event, options)` | `Na_Result`: cumulative hazard, its standard error, exp(−H) with interval; free with `na_destroy` |
+| `cox_residuals(&res, type, collapse)` | `Cox_Residuals`; free with `cox_residuals_destroy` |
+| `cox_zph(&res, transform)` | `Cox_Zph_Result`: the proportional hazards tests and β(t) estimates; free with `cox_zph_destroy` |
+| `cumulative_incidence(time, cause, options)`, `cumulative_incidence_from_df(&df, time, cause, group, strata, rho)` | `Cif_Result`: incidence curves and Gray's tests; free with `cif_destroy` |
+| `cif_at(&curve, t)` | estimate and variance of a curve at t |
+| `fine_gray(time, cause, x, names, options)`, `fine_gray_from_df(&df, time, cause, covariates, options)` | `Fine_Gray_Result`; free with `fine_gray_destroy` |
+| `fine_gray_cif(&res, x, t)` | F(t \| x) for one subject |
+
+Types: `Cox_Variance`, `Cox_Data`, `Na_Ties`, `Na_Options`, `Na_Result`, `Cox_Residual_Type`, `Cox_Residuals`, `Cox_Zph_Transform`, `Cox_Zph_Result`, `Cif_Options`, `Cif_Curve`, `Gray_Test`, `Cif_Result`, `Fine_Gray_Options`, `Fine_Gray_Result`.

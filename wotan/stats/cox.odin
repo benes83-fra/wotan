@@ -17,13 +17,42 @@ Cox_Ties :: enum {
 	Breslow, // statsmodels' default, SAS, Stata
 }
 
-// Options of cox_ph. The zero value uses Efron's ties, one stratum and 95%
-// intervals.
+// Which covariance of β the standard errors, intervals and Wald test use.
+Cox_Variance :: enum {
+	Auto, // R's rule: Robust when a cluster is given or a weight is not a whole number, else Model
+	Model, // the inverse information
+	Robust, // the sandwich (Lin and Wei) from the dfbeta residuals summed per cluster
+}
+
+// Options of cox_ph. The zero value uses Efron's ties, one stratum, no
+// delayed entry, equal weights and 95% intervals.
 Cox_Options :: struct {
 	ties:       Cox_Ties,
-	strata:     []int, // stratum of each subject: own baseline hazard per stratum, common β (nil = one stratum)
+	strata:     []int, // stratum of each row: own baseline hazard per stratum, common β (nil = one stratum)
+	// start of each row's interval (R's Surv(start, stop, event)): row i is
+	// at risk on (entry[i], time[i]]. Gives delayed entry (left truncation)
+	// and time-varying covariates, one row per interval in which a subject's
+	// covariates are constant. nil = at risk from the start.
+	entry:      []f64,
+	weights:    []f64, // case weights, finite and > 0 (nil = all 1)
+	// cluster (subject) of each row for the robust variance: rows of one
+	// subject in (start, stop] data, or correlated subjects (nil = each row
+	// its own cluster)
+	cluster:    []int,
+	variance:   Cox_Variance,
 	confidence: f64, // level of the intervals (0 = 0.95)
 	max_iter:   int, // Newton iterations (0 = 50)
+}
+
+// The data of a fit, kept for cox_residuals and cox_zph.
+Cox_Data :: struct {
+	time:    []f64,
+	entry:   []f64, // nil without entry
+	weights: []f64, // nil without weights
+	event:   []bool,
+	strata:  []int, // nil without strata
+	x:       [][]f64, // one slice per covariate
+	rows:    []int, // cox_ph_from_df: the data frame row of each fitted row (nil from cox_ph)
 }
 
 Cox_Result :: struct {
@@ -31,21 +60,24 @@ Cox_Result :: struct {
 	names:               []string,
 	params:              []f64, // β, the log hazard ratios
 	hazard_ratios:       []f64, // exp(β)
-	std_errors:          []f64,
+	std_errors:          []f64, // robust when robust is true
 	statistics:          []f64, // z = β / se
 	p_values:            []f64, // two-sided
 	ci_low:              []f64, // interval of β; exp() of it is the interval of the hazard ratio
 	ci_high:             []f64,
-	cov:                 []f64, // covariance of β, p x p row-major (inverse information)
-	n:                   int,
-	events:              int,
+	cov:                 []f64, // covariance of β, p x p row-major (inverse information, or the robust one)
+	robust:              bool, // std_errors, cov, intervals and the Wald test use the robust variance
+	model_std_errors:    []f64, // from the inverse information (= std_errors when not robust)
+	robust_score_test:   Test_Result, // R's robust score test (NaN when not robust)
+	n:                   int, // rows
+	events:              int, // rows with an event, not weighted
 	log_likelihood:      f64, // log partial likelihood at β
 	null_log_likelihood: f64, // at β = 0
 	aic:                 f64, // -2 llf + 2 p
 	lr_test:             Test_Result, // likelihood ratio against β = 0, df = p
 	wald_test:           Test_Result,
 	score_test:          Test_Result, // the log-rank test for a single group indicator
-	concordance:         f64, // Harrell's C: share of comparable pairs ordered by the risk score
+	concordance:         f64, // Harrell's C as in R: share of comparable pairs ordered by the risk score
 	iterations:          int,
 	converged:           bool,
 	// Breslow's estimate of the baseline cumulative hazard H0(t) at x = 0,
@@ -54,12 +86,14 @@ Cox_Result :: struct {
 	baseline_cumhaz:     []f64,
 	baseline_stratum:    []int, // stratum label of each row (0 without strata)
 	strata:              []int, // the stratum labels in increasing order ({0} without strata)
+	data:                Cox_Data,
 }
 
 // Fits a Cox model of the survival times on the columns x[j] (one slice per
 // covariate, no intercept) named names[j]. Returns ok = false for invalid
-// input: lengths that differ, non-finite values, no events, collinear
-// columns. A fit whose coefficients run off to infinity (a covariate that
+// input: lengths that differ, non-finite values, an entry not below its
+// time, a weight not above 0, no events, collinear columns. A fit whose
+// coefficients run off to infinity (a covariate that
 // separates events from non-events) returns ok = true with converged =
 // false, the last iterate and NaN standard errors.
 //
@@ -86,12 +120,21 @@ cox_ph :: proc(
 	   !_all_finite(time) {return {}, false}
 	for c in x {if len(c) != n || !_all_finite(c) {return {}, false}}
 	if options.strata != nil && len(options.strata) != n {return {}, false}
+	if options.entry != nil {
+		if len(options.entry) != n {return {}, false}
+		for e, i in options.entry {if !(e < time[i]) || math.is_inf(e) {return {}, false}}
+	}
+	if options.weights != nil {
+		if len(options.weights) != n {return {}, false}
+		for v in options.weights {if !(v > 0) || math.is_inf(v) {return {}, false}}
+	}
+	if options.cluster != nil && len(options.cluster) != n {return {}, false}
 	conf := options.confidence if options.confidence != 0 else 0.95
 	if !_valid_confidence(conf) {return {}, false}
 	w.TEMP_GUARD(ignore = _is_temp(allocator))
 	ta := context.temp_allocator
 
-	m := _cox_model(time, event, x, options.strata, options.ties)
+	m := _cox_model(time, event, x, options)
 	if m.events == 0 {return {}, false}
 	beta := make([]f64, p, ta)
 	ev := _cox_eval(&m, beta)
@@ -151,8 +194,30 @@ cox_ph :: proc(
 	res.ci_low = make([]f64, p, allocator)
 	res.ci_high = make([]f64, p, allocator)
 	res.cov = make([]f64, p * p, allocator)
+	res.model_std_errors = make([]f64, p, allocator)
 	inv_ok := converged && _spd_inverse(ev.info, res.cov, p)
 	if !inv_ok {for &v in res.cov {v = math.nan_f64()}}
+	for j in 0 ..< p {res.model_std_errors[j] = math.sqrt(res.cov[j * p + j])}
+	df := f64(p)
+	switch options.variance {
+	case .Auto:
+		res.robust = options.cluster != nil
+		for v in options.weights {if v != math.floor(v) {res.robust = true}}
+	case .Model:
+	case .Robust:
+		res.robust = true
+	}
+	nan := math.nan_f64()
+	res.robust_score_test = {
+		statistic = nan,
+		p_value   = nan,
+	}
+	if res.robust {
+		if inv_ok {
+			_cox_robust(&m, beta, options.cluster, res.cov, &res.robust_score_test)
+		} else {for &v in res.cov {v = nan}}
+		res.robust_score_test.df = df
+	}
 	zc := normal_isf(STANDARD_NORMAL, (1 - conf) / 2)
 	for j in 0 ..< p {
 		b := beta[j]
@@ -164,16 +229,17 @@ cox_ph :: proc(
 		res.ci_low[j] = b - zc * se
 		res.ci_high[j] = b + zc * se
 	}
-	df := f64(p)
 	res.lr_test = {
 		statistic = 2 * (ev.llf - llf0),
 		df        = df,
 	}
 	res.lr_test.p_value = chi_squared_sf(Chi_Squared{df}, res.lr_test.statistic)
 	wald := math.nan_f64()
-	if inv_ok {
+	if inv_ok && !res.robust {
 		wald = 0
 		for j in 0 ..< p {for k in 0 ..< p {wald += beta[j] * ev.info[j * p + k] * beta[k]}}
+	} else if inv_ok && !math.is_nan(res.cov[0]) {
+		wald, _ = _quad_form_inv(res.cov, beta, p) // β' V⁻¹ β with the robust V
 	}
 	res.wald_test = {
 		statistic = wald,
@@ -187,7 +253,22 @@ cox_ph :: proc(
 	}
 	res.concordance = _cox_concordance(&m, beta)
 	_cox_baseline(&m, beta, &res, allocator)
+	res.data = {
+		time    = slice.clone(time, allocator),
+		event   = slice.clone(event, allocator),
+		x       = make([][]f64, p, allocator),
+		entry   = slice.clone(options.entry, allocator) if options.entry != nil else nil,
+		weights = slice.clone(options.weights, allocator) if options.weights != nil else nil,
+		strata  = slice.clone(options.strata, allocator) if options.strata != nil else nil,
+	}
+	for c, j in x {res.data.x[j] = slice.clone(c, allocator)}
 	return res, true
+}
+
+// the options a fit was made with, rebuilt from its data
+@(private)
+_cox_fit_options :: proc(r: ^Cox_Result) -> Cox_Options {
+	return {ties = r.ties, strata = r.data.strata, entry = r.data.entry, weights = r.data.weights}
 }
 
 cox_destroy :: proc(r: ^Cox_Result, allocator := context.allocator) {
@@ -205,6 +286,16 @@ cox_destroy :: proc(r: ^Cox_Result, allocator := context.allocator) {
 	delete(r.baseline_cumhaz, allocator)
 	delete(r.baseline_stratum, allocator)
 	delete(r.strata, allocator)
+	delete(r.model_std_errors, allocator)
+	d := &r.data
+	delete(d.time, allocator)
+	delete(d.entry, allocator)
+	delete(d.weights, allocator)
+	delete(d.event, allocator)
+	delete(d.strata, allocator)
+	for c in d.x {delete(c, allocator)}
+	delete(d.x, allocator)
+	delete(d.rows, allocator)
 	r^ = {}
 }
 
@@ -213,13 +304,23 @@ cox_destroy :: proc(r: ^Cox_Result, allocator := context.allocator) {
 // String covariate with L labels enters as L - 1 indicator columns named
 // "name[T.label]" against its first label in sorted order. strata names an
 // optional Int, Bool or String column (its labels are numbered in sorted
-// order). Rows with a null in any column used are left out.
+// order); entry and weights name optional numeric columns; cluster an
+// optional Int, Bool or String column of subject ids for the robust
+// variance. The data frame columns take the place of options.strata,
+// options.entry, options.weights and options.cluster, which are ignored. Rows with a null in any column used
+// are left out.
+//
+//     // time-varying covariates: one row per (start, stop] interval
+//     res, _ := stats.cox_ph_from_df(&df, "stop", "event", {"transplant", "age"}, entry = "start")
 cox_ph_from_df :: proc(
 	df: ^w.DataFrame,
 	time, event: string,
 	covariates: []string,
 	options := Cox_Options{},
 	strata := "",
+	entry := "",
+	weights := "",
+	cluster := "",
 	allocator := context.allocator,
 ) -> (
 	res: Cox_Result,
@@ -229,62 +330,56 @@ cox_ph_from_df :: proc(
 	ta := context.temp_allocator
 	t, ev, keep := _surv_columns(df, time, event) or_return
 	nrow := len(t)
-	scodes: []int
+	scodes, ccodes: []int
 	if strata != "" {
 		scodes, _ = _group_codes(df, strata, ta) or_return
 		for i in 0 ..< nrow {if scodes[i] < 0 {keep[i] = false}}
 	}
-	Cov :: struct {
-		num:    ^w.Column,
-		codes:  []int,
-		labels: []string,
+	if cluster != "" {
+		ccodes, _ = _group_codes(df, cluster, ta) or_return
+		for i in 0 ..< nrow {if ccodes[i] < 0 {keep[i] = false}}
 	}
-	covs := make([]Cov, len(covariates), ta)
-	for name, j in covariates {
-		idx, found := df.name_to_index[name]
-		if !found {return {}, false}
-		c := &df.columns[idx]
-		if c.type == .String {
-			codes, labels := _group_codes(df, name, ta) or_return
-			covs[j] = {nil, codes, labels}
-			for i in 0 ..< nrow {if codes[i] < 0 {keep[i] = false}}
-		} else {
-			num := _numeric_column(df, name) or_return
-			covs[j] = {num, nil, nil}
-			for i in 0 ..< nrow {_, null := w.column_at_numeric(num, i); if null {keep[i] = false}}
+	extra := [2]string{entry, weights}
+	evals: [2][]f64
+	for name, e in extra {
+		if name == "" {continue}
+		c := _numeric_column(df, name) or_return
+		evals[e] = make([]f64, nrow, ta)
+		for i in 0 ..< nrow {
+			v, null := w.column_at_numeric(c, i)
+			evals[e][i] = v
+			if null {keep[i] = false}
 		}
 	}
+	covs := _df_covariates(df, covariates, keep) or_return
 	rows := make([dynamic]int, 0, ta)
 	for k, i in keep {if k {append(&rows, i)}}
 	nr := len(rows)
 	tt := make([]f64, nr, ta)
 	ee := make([]bool, nr, ta)
 	for r, i in rows {tt[i], ee[i] = t[r], ev[r]}
-	cols := make([dynamic][]f64, 0, ta)
-	names := make([dynamic]string, 0, ta)
-	for cv, j in covs {
-		if cv.num != nil {
-			c := make([]f64, nr, ta)
-			for r, i in rows {c[i], _ = w.column_at_numeric(cv.num, r)}
-			append(&cols, c)
-			append(&names, covariates[j])
-			continue
-		}
-		for l in 1 ..< len(cv.labels) {
-			c := make([]f64, nr, ta)
-			for r, i in rows {c[i] = 1 if cv.codes[r] == l else 0}
-			append(&cols, c)
-			append(&names, fmt.tprintf("%s[T.%s]", covariates[j], cv.labels[l]))
-		}
-	}
+	cols, names := _df_design(covs, covariates, rows[:])
 	opts := options
-	opts.strata = nil
+	opts.strata, opts.entry, opts.weights, opts.cluster = nil, nil, nil, nil
 	if scodes != nil {
 		s := make([]int, nr, ta)
 		for r, i in rows {s[i] = scodes[r]}
 		opts.strata = s
 	}
-	return cox_ph(tt, ee, cols[:], names[:], opts, allocator)
+	if ccodes != nil {
+		s := make([]int, nr, ta)
+		for r, i in rows {s[i] = ccodes[r]}
+		opts.cluster = s
+	}
+	for v, e in evals {
+		if v == nil {continue}
+		s := make([]f64, nr, ta)
+		for r, i in rows {s[i] = v[r]}
+		if e == 0 {opts.entry = s} else {opts.weights = s}
+	}
+	res = cox_ph(tt, ee, cols, names, opts, allocator) or_return
+	res.data.rows = slice.clone(rows[:], allocator)
+	return res, true
 }
 
 // Relative risks exp(xᵀβ) of new subjects, x[j] holding covariate j as in
@@ -353,37 +448,27 @@ cox_summary :: proc(r: ^Cox_Result, allocator := context.allocator) -> string {
 	fmt.sbprintf(&b, "Iterations: %d%s\n", r.iterations, "" if r.converged else " (NOT CONVERGED)")
 	wn := 9
 	for s in r.names {wn = max(wn, len(s))}
-	fmt.sbprintf(
-		&b,
-		"%*s %11s %11s %11s %9s %9s %11s %11s\n",
-		wn,
-		"",
-		"coef",
-		"exp(coef)",
-		"std err",
-		"z",
-		"P>|z|",
-		"[lower",
-		"upper]",
-	)
+	// with the robust variance, the model standard error is shown next to it (R)
+	fmt.sbprintf(&b, "%*s %11s %11s %11s", wn, "", "coef", "exp(coef)", "std err")
+	if r.robust {fmt.sbprintf(&b, " %11s", "robust se")}
+	fmt.sbprintf(&b, " %9s %9s %11s %11s\n", "z", "P>|z|", "[lower", "upper]")
 	for s, j in r.names {
+		se := r.model_std_errors[j] if r.robust else r.std_errors[j]
+		fmt.sbprintf(&b, "%-*s %11.4g %11.4g %11.4g", wn, s, r.params[j], r.hazard_ratios[j], se)
+		if r.robust {fmt.sbprintf(&b, " %11.4g", r.std_errors[j])}
 		fmt.sbprintf(
 			&b,
-			"%-*s %11.4g %11.4g %11.4g %9.3f %9.3g %11.4g %11.4g\n",
-			wn,
-			s,
-			r.params[j],
-			r.hazard_ratios[j],
-			r.std_errors[j],
+			" %9.3f %9.3g %11.4g %11.4g\n",
 			r.statistics[j],
 			r.p_values[j],
 			r.ci_low[j],
 			r.ci_high[j],
 		)
 	}
-	tests := [3]Test_Result{r.lr_test, r.wald_test, r.score_test}
-	tn := [3]string{"Likelihood ratio", "Wald", "Score (log-rank)"}
+	tests := [4]Test_Result{r.lr_test, r.wald_test, r.score_test, r.robust_score_test}
+	tn := [4]string{"Likelihood ratio", "Wald", "Score (log-rank)", "Robust score"}
 	for t, i in tests {
+		if i == 3 && !r.robust {break}
 		fmt.sbprintf(&b, "%-18s %10.4g on %v df, p = %.4g\n", tn[i], t.statistic, t.df, t.p_value)
 	}
 	return strings.to_string(b)
@@ -391,40 +476,43 @@ cox_summary :: proc(r: ^Cox_Result, allocator := context.allocator) -> string {
 
 // ---------------------------------------------------------------------------
 
-// subjects sorted by stratum and time, covariates centred at their means
+// rows sorted by stratum and time, covariates centred at their means
 @(private)
 _Cox_Model :: struct {
-	n, p:    int,
-	ord:     []int, // by stratum, then time decreasing
-	time:    []f64,
-	event:   []bool,
-	stratum: []int,
-	xc:      [][]f64, // centred covariates
-	mean:    []f64,
-	events:  int,
-	ties:    Cox_Ties,
+	n, p:      int,
+	ord:       []int, // by stratum, then time decreasing
+	ord_entry: []int, // by stratum, then entry decreasing (nil without entry)
+	time:      []f64,
+	entry:     []f64, // nil = at risk from the start
+	wt:        []f64, // case weights (all 1 without weights)
+	event:     []bool,
+	stratum:   []int,
+	xc:        [][]f64, // centred covariates
+	mean:      []f64,
+	events:    int,
+	ties:      Cox_Ties,
 }
 
 @(private)
-_cox_model :: proc(
-	time: []f64,
-	event: []bool,
-	x: [][]f64,
-	strata: []int,
-	ties: Cox_Ties,
-) -> _Cox_Model {
+_cox_model :: proc(time: []f64, event: []bool, x: [][]f64, options: Cox_Options) -> _Cox_Model {
 	ta := context.temp_allocator
 	n, p := len(time), len(x)
 	m := _Cox_Model {
 		n       = n,
 		p       = p,
 		time    = time,
+		entry   = options.entry,
+		wt      = options.weights,
 		event   = event,
-		stratum = strata if strata != nil else make([]int, n, ta),
+		stratum = options.strata if options.strata != nil else make([]int, n, ta),
 		xc      = make([][]f64, p, ta),
 		mean    = make([]f64, p, ta),
 		ord     = make([]int, n, ta),
-		ties    = ties,
+		ties    = options.ties,
+	}
+	if m.wt == nil {
+		m.wt = make([]f64, n, ta)
+		slice.fill(m.wt, 1)
 	}
 	for j in 0 ..< p {
 		cn := _center(x[j])
@@ -441,7 +529,62 @@ _cox_model :: proc(
 		if c.time[a] != c.time[b] {return c.time[a] > c.time[b]}
 		return a < b
 	})
+	if m.entry != nil {
+		m.ord_entry = make([]int, n, ta)
+		for i in 0 ..< n {m.ord_entry[i] = i}
+		slice.sort_by(m.ord_entry, proc(a, b: int) -> bool {
+			c := (^_Cox_Model)(context.user_ptr)
+			if c.stratum[a] != c.stratum[b] {return c.stratum[a] < c.stratum[b]}
+			if c.entry[a] != c.entry[b] {return c.entry[a] > c.entry[b]}
+			return a < b
+		})
+	}
 	return m
+}
+
+// One distinct time of a stratum in the backward sweep over the risk sets.
+// After adding the rows `add` and removing the rows `remove`, the risk set
+// is the rows of the stratum with entry < time <= their time.
+@(private)
+_Cox_Step :: struct {
+	stratum:     int,
+	new_stratum: bool, // first time of a stratum: the risk set starts empty
+	time:        f64,
+	add:         []int, // rows whose time is this time
+	remove:      []int, // rows entering at or after this time (all added before)
+}
+
+@(private)
+_Cox_Sweep :: struct {
+	m:       ^_Cox_Model,
+	k, q:    int, // positions in ord and ord_entry
+	st:      int,
+	started: bool,
+}
+
+@(private)
+_cox_next :: proc(s: ^_Cox_Sweep) -> (step: _Cox_Step, ok: bool) {
+	m := s.m
+	if s.k >= m.n {return {}, false}
+	st := m.stratum[m.ord[s.k]]
+	step.new_stratum = !s.started || st != s.st
+	s.started, s.st = true, st
+	if step.new_stratum && m.entry != nil {
+		for s.q < m.n && m.stratum[m.ord_entry[s.q]] < st {s.q += 1}
+	}
+	t := m.time[m.ord[s.k]]
+	e := s.k
+	for e < m.n && m.stratum[m.ord[e]] == st && m.time[m.ord[e]] == t {e += 1}
+	step.add = m.ord[s.k:e]
+	s.k = e
+	if m.entry != nil {
+		q := s.q
+		for q < m.n && m.stratum[m.ord_entry[q]] == st && m.entry[m.ord_entry[q]] >= t {q += 1}
+		step.remove = m.ord_entry[s.q:q]
+		s.q = q
+	}
+	step.stratum, step.time = st, t
+	return step, true
 }
 
 @(private)
@@ -451,7 +594,23 @@ _Cox_Eval :: struct {
 	info:  []f64, // p x p
 }
 
-// log partial likelihood, score and information at β (centred covariates)
+// adds (sign = 1) or removes (sign = -1) row i with weighted risk r to the
+// risk-set sums Σ r, Σ r x and Σ r x xᵀ (lower triangle)
+@(private)
+_cox_risk_update :: proc(m: ^_Cox_Model, s0: ^_Sum, s1, s2: []_Sum, i: int, r: f64) {
+	p := m.p
+	_sum_add(s0, r)
+	for j in 0 ..< p {
+		rx := r * m.xc[j][i]
+		_sum_add(&s1[j], rx)
+		for l in 0 ..= j {_sum_add(&s2[j * p + l], rx * m.xc[l][i])}
+	}
+}
+
+// log partial likelihood, score and information at β (centred covariates).
+// Efron: the d tied events at a time enter d terms whose risk sets lose
+// l/d of the events' risk, l = 0 .. d-1, each with the events' mean weight;
+// Breslow: one term with the events' total weight (R's coxph).
 @(private)
 _cox_eval :: proc(m: ^_Cox_Model, beta: []f64) -> (ev: _Cox_Eval) {
 	ta := context.temp_allocator
@@ -464,70 +623,69 @@ _cox_eval :: proc(m: ^_Cox_Model, beta: []f64) -> (ev: _Cox_Eval) {
 		e := 0.0
 		for j in 0 ..< p {e += beta[j] * m.xc[j][i]}
 		eta[i] = e
-		r[i] = math.exp(e)
+		r[i] = m.wt[i] * math.exp(e)
 	}
-	s1 := make([]f64, p, ta)
-	s2 := make([]f64, p * p, ta)
+	s0: _Sum
+	s1 := make([]_Sum, p, ta)
+	s2 := make([]_Sum, p * p, ta)
+	b1 := make([]f64, p, ta)
+	b2 := make([]f64, p * p, ta)
 	t1 := make([]f64, p, ta)
 	t2 := make([]f64, p * p, ta)
-	a1 := make([]f64, p, ta)
-	a2 := make([]f64, p * p, ta)
 	mu := make([]f64, p, ta)
 	llf: _Sum
 	sc := make([]_Sum, p, ta)
 	inf := make([]_Sum, p * p, ta)
-	k := 0
-	for k < n {
-		// one stratum: risk sets grow as time decreases
-		st := m.stratum[m.ord[k]]
-		s0 := 0.0
-		slice.zero(s1)
-		slice.zero(s2)
-		for k < n && m.stratum[m.ord[k]] == st {
-			t := m.time[m.ord[k]]
-			t0 := 0.0
-			slice.zero(t1)
-			slice.zero(t2)
-			d := 0
-			for k < n && m.stratum[m.ord[k]] == st && m.time[m.ord[k]] == t {
-				i := m.ord[k]
-				ri := r[i]
-				s0 += ri
-				for j in 0 ..< p {
-					xj := m.xc[j][i]
-					s1[j] += ri * xj
-					for l in 0 ..= j {s2[j * p + l] += ri * xj * m.xc[l][i]}
-				}
-				if m.event[i] {
-					d += 1
-					t0 += ri
-					_sum_add(&llf, eta[i])
-					for j in 0 ..< p {
-						xj := m.xc[j][i]
-						t1[j] += ri * xj
-						_sum_add(&sc[j], xj)
-						for l in 0 ..= j {t2[j * p + l] += ri * xj * m.xc[l][i]}
-					}
-				}
-				k += 1
+	sw := _Cox_Sweep {
+		m = m,
+	}
+	for step in _cox_next(&sw) {
+		if step.new_stratum {
+			s0 = {}
+			slice.zero(s1)
+			slice.zero(s2)
+		}
+		t0, dw := 0.0, 0.0
+		slice.zero(t1)
+		slice.zero(t2)
+		d := 0
+		for i in step.add {
+			ri := r[i]
+			_cox_risk_update(m, &s0, s1, s2, i, ri)
+			if !m.event[i] {continue}
+			wi := m.wt[i]
+			d += 1
+			dw += wi
+			t0 += ri
+			_sum_add(&llf, wi * eta[i])
+			for j in 0 ..< p {
+				xj := m.xc[j][i]
+				t1[j] += ri * xj
+				_sum_add(&sc[j], wi * xj)
+				for l in 0 ..= j {t2[j * p + l] += ri * xj * m.xc[l][i]}
 			}
-			if d == 0 {continue}
-			nl := d if m.ties == .Efron else 1
-			for l in 0 ..< nl {
-				a := f64(l) / f64(d) if m.ties == .Efron else 0
-				c := 1.0 if m.ties == .Efron else f64(d)
-				a0 := s0 - a * t0
-				for j in 0 ..< p {a1[j] = s1[j] - a * t1[j]}
-				for j in 0 ..< p {for q in 0 ..= j {a2[j * p + q] = s2[j * p + q] - a * t2[j * p + q]}}
-				_sum_add(&llf, -c * math.ln(a0))
-				for j in 0 ..< p {
-					mu[j] = a1[j] / a0
-					_sum_add(&sc[j], -c * mu[j])
-				}
-				for j in 0 ..< p {
-					for q in 0 ..= j {
-						_sum_add(&inf[j * p + q], c * (a2[j * p + q] / a0 - mu[j] * mu[q]))
-					}
+		}
+		for i in step.remove {_cox_risk_update(m, &s0, s1, s2, i, -r[i])}
+		if d == 0 {continue}
+		a0full := _sum(s0)
+		for j in 0 ..< p {
+			b1[j] = _sum(s1[j])
+			for l in 0 ..= j {b2[j * p + l] = _sum(s2[j * p + l])}
+		}
+		nl := d if m.ties == .Efron else 1
+		c := dw / f64(d) if m.ties == .Efron else dw
+		for l in 0 ..< nl {
+			a := f64(l) / f64(d) if m.ties == .Efron else 0
+			a0 := a0full - a * t0
+			_sum_add(&llf, -c * math.ln(a0))
+			for j in 0 ..< p {
+				mu[j] = (b1[j] - a * t1[j]) / a0
+				_sum_add(&sc[j], -c * mu[j])
+			}
+			for j in 0 ..< p {
+				for q in 0 ..= j {
+					a2 := b2[j * p + q] - a * t2[j * p + q]
+					_sum_add(&inf[j * p + q], c * (a2 / a0 - mu[j] * mu[q]))
 				}
 			}
 		}
@@ -596,10 +754,12 @@ _cholesky :: proc(a: []f64, p: int) -> (l: []f64, ok: bool) {
 	return l, true
 }
 
-// Harrell's C (R's concordance for coxph): over pairs in a stratum with
-// different times where the shorter one is an event, the share where the
-// shorter time has the higher risk score, ties in the score counting 1/2.
-// O(n log n) with a Fenwick tree over the ranks of the scores.
+// Harrell's C as R's concordance for coxph: an event at time t is compared
+// with every row of its stratum at risk at t that has a later time or is
+// censored at t (a censoring at t outlives an event at t); a pair counts
+// as concordant when the event has the higher risk score, as tied (1/2)
+// when the scores are equal; a pair carries the product of the weights.
+// O(n log n) with a Fenwick tree of weights over the ranks of the scores.
 @(private)
 _cox_concordance :: proc(m: ^_Cox_Model, beta: []f64) -> f64 {
 	ta := context.temp_allocator
@@ -616,53 +776,47 @@ _cox_concordance :: proc(m: ^_Cox_Model, beta: []f64) -> f64 {
 	nr := len(uniq)
 	rank := make([]int, n, ta)
 	for i in 0 ..< n {rank[i], _ = slice.binary_search(uniq, score[i])}
-	tree := make([]int, nr + 1, ta)
+	tree := make([]f64, nr + 1, ta)
 	conc, disc, tied: f64
-	k := 0
-	for k < n {
-		st := m.stratum[m.ord[k]]
-		slice.zero(tree)
-		total := 0
-		for k < n && m.stratum[m.ord[k]] == st {
-			// a block of equal times (time decreasing): compare its events with
-			// the later times already in the tree, then insert it
-			t := m.time[m.ord[k]]
-			e := k
-			for e < n && m.stratum[m.ord[e]] == st && m.time[m.ord[e]] == t {e += 1}
-			for q in k ..< e {
-				i := m.ord[q]
-				if !m.event[i] {continue}
-				below := _fen_sum(tree, rank[i]) // later subjects with a lower score
-				upto := _fen_sum(tree, rank[i] + 1)
-				conc += f64(below)
-				tied += f64(upto - below)
-				disc += f64(total - upto)
-			}
-			for q in k ..< e {
-				_fen_add(tree, rank[m.ord[q]])
-				total += 1
-			}
-			k = e
+	sw := _Cox_Sweep {
+		m = m,
+	}
+	for step in _cox_next(&sw) {
+		if step.new_stratum {slice.zero(tree)}
+		// censorings at this time join before the events are compared
+		for i in step.add {if !m.event[i] {_fen_add(tree, rank[i], m.wt[i])}}
+		for i in step.remove {_fen_add(tree, rank[i], -m.wt[i])}
+		total := _fen_sum(tree, nr)
+		for i in step.add {
+			if !m.event[i] {continue}
+			wi := m.wt[i]
+			below := _fen_sum(tree, rank[i]) // at risk with a lower score
+			upto := _fen_sum(tree, rank[i] + 1)
+			conc += wi * below
+			tied += wi * (upto - below)
+			disc += wi * (total - upto)
 		}
+		for i in step.add {if m.event[i] {_fen_add(tree, rank[i], m.wt[i])}}
 	}
 	return (conc + tied / 2) / (conc + disc + tied)
 }
 
-// sum of the first r counts
+// sum of the weights at the first r ranks
 @(private)
-_fen_sum :: proc(tree: []int, r: int) -> int {
-	s := 0
+_fen_sum :: proc(tree: []f64, r: int) -> f64 {
+	s := 0.0
 	for i := r; i > 0; i -= i & -i {s += tree[i]}
 	return s
 }
 
 @(private)
-_fen_add :: proc(tree: []int, r: int) {
-	for i := r + 1; i < len(tree); i += i & -i {tree[i] += 1}
+_fen_add :: proc(tree: []f64, r: int, v: f64) {
+	for i := r + 1; i < len(tree); i += i & -i {tree[i] += v}
 }
 
 // Breslow's baseline cumulative hazard at x = 0 per stratum:
-// H0(t) = Σ over event times s <= t of d(s) / Σ_{risk set at s} exp(xᵀβ)
+// H0(t) = Σ over event times s <= t of (weight of the events at s) /
+// Σ_{risk set at s} w exp(xᵀβ)
 @(private)
 _cox_baseline :: proc(
 	m: ^_Cox_Model,
@@ -674,42 +828,51 @@ _cox_baseline :: proc(
 	n, p := m.n, m.p
 	shift := 0.0 // x̄ᵀβ: exp(xᵀβ) = exp(xcᵀβ) exp(shift)
 	for j in 0 ..< p {shift += m.mean[j] * beta[j]}
+	r := make([]f64, n, ta)
+	for i in 0 ..< n {
+		e := 0.0
+		for j in 0 ..< p {e += beta[j] * m.xc[j][i]}
+		r[i] = m.wt[i] * math.exp(e)
+	}
 	times := make([dynamic]f64, 0, ta)
 	haz := make([dynamic]f64, 0, ta)
 	strs := make([dynamic]int, 0, ta)
 	labels := make([dynamic]int, 0, ta)
-	k := 0
-	for k < n {
-		st := m.stratum[m.ord[k]]
-		append(&labels, st)
-		first := len(times)
-		s0: _Sum
-		for k < n && m.stratum[m.ord[k]] == st {
-			t := m.time[m.ord[k]]
-			d := 0
-			for k < n && m.stratum[m.ord[k]] == st && m.time[m.ord[k]] == t {
-				i := m.ord[k]
-				e := 0.0
-				for j in 0 ..< p {e += beta[j] * m.xc[j][i]}
-				_sum_add(&s0, math.exp(e))
-				if m.event[i] {d += 1}
-				k += 1
-			}
-			if d > 0 {
-				append(&times, t)
-				append(&haz, f64(d) / _sum(s0) * math.exp(-shift))
-				append(&strs, st)
-			}
-		}
-		// times decreasing: reverse and accumulate
-		slice.reverse(times[first:])
-		slice.reverse(haz[first:])
+	// times decreasing within a stratum: reverse and accumulate at its end
+	finish := proc(times, haz: []f64) {
+		slice.reverse(times)
+		slice.reverse(haz)
 		acc: _Sum
-		for i in first ..< len(haz) {
-			_sum_add(&acc, haz[i])
-			haz[i] = _sum(acc)
+		for &h in haz {
+			_sum_add(&acc, h)
+			h = _sum(acc)
 		}
 	}
+	first := 0
+	s0: _Sum
+	sw := _Cox_Sweep {
+		m = m,
+	}
+	for step in _cox_next(&sw) {
+		if step.new_stratum {
+			finish(times[first:], haz[first:])
+			first = len(times)
+			s0 = {}
+			append(&labels, step.stratum)
+		}
+		dw := 0.0
+		for i in step.add {
+			_sum_add(&s0, r[i])
+			if m.event[i] {dw += m.wt[i]}
+		}
+		for i in step.remove {_sum_add(&s0, -r[i])}
+		if dw > 0 {
+			append(&times, step.time)
+			append(&haz, dw / _sum(s0) * math.exp(-shift))
+			append(&strs, step.stratum)
+		}
+	}
+	finish(times[first:], haz[first:])
 	res.baseline_time = slice.clone(times[:], allocator)
 	res.baseline_cumhaz = slice.clone(haz[:], allocator)
 	res.baseline_stratum = slice.clone(strs[:], allocator)

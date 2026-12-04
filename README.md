@@ -55,7 +55,7 @@ Wotan is a library for data analysis and quantitative finance in Odin. It starte
 - Generalized linear models: Gaussian, binomial, Poisson, gamma, inverse Gaussian and negative binomial families with any link, offsets and likelihood-ratio tests
 - Quantile regression (exact, with R's standard errors), robust M-regression (Huber, bisquare, Hampel, Andrew), ordinal regression (ordered logit, probit and other links), multinomial logit
 - Zero-inflated and hurdle count models, Tobit, beta regression, parametric survival (Weibull, log-normal, log-logistic; right, left and interval censoring), GEE for clustered data
-- Survival analysis: Kaplan–Meier, log-rank tests (with weights and strata), Cox proportional hazards
+- Survival analysis: Kaplan–Meier and Nelson–Aalen, log-rank tests (with weights and strata), Cox proportional hazards with (start, stop] data, time-varying covariates, case weights and robust variances, Cox residuals and the proportional-hazards test (`cox.zph`); competing risks: cumulative incidence, Gray's test, Fine–Gray regression
 - Linear mixed models (REML or ML) with random intercepts and slopes
 - Effect sizes with confidence intervals (d, g, η², ω², Cramér's V, odds and risk ratios), equivalence tests (TOST), Cochran–Mantel–Haenszel and Breslow–Day tests
 - Robust statistics: trimmed means and Yuen's tests, MAD, Qn and Sn, Huber and Tukey M-estimators

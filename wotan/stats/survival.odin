@@ -168,6 +168,146 @@ km_survival_at :: proc(r: ^Km_Result, t: f64) -> f64 {
 	return r.survival[lo]
 }
 
+// How tied events enter the cumulative hazard (R's survfit ctype).
+Na_Ties :: enum {
+	Nelson_Aalen, // d / n per time (ctype = 1)
+	Fleming_Harrington, // Σ_{l<d} 1 / (n - l): the d tied events leave one at a time (ctype = 2)
+}
+
+// Options of nelson_aalen. The zero value is the Nelson-Aalen estimate
+// with 95% intervals of type Log and no delayed entry.
+Na_Options :: struct {
+	entry:      []f64, // delayed entry: subject i is at risk on (entry[i], time[i]]; nil = from the start
+	ties:       Na_Ties,
+	confidence: f64, // level of the intervals (0 = 0.95)
+	conf_type:  Km_Conf_Type, // intervals of S(t) = exp(-H(t)), formed like those of kaplan_meier
+}
+
+// The cumulative hazard estimate, one row per distinct time (event or
+// censoring) in increasing order, as R's survfit(stype = 2).
+Na_Result :: struct {
+	time:        []f64,
+	n_at_risk:   []f64, // subjects at risk just before the time
+	n_events:    []f64,
+	n_censored:  []f64,
+	cumhaz:      []f64, // H(t), the cumulative hazard up to and including t
+	std_error:   []f64, // standard error of H(t): √(Σ d / n²), Fleming-Harrington Σ_{l<d} 1 / (n - l)²
+	survival:    []f64, // exp(-H(t)), the Breslow (Fleming-Harrington) estimate of S(t)
+	ci_low:      []f64, // interval of S(t); log S has standard error std_error
+	ci_high:     []f64,
+	n:           int,
+	events:      int,
+	median:      f64, // median of exp(-H); NaN if it never falls below 0.5
+	median_low:  f64,
+	median_high: f64,
+	confidence:  f64,
+	conf_type:   Km_Conf_Type,
+}
+
+// Nelson-Aalen estimate of the cumulative hazard H(t) and of the survival
+// function exp(-H(t)). Returns ok = false when the lengths differ, a time is
+// not finite, an entry is not below its time, or there are no subjects.
+//
+//     na, _ := stats.nelson_aalen(months, died)
+//     defer stats.na_destroy(&na)
+//     fmt.println(na.cumhaz, na.std_error)
+nelson_aalen :: proc(
+	time: []f64,
+	event: []bool,
+	options := Na_Options{},
+	allocator := context.allocator,
+) -> (
+	res: Na_Result,
+	ok: bool,
+) {
+	n := len(time)
+	if n == 0 || len(event) != n || !_all_finite(time) {return {}, false}
+	entry := options.entry
+	if entry != nil {
+		if len(entry) != n {return {}, false}
+		for e, i in entry {if !(e < time[i]) || math.is_inf(e) {return {}, false}}
+	}
+	conf := options.confidence if options.confidence != 0 else 0.95
+	if !_valid_confidence(conf) {return {}, false}
+	w.TEMP_GUARD(ignore = _is_temp(allocator))
+
+	idx := _order(time)
+	ent_sorted: []f64
+	if entry != nil {ent_sorted = _sorted(entry)}
+	rows := 0
+	for k in 0 ..< n {if k == 0 || time[idx[k]] != time[idx[k - 1]] {rows += 1}}
+	res.time = make([]f64, rows, allocator)
+	res.n_at_risk = make([]f64, rows, allocator)
+	res.n_events = make([]f64, rows, allocator)
+	res.n_censored = make([]f64, rows, allocator)
+	res.cumhaz = make([]f64, rows, allocator)
+	res.std_error = make([]f64, rows, allocator)
+	res.survival = make([]f64, rows, allocator)
+	res.ci_low = make([]f64, rows, allocator)
+	res.ci_high = make([]f64, rows, allocator)
+	res.n = n
+	res.confidence = conf
+	res.conf_type = options.conf_type
+	z := normal_isf(STANDARD_NORMAL, (1 - conf) / 2)
+
+	hs, vs: _Sum
+	k, r, ne := 0, 0, 0
+	for k < n {
+		t := time[idx[k]]
+		d, c := 0, 0
+		start := k
+		for k < n && time[idx[k]] == t {
+			if event[idx[k]] {d += 1} else {c += 1}
+			k += 1
+		}
+		at_risk := n - start
+		if entry != nil {at_risk -= len(ent_sorted) - _count_below(ent_sorted, t)}
+		nr := f64(at_risk)
+		switch options.ties {
+		case .Nelson_Aalen:
+			if d > 0 {
+				_sum_add(&hs, f64(d) / nr)
+				_sum_add(&vs, f64(d) / (nr * nr))
+			}
+		case .Fleming_Harrington:
+			for l in 0 ..< d {
+				_sum_add(&hs, 1 / (nr - f64(l)))
+				_sum_add(&vs, 1 / ((nr - f64(l)) * (nr - f64(l))))
+			}
+		}
+		ne += d
+		h, v := _sum(hs), _sum(vs)
+		s := math.exp(-h)
+		res.time[r] = t
+		res.n_at_risk[r] = nr
+		res.n_events[r] = f64(d)
+		res.n_censored[r] = f64(c)
+		res.cumhaz[r] = h
+		res.std_error[r] = math.sqrt(v)
+		res.survival[r] = s
+		_, res.ci_low[r], res.ci_high[r] = _km_ci(s, v, z, options.conf_type)
+		r += 1
+	}
+	res.events = ne
+	res.median = _km_quantile(res.time, res.survival, 0.5)
+	res.median_low = _km_quantile(res.time, res.ci_low, 0.5)
+	res.median_high = _km_quantile(res.time, res.ci_high, 0.5)
+	return res, true
+}
+
+na_destroy :: proc(r: ^Na_Result, allocator := context.allocator) {
+	delete(r.time, allocator)
+	delete(r.n_at_risk, allocator)
+	delete(r.n_events, allocator)
+	delete(r.n_censored, allocator)
+	delete(r.cumhaz, allocator)
+	delete(r.std_error, allocator)
+	delete(r.survival, allocator)
+	delete(r.ci_low, allocator)
+	delete(r.ci_high, allocator)
+	r^ = {}
+}
+
 // number of sorted values strictly below t
 @(private)
 _count_below :: proc(sorted: []f64, t: f64) -> int {
