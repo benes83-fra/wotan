@@ -1,6 +1,7 @@
 package stats
 
 import w "../core"
+import la "../linalg"
 import "core:fmt"
 import "core:math"
 import "core:slice"
@@ -619,22 +620,7 @@ _quad_form_inv :: proc(v, u: []f64, m: int) -> (q: f64, rank: int) {
 	copy(l, v)
 	skip := make([]bool, m, ta)
 	y := make([]f64, m, ta)
-	for j in 0 ..< m {
-		d := l[j * m + j]
-		for k in 0 ..< j {if !skip[k] {d -= l[j * m + k] * l[j * m + k]}}
-		if !(d > 1e-10 * max(v[j * m + j], 1e-300)) {
-			skip[j] = true
-			continue
-		}
-		d = math.sqrt(d)
-		l[j * m + j] = d
-		for i in j + 1 ..< m {
-			s := l[i * m + j]
-			for k in 0 ..< j {if !skip[k] {s -= l[i * m + k] * l[j * m + k]}}
-			l[i * m + j] = s / d
-		}
-		rank += 1
-	}
+	rank = la.chol_factor_semidefinite(l, m, 1e-10, skip)
 	for j in 0 ..< m {
 		if skip[j] {continue}
 		s := u[j]

@@ -1,6 +1,7 @@
 package stats
 
 import w "../core"
+import la "../linalg"
 import "core:fmt"
 import "core:math"
 import "core:slice"
@@ -577,19 +578,8 @@ _mauchly :: proc(s: []f64, p: int, df: f64) -> (wst, pval: f64) {
 	logdet := 0.0
 	tr := 0.0
 	for a in 0 ..< p {tr += s[a * p + a]}
-	for j in 0 ..< p {
-		d := l[j * p + j]
-		for k in 0 ..< j {d -= l[j * p + k] * l[j * p + k]}
-		if d <= 0 {return 0, 0}
-		d = math.sqrt(d)
-		l[j * p + j] = d
-		logdet += 2 * math.ln(d)
-		for i in j + 1 ..< p {
-			v := l[i * p + j]
-			for k in 0 ..< j {v -= l[i * p + k] * l[j * p + k]}
-			l[i * p + j] = v / d
-		}
-	}
+	if !la.chol_factor(l, p) {return 0, 0}
+	for j in 0 ..< p {logdet += 2 * math.ln(l[j * p + j])}
 	logw := logdet - pf * math.ln(tr / pf)
 	rho := 1 - (2 * pf * pf + pf + 2) / (6 * pf * df)
 	w2 :=

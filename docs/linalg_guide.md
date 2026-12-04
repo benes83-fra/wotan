@@ -27,9 +27,10 @@ Every example was compiled and run against the current code, and the output show
 9. [Least squares](#9-least-squares)
 10. [Eigenvalues, SVD and condition numbers](#10-eigenvalues-svd-and-condition-numbers)
 11. [Vector kernels](#11-vector-kernels)
-12. [Memory management](#12-memory-management)
-13. [A complete example](#13-a-complete-example)
-14. [Quick reference](#14-quick-reference)
+12. [Factorization kernels on slices](#12-factorization-kernels-on-slices)
+13. [Memory management](#13-memory-management)
+14. [A complete example](#14-a-complete-example)
+15. [Quick reference](#15-quick-reference)
 
 ## 1. Setup
 
@@ -510,7 +511,7 @@ Both procedures take a `QR_Mode` as their second argument:
 - `.Blocked` (the default) groups the reflections into panels of `QR_BLOCK` (32) columns. Each panel is applied to the rest of the matrix, and to Q, with matrix products, in the compact WY form that LAPACK uses.
 - `.Unblocked` applies one reflection at a time.
 
-Both modes give the same factors up to rounding. `.Blocked` is faster once the matrix has more than a few dozen columns: on the test machine, a 500×500 QR takes 25 ms blocked and 145 ms unblocked, and a 1000×1000 QR takes 0.14 s and 1.35 s. `qr_decompose_thin` skips Q, which halves the time.
+Both modes give the same factors up to rounding. `.Blocked` is faster once the matrix has more than a few dozen columns: on the test machine, a 500×500 QR takes 25 ms blocked and 145 ms unblocked, and a 1000×1000 QR takes 0.14 s and 1.35 s. `qr_decompose_thin` skips Q, which halves the time. For a tall matrix, with more than twice as many rows as columns, `qr_decompose_thin` runs the column-major kernel `qr_factor` of section 12 instead. It reflects contiguous columns, which is several times faster: a 200000×40 R takes 0.2 s.
 
 Q is m×m, so it needs m² memory. For least squares on a tall matrix, use `lstsq` from section 9, which never builds Q.
 
@@ -821,7 +822,109 @@ Every kernel panics if the slice lengths differ.
 
 The backward kernels **add** into their output, like the matmul kernels. Zero the output first if you want the plain gradient.
 
-## 12. Memory management
+## 12. Factorization kernels on slices
+
+The procedures of sections 6 to 10 take a `Matrix` and allocate their results. Underneath them is a layer of kernels that work in place on plain slices, in buffers you provide, and that return `ok` instead of panicking. Use them when you factor many small matrices in a loop, or when you need control over pivot tolerances and rank deficiency. The `stats` package is built on them.
+
+Square matrices are row-major n×n slices. The QR kernels take a **column-major** m×n slice, with column j in `a[j*m:][:m]`. That keeps every reflection on contiguous memory, which matters for tall designs with many more rows than columns.
+
+```odin
+// Cholesky: factor once, then solve and invert
+a := []f64{4, 2, 2, 3}
+if !l.chol_factor(a, 2) {fmt.println("not positive definite"); return}
+x := []f64{2, 1}
+l.chol_solve(a, 2, x)
+inv: [4]f64
+l.chol_inverse(a, 2, inv[:])
+fmt.printf("L = [%.4f 0; %.4f %.4f], x = %.4f %.4f, inverse row 1 = %.4f %.4f\n", a[0], a[2], a[3], x[0], x[1], inv[0], inv[1])
+fmt.println("singular:", l.chol_factor([]f64{1, 1, 1, 1}, 2))
+fmt.println(
+	"nearly singular:",
+	l.chol_factor([]f64{1, 1, 1, 1 + 1e-14}, 2),
+	"| with rel_tol 1e-13:",
+	l.chol_factor([]f64{1, 1, 1, 1 + 1e-14}, 2, 1e-13),
+)
+
+// LU: factor once, solve two right-hand sides
+m := []f64{0, 2, 1, 1, 1, 0, 2, 0, 1}
+piv: [3]int
+if l.lu_factor(m, 3, piv[:]) {
+	r1 := []f64{3, 2, 3}
+	r2 := []f64{1, 0, 0}
+	l.lu_solve_factored(m, 3, piv[:], r1)
+	l.lu_solve_factored(m, 3, piv[:], r2)
+	fmt.printf("LU: x1 = %.4f %.4f %.4f, x2 = %.4f %.4f %.4f\n", r1[0], r1[1], r1[2], r2[0], r2[1], r2[2])
+}
+
+// QR (column-major): least-squares fit of y = b0 + b1 t
+t := []f64{1, 2, 3, 4}
+y := []f64{6, 5, 7, 10}
+q := make([]f64, 8)
+defer delete(q)
+for i in 0 ..< 4 {q[i] = 1; q[4 + i] = t[i]}
+qraux: [2]f64
+rank, ok := l.qr_factor(q, 4, 2, qraux[:])
+l.qr_qty(q, 4, qraux[:], rank, y) // y = Qᵀy
+rss := y[2] * y[2] + y[3] * y[3]
+l.qr_r_solve(q, 4, rank, y) // the first rank entries of y become b
+fmt.printf("QR: rank %d ok %v, b = %.4f %.4f, RSS %.4f, R = [%.4f %.4f; 0 %.4f]\n", rank, ok, y[0], y[1], rss, q[0], q[4], q[5])
+
+// a column that repeats an earlier one: stop, or leave it out
+c := []f64{1, 1, 1, 2, 2, 2, 1, 2, 3}
+qa: [3]f64
+used: [3]int
+c2 := make([]f64, 9, context.temp_allocator)
+copy(c2, c)
+_, fok := l.qr_factor(c2, 3, 3, qa[:], .Fail, 1e-20)
+rk, _ := l.qr_factor(c, 3, 3, qa[:], .Skip, 1e-20, used[:])
+fmt.println("aliased column: Fail ->", fok, "| Skip -> rank", rk, "columns", used[:rk])
+
+// a small SVD in caller buffers
+u := []f64{3, 0, 4, 5}
+v: [4]f64
+s: [2]f64
+l.svd_jacobi_inplace(u, 2, 2, v[:], s[:])
+fmt.printf("SVD: singular values %.4f %.4f\n", s[0], s[1])
+```
+
+```
+L = [2.0000 0; 1.0000 1.4142], x = 0.5000 0.0000, inverse row 1 = 0.3750 -0.2500
+singular: false
+nearly singular: true | with rel_tol 1e-13: false
+LU: x1 = 1.0000 1.0000 1.0000, x2 = -0.2500 0.2500 0.5000
+QR: rank 2 ok true, b = 3.5000 1.4000, RSS 4.2000, R = [-2.0000 -5.0000; 0 -2.2361]
+aliased column: Fail -> false | Skip -> rank 2 columns [0, 2]
+SVD: singular values 6.7082 2.2361
+```
+
+The tolerances decide what counts as singular:
+- **`chol_factor(a, n, rel_tol)`** fails unless every pivot d is positive and d > `rel_tol` · a_jj, where a_jj is the diagonal entry before factoring. With the default `rel_tol` of 0, only a pivot that is zero or negative fails. In the example, the second pivot of the nearly singular matrix is 1e-14: it passes without a tolerance and fails with 1e-13.
+- **`chol_factor_semidefinite(a, n, rel_tol, skip)`** does not fail. It skips pivots at or below `rel_tol` · a_jj, marks them in `skip`, and returns the rank. The factor then gives a generalized inverse on the remaining rows and columns.
+- **`lu_factor(a, n, piv, rel_tol)`** fails when the best pivot of a column is not above `rel_tol` · max|a|. With the default of 0, only an exact zero pivot fails.
+- **`qr_factor(a, m, n, qraux, aliased, tol, cols)`** compares the squared norm of each column below the current rank with `tol` times its full squared norm. A smaller part means the column is a combination of the earlier ones. `aliased` says what happens then:
+  - `.Keep` (the default) factors the column anyway, like LINPACK's `dqrdc` without pivoting;
+  - `.Fail` returns ok = false;
+  - `.Skip` leaves the column out, like R's `lm`. `cols` receives the columns that got a reflector, and the rank does not grow.
+
+The QR kernels store the factorization in LINPACK's compact form: R in the upper triangle, the Householder vectors below it and in `qraux`. The signs follow LINPACK and R, so the diagonal of R is −sign(a_kk) times the column norm. `qr_qty` and `qr_qy` apply Qᵀ and Q to a vector without forming Q. `qr_r_solve` solves R·b = y. `qr_r_inverse_cross` gives (RᵀR)⁻¹, the unscaled covariance of a least-squares fit.
+
+None of the kernels allocate, except `chol_inverse` and `qr_r_inverse_cross`, which use the temp allocator for one work buffer, and `svd_jacobi_inplace` without a `work` buffer. The `Matrix` procedures `cholesky_try`, `forward_substitute_simd`, `backward_substitute_simd` and `svd_jacobi` call these kernels, and so does `qr_decompose_thin` for tall matrices.
+
+| Kernel | Does |
+|---|---|
+| `chol_factor(a, n, rel_tol = 0)` | A = L·Lᵀ in place, L in the lower triangle, upper triangle zeroed; ok |
+| `chol_factor_semidefinite(a, n, rel_tol, skip)` | same, skipping vanishing pivots; returns the rank |
+| `chol_solve(l, n, b)`, `chol_inverse(l, n, inv)` | (L·Lᵀ)·x = b in place; (L·Lᵀ)⁻¹, exactly symmetric |
+| `lower_solve(l, n, b)`, `lower_t_solve(l, n, b)`, `lower_solve_matrix(l, n, B, ncol)` | L·x = b, Lᵀ·x = b, L·X = B in place |
+| `lu_factor(a, n, piv, rel_tol = 0)`, `lu_solve_factored(lu, n, piv, b)` | P·A = L·U in place (partial pivoting); A·x = b from the factors |
+| `gauss_jordan_inverse(a, n, inv)` | A⁻¹ by Gauss-Jordan with partial pivoting (a is overwritten); ok |
+| `qr_factor(a, m, n, qraux, aliased = .Keep, tol = 0, cols = nil)` | Householder QR of a column-major m×n slice; (rank, ok) |
+| `qr_qty`, `qr_qy(a, m, qraux, rank, y, cols)` | y = Qᵀ·y, y = Q·y |
+| `qr_r_solve(a, m, rank, y, cols)`, `qr_r_inverse_cross(a, m, rank, cov, cols)` | R·b = y in place; (RᵀR)⁻¹ |
+| `svd_jacobi_inplace(u, m, n, v, s, work = nil)` | one-sided Jacobi SVD of a row-major m×n slice: U in place, V, s sorted descending |
+| `svd_sort_desc(u, rows, ncol, s, v, vrows)` | sort singular values descending with their columns |
+
+## 13. Memory management
 
 The rules are the same as in the rest of Wotan:
 
@@ -834,7 +937,7 @@ The rules are the same as in the rest of Wotan:
 
 [`tests/linalg_memory_test.odin`](../tests/linalg_memory_test.odin) runs `lu_solve`, `mat_inverse_lu`, `matrix_inverse`, `apply_pivots_vec`, `eigh`, `jacobi_eigen_symmetric`, `pinv`, `svd_thin`, the `cond2_*` procedures and `lstsq` under a tracking allocator and checks that they leave nothing behind.
 
-## 13. A complete example
+## 14. A complete example
 
 This program fits a two-factor regression with `lstsq`. It then computes the classical OLS standard errors σ̂²·(XᵀX)⁻¹ with the Cholesky inverse, checks the conditioning of X, and runs the example under a tracking allocator:
 
@@ -902,7 +1005,7 @@ method QR, rank 3, cond2(X) = 167.4
 
 The coefficients, standard errors and t-values agree with `statsmodels.OLS(y, X).fit()` to the digits shown. A condition number of 167 comes from the factor columns being about 100 times smaller than the intercept column. It costs about two of the 16 digits, which is harmless. In practice, `ml.ols_fit` from the [ML guide](ml_guide.md#4-linear-regression) computes this whole table and more.
 
-## 14. Quick reference
+## 15. Quick reference
 
 | Task | Procedure |
 |---|---|
@@ -924,3 +1027,4 @@ The coefficients, standard errors and t-values agree with `statsmodels.OLS(y, X)
 | SVD | `svd`, `svd_thin`, `svd_jacobi`, `pinv` |
 | Condition number | `cond2_svd`, `cond2_svd_thin`, `cond2_sym`, `rcond2_svd`, `rcond2_sym`, `rcond1(&A, &Ainv)` (1-norm, exact from the inverse) |
 | Vector kernels | `vec_*_simd`, `axpy_simd`, `ger_simd`, `sum_simd`, `rotate_pair_simd` |
+| Slice kernels (in place, ok) | `chol_factor`, `chol_solve`, `chol_inverse`, `chol_factor_semidefinite`, `lower_solve`, `lower_t_solve`, `lower_solve_matrix`, `lu_factor`, `lu_solve_factored`, `gauss_jordan_inverse`, `qr_factor`, `qr_qty`, `qr_qy`, `qr_r_solve`, `qr_r_inverse_cross`, `svd_jacobi_inplace`, `svd_sort_desc` |

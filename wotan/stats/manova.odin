@@ -1,6 +1,7 @@
 package stats
 
 import w "../core"
+import la "../linalg"
 import "core:math"
 
 // One-way MANOVA and Box's M test of equal covariance matrices.
@@ -71,9 +72,16 @@ manova_oneway :: proc(groups: [][][]f64) -> (res: Manova_Result, ok: bool) {
 	l := _cholesky(e, p) or_return
 	a := make([]f64, p * p, context.temp_allocator)
 	copy(a, h)
-	for j in 0 ..< p {_lower_solve_col(l, a, p, j)} 	// a = L⁻¹ H
-	for i in 0 ..< p {_lower_solve_row(l, a, p, i)} 	// a = L⁻¹ H L⁻ᵀ
-	lam := _sym_eigvals(a, p)
+	la.lower_solve_matrix(l, p, a, p) // a = L⁻¹ H
+	for i in 0 ..< p {la.lower_solve(l, p, a[i * p:][:p])} 	// a = L⁻¹ H L⁻ᵀ
+	am := la.Matrix(f64) {
+		rows      = p,
+		cols      = p,
+		data      = a,
+		allocator = context.temp_allocator,
+	}
+	lam, _, eig_ok := la.eigh(&am, allocator = context.temp_allocator)
+	if !eig_ok {return}
 
 	q := f64(k - 1)
 	dfe := f64(ntot - k)
@@ -200,66 +208,4 @@ _logdet_spd :: proc(a: []f64, p: int) -> (ld: f64, ok: bool) {
 	l := _cholesky(a, p) or_return
 	for j in 0 ..< p {ld += 2 * math.ln(l[j * p + j])}
 	return ld, true
-}
-
-// column j of a := L⁻¹ (column j of a), L lower triangular
-@(private = "file")
-_lower_solve_col :: proc(l, a: []f64, p, j: int) {
-	for i in 0 ..< p {
-		s := a[i * p + j]
-		for m in 0 ..< i {s -= l[i * p + m] * a[m * p + j]}
-		a[i * p + j] = s / l[i * p + i]
-	}
-}
-
-// row i of a := (row i of a) L⁻ᵀ
-@(private = "file")
-_lower_solve_row :: proc(l, a: []f64, p, i: int) {
-	for j in 0 ..< p {
-		s := a[i * p + j]
-		for m in 0 ..< j {s -= a[i * p + m] * l[j * p + m]}
-		a[i * p + j] = s / l[j * p + j]
-	}
-}
-
-// eigenvalues of a symmetric p x p matrix (cyclic Jacobi; a is
-// overwritten), temp allocator
-@(private)
-_sym_eigvals :: proc(a: []f64, p: int) -> []f64 {
-	for i in 0 ..< p {for j in 0 ..< i {
-			v := 0.5 * (a[i * p + j] + a[j * p + i])
-			a[i * p + j], a[j * p + i] = v, v
-		}}
-	for sweep in 0 ..< 100 {
-		off, diag := 0.0, 0.0
-		for i in 0 ..< p {
-			diag += a[i * p + i] * a[i * p + i]
-			for j in 0 ..< i {off += a[i * p + j] * a[i * p + j]}
-		}
-		if off <= 1e-34 * diag || off == 0 {break}
-		for q in 1 ..< p {
-			for r in 0 ..< q {
-				apq := a[r * p + q]
-				if apq == 0 {continue}
-				theta := (a[q * p + q] - a[r * p + r]) / (2 * apq)
-				t :=
-					math.sign(theta) / (abs(theta) + math.sqrt(theta * theta + 1)) if theta != 0 else 1
-				cs := 1 / math.sqrt(t * t + 1)
-				sn := t * cs
-				for m in 0 ..< p {
-					arm, aqm := a[r * p + m], a[q * p + m]
-					a[r * p + m] = cs * arm - sn * aqm
-					a[q * p + m] = sn * arm + cs * aqm
-				}
-				for m in 0 ..< p {
-					amr, amq := a[m * p + r], a[m * p + q]
-					a[m * p + r] = cs * amr - sn * amq
-					a[m * p + q] = sn * amr + cs * amq
-				}
-			}
-		}
-	}
-	ev := make([]f64, p, context.temp_allocator)
-	for i in 0 ..< p {ev[i] = a[i * p + i]}
-	return ev
 }

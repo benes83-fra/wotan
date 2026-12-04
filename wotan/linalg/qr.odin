@@ -19,12 +19,25 @@ QR_Mode :: enum {
 QR_BLOCK :: 32
 
 // R factor only (m×n, upper triangular), via Householder reflections; Q is not
-// formed
+// formed. Tall matrices (m > 2n) go through the column-major kernel
+// (qr_factor), whose reflections run on contiguous columns.
 qr_decompose_thin :: proc(
 	A: ^Matrix(f64),
 	mode: QR_Mode = .Blocked,
 	allocator: mem.Allocator = context.allocator,
 ) -> Matrix(f64) {
+	m, n := A.rows, A.cols
+	if m > 2 * n && n > 0 {
+		cm := make([]f64, m * n, context.temp_allocator)
+		defer delete(cm, context.temp_allocator)
+		for i in 0 ..< m {for j in 0 ..< n {cm[j * m + i] = A.data[i * n + j]}}
+		qraux := make([]f64, n, context.temp_allocator)
+		defer delete(qraux, context.temp_allocator)
+		qr_factor(cm, m, n, qraux)
+		R := matrix_new(f64, m, n, allocator)
+		for j in 0 ..< n {for i in 0 ..= j {R.data[i * n + j] = cm[j * m + i]}}
+		return R
+	}
 	_, R := _qr_householder(A, mode, false, allocator)
 	return R
 }

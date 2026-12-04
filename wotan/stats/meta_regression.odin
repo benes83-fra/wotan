@@ -1,6 +1,7 @@
 package stats
 
 import w "../core"
+import la "../linalg"
 import "core:fmt"
 import "core:math"
 import "core:strings"
@@ -503,45 +504,17 @@ _meta_qr :: proc(cols: [][]f64, s: []f64) -> (q: []f64, r: []f64, ok: bool) {
 	k, p := len(s), len(cols)
 	a := make([]f64, k * p, ta)
 	for c, j in cols {for i in 0 ..< k {a[j * k + i] = s[i] * c[i]}}
+	qraux := make([]f64, p, ta)
+	rank, fok := la.qr_factor(a, k, p, qraux, .Fail, 1e-24)
+	if !fok || rank < p {return nil, nil, false}
 	r = make([]f64, p * p, ta)
-	vs := make([]f64, k * p, ta) // the reflectors
-	vtv := make([]f64, p, ta)
-	for j in 0 ..< p {
-		col := a[j * k:(j + 1) * k]
-		orig := 0.0
-		for i in 0 ..< k {orig += cols[j][i] * cols[j][i] * s[i] * s[i]}
-		nrm := 0.0
-		for i in j ..< k {nrm += col[i] * col[i]}
-		if !(nrm > 1e-24 * orig) {return nil, nil, false}
-		alpha := -math.copy_sign(math.sqrt(nrm), col[j])
-		v := vs[j * k:(j + 1) * k]
-		for i in j ..< k {v[i] = col[i]}
-		v[j] -= alpha
-		t := 0.0
-		for i in j ..< k {t += v[i] * v[i]}
-		vtv[j] = t
-		for l in j + 1 ..< p {
-			b := a[l * k:(l + 1) * k]
-			dd := 0.0
-			for i in j ..< k {dd += v[i] * b[i]}
-			f := 2 * dd / t
-			for i in j ..< k {b[i] -= f * v[i]}
-			r[j * p + l] = b[j]
-		}
-		r[j * p + j] = alpha
-	}
-	// Q = H_0 ... H_{p-1} applied to the first p unit vectors
+	for j in 0 ..< p {for i in 0 ..= j {r[i * p + j] = a[j * k + i]}}
+	// Q applied to the first p unit vectors
 	q = make([]f64, k * p, ta)
-	for j in 0 ..< p {q[j * k + j] = 1}
-	for j := p - 1; j >= 0; j -= 1 {
-		v := vs[j * k:(j + 1) * k]
-		for l in 0 ..< p {
-			e := q[l * k:(l + 1) * k]
-			dd := 0.0
-			for i in j ..< k {dd += v[i] * e[i]}
-			f := 2 * dd / vtv[j]
-			for i in j ..< k {e[i] -= f * v[i]}
-		}
+	for j in 0 ..< p {
+		e := q[j * k:(j + 1) * k]
+		e[j] = 1
+		la.qr_qy(a, k, qraux, p, e)
 	}
 	return q, r, true
 }

@@ -1,6 +1,7 @@
 package stats
 
 import w "../core"
+import la "../linalg"
 import "core:math"
 
 // Kolmogorov-Smirnov tests, with the exact distributions of the statistics
@@ -433,14 +434,23 @@ _kolmogn_dmtw :: proc(n: int, d: f64) -> f64 {
 // C = A B for m x m row-major matrices
 @(private)
 _matmul :: proc(A, B, C: []f64, m: int) {
-	for i in 0 ..< m {
-		for j in 0 ..< m {C[i * m + j] = 0}
-		for t in 0 ..< m {
-			a := A[i * m + t]
-			if a == 0 {continue}
-			for j in 0 ..< m {C[i * m + j] += a * B[t * m + j]}
-		}
+	for &v in C[:m * m] {v = 0}
+	am := la.Matrix(f64) {
+		rows = m,
+		cols = m,
+		data = A[:m * m],
 	}
+	bm := la.Matrix(f64) {
+		rows = m,
+		cols = m,
+		data = B[:m * m],
+	}
+	cm := la.Matrix(f64) {
+		rows = m,
+		cols = m,
+		data = C[:m * m],
+	}
+	la.matmul_nn_acc_simd(&am, &bm, &cm)
 }
 
 // P(D_n <= x) by Pomeranz's recursion (1974)

@@ -33,94 +33,11 @@ svd_jacobi :: proc(
 	V = matrix_new(f64, n, n, allocator)
 	for i in 0 ..< n {V.data[i * n + i] = 1.0}
 
-	// Pre-allocate workspace ONCE (reused every iteration)
-	col_p := make([]f64, max(m, n), context.temp_allocator)
-	col_q := make([]f64, max(m, n), context.temp_allocator)
-	defer delete(col_q, context.temp_allocator)
-	defer delete(col_p, context.temp_allocator)
-
-	// Rotate a pair until its columns are orthogonal to working precision:
-	// |u_p·u_q| ≤ √m·ε·‖u_p‖‖u_q‖ (the tolerance of LAPACK's dgesvj). Columns
-	// of norm below ε·‖A‖_F are rounding noise of a rank-deficient A: they never
-	// meet a relative test, and _svd_sort_and_complete replaces them anyway.
-	max_iter := 100
-	eps := math.sqrt(f64(m)) * 2.220446049250313e-16
-	fro2 := dot_simd(A.data[:m * n], A.data[:m * n])
-	tiny2 := 2.220446049250313e-16 * 2.220446049250313e-16 * fro2
-
-	for iter in 0 ..< max_iter {
-		changed := false
-
-		for p in 0 ..< n {
-			for q in p + 1 ..< n {
-				// Gather columns p and q of U into temp buffers
-				for i in 0 ..< m {
-					col_p[i] = U.data[i * U.cols + p]
-					col_q[i] = U.data[i * U.cols + q]
-				}
-
-				// Compute alpha, beta, gamma using SIMD dot (SAFE: read-only)
-				alpha := dot_simd(col_p[0:m], col_p[0:m])
-				beta := dot_simd(col_q[0:m], col_q[0:m])
-				gamma := dot_simd(col_p[0:m], col_q[0:m])
-
-				if alpha <= tiny2 || beta <= tiny2 {continue}
-				if math.abs(gamma) <= eps * math.sqrt(alpha) * math.sqrt(beta) {
-					continue
-				}
-
-				changed = true
-
-				// Jacobi rotation parameters (idiomatic Odin)
-				tau := (beta - alpha) / (2.0 * gamma)
-				t: f64
-				if tau >= 0.0 {
-					t = 1.0 / (tau + math.sqrt(1.0 + tau * tau))
-				} else {
-					t = -1.0 / (-tau + math.sqrt(1.0 + tau * tau))
-				}
-				c := 1.0 / math.sqrt(1.0 + t * t)
-				s := c * t
-
-				// Rotate columns p,q of U (m rows) - SCALAR for now (safe)
-				rotate_pair_simd(c, s, col_p, col_q, m) // Pass full arrays + explicit len
-				for i in 0 ..< m {
-					U.data[i * U.cols + p] = col_p[i]
-					U.data[i * U.cols + q] = col_q[i]
-				}
-
-				// Rotate columns p,q of V (n rows) - SCALAR for now (safe)
-				for i in 0 ..< n {
-					vp := V.data[i * V.cols + p]
-					vq := V.data[i * V.cols + q]
-					V.data[i * V.cols + p] = c * vp - s * vq
-					V.data[i * V.cols + q] = s * vp + c * vq
-				}
-			}
-		}
-
-		if !changed {break}
-	}
-
-	// Compute singular values = column norms of U, normalize columns
+	// the rotations, column norms and descending sort (kernels.odin), then
+	// orthonormal completion of the columns of U for zero singular values
 	S = make([]f64, n, allocator)
-	for j in 0 ..< n {
-		norm2 := 0.0
-		for i in 0 ..< m {
-			uij := U.data[i * U.cols + j]
-			norm2 += uij * uij
-		}
-		sigma := math.sqrt(norm2)
-		S[j] = sigma
-		if sigma > 1e-15 {
-			inv := 1.0 / sigma
-			for i in 0 ..< m {
-				U.data[i * U.cols + j] *= inv
-			}
-		}
-	}
-
-	_svd_sort_and_complete(&U, S, &V)
+	svd_jacobi_inplace(U.data[:m * n], m, n, V.data[:n * n], S)
+	_svd_complete(&U, S, &V)
 	return
 }
 
@@ -130,27 +47,13 @@ svd_jacobi :: proc(
 // rank-deficient A
 @(private = "file")
 _svd_sort_and_complete :: proc(U: ^Matrix(f64), S: []f64, V: ^Matrix(f64)) {
-	m, n := U.rows, V.rows
-	// Sort descending (selection sort)
-	for i in 0 ..< n {
-		max_i := i
-		for j in i + 1 ..< n {
-			if S[j] > S[max_i] {max_i = j}
-		}
-		if max_i == i {continue}
-		S[i], S[max_i] = S[max_i], S[i]
-		// Swap columns in U
-		for r in 0 ..< m {
-			U.data[r * U.cols + i], U.data[r * U.cols + max_i] =
-				U.data[r * U.cols + max_i], U.data[r * U.cols + i]
-		}
-		// Swap columns in V
-		for r in 0 ..< n {
-			V.data[r * V.cols + i], V.data[r * V.cols + max_i] =
-				V.data[r * V.cols + max_i], V.data[r * V.cols + i]
-		}
-	}
+	svd_sort_desc(U.data, U.rows, U.cols, S, V.data, V.rows)
+	_svd_complete(U, S, V)
+}
 
+@(private = "file")
+_svd_complete :: proc(U: ^Matrix(f64), S: []f64, V: ^Matrix(f64)) {
+	m, n := U.rows, V.rows
 	// Columns of U for (numerically) zero singular values carry no direction:
 	// complete them to an orthonormal set (Gram-Schmidt on unit vectors), so the
 	// first min(m, n) columns of U stay orthonormal for rank-deficient A

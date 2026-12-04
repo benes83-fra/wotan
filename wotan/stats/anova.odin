@@ -1,6 +1,7 @@
 package stats
 
 import w "../core"
+import la "../linalg"
 import "core:math"
 import "core:mem"
 import "core:slice"
@@ -415,11 +416,11 @@ _anova_qr :: proc(
 	n := len(y)
 	cols := make([dynamic][]f64, 0, context.temp_allocator)
 	owner := make([dynamic]int, 0, context.temp_allocator)
-	append(&cols, slice.clone(ones, context.temp_allocator))
+	append(&cols, ones)
 	append(&owner, -1)
 	for ti in sel {
 		for c in term_cols[ti] {
-			append(&cols, slice.clone(c, context.temp_allocator))
+			append(&cols, c)
 			append(&owner, ti)
 		}
 	}
@@ -427,38 +428,21 @@ _anova_qr :: proc(
 	for ti in sel {
 		if target < 0 || ti == target {ss[ti], df[ti] = 0, 0}
 	}
+	// column-major copy; columns that depend on earlier ones get no pivot
+	nc := len(cols)
+	a := make([]f64, n * nc, context.temp_allocator)
+	for c, j in cols {copy(a[j * n:(j + 1) * n], c)}
+	qraux := make([]f64, nc, context.temp_allocator)
+	used := make([]int, nc, context.temp_allocator)
+	r, _ := la.qr_factor(a, n, nc, qraux, .Skip, 1e-20, used)
+	la.qr_qty(a, n, qraux, r, z, used)
 	acc := make([]_Sum, len(term_cols), context.temp_allocator)
-	r := 0
-	for j in 0 ..< len(cols) {
-		if r >= n {break}
-		a := cols[j]
-		orig := 0.0
-		for v in a {orig += v * v}
-		nrm := 0.0
-		for i in r ..< n {nrm += a[i] * a[i]}
-		if nrm <= 1e-20 * orig || nrm == 0 {continue} 	// aliased with earlier columns
-		// reflector v = a[r:] + sign(a[r]) |a[r:]| e1, H = I - 2 v vᵀ / vᵀv
-		alpha := -math.copy_sign(math.sqrt(nrm), a[r])
-		a[r] -= alpha
-		vtv := 0.0
-		for i in r ..< n {vtv += a[i] * a[i]}
-		for jj in j + 1 ..< len(cols) {
-			b := cols[jj]
-			d := 0.0
-			for i in r ..< n {d += a[i] * b[i]}
-			f := 2 * d / vtv
-			for i in r ..< n {b[i] -= f * a[i]}
-		}
-		d := 0.0
-		for i in r ..< n {d += a[i] * z[i]}
-		f := 2 * d / vtv
-		for i in r ..< n {z[i] -= f * a[i]}
-		o := owner[j]
+	for k in 0 ..< r {
+		o := owner[used[k]]
 		if o >= 0 && (target < 0 || o == target) {
-			_sum_add(&acc[o], z[r] * z[r])
+			_sum_add(&acc[o], z[k] * z[k])
 			df[o] += 1
 		}
-		r += 1
 	}
 	for ti in sel {
 		if target < 0 || ti == target {ss[ti] = _sum(acc[ti])}

@@ -1,6 +1,7 @@
 package stats
 
 import w "../core"
+import la "../linalg"
 import "base:intrinsics"
 import "core:fmt"
 import "core:math"
@@ -675,13 +676,13 @@ _rlm_weighted_inv :: proc(m: ^_Rlm, d: []f64) -> (inv: []f64, ok: bool) {
 	p := m.p
 	a := _rlm_cross(m, d)
 	inv = make([]f64, p * p, context.temp_allocator)
-	tmp := make([]f64, p * p, context.temp_allocator)
+	piv := make([]int, p, context.temp_allocator)
+	la.lu_factor(a, p, piv, 1e-13) or_return
 	col := make([]f64, p, context.temp_allocator)
 	for j in 0 ..< p {
-		copy(tmp, a)
 		for &v in col {v = 0}
 		col[j] = 1
-		_solve_in_place(tmp, col, p) or_return
+		la.lu_solve_factored(a, p, piv, col)
 		for i in 0 ..< p {inv[i * p + j] = col[i]}
 	}
 	return inv, true

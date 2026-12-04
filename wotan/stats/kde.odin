@@ -1,6 +1,7 @@
 package stats
 
 import w "../core"
+import la "../linalg"
 import "core:math"
 import "core:math/rand"
 import "core:slice"
@@ -507,7 +508,7 @@ gaussian_kde :: proc(
 	}
 	chol := make([]f64, d * d, allocator)
 	copy(chol, cov)
-	good := n > 1 && fact > 0 && _mx_chol(chol, d)
+	good := n > 1 && fact > 0 && la.chol_factor(chol, d)
 	if good {
 		for j in 0 ..< d {
 			// numerically singular: a pivot lost all but 7 digits of its diagonal
@@ -528,7 +529,7 @@ gaussian_kde :: proc(
 			k.points[i * d + j] = points[i][j]
 			k._z[i * d + j] = points[i][j] - mean[j]
 		}
-		_mx_lower_solve(chol, d, k._z[i * d:(i + 1) * d], 1)
+		la.lower_solve(chol, d, k._z[i * d:(i + 1) * d])
 	}
 	if weights != nil {
 		k.weights = make([]f64, n, allocator)
@@ -1121,7 +1122,7 @@ _kde_whiten :: proc(k: ^Gaussian_Kde, x: []f64, zy: []f64) -> bool {
 		if math.is_nan(x[j]) {return false}
 		zy[j] = x[j] - k._mean[j]
 	}
-	_mx_lower_solve(k._chol, k.d, zy, 1)
+	la.lower_solve(k._chol, k.d, zy)
 	return true
 }
 

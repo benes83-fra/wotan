@@ -1,6 +1,7 @@
 package stats
 
 import w "../core"
+import la "../linalg"
 import opt "../optimize"
 import "core:fmt"
 import "core:math"
@@ -145,7 +146,7 @@ mixed_lm :: proc(
 	// the fixed effects alone must have full rank
 	{
 		a := slice.clone(m.xtx, ta)
-		if !_mx_chol(a, p) {return {}, false}
+		if !la.chol_factor(a, p) {return {}, false}
 	}
 
 	nt := q * (q + 1) / 2
@@ -225,7 +226,8 @@ mixed_lm :: proc(
 	for s, j in z_names {res.random_names[j + (1 if rint else 0)] = strings.clone(s, allocator)}
 
 	// cov(beta) = sigma² M⁻¹, M = Xᵀ V⁻¹ X = Lm Lmᵀ
-	minv := _mx_chol_inverse(m.lm, p, ta)
+	minv := make([]f64, p * p, ta)
+	la.chol_inverse(m.lm, p, minv)
 	res.params = slice.clone(m.beta, allocator)
 	res.cov = make([]f64, p * p, allocator)
 	for v, i in minv {res.cov[i] = sigma2 * v}
@@ -633,7 +635,7 @@ _mixed_eval :: proc(m: ^_Mixed_Model, theta, grad: []f64) -> f64 {
 				L[a * q + b] = s
 			}
 		}
-		if !_mx_chol(L, q) {return math.INF_F64}
+		if !la.chol_factor(L, q) {return math.INF_F64}
 		for a in 0 ..< q {logdet += 2 * math.ln(L[a * q + a])}
 		// C = L⁻¹ Lambdaᵀ ZᵀX
 		for a in 0 ..< q {
@@ -643,7 +645,7 @@ _mixed_eval :: proc(m: ^_Mixed_Model, theta, grad: []f64) -> f64 {
 				C[a * p + j] = s
 			}
 		}
-		_mx_lower_solve(L, q, C, p)
+		la.lower_solve_matrix(L, q, C, p)
 		for a in 0 ..< p {
 			for b in 0 ..< p {
 				s := 0.0
@@ -652,7 +654,7 @@ _mixed_eval :: proc(m: ^_Mixed_Model, theta, grad: []f64) -> f64 {
 			}
 		}
 	}
-	if !_mx_chol(M, p) {return math.INF_F64}
+	if !la.chol_factor(M, p) {return math.INF_F64}
 	logdet_m := 0.0
 	for j in 0 ..< p {logdet_m += 2 * math.ln(M[j * p + j])}
 
@@ -662,8 +664,8 @@ _mixed_eval :: proc(m: ^_Mixed_Model, theta, grad: []f64) -> f64 {
 	rhs := t2[:p]
 	for _ in 0 ..< 3 {
 		_mixed_resid(m, rhs, nil)
-		_mx_lower_solve(M, p, rhs, 1)
-		_mx_upper_solve_t(M, p, rhs)
+		la.lower_solve(M, p, rhs)
+		la.lower_t_solve(M, p, rhs)
 		for j in 0 ..< p {beta[j] += rhs[j]}
 	}
 	// conditional residuals, u, s = Zᵀ r, r2 = |r|² + |u|²
@@ -693,7 +695,7 @@ _mixed_eval :: proc(m: ^_Mixed_Model, theta, grad: []f64) -> f64 {
 				B[a * q + b] = t
 			}
 		}
-		_mx_lower_solve(L, q, B, q)
+		la.lower_solve_matrix(L, q, B, q)
 		for a in 0 ..< q {
 			for b in 0 ..< q {
 				t := zz[a * q + b] - nn / m.r2 * s[a] * s[b]
@@ -713,8 +715,8 @@ _mixed_eval :: proc(m: ^_Mixed_Model, theta, grad: []f64) -> f64 {
 			copy(Hs, H)
 			for a in 0 ..< q {
 				row := Hs[a * p:][:p]
-				_mx_lower_solve(M, p, row, 1)
-				_mx_upper_solve_t(M, p, row)
+				la.lower_solve(M, p, row)
+				la.lower_t_solve(M, p, row)
 			}
 			for a in 0 ..< q {
 				for b in 0 ..< q {
@@ -763,8 +765,8 @@ _mixed_resid :: proc(m: ^_Mixed_Model, xr: []f64, s: []f64) -> f64 {
 			for c in a ..< q {t += lam[c * q + a] * ze[c]}
 			u[a] = t
 		}
-		_mx_lower_solve(L, q, u, 1)
-		_mx_upper_solve_t(L, q, u)
+		la.lower_solve(L, q, u)
+		la.lower_t_solve(L, q, u)
 		for a in 0 ..< q {
 			t := 0.0
 			for c in 0 ..= a {t += lam[a * q + c] * u[c]}
@@ -819,10 +821,10 @@ _mixed_newton :: proc(m: ^_Mixed_Model, theta: []f64) -> (g_max, dev: f64) {
 				H[i * nt + k], H[k * nt + i] = a, a
 			}
 		}
-		if !_mx_chol(H, nt) {break}
+		if !la.chol_factor(H, nt) {break}
 		step := slice.clone(g, ta)
-		_mx_lower_solve(H, nt, step, 1)
-		_mx_upper_solve_t(H, nt, step)
+		la.lower_solve(H, nt, step)
+		la.lower_t_solve(H, nt, step)
 		for k in 0 ..< nt {trial[k] = theta[k] - step[k]}
 		ft := _mixed_eval(m, trial, gt)
 		if math.is_inf(ft) || !(maxabs(gt) < gn) {break}
@@ -832,61 +834,4 @@ _mixed_newton :: proc(m: ^_Mixed_Model, theta: []f64) -> (g_max, dev: f64) {
 		if maxabs(step) <= 1e-15 * max(1, maxabs(theta)) {break}
 	}
 	return maxabs(g), f
-}
-
-// In-place Cholesky A = L Lᵀ of a k x k row-major matrix; L in the lower
-// triangle (the upper triangle is zeroed). False unless positive definite.
-@(private)
-_mx_chol :: proc(a: []f64, k: int) -> bool {
-	for j in 0 ..< k {
-		d := a[j * k + j]
-		for c in 0 ..< j {d -= a[j * k + c] * a[j * k + c]}
-		if !(d > 0) {return false}
-		d = math.sqrt(d)
-		a[j * k + j] = d
-		for i in j + 1 ..< k {
-			s := a[i * k + j]
-			for c in 0 ..< j {s -= a[i * k + c] * a[j * k + c]}
-			a[i * k + j] = s / d
-			a[j * k + i] = 0
-		}
-	}
-	return true
-}
-
-// Solves L X = B in place for B (k x ncol, row-major), L lower k x k.
-@(private)
-_mx_lower_solve :: proc(l: []f64, k: int, b: []f64, ncol: int) {
-	for i in 0 ..< k {
-		for c in 0 ..< ncol {
-			s := b[i * ncol + c]
-			for j in 0 ..< i {s -= l[i * k + j] * b[j * ncol + c]}
-			b[i * ncol + c] = s / l[i * k + i]
-		}
-	}
-}
-
-// Solves Lᵀ x = b in place, L lower k x k.
-@(private)
-_mx_upper_solve_t :: proc(l: []f64, k: int, b: []f64) {
-	for i := k - 1; i >= 0; i -= 1 {
-		s := b[i]
-		for j in i + 1 ..< k {s -= l[j * k + i] * b[j]}
-		b[i] = s / l[i * k + i]
-	}
-}
-
-// (L Lᵀ)⁻¹ from the Cholesky factor L.
-@(private)
-_mx_chol_inverse :: proc(l: []f64, k: int, allocator := context.allocator) -> []f64 {
-	inv := make([]f64, k * k, allocator)
-	col := make([]f64, k, context.temp_allocator)
-	for c in 0 ..< k {
-		for &v in col {v = 0}
-		col[c] = 1
-		_mx_lower_solve(l, k, col, 1)
-		_mx_upper_solve_t(l, k, col)
-		for r in 0 ..< k {inv[r * k + c] = col[r]}
-	}
-	return inv
 }

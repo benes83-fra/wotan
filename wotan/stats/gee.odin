@@ -1,6 +1,7 @@
 package stats
 
 import w "../core"
+import la "../linalg"
 import "core:math"
 import "core:slice"
 import "core:strings"
@@ -195,7 +196,11 @@ gee :: proc(
 	_gee_moments(&m, theta) or_return
 	B, meat, bc := _gee_matrices(&m, theta, o.cov == .Bias_Reduced) or_return
 	Bi := make([]f64, p * p, ta)
-	if !_lu_inverse(B, Bi, p) {for &v in Bi {v = math.nan_f64()}}
+	if !la.gauss_jordan_inverse(
+		slice.clone(B, context.temp_allocator),
+		p,
+		Bi,
+	) {for &v in Bi {v = math.nan_f64()}}
 	sandwich :: proc(Bi, M: []f64, p: int) -> []f64 {
 		t := make([]f64, p * p, context.temp_allocator)
 		r := make([]f64, p * p, context.temp_allocator)
@@ -453,7 +458,11 @@ _gee_moments :: proc(m: ^_Gee, theta: []f64) -> bool {
 	return true
 }
 
-// R^-1 of the first ni positions (unstructured), computed once per size
+// R^-1 of the first ni positions (unstructured), computed once per size.
+// Inverses use Gauss-Jordan elimination, not Cholesky: the working
+// correlation need not be positive definite (an exchangeable alpha below
+// -1 / (m - 1)); like R's gee, the equations are solved whenever it can be
+// inverted.
 @(private)
 _gee_unstr_inverse :: proc(m: ^_Gee, ni: int, cache: [][]f64) -> ([]f64, bool) {
 	if cache[ni] != nil {return cache[ni], true}
@@ -461,7 +470,7 @@ _gee_unstr_inverse :: proc(m: ^_Gee, ni: int, cache: [][]f64) -> ([]f64, bool) {
 	r := make([]f64, ni * ni, ta)
 	for j in 0 ..< ni {for k in 0 ..< ni {r[j * ni + k] = _gee_r(m, j, k)}}
 	inv := make([]f64, ni * ni, ta)
-	if !_lu_inverse(r, inv, ni) {return nil, false}
+	if !la.gauss_jordan_inverse(r, ni, inv) {return nil, false}
 	cache[ni] = inv
 	return inv, true
 }
@@ -568,7 +577,7 @@ _gee_matrices :: proc(
 	if !bias_reduced {return B, meat, nil, true}
 	// Mancl-DeRouen: e_i replaced by (I - H_i)^-1 e_i, H_i = D~_i B^-1 D~_i' R_i^-1
 	Bi := make([]f64, p * p, ta)
-	if !_lu_inverse(B, Bi, p) {return}
+	if !la.gauss_jordan_inverse(slice.clone(B, context.temp_allocator), p, Bi) {return}
 	bc = make([]f64, p * p, ta)
 	for c in 0 ..< nc {
 		rows := m.order[m.starts[c]:m.starts[c + 1]]
@@ -598,7 +607,7 @@ _gee_matrices :: proc(
 			}
 		}
 		a := slice.clone(e[:ni], ta)
-		if !_lu_solve_in_place(A, a, ni) {return}
+		if !_solve_in_place(A, a, ni, 0) {return}
 		copy(Re[:ni], a)
 		_gee_rsolve(m, ni, Re[:ni], rinv)
 		for j in 0 ..< p {
@@ -609,64 +618,6 @@ _gee_matrices :: proc(
 		for j in 0 ..< p {for k in 0 ..< p {bc[j * p + k] += u[j] * u[k]}}
 	}
 	return B, meat, bc, true
-}
-
-// inverse of a (n x n, not modified) by Gaussian elimination with partial
-// pivoting; false when a is singular. The working correlation need not be
-// positive definite (an exchangeable alpha below -1 / (m - 1)): like R's
-// gee, the equations are solved whenever it can be inverted.
-@(private)
-_lu_inverse :: proc(a, inv: []f64, n: int) -> bool {
-	// Gauss-Jordan on [a | I]
-	w := slice.clone(a, context.temp_allocator)
-	for &v in inv {v = 0}
-	for j in 0 ..< n {inv[j * n + j] = 1}
-	for j in 0 ..< n {
-		piv := j
-		for i in j + 1 ..< n {if abs(w[i * n + j]) > abs(w[piv * n + j]) {piv = i}}
-		if w[piv * n + j] == 0 {return false}
-		if piv != j {
-			for k in 0 ..< n {
-				w[j * n + k], w[piv * n + k] = w[piv * n + k], w[j * n + k]
-				inv[j * n + k], inv[piv * n + k] = inv[piv * n + k], inv[j * n + k]
-			}
-		}
-		d := 1 / w[j * n + j]
-		for k in 0 ..< n {w[j * n + k] *= d; inv[j * n + k] *= d}
-		for i in 0 ..< n {
-			if i == j {continue}
-			f := w[i * n + j]
-			if f == 0 {continue}
-			for k in 0 ..< n {w[i * n + k] -= f * w[j * n + k]; inv[i * n + k] -= f * inv[j * n + k]}
-		}
-	}
-	return true
-}
-
-// Gaussian elimination with partial pivoting, a (n x n) overwritten, b the solution
-@(private)
-_lu_solve_in_place :: proc(a, b: []f64, n: int) -> bool {
-	for j in 0 ..< n {
-		piv := j
-		for i in j + 1 ..< n {if abs(a[i * n + j]) > abs(a[piv * n + j]) {piv = i}}
-		if a[piv * n + j] == 0 {return false}
-		if piv != j {
-			for k in 0 ..< n {a[j * n + k], a[piv * n + k] = a[piv * n + k], a[j * n + k]}
-			b[j], b[piv] = b[piv], b[j]
-		}
-		for i in j + 1 ..< n {
-			f := a[i * n + j] / a[j * n + j]
-			if f == 0 {continue}
-			for k in j ..< n {a[i * n + k] -= f * a[j * n + k]}
-			b[i] -= f * b[j]
-		}
-	}
-	for i := n - 1; i >= 0; i -= 1 {
-		s := b[i]
-		for k in i + 1 ..< n {s -= a[i * n + k] * b[k]}
-		b[i] = s / a[i * n + i]
-	}
-	return true
 }
 
 // alternate the moment estimates and Fisher scoring steps
@@ -690,7 +641,7 @@ _gee_iterate :: proc(
 		_gee_moments(m, theta) or_return
 		B, _, _ := _gee_matrices(m, theta, false, U) or_return
 		step := slice.clone(U, ta)
-		if !_lu_solve_in_place(slice.clone(B, ta), step, p) {return iters, false, true}
+		if !_solve_in_place(slice.clone(B, ta), step, p, 0) {return iters, false, true}
 		size := 0.0
 		for j in 0 ..< p {
 			size = max(size, abs(step[j]) / max(1, abs(theta[j])))

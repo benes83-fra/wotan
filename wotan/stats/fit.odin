@@ -1,6 +1,7 @@
 package stats
 
 import w "../core"
+import la "../linalg"
 import opt "../optimize"
 import "core:math"
 
@@ -385,32 +386,11 @@ _ml_hessian :: proc(m: ^_Ml, th: [3]f64) -> (H: [3][3]f64, ok: bool) {
 // inverse of a symmetric positive definite matrix (np <= 3) by Cholesky
 @(private)
 _spd3_inverse :: proc(A: [3][3]f64, np: int) -> (inv: [3][3]f64, ok: bool) {
-	L: [3][3]f64
-	for j in 0 ..< np {
-		s := A[j][j]
-		for k in 0 ..< j {s -= L[j][k] * L[j][k]}
-		if !(s > 0) {return {}, false}
-		L[j][j] = math.sqrt(s)
-		for i in j + 1 ..< np {
-			t := A[i][j]
-			for k in 0 ..< j {t -= L[i][k] * L[j][k]}
-			L[i][j] = t / L[j][j]
-		}
-	}
-	// columns of A^-1 by forward and back substitution
-	for c in 0 ..< np {
-		y: [3]f64
-		for i in 0 ..< np {
-			t := 1.0 if i == c else 0.0
-			for k in 0 ..< i {t -= L[i][k] * y[k]}
-			y[i] = t / L[i][i]
-		}
-		for i := np - 1; i >= 0; i -= 1 {
-			t := y[i]
-			for k in i + 1 ..< np {t -= L[k][i] * inv[k][c]}
-			inv[i][c] = t / L[i][i]
-		}
-	}
+	a, ai: [9]f64
+	for i in 0 ..< np {for j in 0 ..< np {a[i * np + j] = A[i][j]}}
+	if !la.chol_factor(a[:np * np], np) {return {}, false}
+	la.chol_inverse(a[:np * np], np, ai[:np * np])
+	for i in 0 ..< np {for j in 0 ..< np {inv[i][j] = ai[i * np + j]}}
 	return inv, true
 }
 

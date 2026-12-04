@@ -34,38 +34,7 @@ cholesky_decompose :: proc(A: ^Matrix(f64)) {
 cholesky_try :: proc(A: ^Matrix(f64)) -> bool {
 	n := A.rows
 	if A.cols != n do panic("cholesky_try: non-square matrix")
-
-	for j := 0; j < n; j += 1 {
-		// Diagonal
-		sum := A.data[j * n + j]
-		if j > 0 {
-			row_j := A.data[j * n:j * n + j]
-			sum -= dot_simd(row_j, row_j)
-		}
-		if !(sum > 0) {
-			return false
-		}
-		A.data[j * n + j] = math.sqrt(sum)
-
-		// Off-diagonal
-		for i := j + 1; i < n; i += 1 {
-			sum = A.data[i * n + j]
-			if j > 0 {
-				row_i := A.data[i * n:i * n + j]
-				row_j := A.data[j * n:j * n + j]
-				sum -= dot_simd(row_i, row_j)
-			}
-			A.data[i * n + j] = sum / A.data[j * n + j]
-		}
-	}
-
-	// Optional: zero upper triangle
-	for i := 0; i < n; i += 1 {
-		for j := i + 1; j < n; j += 1 {
-			A.data[i * n + j] = 0.0
-		}
-	}
-	return true
+	return chol_factor(A.data[:n * n], n)
 }
 
 // Forward solve: L z = b, L lower-triangular (from Cholesky)
@@ -75,24 +44,12 @@ forward_substitute_simd :: proc(
 	allocator: mem.Allocator = context.allocator,
 ) -> []f64 {
 	n := L.rows
-
 	if L.cols != n || len(b) != n {
 		panic("forward_substitute_simd: dimension mismatch")
 	}
-
 	z := make([]f64, n, allocator)
-
-	for i := 0; i < n; i += 1 {
-		if i == 0 {
-			z[0] = b[0] / L.data[0]
-			continue
-		}
-
-		row := L.data[i * n:i * n + i] // L[i,0:i]
-		sum := dot_simd(row, z[0:i])
-		z[i] = (b[i] - sum) / L.data[i * n + i]
-	}
-
+	copy(z, b)
+	lower_solve(L.data[:n * n], n, z)
 	return z
 }
 
@@ -107,33 +64,9 @@ backward_substitute_simd :: proc(
 	if L.cols != n || len(z) != n {
 		panic("backward_substitute_simd: dimension mismatch")
 	}
-
 	x := make([]f64, n, allocator)
-
-	for ii := n - 1; ii >= 0; ii -= 1 {
-		i := ii
-
-		if i == n - 1 {
-			x[i] = z[i] / L.data[i * n + i]
-			continue
-		}
-
-		// length of the tail (rows i+1 .. n-1)
-		tail_len := n - (i + 1)
-
-		// gather column i into a contiguous temp buffer
-		tmp := make([]f64, tail_len, context.temp_allocator)
-		for k := 0; k < tail_len; k += 1 {
-			tmp[k] = L.data[(i + 1 + k) * n + i]
-		}
-
-		// SIMD dot
-		sum := dot_simd(tmp, x[i + 1:n])
-		delete(tmp, context.temp_allocator)
-
-		x[i] = (z[i] - sum) / L.data[i * n + i]
-	}
-
+	copy(x, z)
+	lower_t_solve(L.data[:n * n], n, x)
 	return x
 }
 

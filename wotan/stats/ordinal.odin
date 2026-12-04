@@ -374,34 +374,6 @@ _polr_newton :: proc(
 	return llf, iters, converged, true
 }
 
-// Cholesky solve of a symmetric positive definite system (a overwritten,
-// b receives the solution); false if a is not positive definite
-@(private)
-_chol_solve_in_place :: proc(a, b: []f64, n: int) -> bool {
-	for j in 0 ..< n {
-		s := a[j * n + j]
-		for k in 0 ..< j {s -= a[j * n + k] * a[j * n + k]}
-		if !(s > 0) {return false}
-		a[j * n + j] = math.sqrt(s)
-		for i in j + 1 ..< n {
-			t := a[i * n + j]
-			for k in 0 ..< j {t -= a[i * n + k] * a[j * n + k]}
-			a[i * n + j] = t / a[j * n + j]
-		}
-	}
-	for i in 0 ..< n {
-		s := b[i]
-		for k in 0 ..< i {s -= a[i * n + k] * b[k]}
-		b[i] = s / a[i * n + i]
-	}
-	for i := n - 1; i >= 0; i -= 1 {
-		s := b[i]
-		for k in i + 1 ..< n {s -= a[k * n + i] * b[k]}
-		b[i] = s / a[i * n + i]
-	}
-	return true
-}
-
 // F^-1(u)
 @(private)
 _ord_quantile :: proc(l: Ordinal_Link, u: f64) -> f64 {

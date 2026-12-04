@@ -702,58 +702,6 @@ _cox_eval :: proc(m: ^_Cox_Model, beta: []f64) -> (ev: _Cox_Eval) {
 	return ev
 }
 
-// solves A x = b for a symmetric positive definite p x p A (Cholesky)
-@(private)
-_spd_solve :: proc(a, b, x: []f64, p: int) -> bool {
-	l := _cholesky(a, p) or_return
-	for j in 0 ..< p {
-		s := b[j]
-		for k in 0 ..< j {s -= l[j * p + k] * x[k]}
-		x[j] = s / l[j * p + j]
-	}
-	for j := p - 1; j >= 0; j -= 1 {
-		s := x[j]
-		for k in j + 1 ..< p {s -= l[k * p + j] * x[k]}
-		x[j] = s / l[j * p + j]
-	}
-	return true
-}
-
-@(private)
-_spd_inverse :: proc(a, inv: []f64, p: int) -> bool {
-	e := make([]f64, p, context.temp_allocator)
-	col := make([]f64, p, context.temp_allocator)
-	for j in 0 ..< p {
-		slice.zero(e)
-		e[j] = 1
-		_spd_solve(a, e, col, p) or_return
-		for i in 0 ..< p {inv[i * p + j] = col[i]}
-	}
-	for i in 0 ..< p {for j in 0 ..< i {
-			v := (inv[i * p + j] + inv[j * p + i]) / 2
-			inv[i * p + j], inv[j * p + i] = v, v
-		}}
-	return true
-}
-
-@(private)
-_cholesky :: proc(a: []f64, p: int) -> (l: []f64, ok: bool) {
-	l = make([]f64, p * p, context.temp_allocator)
-	for j in 0 ..< p {
-		d := a[j * p + j]
-		for k in 0 ..< j {d -= l[j * p + k] * l[j * p + k]}
-		if !(d > 1e-13 * abs(a[j * p + j])) || !(d > 0) {return nil, false}
-		d = math.sqrt(d)
-		l[j * p + j] = d
-		for i in j + 1 ..< p {
-			s := a[i * p + j]
-			for k in 0 ..< j {s -= l[i * p + k] * l[j * p + k]}
-			l[i * p + j] = s / d
-		}
-	}
-	return l, true
-}
-
 // Harrell's C as R's concordance for coxph: an event at time t is compared
 // with every row of its stratum at risk at t that has a later time or is
 // censored at t (a censoring at t outlives an event at t); a pair counts

@@ -373,35 +373,3 @@ _clone_labels :: proc(l: []string, allocator: mem.Allocator) -> []string {
 	for s, i in l {out[i] = strings.clone(s, allocator)}
 	return out
 }
-
-// solves a x = b (a m x m row-major, overwritten) by Gaussian elimination
-// with partial pivoting; b receives x. false when a is singular (a pivot
-// below 1e-13 of the largest entry of a).
-@(private)
-_solve_in_place :: proc(a, b: []f64, m: int) -> bool {
-	scale: f64
-	for v in a {scale = max(scale, abs(v))}
-	if scale == 0 {return false}
-	tol := 1e-13 * scale
-	for c in 0 ..< m {
-		p := c
-		for r in c + 1 ..< m {if abs(a[r * m + c]) > abs(a[p * m + c]) {p = r}}
-		if !(abs(a[p * m + c]) > tol) {return false}
-		if p != c {
-			for j in 0 ..< m {a[c * m + j], a[p * m + j] = a[p * m + j], a[c * m + j]}
-			b[c], b[p] = b[p], b[c]
-		}
-		for r in c + 1 ..< m {
-			f := a[r * m + c] / a[c * m + c]
-			if f == 0 {continue}
-			for j in c ..< m {a[r * m + j] -= f * a[c * m + j]}
-			b[r] -= f * b[c]
-		}
-	}
-	for c := m - 1; c >= 0; c -= 1 {
-		s := b[c]
-		for j in c + 1 ..< m {s -= a[c * m + j] * b[j]}
-		b[c] = s / a[c * m + c]
-	}
-	return true
-}

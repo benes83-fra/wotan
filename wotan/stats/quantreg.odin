@@ -1,6 +1,7 @@
 package stats
 
 import w "../core"
+import la "../linalg"
 import "base:intrinsics"
 import "core:fmt"
 import "core:math"
@@ -313,27 +314,7 @@ _rq_invert :: proc(m: ^_Rq, h: []int, b: []f64) -> bool {
 	p := m.p
 	a := make([]f64, p * p, context.temp_allocator)
 	for k in 0 ..< p {copy(a[k * p:][:p], m.rows[h[k] * p:][:p])}
-	for i in 0 ..< p * p {b[i] = 0}
-	for i in 0 ..< p {b[i * p + i] = 1}
-	for c in 0 ..< p {
-		piv, best := c, abs(a[c * p + c])
-		for r in c + 1 ..< p {if abs(a[r * p + c]) > best {piv, best = r, abs(a[r * p + c])}}
-		if !(best > 0) {return false}
-		if piv != c {
-			for j in 0 ..< p {
-				a[c * p + j], a[piv * p + j] = a[piv * p + j], a[c * p + j]
-				b[c * p + j], b[piv * p + j] = b[piv * p + j], b[c * p + j]
-			}
-		}
-		d := a[c * p + c]
-		for j in 0 ..< p {a[c * p + j] /= d; b[c * p + j] /= d}
-		for r in 0 ..< p {
-			if r == c || a[r * p + c] == 0 {continue}
-			f := a[r * p + c]
-			for j in 0 ..< p {a[r * p + j] -= f * a[c * p + j]; b[r * p + j] -= f * b[c * p + j]}
-		}
-	}
-	return true
+	return la.gauss_jordan_inverse(a, p, b)
 }
 
 // first basis: the p linearly independent observations closest to the

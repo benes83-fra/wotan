@@ -1,6 +1,7 @@
 package stats
 
 import w "../core"
+import la "../linalg"
 import "core:fmt"
 import "core:math"
 import "core:mem"
@@ -814,60 +815,48 @@ _glm_irls :: proc(m: ^_Glm_Model, beta0: []f64) -> (fit: _Glm_Fit, ok: bool) {
 // false when a column is (nearly) a combination of the others
 @(private)
 _wls :: proc(cols: [][]f64, wt, z: []f64) -> (beta: []f64, rank_ok: bool) {
-	r, qz := _wqr(cols, wt, z) or_return
+	a, _, qz := _wqr_factor(cols, wt, z) or_return
 	p := len(cols)
+	la.qr_r_solve(a, len(wt), p, qz)
 	beta = make([]f64, p, context.temp_allocator)
-	for j := p - 1; j >= 0; j -= 1 {
-		s := qz[j]
-		for k in j + 1 ..< p {s -= r[j * p + k] * beta[k]}
-		beta[j] = s / r[j * p + j]
-	}
+	copy(beta, qz[:p])
 	return beta, true
 }
 
-// R (p x p upper, row-major) of sqrt(w) X = QR, and Qᵀ sqrt(w) z. Column-major
-// Householder: on tall designs (n >> p) it is 1.5 to 7 times faster than
-// linalg.qr_decompose_thin, which gathers each column of its row-major matrix.
+// Householder QR of sqrt(w) X (column-major, linalg.qr_factor) and Qᵀ sqrt(w) z
+// (z may be nil). False when a column is a combination of the others: its
+// part orthogonal to them is below 1e-12 of its norm.
 @(private)
-_wqr :: proc(cols: [][]f64, wt, z: []f64) -> (r: []f64, qz: []f64, ok: bool) {
+_wqr_factor :: proc(cols: [][]f64, wt, z: []f64) -> (a: []f64, qraux: []f64, qz: []f64, ok: bool) {
 	n, p := len(wt), len(cols)
 	ta := context.temp_allocator
-	a := make([][]f64, p, ta)
+	a = make([]f64, n * p, ta)
 	sw := make([]f64, n, ta)
 	for v, i in wt {sw[i] = math.sqrt(v)}
 	for c, j in cols {
-		a[j] = make([]f64, n, ta)
-		for i in 0 ..< n {a[j][i] = sw[i] * c[i]}
+		col := a[j * n:(j + 1) * n]
+		for i in 0 ..< n {col[i] = sw[i] * c[i]}
 	}
+	qraux = make([]f64, p, ta)
+	rank, fok := la.qr_factor(a, n, p, qraux, .Fail, 1e-24)
+	if !fok || rank < p {return}
 	qz = make([]f64, n, ta)
-	if z != nil {for i in 0 ..< n {qz[i] = sw[i] * z[i]}}
-	r = make([]f64, p * p, ta)
-	for j in 0 ..< p {
-		col := a[j]
-		orig := 0.0
-		for i in 0 ..< n {orig += cols[j][i] * cols[j][i] * wt[i]}
-		nrm := 0.0
-		for i in j ..< n {nrm += col[i] * col[i]}
-		if !(nrm > 1e-24 * orig) {return nil, nil, false}
-		alpha := -math.copy_sign(math.sqrt(nrm), col[j])
-		col[j] -= alpha
-		vtv := 0.0
-		for i in j ..< n {vtv += col[i] * col[i]}
-		for k in j + 1 ..< p {
-			b := a[k]
-			d := 0.0
-			for i in j ..< n {d += col[i] * b[i]}
-			f := 2 * d / vtv
-			for i in j ..< n {b[i] -= f * col[i]}
-			r[j * p + k] = b[j]
-		}
-		d := 0.0
-		for i in j ..< n {d += col[i] * qz[i]}
-		f := 2 * d / vtv
-		for i in j ..< n {qz[i] -= f * col[i]}
-		r[j * p + j] = alpha
+	if z != nil {
+		for i in 0 ..< n {qz[i] = sw[i] * z[i]}
+		la.qr_qty(a, n, qraux, p, qz)
 	}
-	return r, qz[:p], true
+	return a, qraux, qz, true
+}
+
+// R (p x p upper, row-major) of sqrt(w) X = QR, and the first p entries of
+// Qᵀ sqrt(w) z
+@(private)
+_wqr :: proc(cols: [][]f64, wt, z: []f64) -> (r: []f64, qz: []f64, ok: bool) {
+	n, p := len(wt), len(cols)
+	a, _, q := _wqr_factor(cols, wt, z) or_return
+	r = make([]f64, p * p, context.temp_allocator)
+	for j in 0 ..< p {for i in 0 ..= j {r[i * p + j] = a[j * n + i]}}
+	return r, q[:p], true
 }
 
 // (Xᵀ W X)⁻¹ at mu, from R⁻¹ R⁻ᵀ
@@ -883,24 +872,9 @@ _glm_cov :: proc(m: ^_Glm_Model, mu, muc, dmu: []f64) -> (cov: []f64, ok: bool) 
 @(private)
 _wqr_inv :: proc(cols: [][]f64, wt: []f64) -> (cov: []f64, ok: bool) {
 	p := len(cols)
-	r, _ := _wqr(cols, wt, nil) or_return
-	ri := make([]f64, p * p, context.temp_allocator) // R⁻¹, upper
-	for j in 0 ..< p {
-		ri[j * p + j] = 1 / r[j * p + j]
-		for i := j - 1; i >= 0; i -= 1 {
-			s := 0.0
-			for k in i + 1 ..= j {s += r[i * p + k] * ri[k * p + j]}
-			ri[i * p + j] = -s / r[i * p + i]
-		}
-	}
+	a, _, _ := _wqr_factor(cols, wt, nil) or_return
 	cov = make([]f64, p * p, context.temp_allocator)
-	for i in 0 ..< p {
-		for j in 0 ..< p {
-			s := 0.0
-			for k in max(i, j) ..< p {s += ri[i * p + k] * ri[j * p + k]}
-			cov[i * p + j] = s
-		}
-	}
+	la.qr_r_inverse_cross(a, len(wt), p, cov)
 	return cov, true
 }
 
