@@ -57,6 +57,7 @@ Wotan is a library for data analysis and quantitative finance in Odin. It starte
 - Zero-inflated and hurdle count models, Tobit, beta regression, parametric survival (Weibull, log-normal, log-logistic; right, left and interval censoring), GEE for clustered data
 - Survival analysis: Kaplan–Meier and Nelson–Aalen, log-rank tests (with weights and strata), Cox proportional hazards with (start, stop] data, time-varying covariates, case weights and robust variances, Cox residuals and the proportional-hazards test (`cox.zph`); competing risks: cumulative incidence, Gray's test, Fine–Gray regression
 - Linear mixed models (REML or ML) with random intercepts and slopes
+- Smoothing: lowess, loess (1 to 4 predictors, robust fits, standard errors, anova), B-spline and natural spline bases (`bs`, `ns`, `splineDesign`), smoothing splines (`smooth.spline` with GCV, CV or df), generalized additive models (backfitting with smoothing-spline terms, any GLM family)
 - Effect sizes with confidence intervals (d, g, η², ω², Cramér's V, odds and risk ratios), equivalence tests (TOST), Cochran–Mantel–Haenszel and Breslow–Day tests
 - Robust statistics: trimmed means and Yuen's tests, MAD, Qn and Sn, Huber and Tukey M-estimators
 - Meta-analysis: random-effects models (REML, DerSimonian-Laird, Paule-Mandel and more), meta-regression, subgroups, effect sizes from summary data, Mantel-Haenszel and Peto, Egger, Begg and trim-and-fill, forest and funnel plots
@@ -65,7 +66,7 @@ Wotan is a library for data analysis and quantitative finance in Odin. It starte
 - Works on slices and directly on DataFrame columns
 
 **Time series and linear algebra** (`analytics`, `linalg`)
-- Linear algebra: LU, QR, Cholesky, SVD and symmetric eigen decompositions, eigenvalues of general matrices, with SIMD kernels
+- Linear algebra: LU, QR, Cholesky (also banded), SVD and symmetric eigen decompositions, eigenvalues of general matrices, with SIMD kernels
 - Rolling and exponentially weighted statistics, rolling covariance and PCA
 - ARMA, ARIMA, SARIMA and ARIMAX (regression with ARIMA errors)
 - GARCH with any variance equation (GARCH, GJR, EGARCH) and error distribution (normal, Student-t, GED); regime-switching GARCH
@@ -316,7 +317,7 @@ wotan/
 ├── parquet/            Parquet format: Thrift metadata, encodings, Snappy
 ├── zstd/               Zstandard compression and decompression
 ├── linalg/             matrices and decompositions (LU, QR, SVD, eigen, Cholesky)
-├── stats/              distributions and fitting, hypothesis tests, effect sizes, robust statistics, meta-analysis, ANOVA, repeated measures, agreement, resampling, KDE, GLMs, quantile, robust, ordinal and multinomial regression, count, censored, bounded and clustered regression, survival, mixed models, power, multivariate
+├── stats/              distributions and fitting, hypothesis tests, effect sizes, robust statistics, meta-analysis, ANOVA, repeated measures, agreement, resampling, KDE, GLMs, quantile, robust, ordinal and multinomial regression, count, censored, bounded and clustered regression, survival, mixed models, power, multivariate, smoothing and GAMs
 ├── analytics/          time series, statistical tests, Kalman filters, GARCH
 │   └── ML/             classical machine learning
 ├── tensor/             autograd engine

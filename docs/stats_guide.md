@@ -18,6 +18,7 @@ The `stats` package holds classical statistics:
 - **Meta-analysis:** fixed- and random-effects models with seven estimators of the between-study variance, meta-regression, subgroups, effect sizes from summary data, Mantel-Haenszel and Peto pooling, tests for small-study effects, trim-and-fill, forest and funnel plots.
 - **Power analysis:** power and sample size for t-, z-, ANOVA, chi-squared and F tests, solving for whichever quantity is missing.
 - **Multivariate statistics:** multivariate normal and t probabilities, Hotelling's T² (also with unequal covariances), MANOVA with all four statistics, Box's M, the Mardia, Henze-Zirkler and Royston tests of multivariate normality, and Bartlett's test of sphericity.
+- **Smoothing:** lowess, local regression (loess) with standard errors and tests, B-spline and natural spline bases for regressions, smoothing splines with the smoothness chosen by cross-validation, and generalized additive models.
 
 All of it matches scipy.stats, statsmodels and R, at their accuracy or better.
 
@@ -58,8 +59,9 @@ All of it matches scipy.stats, statsmodels and R, at their accuracy or better.
 33. [Quantile, robust, ordinal and multinomial regression](#33-quantile-robust-ordinal-and-multinomial-regression)
 34. [Count, censored, bounded, survival and clustered regression](#34-count-censored-bounded-survival-and-clustered-regression)
 35. [Survival analysis II: time-varying covariates, diagnostics and competing risks](#35-survival-analysis-ii-time-varying-covariates-diagnostics-and-competing-risks)
-36. [Accuracy and validation](#36-accuracy-and-validation)
-37. [Quick reference](#37-quick-reference)
+36. [Smoothing: lowess, loess, splines and additive models](#36-smoothing-lowess-loess-splines-and-additive-models)
+37. [Accuracy and validation](#37-accuracy-and-validation)
+38. [Quick reference](#38-quick-reference)
 
 ## 1. Setup
 
@@ -3417,7 +3419,257 @@ Conventions:
 
 `ok = false` marks input that cannot be fitted: different lengths, non-finite values, no failure from the cause, collinear columns.
 
-## 36. Accuracy and validation
+## 36. Smoothing: lowess, loess, splines and additive models
+
+Smoothers estimate a curve or surface from noisy data without assuming its form. This section covers five tools, each a port of the R function it is named after:
+
+| Tool | Use it for | R |
+|---|---|---|
+| `lowess` | a quick robust curve through a scatterplot | `lowess` |
+| `loess` | local regression on 1 to 4 predictors, with standard errors and tests | `loess` |
+| `bs_basis`, `ns_basis`, `spline_design` | spline columns for `glm`, `cox_ph` and the other regressions | `splines::bs`, `ns`, `splineDesign` |
+| `smooth_spline` | a smoothing spline with its smoothness chosen by cross-validation or degrees of freedom | `smooth.spline` |
+| `gam` | an additive model: smooth and linear terms, any GLM family | the `gam` package |
+
+```odin
+lw, _ := st.lowess(x, y)                                     // robust scatterplot smoother
+lo, _ := st.loess(y, {x1, x2}, {"x1", "x2"}, {span = 0.5})   // local regression surface
+basis, cols, _ := st.ns_basis(age, {df = 4})                 // spline columns for glm
+ss, _ := st.smooth_spline(x, y)                              // smoothness by GCV
+g, _ := st.gam(y, {age, dose}, {"age", "dose"}, {4, 0}, .Binomial)  // s(age, 4) + dose
+```
+
+### lowess
+
+`lowess(x, y, f, iterations, delta)` is Cleveland's (1979) locally weighted linear regression, as R's `lowess`. Each fitted value comes from a weighted straight-line fit to the fraction `f` of the points nearest to it (2/3 by default). `iterations` robustness steps (3 by default) then downweight points with large residuals. Points closer than `delta` to the last fitted point are interpolated (by default 1% of the range of x). The result holds the x values in increasing order, the smooth at each of them, and the order in which they appeared in the input.
+
+```odin
+speed := []f64{4, 4, 7, 7, 8, 9, 10, 10, 10, 11, 11, 12, 12, 12, 12, 13, 13, 13, 13, 14, 14, 14, 14, 15, 15, 15, 16, 16, 17, 17, 17, 18, 18, 18, 18, 19, 19, 19, 20, 20, 20, 20, 20, 22, 23, 24, 24, 24, 24, 25}
+dist := []f64{2, 10, 4, 22, 16, 10, 18, 26, 34, 17, 28, 14, 20, 24, 28, 26, 34, 34, 46, 26, 36, 60, 80, 20, 26, 54, 32, 40, 32, 40, 50, 42, 56, 76, 84, 36, 46, 68, 32, 48, 52, 56, 64, 66, 54, 70, 92, 93, 120, 85}
+lw, _ := st.lowess(speed, dist)
+defer st.lowess_destroy(&lw)
+for i in 0 ..< 5 {fmt.printf("%.0f -> %.4f   ", lw.x[i], lw.fitted[i])}
+```
+
+```
+4 -> 4.9655   4 -> 4.9655   7 -> 13.1245   7 -> 13.1245   8 -> 15.8586
+```
+
+These are R's cars data: the speeds of 50 cars in mph and the distances they needed to stop, in feet. The examples below use them again.
+
+### loess
+
+`loess(y, x, names, options)` fits a local regression of y on 1 to 4 predictors, as R's `loess`. Around each point it fits a weighted polynomial (linear or quadratic) to the fraction `span` of the data nearest to it. R's implementation is the netlib code of Cleveland, Grosse and Shyu, and wotan ports it:
+- **The surface:** by default the local fits are made only at the vertices of a k-d tree and blended between them (surface `Interpolate`), which is fast for large n. Surface `Direct` makes a local fit at every point.
+- **The statistics:** the equivalent number of parameters, the residual standard error and the degrees of freedom for tests come from Cleveland's approximations (statistics `Approximate`, the default) or from the full n × n operator (`Exact`, O(n³)).
+
+| `Loess_Options` field | Meaning (R's argument) | Default |
+|---|---|---|
+| `span` | fraction of the points in each neighbourhood; above 1 the neighbourhood is all points, with distances stretched | 0.75 |
+| `enp_target` | with `span` = 0: the span that gives about this many equivalent parameters | |
+| `degree` | `.Quadratic`, `.Linear` or `.Constant` | `.Quadratic` |
+| `family` | `.Gaussian` (least squares) or `.Symmetric` (robustness iterations with Tukey's biweight) | `.Gaussian` |
+| `surface`, `statistics`, `trace_hat` | as above; `trace_hat = .Approximate` estimates the trace from the span (large n) | `.Interpolate`, `.Approximate`, `.Exact` |
+| `cell` | a k-d tree cell holds at most n · span · cell points | 0.2 |
+| `iterations` | number of fits with family `.Symmetric` | 4 |
+| `weights` | prior weights | all 1 |
+| `parametric`, `drop_square` | per predictor: globally polynomial ("conditionally parametric"); no square term | none |
+| `no_normalize` | with 2 or more predictors, R scales each by a 10% trimmed standard deviation; this turns that off | |
+
+`loess_predict(&res, x, se, level)` evaluates the surface at new points. With `se`, it also gives standard errors and pointwise intervals from the t distribution with the residual degrees of freedom. With surface `Interpolate`, points outside the range of the data give NaN, as in R. `loess_anova(&a, &b)` compares two fits of the same response with R's approximate F test. `loess_smooth(x, y)` is R's `loess.smooth`: the smooth at 50 equally spaced points, with R's settings for it (span 2/3, degree 1, family symmetric).
+
+The example is the gas data of Cleveland, Grosse and Shyu: the NOx emissions of an engine against its equivalence ratio E. The numbers below match the published output of their netlib test programs:
+
+```odin
+E := []f64{0.831, 1.045, 1.021, 0.970, 0.825, 0.891, 0.71, 0.801, 1.074, 1.148, 1.000, 0.928, 0.767, 0.701, 0.807, 0.902, 0.997, 1.224, 1.089, 0.973, 0.980, 0.665}
+NOx := []f64{4.818, 2.849, 3.275, 4.691, 4.255, 5.064, 2.118, 4.602, 2.286, 0.970, 3.965, 5.344, 3.834, 1.990, 5.199, 5.283, 3.752, 0.537, 1.640, 5.055, 4.937, 1.561}
+gas, _ := st.loess(NOx, {E}, {"E"}, {span = 2.0 / 3.0})
+defer st.loess_destroy(&gas)
+fmt.print(st.loess_summary(&gas, context.temp_allocator))
+p, _ := st.loess_predict(&gas, {{0.665, 0.949, 1.224}}, se = true, level = 0.99)
+defer st.loess_prediction_destroy(&p)
+for i in 0 ..< 3 {fmt.printf("fit %.6f  se %.6f  99%% [%.6f, %.6f]\n", p.fit[i], p.se[i], p.ci_low[i], p.ci_high[i])}
+null, _ := st.loess(NOx, {E}, {"E"}, {span = 1})
+defer st.loess_destroy(&null)
+a, _ := st.loess_anova(&null, &gas)
+fmt.printf("F = %.4f on %.4f and %.3f df, p = %.6g\n", a.statistic, a.df, a.df2, a.p_value)
+```
+
+```
+Number of Observations: 22
+Equivalent Number of Parameters: 5.52
+Residual Standard Error: 0.3404
+Trace of smoother matrix: 6.09  (exact)
+
+Control settings:
+  span     :  0.6666666666666666
+  degree   :  2
+  family   :  gaussian
+  surface  :  interpolate    cell = 0.2
+  normalize:  true
+fit 1.196414  se 0.269436  99% [0.407208, 1.985621]
+fit 5.068747  se 0.140456  99% [4.657338, 5.480156]
+fit 0.523682  se 0.323773  99% [-0.424684, 1.472049]
+F = 10.1397 on 2.5531 and 15.663 df, p = 0.000860102
+```
+
+The smaller span fits the data significantly better than span 1 (p = 0.0009): the curve rises and falls more sharply than a wide neighbourhood can follow.
+
+The result also holds the fitted values, residuals and robustness weights, `one_delta` and `two_delta` (the traces from which the degrees of freedom come), and the number of local fits that needed a pseudoinverse. `loess_from_df` takes the columns of a DataFrame.
+
+### Regression splines: bs, ns and spline_design
+
+A regression spline turns one predictor into several columns, so that an ordinary regression fits a smooth curve in it. Unlike the smoothers above, the result is a model with coefficients, standard errors and tests, and any regression in the package can use it.
+- **`bs_basis(x, options)`:** B-splines of a given degree (cubic by default), as R's `bs`.
+- **`ns_basis(x, options)`:** natural cubic splines, as R's `ns`: linear beyond the boundary knots, so they behave better at the ends of the data.
+
+`Spline_Options` takes `df` (the number of columns; the interior knots are then put at quantiles of x, as R does), or `knots` (interior knots given directly). It also takes `degree` (bs only), `intercept` (keep the first basis column, which you don't want next to a model intercept), and `boundary` (the two boundary knots; by default the range of x). Each procedure returns the basis, which holds the knots, and the columns. `spline_basis_predict` evaluates the same basis at new x. That is what you need for predictions, because the new columns must use the knots of the fit. `spline_basis_names` names the columns.
+
+```odin
+basis, cols, _ := st.ns_basis(speed, {df = 3})
+defer st.spline_basis_destroy(&basis)
+defer st.spline_design_destroy(cols)
+names := st.spline_basis_names(&basis, "ns", context.temp_allocator)
+fit, _ := st.glm(dist, cols, names, .Gaussian)
+defer st.glm_destroy(&fit)
+fmt.printf("interior knots %v, boundary %v\n", basis.knots, basis.boundary)
+for nm, j in fit.names {fmt.printf("%-10s %9.4f\n", nm, fit.params[j])}
+nd, _ := st.spline_basis_predict(&basis, {5, 15, 30})
+defer st.spline_design_destroy(nd)
+pred, _ := st.glm_predict(&fit, nd)
+defer delete(pred)
+fmt.printf("predicted stopping distance at 5, 15, 30 mph: %.3f %.3f %.3f\n", pred[0], pred[1], pred[2])
+```
+
+```
+interior knots [13, 18], boundary [4, 25]
+Intercept     2.5937
+ns1          35.9592
+ns2          96.4442
+ns3          72.9860
+predicted stopping distance at 5, 15, 30 mph: 6.228 38.608 125.102
+```
+
+At 30 mph, beyond the fastest car in the data, the natural spline continues in a straight line.
+
+Beyond the boundary knots, `ns` is linear and `bs` uses R's Taylor expansion at a point a quarter of the way inside the boundary. In the fit itself this happens only when `boundary` is given and some x lies outside it, as in R. `spline_design(knots, x, ord, derivs, outer_ok)` is R's `splineDesign`: the B-spline basis of any order on a knot sequence you give, or its derivatives.
+
+### Smoothing splines
+
+`smooth_spline(x, y, options)` fits R's `smooth.spline`: the cubic spline s that minimises
+
+  Σ wᵢ (yᵢ − s(xᵢ))² + λ ∫ s″(t)² dt
+
+with x scaled to [0, 1]. Large λ gives a straight line; λ near 0 gives a curve through every point. The smoothness can be set in four ways:
+- **chosen by generalized cross-validation:** the default;
+- **chosen by leave-one-out cross-validation:** `criterion = .CV`;
+- **a target number of degrees of freedom:** `df`. The degrees of freedom are the trace of the smoother, from 2 for a line to the number of distinct x values;
+- **given directly:** `spar` (R's scale, λ = r · 256^(3·spar − 1), where r is the ratio of the traces of XᵀWX and the penalty matrix) or `lambda`.
+
+The search for spar is R's: Brent's method over [−1.5, 1.5] (`spar_range`), with R's tolerances.
+
+As in R:
+- **Knots:** with fewer than 50 distinct x values there is a knot at each. With more, a number of knots that grows slowly with n is placed at evenly spaced positions among the sorted distinct values (`smooth_spline_nknots`). `all_knots` puts a knot at every distinct value; `nknots` sets the number.
+- **Merged x values:** x values closer than `tol` (by default 10⁻⁶ times the interquartile range) are merged into one point, with their weights summed and their mean response.
+
+```odin
+ss, _ := st.smooth_spline(speed, dist)   // GCV
+defer st.smooth_spline_destroy(&ss)
+fmt.printf("spar %.7f  lambda %.7f  (%d iterations)\n", ss.spar, ss.lambda, ss.iterations)
+fmt.printf("df %.6f  penalised RSS %.3f  GCV %.4f\n", ss.df, ss.pen_crit, ss.cv_crit)
+s10, _ := st.smooth_spline(speed, dist, {df = 10})
+defer st.smooth_spline_destroy(&s10)
+v, _ := st.smooth_spline_predict(&s10, {12, 21, 30})
+d1, _ := st.smooth_spline_predict(&s10, {12, 21, 30}, deriv = 1)
+defer delete(v)
+defer delete(d1)
+fmt.printf("df 10: spar %.4f; at 12, 21, 30 mph: %.3f %.3f %.3f; slopes %.3f %.3f %.3f\n", s10.spar, v[0], v[1], v[2], d1[0], d1[1], d1[2])
+```
+
+```
+spar 0.7801305  lambda 0.1112206  (11 iterations)
+df 2.635278  penalised RSS 4187.776  GCV 244.1044
+df 10: spar 0.3541; at 12, 21, 30 mph: 25.727 54.198 124.027; slopes 6.841 5.278 5.800
+```
+
+These are the numbers R prints for `smooth.spline(speed, dist)`. GCV prefers a nearly straight curve (2.6 degrees of freedom).
+
+The result holds:
+- **per distinct x:** the smooth (`y`), the summed weights (`w`), the mean response (`yin`) and the leverages (`lev`);
+- **per input point:** `fitted` and `residuals`;
+- **the smoothing parameter:** `spar`, `lambda`, `df`;
+- **the criteria:** `crit` is the one the search minimised (for a df target it is 3 + (target − df)², as in R), `cv_crit` the GCV or CV score and `pen_crit` the weighted residual sum of squares;
+- **the spline itself:** `knots` and `coef`.
+
+`smooth_spline_predict(&res, x, deriv)` evaluates the spline or its first three derivatives. Beyond the data it is linear for `deriv` 0, the end slope for `deriv` 1 and 0 for higher derivatives, as in R.
+
+Some behaviour follows R and is worth knowing:
+- **The returned fit is the last one evaluated by the search.** It is within the search tolerance of the reported spar.
+- **A large spar can fail to factor.** When the search or a given spar of 0.5 or more reaches a λ so large that the penalised system cannot be factored, R falls back to the mean (df = 1) with a warning. wotan does the same and sets `flat`. A given λ that fails, or a small spar that fails, returns `ok = false`.
+- **The spar range may need widening.** With `all_knots` on 20,000 or more points, the default spar range cannot reach a small df, and R and wotan both stop at the end of the range; widen `spar_range`.
+
+### Generalized additive models
+
+`gam(y, x, names, df, family, options)` fits an additive model, as R's `gam` package by Hastie:
+
+  g(E[y]) = β₀ + Σ fⱼ(xⱼ)
+
+with each fⱼ either linear (`df[j] = 0`) or a smoothing spline with `df[j]` degrees of freedom (R's `s(x, df)`). The fit is R's: backfitting of the smooths inside the local scoring (IRLS) iterations of a GLM. The families are those of `glm` except the negative binomial, with any link (`options.link`); options also take prior weights (trials for the binomial), an offset and the iteration controls.
+
+A smooth term includes its linear part: the coefficient of x in `coefficients` is the linear trend, and `smooth[j]` is the nonlinear part with mean 0 and no linear trend. Its degrees of freedom split into 1 for the linear part and `nl_df[j]` (about df − 1) for the rest.
+
+The example is R's kyphosis data: whether a spinal deformity was present after surgery in 81 children, against their age in months and the number of vertebrae involved:
+
+```odin
+kyphosis := []f64{0, 0, 1, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 1, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 1, 0}
+age := []f64{71, 158, 128, 2, 1, 1, 61, 37, 113, 59, 82, 148, 18, 1, 168, 1, 78, 175, 80, 27, 22, 105, 96, 131, 15, 9, 8, 100, 4, 151, 31, 125, 130, 112, 140, 93, 1, 52, 20, 91, 73, 35, 143, 61, 97, 139, 136, 131, 121, 177, 68, 9, 139, 2, 140, 72, 2, 120, 51, 102, 130, 114, 81, 118, 118, 17, 195, 159, 18, 15, 158, 127, 87, 206, 11, 178, 157, 26, 120, 42, 36}
+number := []f64{3, 3, 4, 5, 4, 2, 2, 3, 2, 6, 5, 3, 5, 4, 3, 3, 6, 5, 5, 4, 2, 6, 3, 2, 7, 5, 3, 3, 3, 2, 3, 2, 5, 3, 5, 3, 3, 5, 6, 5, 5, 3, 9, 4, 3, 3, 4, 5, 3, 2, 5, 2, 10, 2, 4, 5, 3, 5, 7, 3, 4, 7, 4, 3, 4, 4, 2, 4, 4, 5, 5, 4, 4, 4, 3, 4, 3, 7, 2, 7, 4}
+fit, _ := st.gam(kyphosis, {age, number}, {"age", "number"}, {4, 0}, .Binomial)
+defer st.gam_destroy(&fit)
+fmt.print(st.gam_summary(&fit, context.temp_allocator))
+p, _ := st.gam_predict(&fit, {{12, 100, 200}, {4, 4, 4}}, response = true)
+defer delete(p)
+fmt.printf("P(kyphosis) at 12, 100, 200 months with 4 vertebrae: %.4f %.4f %.4f\n", p[0], p[1], p[2])
+```
+
+```
+Generalized additive model: binomial family
+(Dispersion Parameter for binomial family taken to be 1)
+    Null Deviance: 83.2345 on 80 degrees of freedom
+Residual Deviance: 63.1073 on 75 degrees of freedom
+AIC: 75.1072
+Number of Local Scoring Iterations: 9
+
+Anova for Parametric Effects
+                       Df       Sum Sq      Mean Sq    F value       Pr(>F)
+age                     1     0.381786     0.381786     0.4459       0.5063
+number                  1       7.4412       7.4412     8.6914      0.00426
+Residuals              75      64.2116     0.856154
+
+Anova for Nonparametric Effects
+                  Npar Df Npar Chisq       P(Chi)
+age               2.99998     5.8993       0.1166
+P(kyphosis) at 12, 100, 200 months with 4 vertebrae: 0.0365 0.3658 0.0101
+```
+
+The risk rises with age up to about 100 months and falls again. A linear term in age cannot show that, and indeed its linear part alone is not significant (p = 0.51).
+
+The two tables are those of R's `summary`, also available as values from `gam_anova`:
+- **Parametric effects:** sequential sums of squares of the working linear fit.
+- **Nonparametric effects:** a test of each smooth's nonlinear part. The statistic is chi-squared for the binomial and Poisson, and F with the estimated dispersion otherwise. R prints a p-value below 1e-16 as 0, because it computes 1 − F(x); wotan computes the upper tail directly.
+
+Predictions:
+- **`gam_predict(&fit, x, response)`:** the additive predictor, or the mean with `response`, at new points.
+- **`gam_predict_terms`:** R's `predict(type = "terms")`, each predictor's contribution. Linear parts are centred at the predictor's mean when the model has an intercept.
+
+As in R, a smooth at new x is the smoothing spline refitted to its partial residuals and evaluated there, linear beyond the data. Offsets are not added to predictions. `gam_from_df` takes DataFrame columns; a String predictor enters as indicator columns and cannot be smoothed.
+
+Some behaviour follows the gam package:
+- **Rounding:** smoothed predictors are rounded to 6 significant digits before fitting.
+- **Degrees of freedom:** the df of each smooth is matched in the first backfitting sweep of every local scoring step, and later sweeps keep that smoothing parameter.
+- **Aliased columns:** a linear column that is a combination of the others is left out (its coefficient is NaN; the package stores 0).
+
+## 37. Accuracy and validation
 
 ### Distributions
 
@@ -3784,7 +4036,32 @@ The references are 60-digit mpmath implementations written from the definitions:
 
 `stats_survival_more_test` checks these against the references (tolerance 1e-12) and R's printed values (half a unit in the last printed digit).
 
-## 37. Quick reference
+### Smoothing
+
+Where possible the reference is R's own code: R's C and Fortran for `loess` and `smooth.spline`, and the `gam` package's Fortran. scikit-misc ships the netlib loess code. The R sources of `smooth.spline` and of the `gam` package were compiled here and driven from Python as R drives them. Independent 40-digit implementations written from the algorithms check the numerics, and R's published outputs anchor both.
+
+- **lowess:** R's outputs (statsmodels' R result files, R's regression tests) agree to 1.3e-14.
+- **loess (186 cases):** 1 to 4 predictors, every option, weights, robustness iterations, predictions with standard errors.
+  - Against the 40-digit port (78 cases), the largest relative error is 9e-12, in robustness weights near the biweight's cutoff.
+  - Against scikit-misc (108 cases): 3.7e-13.
+  - The published netlib test outputs for the gas data, anova included, agree to their printed digits. The `madeup` example agrees to 3e-6, because its data file is rounded; on the same rounded data wotan and the netlib code agree to 3e-14.
+- **bs / ns / spline_design:**
+  - R's `bs` vectors (patsy's test data, 20 digits) agree to 1.6e-15.
+  - bs and ns against a 40-digit Cox-de Boor and Householder reference: 2.2e-15, including extrapolation, ties and x near 1e4.
+  - `spline_design` with derivatives, repeated knots and `outer_ok`: 3e-16.
+- **smooth_spline (182 cases against R's compiled code):**
+  - With spar or λ given, the fit, leverages, coefficients and criteria agree to 1e-11. wotan and R are equally accurate against a 40-digit dense solve of the penalised fit (1.5e-11 and 1.4e-11); both lose digits alike at extreme λ.
+  - When spar is searched, wotan takes the same number of Brent iterations as R. It ends within 4e-6 of R's λ, the rounding noise of a flat criterion.
+  - Only degenerate searches take a different path: GCV with 12 or fewer points, where df → n gives 0/0, and settings where the GCV denominator crosses 0. R's own tests note these are platform-dependent.
+  - The 127 values R prints in its examples (cars, y18) agree to every printed digit.
+- **gam (45 cases against the package's compiled Fortran):** within 1e-8, with the same local scoring iterations. The package's published test results (`gam-results.RDS`: the kyphosis and `gam.data` fits, the summary tables, predictions at new data) agree within 3e-10.
+- **Banded Cholesky kernels** (`linalg`): the in-band inverse agrees with the closed form for second differences to 5e-15, and with a dense inverse to 2e-16.
+
+lowess on 100,000 points takes 0.15 s, and loess 0.06 s with 1 predictor or 0.28 s with 2. bs/ns with 10 df take 0.015 s. `smooth_spline` takes 0.12 s by GCV, or 0.5 s with a knot at every point. `gam` takes 0.37 s for a Gaussian model with one smooth, and 1.6 s for a binomial model.
+
+`stats_smoothing_test` checks these against the references: tolerance 1e-10 for loess and for smoothing splines with λ given, the search's 1e-6 for searched spar, 1e-7 for gam, and half a unit in the last printed digit for R's printed values. `linalg_kernels_test` checks the band kernels.
+
+## 38. Quick reference
 
 ### Distributions
 
@@ -4086,3 +4363,24 @@ Types and constants: `Count_Dist`, `Zero_Count_Options`, `Zero_Count_Result`, `T
 | `fine_gray_cif(&res, x, t)` | F(t \| x) for one subject |
 
 Types: `Cox_Variance`, `Cox_Data`, `Na_Ties`, `Na_Options`, `Na_Result`, `Cox_Residual_Type`, `Cox_Residuals`, `Cox_Zph_Transform`, `Cox_Zph_Result`, `Cif_Options`, `Cif_Curve`, `Gray_Test`, `Cif_Result`, `Fine_Gray_Options`, `Fine_Gray_Result`.
+
+### Smoothing
+
+| Procedure | Returns |
+|---|---|
+| `lowess(x, y, f, iterations, delta)` | `Lowess_Result`: sorted x, the smooth, the input order; free with `lowess_destroy` |
+| `loess(y, x, names, options)`, `loess_from_df(&df, response, predictors, options, weights)` | `Loess_Result`; free with `loess_destroy` |
+| `loess_predict(&res, x, se, level)` | `Loess_Prediction`: fit, standard errors, intervals; free with `loess_prediction_destroy` |
+| `loess_anova(&a, &b)`, `loess_summary(&res)` | F test of two fits; text summary |
+| `loess_smooth(x, y, span, degree, family, evaluation)` | grid and smooth (R's `loess.smooth`) |
+| `bs_basis(x, options)`, `ns_basis(x, options)` | `Spline_Basis` and its columns; free with `spline_basis_destroy`, `spline_design_destroy` |
+| `spline_basis_predict(&basis, x)`, `spline_basis_names(&basis, prefix)` | columns at new x; column names |
+| `spline_design(knots, x, ord, derivs, outer_ok)` | B-spline basis or derivatives (R's `splineDesign`) |
+| `smooth_spline(x, y, options)`, `smooth_spline_from_df(&df, x, y, options, weights)` | `Smooth_Spline_Result`; free with `smooth_spline_destroy` |
+| `smooth_spline_predict(&res, x, deriv)` | the spline or a derivative at x |
+| `smooth_spline_nknots(n)` | R's number of knots for n distinct x |
+| `gam(y, x, names, df, family, options)`, `gam_from_df(&df, response, predictors, df, family, options, weights, offset)` | `Gam_Result`; free with `gam_destroy` |
+| `gam_predict(&res, x, response)`, `gam_predict_terms(&res, x)` | predictions at new points; per-term contributions |
+| `gam_anova(&res)`, `gam_summary(&res)` | `Gam_Anova` (free with `gam_anova_destroy`); text summary |
+
+Types: `Lowess_Result`, `Loess_Degree`, `Loess_Family`, `Loess_Surface`, `Loess_Statistics`, `Loess_Trace_Hat`, `Loess_Options`, `Loess_Result`, `Loess_Prediction`, `Spline_Kind`, `Spline_Options`, `Spline_Basis`, `Smooth_Spline_Criterion`, `Smooth_Spline_Options`, `Smooth_Spline_Result`, `Gam_Options`, `Gam_Result`, `Gam_Anova`, `Gam_Anova_Row`, `Gam_Npar_Row`.
