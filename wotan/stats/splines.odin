@@ -468,12 +468,16 @@ _spl_init :: proc(sp: ^_Spl, knots: []f64, ord: int) {
 
 @(private)
 _spl_cursor :: proc(sp: ^_Spl, x: f64) -> int {
-	sp.curs = -1
+	// the first knot > x; without one, the last knot if it equals x
 	sp.boundary = false
-	for i in 0 ..< sp.nknots {
-		if sp.knots[i] >= x {sp.curs = i}
-		if sp.knots[i] > x {break}
+	lo, hi := 0, sp.nknots
+	for lo < hi {
+		mid := (lo + hi) / 2
+		if sp.knots[mid] > x {hi = mid} else {lo = mid + 1}
 	}
+	sp.curs = lo
+	if lo ==
+	   sp.nknots {sp.curs = sp.nknots - 1 if sp.nknots > 0 && sp.knots[sp.nknots - 1] == x else -1}
 	if sp.curs > sp.nknots - sp.order {
 		last := sp.nknots - sp.order
 		if x == sp.knots[last] {sp.boundary = true; sp.curs = last}

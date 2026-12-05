@@ -317,6 +317,84 @@ qr_r_inverse_cross :: proc(a: []f64, m: int, rank: int, cov: []f64, cols: []int 
 }
 
 // ---------------------------------------------------------------------------
+// Banded Cholesky (LINPACK dpbfa layout)
+// ---------------------------------------------------------------------------
+
+// A symmetric positive definite n x n matrix with m bands above the diagonal
+// is stored as its upper band, column by column: entry (i, j), j-m <= i <= j,
+// at abd[j*(m+1) + m + i - j], so the diagonal is abd[j*(m+1) + m]. Entries
+// of the first columns that fall outside the matrix are not referenced.
+
+// A = RᵀR in place (R upper triangular with the same band), LINPACK's dpbfa.
+// False (abd partly factored) unless every pivot is positive.
+band_chol_factor :: proc(abd: []f64, n, m: int) -> bool {
+	ld := m + 1
+	for j in 0 ..< n {
+		s := 0.0
+		r0 := max(j - m, 0)
+		for i in r0 ..< j {
+			// R[i][j] = (A[i][j] - sum over r < i of R[r][i] R[r][j]) / R[i][i]
+			dot := 0.0
+			for r in r0 ..< i {dot += abd[i * ld + m + r - i] * abd[j * ld + m + r - j]}
+			t := (abd[j * ld + m + i - j] - dot) / abd[i * ld + m]
+			abd[j * ld + m + i - j] = t
+			s += t * t
+		}
+		s = abd[j * ld + m] - s
+		if !(s > 0) {return false}
+		abd[j * ld + m] = math.sqrt(s)
+	}
+	return true
+}
+
+// (RᵀR) x = b in place from the factor of band_chol_factor (LINPACK dpbsl)
+band_chol_solve :: proc(abd: []f64, n, m: int, b: []f64) {
+	ld := m + 1
+	for k in 0 ..< n {
+		t := 0.0
+		for r in max(k - m, 0) ..< k {t += abd[k * ld + m + r - k] * b[r]}
+		b[k] = (b[k] - t) / abd[k * ld + m]
+	}
+	for k := n - 1; k >= 0; k -= 1 {
+		b[k] /= abd[k * ld + m]
+		t := -b[k]
+		for r in max(k - m, 0) ..< k {b[r] += t * abd[k * ld + m + r - k]}
+	}
+}
+
+// The entries of (RᵀR)⁻¹ inside the band, in the same layout as abd, from
+// the factor of band_chol_factor without forming the inverse: the
+// recursion of Hutchinson and de Hoog in the form of R's sinerp (which
+// smooth.spline uses for leverages), with c_k = R[j][j+k] / R[j][j]:
+// Σ[j][l] = -Σ_k c_k Σ[j+k][l] and Σ[j][j] = 1/R[j][j]² + Σ_k Σ_l c_k c_l Σ[j+k][j+l].
+band_chol_inverse_band :: proc(abd: []f64, n, m: int, sig: []f64) {
+	ld := m + 1
+	S :: #force_inline proc(sig: []f64, ld, m, i, j: int) -> f64 {
+		a, b := min(i, j), max(i, j)
+		return sig[b * ld + m + a - b]
+	}
+	c: [64]f64
+	assert(m < len(c))
+	for j := n - 1; j >= 0; j -= 1 {
+		c0 := 1 / abd[j * ld + m]
+		kmax := min(m, n - 1 - j)
+		for k in 1 ..= kmax {c[k] = abd[(j + k) * ld + m - k] * c0}
+		// sums run from the farthest band inwards, as sinerp
+		for l in 1 ..= kmax {
+			s := 0.0
+			for k := kmax; k >= 1; k -= 1 {s += c[k] * S(sig, ld, m, j + k, j + l)}
+			sig[(j + l) * ld + m - l] = 0 - s
+		}
+		d := c0 * c0
+		for k := kmax; k >= 1; k -= 1 {
+			d += c[k] * c[k] * S(sig, ld, m, j + k, j + k)
+			for l := k - 1; l >= 1; l -= 1 {d += 2 * c[k] * c[l] * S(sig, ld, m, j + k, j + l)}
+		}
+		sig[j * ld + m] = d
+	}
+}
+
+// ---------------------------------------------------------------------------
 // One-sided Jacobi SVD
 // ---------------------------------------------------------------------------
 
