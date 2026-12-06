@@ -16,9 +16,9 @@
 
 ---
 
-Wotan is a library for data analysis and quantitative finance in Odin. It started as a typed DataFrame and grew into a toolkit covering classical statistics, time series, classical ML, a small autograd and deep learning stack, and a large set of finance models. It has no Python runtime dependency. The only external library is libcurl, used for HTTP requests. Parquet, Excel and PNG are read and written in pure Odin, including the Snappy and Zstandard codecs.
+Wotan is a library for data analysis, statistics and quantitative finance in Odin. It started as a typed DataFrame and grew into a toolkit covering classical statistics, time series, classical ML, a small autograd and deep learning stack, and a large set of finance models. It has no Python runtime dependency. The only external library is libcurl, used for HTTP requests. Parquet, Excel and PNG are read and written in pure Odin, including the Snappy and Zstandard codecs.
 
-> **Status:** Wotan covers a lot of ground, but it is still a work in progress. APIs can change between commits and documentation is thin in places. Most modules are checked against reference implementations (QuantLib, statsmodels, SciPy, R, scikit-learn, PyTorch, Hugging Face, and high-precision mpmath values) in the test suite. Bug reports and feedback are very welcome.
+> **Status:** Wotan covers a lot of ground, but it is still a work in progress. APIs can change between commits and documentation is thin in places. Most modules are checked against reference implementations (QuantLib, statsmodels, SciPy, R, scikit-learn, PyTorch, Hugging Face, and high-precision mpmath values) in the test suite. Bug reports and feedback are very welcome. Planned Version 1.0 is tied to the arrival of Odin 1.0, since this will guarantee a high degree of stability. Recently a few breaking changes in the Odin compiler has force me to stay up to date.
 >
 > **Compiler:** Wotan needs Odin **dev-2026-12 or newer**. Older compilers fail to build it. See [Requirements](#requirements).
 
@@ -384,6 +384,14 @@ These are areas where Wotan is known to be incomplete:
 - **Validation:** most modules are tested against reference libraries (see [Tests](#tests)). The ML-for-finance models are mostly checked by examples rather than references; the behavioural finance models reproduce their papers' published tables and examples. Nothing has been validated for production trading or risk use.
 - **Memory management:** ownership is explicit, as is usual in Odin. Most objects need a matching `destroy_*` or `*_free` call.
 
+## Current and Future Wotan Projects
+I plan to build a little Ecosystem around Wotan.
+- **Skald:** A TTS Voice Clone CLI Tool powered by Wotan https://github.com/benes83-fra/skald.
+Skald is currently in a state of Training and active Development. This might change a lot up onto a working PoC.
+- **Wotan's Runebook:** The Wotan version of the Jupyter Notebook that greatly accelaterate Python's rise to the *de facto* Data Language. Development will start once the HTTP module is introduced into the Odin Standard Library
+
+Additionally, I think about a real time Quant Dashboard utilizing Wotan excessive Quant Finance utilities.
+Further ideas might target an Android App for Wotan, but I am clear on the scope yet
 ## Contributing
 
 Contributions, bug reports and feature requests are welcome. Please open an issue or a pull request. When you add a feature, please also add a test in `tests/` that shows how to use it.
