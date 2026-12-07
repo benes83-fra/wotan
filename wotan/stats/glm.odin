@@ -61,7 +61,8 @@ Glm_Result :: struct {
 	ci_low:         []f64,
 	ci_high:        []f64,
 	cov:            []f64, // covariance of the parameters, p x p row-major, scaled
-	fitted:         []f64, // mu of every observation (proportions for Binomial)
+	fitted:           []f64, // mu of every observation (proportions for Binomial)
+	linear_predictor: []f64, // eta = X beta + offset
 	n:              int,
 	df_model:       f64, // parameters besides the intercept
 	df_resid:       f64, // n - parameters
@@ -75,6 +76,15 @@ Glm_Result :: struct {
 	alpha:          f64, // Negative_Binomial's alpha (estimated or given); 0 otherwise
 	iterations:     int,
 	converged:      bool,
+	data:           Glm_Data, // the fitted data, for residuals, influence measures and refits
+}
+
+// The data of a fit, kept by glm (copies).
+Glm_Data :: struct {
+	x:      []f64, // design, n x p column-major: column j is x[j*n:(j+1)*n], the intercept column first
+	y:      []f64, // response on the family's scale (proportions for Binomial with trials)
+	prior:  []f64, // prior weights: the trials for Binomial with trials, otherwise 1
+	offset: []f64, // nil without an offset
 }
 
 // Fits a GLM of y on the columns x[j] (one slice per predictor, all of
@@ -252,6 +262,12 @@ glm :: proc(
 	res.fitted = make([]f64, n, allocator)
 	_glm_eta(&m, beta, eta)
 	for i in 0 ..< n {res.fitted[i], _, _ = _linkinv(link, eta[i])}
+	res.linear_predictor = slice.clone(eta, allocator)
+	res.data.x = make([]f64, n * p, allocator)
+	for c, j in m.cols {copy(res.data.x[j * n:(j + 1) * n], c)}
+	res.data.y = slice.clone(m.y, allocator)
+	res.data.prior = slice.clone(m.prior, allocator)
+	if m.offset != nil {res.data.offset = slice.clone(m.offset, allocator)}
 	return res, true
 }
 
@@ -352,6 +368,11 @@ glm_destroy :: proc(r: ^Glm_Result, allocator := context.allocator) {
 	delete(r.ci_high, allocator)
 	delete(r.cov, allocator)
 	delete(r.fitted, allocator)
+	delete(r.linear_predictor, allocator)
+	delete(r.data.x, allocator)
+	delete(r.data.y, allocator)
+	delete(r.data.prior, allocator)
+	delete(r.data.offset, allocator)
 	r^ = {}
 }
 
@@ -635,10 +656,27 @@ _variance :: proc(f: Family, mu, muc, alpha: f64) -> f64 {
 @(private)
 _xlogx :: #force_inline proc(x, m: f64) -> f64 {return 0 if x == 0 else x * math.ln(x / m)}
 
+// x ln(x / m) - e for e = x - m, without the cancellation of its two terms
+// when x is near m: m ((1 + r) log1p(r) - r), r = e / m
+@(private)
+_xlogx_m :: proc(x, m, e: f64) -> f64 {
+	if x == 0 {return m}
+	r := e / m
+	if abs(r) > 0.5 {return _xlogx(x, m) - e}
+	return m * (log1pmx(r) + r * math.log1p(r))
+}
+
 @(private)
 _glm_deviance :: proc(m: ^_Glm_Model, mu, muc: []f64) -> f64 {
 	s: _Sum
-	for i in 0 ..< len(mu) {
+	for i in 0 ..< len(mu) {_sum_add(&s, _glm_unit_deviance(m, mu, muc, i))}
+	return _sum(s)
+}
+
+// the deviance contribution of observation i, prior weight included
+@(private)
+_glm_unit_deviance :: proc(m: ^_Glm_Model, mu, muc: []f64, i: int) -> f64 {
+	{
 		y, u := m.y[i], mu[i]
 		e := _resid(m, mu, i)
 		d: f64
@@ -646,21 +684,19 @@ _glm_deviance :: proc(m: ^_Glm_Model, mu, muc: []f64) -> f64 {
 		case .Gaussian:
 			d = e * e
 		case .Binomial:
-			d = 2 * (_xlogx(y, u) + _xlogx(m.yc[i], muc[i]))
+			d = 2 * (_xlogx_m(y, u, e) + _xlogx_m(m.yc[i], muc[i], -e))
 		case .Poisson:
-			d = 2 * (_xlogx(y, u) - e)
+			d = 2 * _xlogx_m(y, u, e)
 		case .Gamma:
-			r := e / u
-			d = 2 * (r - math.log1p(r))
+			d = -2 * log1pmx(e / u)
 		case .Inverse_Gaussian:
 			d = e * e / (y * u * u)
 		case .Negative_Binomial:
-			a := m.alpha
-			d = 2 * (_xlogx(y, u) - (y + 1 / a) * math.log1p(a * (y - u) / (1 + a * u)))
+			th := 1 / m.alpha
+			d = 2 * (_xlogx_m(y, u, e) - _xlogx_m(y + th, u + th, e))
 		}
-		_sum_add(&s, m.prior[i] * d)
+		return m.prior[i] * d
 	}
-	return _sum(s)
 }
 
 @(private)
