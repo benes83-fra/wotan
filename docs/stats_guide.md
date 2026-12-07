@@ -2,6 +2,7 @@
 
 The `stats` package holds classical statistics:
 - **Probability distributions** and the special functions behind them: densities, cumulative probabilities and their tails, quantiles, moments and random draws for 25 distributions, among them the noncentral t, chi-squared and F, the Weibull, the extreme value distributions and the hypergeometric.
+- **Descriptive statistics:** quantiles of all nine types, skewness and kurtosis with their standard errors, the empirical distribution function, weighted means and variances, and one-call summaries of samples and DataFrame columns.
 - **Fitting distributions:** maximum likelihood estimates with standard errors for 18 distributions, and probability (Q-Q) plots.
 - **Hypothesis tests:** t- and z-tests, tests and intervals for proportions, chi-squared and Fisher's exact test, rank tests, Kolmogorov-Smirnov and normality tests, tests for equal variances, correlation tests, and corrections for multiple testing.
 - **Analysis of variance:** one-way ANOVA (classical, Welch, Brown-Forsythe), factorial ANOVA with Type I, II or III sums of squares, effect sizes, and Tukey's HSD, Games-Howell and Dunnett comparisons.
@@ -19,6 +20,7 @@ The `stats` package holds classical statistics:
 - **Power analysis:** power and sample size for t-, z-, ANOVA, chi-squared and F tests, solving for whichever quantity is missing.
 - **Multivariate statistics:** multivariate normal and t probabilities, Hotelling's T² (also with unequal covariances), MANOVA with all four statistics, Box's M, the Mardia, Henze-Zirkler and Royston tests of multivariate normality, and Bartlett's test of sphericity.
 - **Smoothing:** lowess, local regression (loess) with standard errors and tests, B-spline and natural spline bases for regressions, smoothing splines with the smoothness chosen by cross-validation, and generalized additive models.
+- **Diagnostics, nonlinear regression and model selection:** influence measures and variance inflation factors for GLMs, nonlinear least squares with profile confidence intervals, single-term deletions and additions, stepwise selection by AIC or BIC, and information criteria for any model.
 
 All of it matches scipy.stats, statsmodels and R, at their accuracy or better.
 
@@ -32,36 +34,38 @@ All of it matches scipy.stats, statsmodels and R, at their accuracy or better.
 6. [Random draws](#6-random-draws)
 7. [Special functions](#7-special-functions)
 8. [Fitting distributions and probability plots](#8-fitting-distributions-and-probability-plots)
-9. [Hypothesis tests: conventions](#9-hypothesis-tests-conventions)
-10. [Means](#10-means)
-11. [Proportions and counts](#11-proportions-and-counts)
-12. [Rank tests](#12-rank-tests)
-13. [Distribution and normality tests](#13-distribution-and-normality-tests)
-14. [Variances and correlation](#14-variances-and-correlation)
-15. [Multiple testing](#15-multiple-testing)
-16. [Tests on DataFrame columns](#16-tests-on-dataframe-columns)
-17. [Analysis of variance](#17-analysis-of-variance)
-18. [Paired and matched outcomes](#18-paired-and-matched-outcomes)
-19. [Repeated measures](#19-repeated-measures)
-20. [Agreement between raters and Dunn's test](#20-agreement-between-raters-and-dunns-test)
-21. [Permutation tests and the bootstrap](#21-permutation-tests-and-the-bootstrap)
-22. [Kernel density estimation](#22-kernel-density-estimation)
-23. [Generalized linear models](#23-generalized-linear-models)
-24. [Survival analysis](#24-survival-analysis)
-25. [Linear mixed models](#25-linear-mixed-models)
-26. [Effect sizes with confidence intervals](#26-effect-sizes-with-confidence-intervals)
-27. [Equivalence tests](#27-equivalence-tests)
-28. [Stratified 2 x 2 tables](#28-stratified-2-x-2-tables)
-29. [Robust statistics](#29-robust-statistics)
-30. [Meta-analysis](#30-meta-analysis)
-31. [Power analysis](#31-power-analysis)
-32. [Multivariate statistics](#32-multivariate-statistics)
-33. [Quantile, robust, ordinal and multinomial regression](#33-quantile-robust-ordinal-and-multinomial-regression)
-34. [Count, censored, bounded, survival and clustered regression](#34-count-censored-bounded-survival-and-clustered-regression)
-35. [Survival analysis II: time-varying covariates, diagnostics and competing risks](#35-survival-analysis-ii-time-varying-covariates-diagnostics-and-competing-risks)
-36. [Smoothing: lowess, loess, splines and additive models](#36-smoothing-lowess-loess-splines-and-additive-models)
-37. [Accuracy and validation](#37-accuracy-and-validation)
-38. [Quick reference](#38-quick-reference)
+9. [Descriptive statistics](#9-descriptive-statistics)
+10. [Hypothesis tests: conventions](#10-hypothesis-tests-conventions)
+11. [Means](#11-means)
+12. [Proportions and counts](#12-proportions-and-counts)
+13. [Rank tests](#13-rank-tests)
+14. [Distribution and normality tests](#14-distribution-and-normality-tests)
+15. [Variances and correlation](#15-variances-and-correlation)
+16. [Multiple testing](#16-multiple-testing)
+17. [Tests on DataFrame columns](#17-tests-on-dataframe-columns)
+18. [Analysis of variance](#18-analysis-of-variance)
+19. [Paired and matched outcomes](#19-paired-and-matched-outcomes)
+20. [Repeated measures](#20-repeated-measures)
+21. [Agreement between raters and Dunn's test](#21-agreement-between-raters-and-dunns-test)
+22. [Permutation tests and the bootstrap](#22-permutation-tests-and-the-bootstrap)
+23. [Kernel density estimation](#23-kernel-density-estimation)
+24. [Generalized linear models](#24-generalized-linear-models)
+25. [Survival analysis](#25-survival-analysis)
+26. [Linear mixed models](#26-linear-mixed-models)
+27. [Effect sizes with confidence intervals](#27-effect-sizes-with-confidence-intervals)
+28. [Equivalence tests](#28-equivalence-tests)
+29. [Stratified 2 x 2 tables](#29-stratified-2-x-2-tables)
+30. [Robust statistics](#30-robust-statistics)
+31. [Meta-analysis](#31-meta-analysis)
+32. [Power analysis](#32-power-analysis)
+33. [Multivariate statistics](#33-multivariate-statistics)
+34. [Quantile, robust, ordinal and multinomial regression](#34-quantile-robust-ordinal-and-multinomial-regression)
+35. [Count, censored, bounded, survival and clustered regression](#35-count-censored-bounded-survival-and-clustered-regression)
+36. [Survival analysis II: time-varying covariates, diagnostics and competing risks](#36-survival-analysis-ii-time-varying-covariates-diagnostics-and-competing-risks)
+37. [Smoothing: lowess, loess, splines and additive models](#37-smoothing-lowess-loess-splines-and-additive-models)
+38. [Regression diagnostics, nonlinear least squares and model selection](#38-regression-diagnostics-nonlinear-least-squares-and-model-selection)
+39. [Accuracy and validation](#39-accuracy-and-validation)
+40. [Quick reference](#40-quick-reference)
 
 ## 1. Setup
 
@@ -70,7 +74,7 @@ import st "wotan/stats"
 import "core:fmt"
 ```
 
-The distributions and special functions allocate nothing except `sample`, which returns a slice to `delete`. The tests take slices and return their results by value; their scratch memory comes from `context.temp_allocator` and is released before they return. The fits of section 8 return their results by value, while its probability plots return memory to free. Otherwise only `p_adjust`, the DataFrame helpers of section 16, the ANOVA tables, Tukey's HSD, Games-Howell and Dunnett results (section 17), `paired_table` (section 18), the repeated-measures ANOVA results (section 19), Dunn's test (section 20), the permutation and bootstrap results when they keep their distributions (section 21), the density estimates and the slices from `kde_evaluate`, `kde_grid`, `kde_sample` and `gaussian_kde_sample` (section 22), the GLM results (section 23) and the regressions of sections 33 and 34, the survival results (sections 24 and 35), the mixed model results (section 25) and, in section 30, the effect sizes, meta-regressions, predictions, subgroups, trim-and-fill and leave-one-out results return memory to free. The power calculations of section 31 allocate nothing.
+The distributions and special functions allocate nothing except `sample`, which returns a slice to `delete`. The tests take slices and return their results by value; their scratch memory comes from `context.temp_allocator` and is released before they return. The fits of section 8 return their results by value, while its probability plots return memory to free. Otherwise only `p_adjust`, the DataFrame helpers of section 17, the ANOVA tables, Tukey's HSD, Games-Howell and Dunnett results (section 18), `paired_table` (section 19), the repeated-measures ANOVA results (section 20), Dunn's test (section 21), the permutation and bootstrap results when they keep their distributions (section 22), the density estimates and the slices from `kde_evaluate`, `kde_grid`, `kde_sample` and `gaussian_kde_sample` (section 23), the GLM results (section 24) and the regressions of sections 34 and 35, the survival results (sections 25 and 36), the mixed model results (section 26) and, in section 31, the effect sizes, meta-regressions, predictions, subgroups, trim-and-fill and leave-one-out results return memory to free. The power calculations of section 32 allocate nothing. Of section 9, `quantiles`, `ecdf` and `describe_from_df` return memory to free; of section 38, the residuals, influence measures, VIF results, `nls` fits and profile limits, term tables and step results.
 
 ## 2. Distributions as values
 
@@ -183,7 +187,7 @@ Where a moment does not exist, `mean` and `variance` follow scipy:
   - the GEV and generalized Pareto mean for shape ≥ 1 and variance for shape ≥ 1/2.
 - **NaN where it is undefined:** the variance of t with df ≤ 1, and both moments of the Cauchy distribution.
 
-The noncentral distributions are those of the t, chi-squared and F statistics when the null hypothesis is false, and the power calculations of section 31 are built on them. With `nc = 0` each is the central distribution. Their mean and variance are NaN where they do not exist (the mean of the noncentral t for df ≤ 1, its variance for df ≤ 2, the noncentral F's mean for d2 ≤ 2 and variance for d2 ≤ 4), as in scipy. A cdf or sf takes 1 to 100 µs, a quantile up to a few milliseconds.
+The noncentral distributions are those of the t, chi-squared and F statistics when the null hypothesis is false, and the power calculations of section 32 are built on them. With `nc = 0` each is the central distribution. Their mean and variance are NaN where they do not exist (the mean of the noncentral t for df ≤ 1, its variance for df ≤ 2, the noncentral F's mean for d2 ≤ 2 and variance for d2 ≤ 4), as in scipy. A cdf or sf takes 1 to 100 µs, a quantile up to a few milliseconds.
 
 ## 4. Discrete distributions
 
@@ -366,7 +370,7 @@ exponential  AIC 244.87  Exponential{rate = 0.013845746345926942}
 
 The gamma, log-normal and Weibull fit about equally well. The exponential, a constant failure rate, does not.
 
-You can test the data against a fitted distribution with `ks_test_one_sample(x, fit.dist)` (section 13). The p-value is too large, though, because the parameters were estimated from the same data, so use it only as a rough check.
+You can test the data against a fitted distribution with `ks_test_one_sample(x, fit.dist)` (section 14). The p-value is too large, though, because the parameters were estimated from the same data, so use it only as a rough check.
 
 ### Probability plots
 
@@ -407,7 +411,105 @@ The third argument picks the plotting positions:
 
 `plotting_positions(n, method)` returns the positions themselves. `prob_plot` needs at least two finite values. Free its result with `prob_plot_destroy`.
 
-## 9. Hypothesis tests: conventions
+## 9. Descriptive statistics
+
+These procedures summarise a sample: quantiles, the median and the five-number summary, skewness and kurtosis, the empirical distribution function, weighted means and variances, and a one-call summary of a sample or of DataFrame columns. NaN values make `ok` false, except in `describe`, which leaves them out and counts them.
+
+### Quantiles
+
+`quantile(x, p, type)` and `quantiles(x, probs, type)` compute sample quantiles by any of the nine definitions of Hyndman and Fan (1996), numbered as in R's `quantile`. The computation is R's, including its allowance for rounding (`p` = k/n lands on an order statistic even when n · p is not an exact integer in floating point). Type 7, the default, is also numpy's default and Excel's PERCENTILE.INC.
+
+| Type | Definition | Also |
+|---|---|---|
+| 1 | inverse of the empirical distribution function | numpy `inverted_cdf` |
+| 2 | as 1, averaging at the discontinuities | numpy `averaged_inverted_cdf`, SAS 5 |
+| 3 | nearest even order statistic | SAS 2 |
+| 4 | linear interpolation of the empirical distribution function | numpy `interpolated_inverted_cdf` |
+| 5 | piecewise linear with knots at (k - 0.5)/n | numpy `hazen` |
+| 6 | p_k = k/(n + 1) = E F(x_(k)) | Minitab, SPSS, Excel PERCENTILE.EXC, numpy `weibull` |
+| 7 | p_k = (k - 1)/(n - 1) | R and numpy default, Excel PERCENTILE.INC |
+| 8 | median-unbiased for any distribution | numpy `median_unbiased`; recommended by Hyndman and Fan |
+| 9 | approximately unbiased for normal data | numpy `normal_unbiased` |
+
+`quantile_sorted(s, p, type)` takes values already sorted, for many quantiles of one sample. `median(x)`, `iqr(x, type)` (R's `IQR`) and `fivenum(x)` (Tukey's minimum, lower hinge, median, upper hinge and maximum, as R's `fivenum`) complete the set. The stopping distances of the cars data from section 37:
+
+```odin
+dist := []f64{2, 10, 4, 22, 16, 10, 18, 26, 34, 17, 28, 14, 20, 24, 28, 26, 34, 34, 46, 26, 36, 60, 80, 20, 26, 54, 32, 40, 32, 40, 50, 42, 56, 76, 84, 36, 46, 68, 32, 48, 52, 56, 64, 66, 54, 70, 92, 93, 120, 85}
+probs := []f64{0.1, 0.25, 0.5, 0.75, 0.9}
+for t in ([]int{7, 6, 1}) {
+	q, _ := st.quantiles(dist, probs, t, context.temp_allocator)
+	fmt.printf("type %d: %.4g\n", t, q)
+}
+f, _ := st.fivenum(dist)
+fmt.printf("fivenum %v\n", f)
+```
+
+```
+type 7: [15.8, 26, 36, 56, 80.4]
+type 6: [14.2, 25.5, 36, 57, 83.6]
+type 1: [14, 26, 36, 56, 80]
+fivenum [2, 26, 36, 56, 120]
+```
+
+### Skewness and kurtosis
+
+`skewness(x, estimator)` and `kurtosis(x, estimator, excess)` offer the three usual estimators, built from the central moments m_k = Σ (x - x̄)^k / n (Joanes and Gill 1998). Kurtosis is excess kurtosis (0 for normal data) unless `excess = false`.
+
+| `Moment_Estimator` | Skewness | Used by |
+|---|---|---|
+| `.Adjusted` (default) | G1 = g1 √(n (n - 1)) / (n - 2) | SAS, SPSS, Excel, pandas, scipy with `bias = false`; R e1071 type 2 |
+| `.Moment` | g1 = m3 / m2^1.5 | scipy's default; e1071 type 1 |
+| `.Minitab` | b1 = g1 ((n - 1)/n)^1.5 | Minitab, R psych's `describe`; e1071 type 3 |
+
+The kurtosis estimators follow the same pattern: G2, g2 = m4 / m2² - 3, and b2. `skewness_se(n)` and `kurtosis_se(n)` are the standard errors of the adjusted estimators for normal data, as SPSS and SAS print them. The moments are taken about the mean computed relative to a data value, so data far from zero lose no digits (scipy and pandas lose about 1e-8 at an offset of 10⁶).
+
+### The empirical distribution function
+
+`ecdf(x)` returns the distinct values with the fraction of the sample at or below each (R's `ecdf`); `ecdf_eval(&e, t)` evaluates the step function at t. Free it with `ecdf_destroy`.
+
+### Weighted mean and variance
+
+`weighted_mean(x, w)` is R's `weighted.mean`. `weighted_variance(x, w, kind)` divides Σ w (x - x̄_w)² by a divisor that depends on what the weights mean (V1 = Σ w, V2 = Σ w²):
+
+| `Weights_Kind` | Divisor | Use when |
+|---|---|---|
+| `.Frequency` (default) | V1 - 1 | w_i counts copies of x_i (R Hmisc's `wtd.var`, SAS VARDEF=WDF) |
+| `.Reliability` | V1 - V2/V1 | w_i is proportional to 1 / variance of x_i; unbiased for any scaling of the weights (R's `cov.wt`) |
+| `.Population` | V1 | the weighted population variance |
+
+### describe
+
+`describe(x, options)` returns a `Description`: the counts (values used, NaN left out), mean, standard deviation and its standard error, minimum, quartiles, median, maximum, range, IQR, MAD, trimmed mean, skewness and kurtosis with their standard errors, and the sum. `Describe_Options` sets the quantile type of the quartiles, the skewness and kurtosis estimator, the trimming fraction of the trimmed mean (10%, as R psych) and the MAD constant (1.4826, as R's `mad`).
+
+```odin
+d, _ := st.describe(dist)
+fmt.printf("n %d  mean %.4f  sd %.4f  se %.4f\n", d.n, d.mean, d.sd, d.se_mean)
+fmt.printf("median %.1f  IQR %.1f  MAD %.4f  10%% trimmed mean %.4f\n", d.median, d.iqr, d.mad, d.trimmed_mean)
+fmt.printf("skewness %.4f (se %.4f)  kurtosis %.4f (se %.4f)\n", d.skewness, d.se_skewness, d.kurtosis, d.se_kurtosis)
+for e in st.Moment_Estimator {
+	s, _ := st.skewness(dist, e)
+	k, _ := st.kurtosis(dist, e)
+	fmt.printf("%-8v skewness %.6f  kurtosis %.6f\n", e, s, k)
+}
+e, _ := st.ecdf(dist, context.temp_allocator)
+fmt.printf("F(20) = %.2f  F(50) = %.2f\n", st.ecdf_eval(&e, 20), st.ecdf_eval(&e, 50))
+```
+
+```
+n 50  mean 42.9800  sd 25.7694  se 3.6443
+median 36.0  IQR 30.0  MAD 23.7216  10% trimmed mean 40.8750
+skewness 0.8069 (se 0.3366)  kurtosis 0.4051 (se 0.6619)
+Adjusted skewness 0.806895  kurtosis 0.405053
+Moment   skewness 0.782484  kurtosis 0.248019
+Minitab  skewness 0.759127  kurtosis 0.119397
+F(20) = 0.20  F(50) = 0.66
+```
+
+The distances are skewed to the right: a few cars needed far longer to stop than the rest.
+
+`describe_from_df(&df, names, options)` summarises DataFrame columns (all Int, Float and Bool columns when `names` is nil) into a new DataFrame with one row per column, like R psych's `describe`: the column name, `n`, `missing` (nulls and NaN), and the statistics above. Free it with `core.destroy_dataframe`. `core.describe` gives the pandas layout instead: one row per statistic, with fewer statistics.
+
+## 10. Hypothesis tests: conventions
 
 Every test returns a result struct and `ok`:
 
@@ -465,7 +567,7 @@ The data are Student's 1908 sleep data: extra hours of sleep of ten patients und
 | `Fleiss_Result` | `kappa`, `std_error`, `statistic`, `p_value` | `fleiss_kappa` |
 | `Dunn_Result` | `pairs` (`Dunn_Pair`: `i`, `j`, `diff`, `std_error`, `statistic`, `p_value`, `p_adjusted`), `mean_ranks` | `dunn_test` |
 
-## 10. Means
+## 11. Means
 
 | Procedure | Tests | Like |
 |---|---|---|
@@ -478,7 +580,7 @@ The data are Student's 1908 sleep data: extra hours of sleep of ten patients und
 
 `estimate` is the mean or the difference of means, and the interval is around it. For data with a large common offset, such as prices near 10^6 that differ in the decimals, the means are taken relative to a value of the sample, so their difference keeps its digits.
 
-## 11. Proportions and counts
+## 12. Proportions and counts
 
 ```odin
 party := []f64{762, 327, 468, 484, 239, 477} // rows: women, men; columns: three parties
@@ -522,7 +624,7 @@ Mendel: 682 of 925, p = 0.3825, 95% CI [0.7077, 0.7654]
 
 **Chi-squared tests:**
 - `chi_square_test` with `expected = nil` tests equal frequencies. Given expected counts must have the same total as the observed ones. `ddof` lowers the degrees of freedom k - 1 for parameters estimated from the data.
-- `chi_square_contingency` takes the table row-major with its number of columns. `crosstab` (section 16) builds one from two DataFrame columns. A 2 x 2 table gets Yates' continuity correction unless `correction = false`. The optional `expected` slice receives the expected counts. Every row and column must have a positive total.
+- `chi_square_contingency` takes the table row-major with its number of columns. `crosstab` (section 17) builds one from two DataFrame columns. A 2 x 2 table gets Yates' continuity correction unless `correction = false`. The optional `expected` slice receives the expected counts. Every row and column must have a positive total.
 - Both take `divergence` for the Cressie-Read family: `.Pearson` (the usual statistic), `.Log_Likelihood` (the G-test), `.Freeman_Tukey`, `.Mod_Log_Likelihood`, `.Neyman`, `.Cressie_Read`.
 
 **Fisher's test** reports the sample odds ratio ad / (bc), as scipy does; R reports the conditional maximum-likelihood estimate instead. `.Less` tests for an odds ratio below 1. A table with a zero row or column total gives p = 1 and a NaN odds ratio.
@@ -548,7 +650,7 @@ trend: z = -2.8679 (X² = 8.2249), p = 0.00413
 - **Two-sided p-values.** `two_sided_method` is `.Minlike` by default, adding the outcomes no more likely than the observed one as R does; `.Central` doubles the smaller tail.
 - **Cochran-Armitage.** The scores default to 1, 2, ..., k. The statistic is z, signed so that `.Greater` means a proportion rising with the score; z² is the X² of R's `prop.trend.test`.
 
-## 12. Rank tests
+## 13. Rank tests
 
 | Procedure | Tests | Auto is exact when |
 |---|---|---|
@@ -594,7 +696,7 @@ Brunner-Munzel: W = 3.0053, df = 8.93, p = 0.0150, P(X < Y) + P(X = Y)/2 = 0.847
 
 **Exact distributions.** The exact Mann-Whitney distribution is counted in 128-bit integers while the number of arrangements fits (up to about 60 x 60 values), and in floating point beyond. The Wilcoxon and Kendall distributions are built in floating point for any size. All three agree with integer counts to about 1e-14. Asking for `method = .Exact` on data with ties ignores the ties.
 
-## 13. Distribution and normality tests
+## 14. Distribution and normality tests
 
 | Procedure | Tests | Like |
 |---|---|---|
@@ -630,7 +732,7 @@ Brunner-Munzel: W = 3.0053, df = 8.93, p = 0.0150, P(X < Y) + P(X = Y)/2 = 0.847
 
 **Anderson-Darling** estimates the mean and standard deviation from the data. `critical_values[i]` belongs to the significance level `ANDERSON_LEVELS[i]` (15, 10, 5, 2.5 and 1 %): A² above it rejects normality at that level. `p_value` is D'Agostino and Stephens' approximation, as statsmodels' `normal_ad`.
 
-## 14. Variances and correlation
+## 15. Variances and correlation
 
 | Procedure | Tests | Like |
 |---|---|---|
@@ -676,7 +778,7 @@ r = 0.940; given age r = 0.035, t = 0.092 on 7 df, p = 0.929
 
 **Kendall** handles ties (tau-b). `.Auto` is exact without ties for up to 33 pairs; otherwise it uses the normal approximation with the variance corrected for ties. Its run time is O(n log n). Spearman and Kendall leave the interval NaN.
 
-## 15. Multiple testing
+## 16. Multiple testing
 
 `p_adjust(p, method)` returns the adjusted p-values in the original order; delete the slice. Hypothesis i is rejected at level α when its adjusted value is at most α. This is statsmodels' `multipletests` and R's `p.adjust`.
 
@@ -705,7 +807,7 @@ BH   [0.025, 0.05, 0.05, 0.025, 0.2]
 | `.BH` | false discovery rate | Benjamini-Hochberg |
 | `.BY` | false discovery rate | Benjamini-Yekutieli; any dependence |
 
-## 16. Tests on DataFrame columns
+## 17. Tests on DataFrame columns
 
 The tests take slices. These helpers take them from a DataFrame:
 
@@ -739,7 +841,7 @@ Levene (median): W = 4.4769, p = 0.0378
 
 For a contingency table, pass `t.counts` and `t.cols` of a `crosstab` result to `chi_square_contingency`.
 
-## 17. Analysis of variance
+## 18. Analysis of variance
 
 ### One-way
 
@@ -894,9 +996,9 @@ Type II is the usual choice. It tests each main effect with full power when the 
 
 The sums of squares come from a QR decomposition of the design, not from subtracting two residual sums. A small effect beside a large residual keeps its digits. Unbalanced designs and empty cells are allowed. When a cell is empty, the interaction loses the degrees of freedom that the data cannot estimate, as in R.
 
-## 18. Paired and matched outcomes
+## 19. Paired and matched outcomes
 
-These tests compare two or more measurements taken on the same subjects: before and after a treatment, two raters on the same cases, or several treatments that each subject receives. Pairing removes the differences between subjects, so these tests can detect smaller effects than the tests for independent samples. For paired numbers, see also `t_test_paired` (section 10) and `wilcoxon_signed_rank` (section 12).
+These tests compare two or more measurements taken on the same subjects: before and after a treatment, two raters on the same cases, or several treatments that each subject receives. Pairing removes the differences between subjects, so these tests can detect smaller effects than the tests for independent samples. For paired numbers, see also `t_test_paired` (section 11) and `wilcoxon_signed_rank` (section 13).
 
 | Procedure | Tests | Like |
 |---|---|---|
@@ -966,11 +1068,11 @@ hom, _ := st.marginal_homogeneity(t.counts)
 q, _ := st.cochran_q_from_df(&df, {"treatment_a", "treatment_b", "treatment_c"})
 ```
 
-For paired numeric columns, `paired_values` (section 16) gives the two slices for `sign_test_paired`.
+For paired numeric columns, `paired_values` (section 17) gives the two slices for `sign_test_paired`.
 
-## 19. Repeated measures
+## 20. Repeated measures
 
-In a repeated-measures design every subject is measured under every condition: the same patients at several visits, the same participants in each version of a task. The subjects differ from each other far more than the conditions do, so the tests here compare the conditions *within* each subject. For two conditions, use the paired tests of sections 10 and 12 (`t_test_paired`, `wilcoxon_signed_rank`). For more, there are three tests:
+In a repeated-measures design every subject is measured under every condition: the same patients at several visits, the same participants in each version of a task. The subjects differ from each other far more than the conditions do, so the tests here compare the conditions *within* each subject. For two conditions, use the paired tests of sections 11 and 13 (`t_test_paired`, `wilcoxon_signed_rank`). For more, there are three tests:
 
 | Procedure | Question | Like |
 |---|---|---|
@@ -1007,7 +1109,7 @@ The exact computation enumerates the k! orderings of each distinct pattern of ra
 - **`subject[i]`** says whose measurement it is.
 - **`within[f][i]`** is its level in factor f.
 
-Subjects and levels can be any non-negative integers. Every subject needs exactly one value in every cell, so the design must be balanced. With `aggregate = true`, several values in one cell are averaged first, which matches statsmodels' `aggregate_func = "mean"`. A subject with a missing cell gives `ok = false`; leave such subjects out, or use a mixed model (section 25), which allows them.
+Subjects and levels can be any non-negative integers. Every subject needs exactly one value in every cell, so the design must be balanced. With `aggregate = true`, several values in one cell are averaged first, which matches statsmodels' `aggregate_func = "mean"`. A subject with a missing cell gives `ok = false`; leave such subjects out, or use a mixed model (section 26), which allows them.
 
 `anova_rm_from_df(&df, response, subject, within)` reads long-format columns from a DataFrame. The response is numeric, and the subject and factors are String, Int or Bool columns. Rows with a null are left out.
 
@@ -1085,7 +1187,7 @@ session     2.7260       4       96    0.03372    0.06251    0.05523  0.6168  0.
 
 The uncorrected F test is significant at 5%. Mauchly's test, however, rejects sphericity clearly, and after either correction the result is no longer significant. These are the numbers Howell reports from R. The rank tests are less affected by the unequal correlations: both find a change across the sessions, and Page's test finds a rising trend.
 
-## 20. Agreement between raters and Dunn's test
+## 21. Agreement between raters and Dunn's test
 
 When several people (or instruments, or models) classify or score the same subjects, the question is how far they agree beyond what chance alone would give. The agreement coefficients here are 1 for perfect agreement, 0 for agreement at the level expected by chance, and negative below that.
 
@@ -1158,7 +1260,7 @@ The first table is the agreement example of SAS's PROC FREQ documentation, and t
 
 ### Cohen's kappa
 
-`cohen_kappa` takes the k x k table of the two raters' classifications as a row-major slice, like the tables of section 18: `table[i * k + j]` counts the subjects that the first rater put in category i and the second in category j. kappa compares the share of subjects on the diagonal with the share that two raters with these margins would reach by chance.
+`cohen_kappa` takes the k x k table of the two raters' classifications as a row-major slice, like the tables of section 19: `table[i * k + j]` counts the subjects that the first rater put in category i and the second in category j. kappa compares the share of subjects on the diagonal with the share that two raters with these margins would reach by chance.
 
 It returns a `Kappa_Result`:
 
@@ -1198,10 +1300,10 @@ alpha is NaN when no unit has two values or when all values are equal.
 
 ### Dunn's test
 
-A significant Kruskal-Wallis test (section 12) says that some groups differ, not which ones. `dunn_test(samples, adjust)` compares every pair:
+A significant Kruskal-Wallis test (section 13) says that some groups differ, not which ones. `dunn_test(samples, adjust)` compares every pair:
 - It ranks all values together, ties getting their mean rank, as the Kruskal-Wallis test does.
 - For groups i and j, z is the difference of their mean ranks divided by its standard error under the null. The variance is corrected for ties.
-- The two-sided p-values are adjusted with `p_adjust` (section 15), by Holm's method unless `adjust` says otherwise.
+- The two-sided p-values are adjusted with `p_adjust` (section 16), by Holm's method unless `adjust` says otherwise.
 
 It returns a `Dunn_Result` to free with `dunn_destroy`. `mean_ranks` holds each group's mean rank, and `pairs` holds one `Dunn_Pair{i, j, diff, std_error, statistic, p_value, p_adjusted}` per pair, in the order (0, 1), (0, 2), ..., (1, 2), .... `diff` is the mean rank of group i minus that of group j, and `p_value` is unadjusted. When all values are equal, the statistics and p-values are NaN.
 
@@ -1219,7 +1321,7 @@ f, _ := st.fleiss_kappa_from_df(&df, {"rater_a", "rater_b", "rater_c"})
 a, _ := st.krippendorff_alpha_from_df(&df, {"rater_a", "rater_b", "rater_c"}, .Ordinal)
 ```
 
-For Dunn's test, `grouped_values` (section 16) splits a column by groups:
+For Dunn's test, `grouped_values` (section 17) splits a column by groups:
 
 ```odin
 g, _ := st.grouped_values(&df, "score", "speaker")
@@ -1228,7 +1330,7 @@ d, _ := st.dunn_test(g.samples)
 defer st.dunn_destroy(&d)
 ```
 
-## 21. Permutation tests and the bootstrap
+## 22. Permutation tests and the bootstrap
 
 The tests of the earlier sections each come with a formula for the distribution of their statistic. Resampling needs no such formula: it recomputes the statistic on rearranged or resampled copies of the data, and reads the answer from those values. This works for any statistic you can compute, such as a trimmed mean, a ratio of medians or a difference of two correlations, and it needs no assumption about the shape of the data.
 
@@ -1325,7 +1427,7 @@ The first two tests are exact. The two-sided p-value of the means is 7/429 = 0.0
 
 **Speed.** The statistic is called once per rearrangement or resample, so the cost is n_resamples times that of the statistic. A permutation test of two samples of 50 with 9999 rearrangements takes about 12 ms. A BCa bootstrap of 9999 resamples of 50 values takes about 6 ms. Scratch memory comes from `context.temp_allocator` and is released before they return; the statistic may use the temp allocator too.
 
-## 22. Kernel density estimation
+## 23. Kernel density estimation
 
 A kernel density estimate is a smooth version of a histogram. It places a small bump, the *kernel*, on every observation and averages them. The width of the bumps, the *bandwidth*, decides how smooth the result is. Too small a bandwidth gives a spike at every observation; too large a bandwidth hides the shape of the data, such as two peaks. Choosing the bandwidth matters far more than choosing the kernel.
 
@@ -1469,7 +1571,7 @@ The result holds `d`, `n`, `neff`, `factor`, the kernel `covariance` (d x d, row
 
 For one variable, `gaussian_kde` with rows of length 1 is scipy's univariate estimate; `kde` with `bandwidth = factor * sd` gives the same densities.
 
-## 23. Generalized linear models
+## 24. Generalized linear models
 
 A generalized linear model relates the mean μ of a response to predictors through a link function: g(μ) = Xβ + offset. The response follows a distribution of the chosen family. `glm` fits it by iteratively reweighted least squares (Fisher scoring), like statsmodels' `GLM` and R's `glm`.
 
@@ -1523,8 +1625,10 @@ The estimated scale (dispersion) is Pearson's χ² divided by the residual degre
 | `log_likelihood`, `aic`, `bic` | AIC = −2 llf + 2k and BIC = −2 llf + k ln n, with k counting an estimated scale or α (R's convention) |
 | `alpha` | the negative binomial's α |
 | `n`, `df_model`, `df_resid`, `iterations`, `converged` | |
+| `linear_predictor` | η = Xβ + offset for every observation |
+| `data` | the data of the fit (design, response, prior weights, offset, options), which the diagnostics and refits of section 38 use |
 
-statsmodels' `aic` does not count the scale, and its `bic` in 0.13 is deviance-based. The values here are R's `AIC` and `BIC`.
+statsmodels' `aic` does not count the scale, and its `bic` in 0.13 is deviance-based. The values here are R's `AIC` and `BIC` for Gaussian (identity link), binomial, Poisson and negative binomial fits. For Gamma, inverse Gaussian and other Gaussian fits the log-likelihood uses the Pearson dispersion, as statsmodels; R uses deviance / n there, and `glm_extract_aic` (section 38) gives R's value.
 
 `converged = false` with `ok = true` means the fit ran into a boundary. Complete separation in a logistic model is the usual case: a predictor that splits the 0s from the 1s pushes its coefficient towards infinity. The coefficients are then the last iterate, and the standard errors may be NaN. `ok = false` is reserved for input that cannot be fitted:
 - slices of different lengths, or non-finite values;
@@ -1606,11 +1710,13 @@ The negative binomial's standard errors are those of the GLM at the estimated α
 - **`glm_predict(&res, x, offset)`:** returns μ for new rows. Pass the predictors as at fitting, without the intercept column.
 - **`glm_summary(&res, allocator)`:** returns the table above as a string.
 
+Residuals, influence measures, variance inflation factors and stepwise selection are in section 38.
+
 ### Accuracy
 
 The coefficients come from a QR decomposition of the weighted design at every step, not from the normal equations. Each step solves for the change in β from the working residuals, so data far from zero (values near 10^6) keep their digits.
 
-## 24. Survival analysis
+## 25. Survival analysis
 
 Survival data record how long subjects last until an event: death, relapse, failure, default. Some subjects are still event-free when the study ends or when they drop out. Their times are *censored*: the event lies somewhere after the last time they were seen. Every procedure here takes the times and an event flag per subject: `true` when the event happened at that time, `false` when the subject was censored then.
 
@@ -1620,7 +1726,7 @@ lr, _ := st.logrank_test(weeks, relapsed, group)  // do the curves of the groups
 cox, _ := st.cox_ph(weeks, relapsed, {treated, age}, {"treated", "age"})  // hazard ratios
 ```
 
-Section 35 adds (start, stop] data with time-varying covariates, case weights and robust variances, the Nelson-Aalen estimator, Cox residuals, the test of proportional hazards, and competing risks.
+Section 36 adds (start, stop] data with time-varying covariates, case weights and robust variances, the Nelson-Aalen estimator, Cox residuals, the test of proportional hazards, and competing risks.
 
 The examples use Freireich's leukemia trial: weeks in remission for 21 patients on 6-mercaptopurine (6-MP) and 21 on placebo.
 
@@ -1742,7 +1848,7 @@ Patients on placebo relapse at 4.8 times the rate of those on 6-MP at any time. 
 |---|---|
 | `ties` | how events at the same time enter the likelihood: `.Efron` (default, R) or `.Breslow` (statsmodels' default, SAS, Stata). They agree when there are few ties |
 | `strata` | stratum of each subject: every stratum gets its own baseline hazard, β is shared |
-| `entry`, `weights`, `cluster`, `variance` | (start, stop] rows, case weights and the robust variance: see section 35 |
+| `entry`, `weights`, `cluster`, `variance` | (start, stop] rows, case weights and the robust variance: see section 36 |
 | `confidence` | level of the intervals; 0 means 0.95 |
 | `max_iter` | Newton iterations; 0 means 50 |
 
@@ -1752,7 +1858,7 @@ Patients on placebo relapse at 4.8 times the rate of those on 6-MP at any time. 
 |---|---|
 | `names`, `params`, `hazard_ratios`, `std_errors`, `statistics`, `p_values`, `ci_low`, `ci_high` | per covariate; z statistics, intervals of β |
 | `cov` | covariance of β, p x p row-major |
-| `robust`, `model_std_errors`, `robust_score_test` | whether the robust variance is used, the standard errors from the inverse information, R's robust score test (section 35) |
+| `robust`, `model_std_errors`, `robust_score_test` | whether the robust variance is used, the standard errors from the inverse information, R's robust score test (section 36) |
 | `log_likelihood`, `null_log_likelihood`, `aic` | log partial likelihood at β and at β = 0; AIC = −2 llf + 2p |
 | `lr_test`, `wald_test`, `score_test` | the three tests of β = 0, χ² with p df. With one group indicator, the score test is the log-rank test |
 | `concordance` | Harrell's C as in R: among pairs whose order of events is known, the share where the subject with the higher risk score has the event first (ties in the score count half, pairs weigh the product of their weights). A subject censored at the time of another's event counts as lasting longer. 0.5 is no better than chance |
@@ -1773,7 +1879,7 @@ Prediction and output:
 
 The covariates are centred before fitting, so values far from zero (near 10^6) lose no digits in the information matrix. The partial likelihood, score and information are summed with compensated sums. Newton's method stops after a step below 1e-8 has been followed by one more step, which leaves the coefficients at full double precision.
 
-## 25. Linear mixed models
+## 26. Linear mixed models
 
 A linear mixed model is a regression for grouped data: repeated measurements of the same pigs, pupils in the same schools, readings from the same machines. Observations in one group share effects that a plain regression would treat as independent noise. The model is
 
@@ -1903,7 +2009,7 @@ Free `pred` and `pop` with `delete` (or pass an allocator).
 fit, ok := st.mixed_from_df(&df, "Weight", {"Time"}, "Pig", {"Time"})
 ```
 
-## 26. Effect sizes with confidence intervals
+## 27. Effect sizes with confidence intervals
 
 A p-value says whether an effect can be told apart from no effect. An effect size says how large the effect is, and its confidence interval how precisely the data pin it down. The procedures of this section return an `Effect_Size` and `ok`:
 
@@ -1947,7 +2053,7 @@ The manual cars go 1.48 standard deviations further per gallon. The interval is 
 
 **The interval.** The t statistic behind d has a noncentral t distribution. The interval is the range of noncentralities under which the observed t is in neither tail, scaled back to the units of d. With `pooled_sd = false` the degrees of freedom are Welch's.
 
-`cohen_d` and `cohen_d_one_sample` (section 31) give the plain point estimate, for planning a study.
+`cohen_d` and `cohen_d_one_sample` (section 32) give the plain point estimate, for planning a study.
 
 ### Proportion of variance explained
 
@@ -1991,7 +2097,7 @@ fmt.printf("eta² one-sided %.3f [%.3f, %.3f]\n", eg.estimate, eg.ci_low, eg.ci_
 eta² one-sided 0.264 [0.035, 1.000]
 ```
 
-`cohen_f` (section 31) turns η² into Cohen's f. Applied to both ends of the interval, it gives the interval of f.
+`cohen_f` (section 32) turns η² into Cohen's f. Applied to both ends of the interval, it gives the interval of f.
 
 ### Contingency tables
 
@@ -2026,10 +2132,10 @@ risk ratio 0.600 [0.376, 0.957], risk difference -0.250 [-0.438, -0.031], V 0.22
 Some properties of these measures:
 - **Orientation.** The risk ratio and the risk difference compare the rows, with the event in the first column. The odds ratio is the same either way round.
 - **Zero cells.** With a zero count, the Wald intervals of the odds ratio and the risk ratio are [0, +Inf]. The conditional odds ratio still gives a finite end where the data allow: with a = 0 the estimate is 0, and the upper end is finite.
-- **Sample and conditional odds ratios.** `fisher_exact` (section 11) reports the sample odds ratio, as scipy does. `.Conditional` gives R's estimate, which is closer to 1.
+- **Sample and conditional odds ratios.** `fisher_exact` (section 12) reports the sample odds ratio, as scipy does. `.Conditional` gives R's estimate, which is closer to 1.
 - **Cramér's V** uses Pearson's χ² without a continuity correction. `adjust` (the default) applies Bergsma's bias correction, as effectsize does, so small associations can give V = 0. Unadjusted, V of a 2 x 2 table is |φ|.
 
-## 27. Equivalence tests
+## 28. Equivalence tests
 
 An ordinary test cannot show that two treatments are the same: a large p-value only says the data do not tell them apart. An equivalence test turns the question around:
 1. Choose the equivalence region (low, upp): the differences too small to matter.
@@ -2091,7 +2197,7 @@ fmt.printf("TOST proportions: diff %.3f, p = %.4f, 90%% CI [%.4f, %.4f]\n", tp.e
 TOST proportions: diff 0.025, p = 0.0423, 90% CI [-0.0466, 0.0965]
 ```
 
-## 28. Stratified 2 x 2 tables
+## 29. Stratified 2 x 2 tables
 
 Two binary variables are often measured in several strata: centres of a trial, age groups, departments. Adding the tables up can mislead when the strata differ, which is Simpson's paradox. The Cochran-Mantel-Haenszel test asks whether the variables are associated within the strata. The Breslow-Day test asks whether the odds ratio is the same in all of them.
 
@@ -2139,7 +2245,7 @@ Every stratum needs at least 2 observations.
 
 `breslow_day_test(tables, tarone)` compares each top-left count with its expectation under the common odds ratio, on K - 1 degrees of freedom; `tarone` subtracts Tarone's correction. A stratum with an empty row or column makes the statistic NaN.
 
-## 29. Robust statistics
+## 30. Robust statistics
 
 A few wild values can dominate the mean and the standard deviation. The example is MASS's chem data: 24 determinations of copper in wholemeal flour, in parts per million, one of them 28.95. The mean is 4.28 and the standard deviation 5.30; the median is 3.385.
 
@@ -2181,7 +2287,7 @@ The robust estimates of location all lie near 3.2, and those of scale near 0.5 t
 | `trimmed_t_test_paired(x, y, mu, trim)` | Yuen's test for dependent samples (WRS2's `yuend`) |
 | `trimmed_t_test_two_sample(x, y, mu, trim)` | Yuen's test (WRS2's `yuen`, scipy's `ttest_ind(trim = ...)`) |
 
-The tests return the `Mean_Test_Result` of section 10. `trim` is 0.2 by default and must be below 0.5. With `trim = 0` they are the ordinary one-sample and Welch t-tests. Details:
+The tests return the `Mean_Test_Result` of section 11. `trim` is 0.2 by default and must be below 0.5. With `trim = 0` they are the ordinary one-sample and Welch t-tests. Details:
 - **Standard errors** come from the winsorized variances. The one-sample test divides by (1 - 2 trim) √n, as WRS2 does.
 - **Degrees of freedom** are h - 1 with h = n - 2⌊trim n⌋ values left; the two-sample test uses Welch-type degrees of freedom.
 - **The paired test** compares the trimmed means of x and y, not the trimmed mean of the differences.
@@ -2218,7 +2324,7 @@ They return an `M_Estimate{location, scale, converged}`. How they work:
 
 `ok` is false when the MAD is 0, which happens when more than half of the values are equal.
 
-## 30. Meta-analysis
+## 31. Meta-analysis
 
 A meta-analysis pools the results of several studies of the same question. Each study contributes an estimate yi, such as a log risk ratio or a mean difference, and its sampling variance vi, the square of its standard error. The procedures follow R's metafor package.
 
@@ -2350,7 +2456,7 @@ The `effect_sizes_*` procedures turn the summary data of each study into yi and 
 | `effect_sizes_proportions(x, n, measure, add)` | proportion, log proportion, logit | |
 | `effect_sizes_rates(x1, t1, x2, t2, measure, add)` | log rate ratio, rate difference of person-time data | |
 
-Tables are {{a, b}, {c, d}} as in section 28: the rows are the groups, the columns event and no event. A table with a zero cell gets `add` (default ½) added to all four cells; a proportion or a pair of rates with a zero count gets it added to both counts. A study whose effect is undefined gets NaN in yi and vi.
+Tables are {{a, b}, {c, d}} as in section 29: the rows are the groups, the columns event and no event. A table with a zero cell gets `add` (default ½) added to all four cells; a proportion or a pair of rates with a zero count gets it added to both counts. A study whose effect is undefined gets NaN in yi and vi.
 
 ### Mantel-Haenszel and Peto
 
@@ -2369,7 +2475,7 @@ Mantel-Haenszel log RR -0.4537 [-0.5308, -0.3766]; Peto log OR -0.4744 [-0.5541,
 
 Both are fixed-effect methods: with the strong heterogeneity of the BCG trials they give much narrower intervals than the random-effects model.
 
-`meta_mantel_haenszel(tables, measure, correct, confidence)` pools odds ratios, risk ratios or risk differences, as metafor's `rma.mh`. For odds ratios, the `Meta_Mh_Result` also has the Cochran-Mantel-Haenszel test (`correct` subtracts ½, always, as `rma.mh`; the `cmh_test` of section 28 follows `mantelhaen.test` instead) and the Breslow-Day and Tarone tests of equal odds ratios. `meta_mantel_haenszel_rates` does the same for person-time data. `meta_peto(tables)` is Peto's one-step odds ratio. Ratios are on the log scale. Q, I² and H² come from the `escalc` estimates of the tables with events, around the pooled estimate.
+`meta_mantel_haenszel(tables, measure, correct, confidence)` pools odds ratios, risk ratios or risk differences, as metafor's `rma.mh`. For odds ratios, the `Meta_Mh_Result` also has the Cochran-Mantel-Haenszel test (`correct` subtracts ½, always, as `rma.mh`; the `cmh_test` of section 29 follows `mantelhaen.test` instead) and the Breslow-Day and Tarone tests of equal odds ratios. `meta_mantel_haenszel_rates` does the same for person-time data. `meta_peto(tables)` is Peto's one-step odds ratio. Ratios are on the log scale. Q, I² and H² come from the `escalc` estimates of the tables with events, around the pooled estimate.
 
 ### Small-study effects and sensitivity
 
@@ -2436,7 +2542,7 @@ plot.forest_png(labels, yi, cl, ch, "bcg_forest.png", weights = wt, summary = &s
 
 Ratios belong on the log scale in both plots; exponentiate the slices first for a plot on the ratio scale.
 
-## 31. Power analysis
+## 32. Power analysis
 
 The power of a test is the probability that it rejects the null hypothesis when the true effect has a given size. Power analysis links four quantities: the effect size, the sample size, the significance level alpha and the power. Given any three, the fourth follows. The usual question before a study is how many observations give 80% or 90% power for the smallest effect worth finding.
 
@@ -2453,7 +2559,7 @@ The procedures take Cohen's standardised effect sizes:
 
 Cohen's conventions for small, medium and large effects are d = 0.2, 0.5, 0.8; h the same; f = 0.1, 0.25, 0.4; w = 0.1, 0.3, 0.5. They are a last resort; an effect size from earlier studies or from the smallest difference that matters is better.
 
-`cohen_d` and `cohen_d_one_sample` return (d, ok), with ok = false for too few values or a non-finite one. For effect sizes with confidence intervals, see section 26. `cohen_w` normalises both sets of cell probabilities (or counts) to add up to 1, and returns ok = false for cells that do not match or a zero null probability. `cohen_h` and `cohen_f` return NaN for arguments outside [0, 1].
+`cohen_d` and `cohen_d_one_sample` return (d, ok), with ok = false for too few values or a non-finite one. For effect sizes with confidence intervals, see section 27. `cohen_w` normalises both sets of cell probabilities (or counts) to add up to 1, and returns ok = false for cells that do not match or a zero null probability. `cohen_h` and `cohen_f` return NaN for arguments outside [0, 1].
 
 ### Power of a test
 
@@ -2469,7 +2575,7 @@ Cohen's conventions for small, medium and large effects are d = 0.2, 0.5, 0.8; h
 
 These are statsmodels' `TTestPower`, `TTestIndPower`, `NormalIndPower`, `FTestAnovaPower` and `GofChisquarePower`. `power_f_test` with the default ncc = 1 is R's `pwr.f2.test` with f² = R² change / (1 − R²). alpha defaults to 0.05, `alternative` to `.Two_Sided`, and `ratio` to 1. The power is NaN for invalid arguments, such as alpha outside (0, 1) or a sample too small for one degree of freedom.
 
-The alternatives are those of the tests in section 9. For `.Greater` the power exceeds alpha only for d > 0, and for `.Less` only for d < 0. A two-sided test counts rejections in both tails. With no effect at all, the power equals alpha.
+The alternatives are those of the tests in section 10. For `.Greater` the power exceeds alpha only for d > 0, and for `.Less` only for d < 0. A two-sided test counts rejections in both tails. With no effect at all, the power equals alpha.
 
 ### Solving for the missing quantity
 
@@ -2528,7 +2634,7 @@ fmt.printf("P(T > 1.9845) = %.4f\n", st.sf(t, 1.9845)) // 0.6969
 
 Likewise ANOVA and F tests use `Noncentral_F`, and chi-squared tests `Noncentral_Chi_Squared`. Use the distributions directly for tests the procedures above do not cover, such as unequal group sizes in an ANOVA (the noncentrality is Σ n_i (μ_i − μ)² / σ²).
 
-## 32. Multivariate statistics
+## 33. Multivariate statistics
 
 The procedures of this section work on several variables measured together. Observations are rows: `x[i]` is observation i, and every row has the same length p. Groups of observations are `[][][]f64`, so `groups[g][i]` is observation i of group g.
 
@@ -2698,13 +2804,13 @@ Bartlett's sphericity 0.9219 on 1 df, p = 0.3370
 - **Royston.** Each variable's W is Shapiro-Francia when its kurtosis exceeds 3 and Shapiro-Wilk otherwise. The W values are combined into H on e degrees of freedom (in `df`), where e is the equivalent number of independent variables. With one variable e = 1.
 - **Bartlett's sphericity.** Often used before a factor analysis, which needs correlated variables.
 
-`shapiro_francia(x)` (section 13) is the univariate test behind Royston's.
+`shapiro_francia(x)` (section 14) is the univariate test behind Royston's.
 
 The covariances of Mardia and Henze-Zirkler have divisor n, as in MVN. The four tests need more observations than variables and no constant variable.
 
-## 33. Quantile, robust, ordinal and multinomial regression
+## 34. Quantile, robust, ordinal and multinomial regression
 
-These models complete the GLMs of section 23. They take the response and the predictor columns as the GLMs do: `x[j]` is predictor j, a slice with one value per observation, named `names[j]`. Each has a `_from_df` version for DataFrame columns, which turns String predictors into indicators `name[T.label]` and drops rows with a null. The results own their slices; free them with the model's `_destroy`.
+These models complete the GLMs of section 24. They take the response and the predictor columns as the GLMs do: `x[j]` is predictor j, a slice with one value per observation, named `names[j]`. Each has a `_from_df` version for DataFrame columns, which turns String predictors into indicators `name[T.label]` and drops rows with a null. The results own their slices; free them with the model's `_destroy`.
 
 ### Quantile regression
 
@@ -2864,11 +2970,11 @@ pseudo R2 0.5929, LR 25.9958 on 2 df
 age 30: 0.816 0.183 0.001; age 60: 0.000 0.035 0.965
 ```
 
-`params`, `std_errors` and the other coefficient slices are (K−1) × p, row k−1 for category k; `names` labels the p columns and `categories` the categories. The fit is Newton's method to the exact maximum (multinom stops its BFGS search at a relative change of 1e-8). The result holds the intercept-only model, the likelihood-ratio test, McFadden's pseudo-R², AIC, BIC and the fitted probabilities (n × K). With two categories the model is the logistic GLM of section 23. `mnlogit_from_df` takes the response labels in the order of `levels`, the first being the baseline. Separation gives `converged = false`, as for `polr`.
+`params`, `std_errors` and the other coefficient slices are (K−1) × p, row k−1 for category k; `names` labels the p columns and `categories` the categories. The fit is Newton's method to the exact maximum (multinom stops its BFGS search at a relative change of 1e-8). The result holds the intercept-only model, the likelihood-ratio test, McFadden's pseudo-R², AIC, BIC and the fitted probabilities (n × K). With two categories the model is the logistic GLM of section 24. `mnlogit_from_df` takes the response labels in the order of `levels`, the first being the baseline. Separation gives `converged = false`, as for `polr`.
 
-## 34. Count, censored, bounded, survival and clustered regression
+## 35. Count, censored, bounded, survival and clustered regression
 
-These models cover responses that the GLMs of section 23 handle poorly:
+These models cover responses that the GLMs of section 24 handle poorly:
 - counts with more zeros than a Poisson or negative binomial allows;
 - values censored at a limit;
 - proportions strictly between 0 and 1;
@@ -3126,9 +3232,9 @@ The result holds:
 
 `gee_predict(&res, x)` gives means of new rows. `gee_from_df(&df, response, predictors, groups, family, options, offset)` takes the cluster column by name (String, Int or Bool).
 
-## 35. Survival analysis II: time-varying covariates, diagnostics and competing risks
+## 36. Survival analysis II: time-varying covariates, diagnostics and competing risks
 
-This section extends the survival analysis of section 24:
+This section extends the survival analysis of section 25:
 - **Cox models on (start, stop] rows:** delayed entry and covariates that change over time.
 - **Case weights and robust variances** for weighted data and for subjects with several rows or several events.
 - **The Nelson-Aalen estimator** of the cumulative hazard.
@@ -3177,7 +3283,7 @@ Once age, calendar year and prior surgery are accounted for, a transplant shows 
 
 The risk set at an event time t holds the rows of the stratum with entry < t ≤ time. A row whose interval starts exactly at t is not at risk at t. `n` counts rows and `events` counts the rows with an event, unweighted.
 
-The options of section 24 gain four fields:
+The options of section 25 gain four fields:
 
 | Field | Meaning |
 |---|---|
@@ -3283,7 +3389,7 @@ The residuals follow R's weighting: martingale, deviance, score and Schoenfeld r
 `collapse` sums the rows of each label, e.g. the rows of one subject in (start, stop] data. The result then has one row per label, in increasing order (in `row`). Deviance residuals are formed from the summed martingale residuals and events, as in R. A subject with more than one event can then give NaN, as in R; the formula assumes at most one event. The Schoenfeld kinds take no collapse.
 
 ```odin
-dfb, _ := st.cox_residuals(&cox, .Dfbeta)          // the leukemia fit of section 24
+dfb, _ := st.cox_residuals(&cox, .Dfbeta)          // the leukemia fit of section 25
 defer st.cox_residuals_destroy(&dfb)
 mart, _ := st.cox_residuals(&res, .Martingale, id)  // the heart fit, one row per patient
 defer st.cox_residuals_destroy(&mart)
@@ -3311,7 +3417,7 @@ transplant   0.1874   1   0.6651
 GLOBAL       3.4418   4   0.4868
 ```
 
-Nothing suggests non-proportional hazards in the heart data. For the leukemia fit of section 24 the test gives χ² = 0.0229 (p = 0.88).
+Nothing suggests non-proportional hazards in the heart data. For the leukemia fit of section 25 the test gives χ² = 0.0229 (p = 0.88).
 
 | `transform` | g(t) |
 |---|---|
@@ -3419,7 +3525,7 @@ Conventions:
 
 `ok = false` marks input that cannot be fitted: different lengths, non-finite values, no failure from the cause, collinear columns.
 
-## 36. Smoothing: lowess, loess, splines and additive models
+## 37. Smoothing: lowess, loess, splines and additive models
 
 Smoothers estimate a curve or surface from noisy data without assuming its form. This section covers five tools, each a port of the R function it is named after:
 
@@ -3669,7 +3775,188 @@ Some behaviour follows the gam package:
 - **Degrees of freedom:** the df of each smooth is matched in the first backfitting sweep of every local scoring step, and later sweeps keep that smoothing parameter.
 - **Aliased columns:** a linear column that is a combination of the others is left out (its coefficient is NaN; the package stores 0).
 
-## 37. Accuracy and validation
+## 38. Regression diagnostics, nonlinear least squares and model selection
+
+This section covers what comes after fitting a regression: checking which observations drive it and whether predictors are collinear, fitting models that are nonlinear in their parameters, and choosing among models.
+
+| Tool | Use it for | R |
+|---|---|---|
+| `glm_residuals`, `glm_influence` | residuals of every kind, leverages, Cook's distance, DFFITS, DFBETAS, flags for influential points | `residuals.glm`, `influence.measures` |
+| `vif`, `glm_vif` | variance inflation factors (generalized for factors) | car's `vif` |
+| `nls` | nonlinear least squares with standard errors and profile confidence intervals | `nls`, `confint.nls` |
+| `glm_drop1`, `glm_add1`, `glm_step` | single-term deletions and additions, stepwise selection by AIC or BIC | `drop1`, `add1`, `step` |
+| `information_criteria`, `akaike_weights` | AIC, AICc, BIC, HQIC and Akaike weights for any model | `AIC`, `BIC` |
+
+A `Glm_Result` keeps its data (`fit.data`: the design matrix, the response, the prior weights, the offset and the options), so these procedures need nothing but the fit. A linear model is a Gaussian GLM with the identity link.
+
+### Residuals and influence
+
+`glm_residuals(&fit, kind)` returns `.Deviance` (the default, as R), `.Pearson`, `.Working` or `.Response` residuals.
+
+`glm_influence(&fit)` computes R's influence measures from the QR factorization of √W X at the solution, W the working weights. For a linear model they are the exact leave-one-out quantities; for other GLMs the usual one-step approximations (Pregibon 1981, Williams 1987).
+
+| `Glm_Influence` field | Meaning |
+|---|---|
+| `hat` | leverages: the diagonal of the hat matrix |
+| `std_pearson`, `std_deviance` | residual / (σ √(1 - h)), σ² the dispersion (R's `rstandard`) |
+| `student` | studentized residuals (R's `rstudent`): the Pearson residual over σ without the observation |
+| `predictive` | residual / (1 - h); for a linear model the leave-one-out prediction error, whose squares sum to PRESS |
+| `sigma` | σ without observation i |
+| `cooks_distance`, `dffits`, `covratio` | Cook's distance, DFFITS and the covariance ratio |
+| `dfbeta`, `dfbetas` | n × p, row-major: the change of each coefficient when observation i is left out, raw and scaled by its standard error |
+| `flags` | which of R's rules of thumb the observation breaks: \|DFBETAS\| > 1, \|DFFITS\| > 3 √(p/(n - p)), \|1 - covratio\| > 3p/(n - p), Cook's distance beyond the median of F(p, n - p), leverage > 3p/n |
+
+R's development version changed two conventions for GLMs: σ is the square root of the dispersion, and `rstandard` defaults to Pearson residuals. wotan follows it and returns both kinds. A measure that divides by 1 - h = 0 is NaN.
+
+Huber's data from R's documentation: five points on a line and one far to the right.
+
+```odin
+xh := []f64{-4, -3, -2, -1, 0, 10}
+yh := []f64{2.48, 0.73, -0.04, -1.44, -1.32, 0}
+fit, _ := st.glm(yh, {xh}, {"xh"}, .Gaussian)
+defer st.glm_destroy(&fit)
+infl, _ := st.glm_influence(&fit)
+defer st.glm_influence_destroy(&infl)
+fmt.println("  x     hat  rstudent  cooks.d   dffits  flags")
+for i in 0 ..< 6 {
+	fmt.printf("%3.0f  %6.4f  %8.4f  %7.4f  %7.4f  %v\n", xh[i], infl.hat[i], infl.student[i], infl.cooks_distance[i], infl.dffits[i], infl.flags[i])
+}
+```
+
+```
+  x     hat  rstudent  cooks.d   dffits  flags
+ -4  0.2897    2.2964   0.5200   1.4667  bit_set[Influence_Flag]{Dfbetas}
+ -3  0.2359    0.2699   0.0146   0.1500  bit_set[Influence_Flag]{}
+ -2  0.1974   -0.1700   0.0047  -0.0843  bit_set[Influence_Flag]{}
+ -1  0.1744   -1.1842   0.1345  -0.5442  bit_set[Influence_Flag]{}
+  0  0.1667   -0.9751   0.0963  -0.4361  bit_set[Influence_Flag]{}
+ 10  0.9359    5.3170  26.3986  20.3160  bit_set[Influence_Flag]{Dfbetas, Dffits, Cooks}
+```
+
+The point at x = 10 has almost all the leverage (0.94) and pulls the line towards itself. For a binomial model, Irwin's data of Williams (1987), the mice responding to five doses:
+
+```odin
+irwin, _ := st.glm({0, 2, 14, 19, 30}, {{1, 2, 3, 4, 5}}, {"dose"}, .Binomial, {trials = {40, 40, 40, 40, 40}})
+defer st.glm_destroy(&irwin)
+ii, _ := st.glm_influence(&irwin)
+defer st.glm_influence_destroy(&ii)
+fmt.printf("Irwin Cook's distances: %.3g\n", ii.cooks_distance)
+```
+
+```
+Irwin Cook's distances: [0.252, 0.261, 1.29, 0.0845, 0.364]
+```
+
+These are the values R prints in its example (the C_i of Williams' Table 3).
+
+### Variance inflation factors
+
+`vif(columns)` gives 1 / (1 - R²_j) for each column, R²_j from the regression of column j on the others with a constant. Values above 5 or 10 are the usual warning signs of collinearity. `glm_vif(&fit)` is car's generalized VIF (Fox and Monette 1992) from the correlations of the coefficients. It treats the indicator columns `g[T.a]`, `g[T.b]` of a String predictor as one term, and also reports GVIF^(1/(2 df)), which is comparable across terms with different df. For terms of one column it equals `vif`.
+
+### Nonlinear least squares
+
+`nls(y, model, start, names, user_data, options)` fits a model that is nonlinear in its parameters by minimizing Σ w (y - f(θ))², as R's `nls` and scipy's `curve_fit`. The model is a procedure that fills the fitted values for the parameters θ; `user_data` passes it the predictors.
+
+The fit runs Levenberg-Marquardt (`optimize.least_squares`) from the start values, then Gauss-Newton steps on the QR factorization of √W J until Bates and Watts' relative offset (the convergence criterion R reports) stops falling. `converged` is true when the offset is at most 1e-6. R stops at 1e-5; wotan continues to the rounding limit, typically 1e-12, so the estimates and standard errors are correct to about 11 digits. Without an analytic Jacobian (`options.jacobian`), central differences refined by Richardson extrapolation give about 11 digits (R uses forward differences, about 7). `options` also takes prior weights, bounds per parameter (a parameter held at a bound is left out of the Gauss-Newton steps) and the confidence level.
+
+| `Nls_Result` field | Meaning |
+|---|---|
+| `params`, `std_errors`, `statistics`, `p_values` | estimates, standard errors from the linearization, t statistics and two-sided p-values on `df_resid` degrees of freedom (R's `summary.nls`) |
+| `ci_low`, `ci_high`, `cov` | Wald intervals and the covariance σ² (Jᵀ W J)⁻¹ |
+| `fitted`, `residuals`, `rss`, `sigma` | fitted values, y - fitted, the weighted residual sum of squares, the residual standard error |
+| `log_likelihood`, `aic`, `bic` | as R's `logLik.nls`, with σ counted as a parameter |
+| `convergence`, `iterations`, `converged` | the relative offset at the end, the iterations, and whether it fell below 1e-6 |
+
+`nls_profile_intervals(&fit, level)` gives profile-t intervals (R's `confint.nls`). For each parameter the limits are where τ = sign(c - θ̂) √(S(c) - S(θ̂)) / σ, with the other parameters refitted, equals the t quantile. They follow the curvature of the model where Wald intervals cannot. wotan solves for the limits exactly; R interpolates a spline through a sampled profile, which differs in the fourth or fifth digit. `nls_profile_point(&fit, j, value)` returns τ and the refitted parameters at one value (a row of R's `profile.nls`). `nls_anova(&restricted, &full)` is the F test of nested fits (R's `anova.nls`). The model, its `user_data` and the data are kept in the result for profiling, so `user_data` must stay valid until then.
+
+The Michaelis-Menten model for the treated samples of R's Puromycin data, the reaction rate against the substrate concentration:
+
+```odin
+Data :: struct {
+	conc: []f64,
+}
+mm :: proc(b: []f64, f: []f64, data: rawptr) {
+	d := (^Data)(data)
+	for c, i in d.conc {f[i] = b[0] * c / (b[1] + c)} // Vm conc / (K + conc)
+}
+d := Data {
+	conc = {0.02, 0.02, 0.06, 0.06, 0.11, 0.11, 0.22, 0.22, 0.56, 0.56, 1.1, 1.1},
+}
+rate := []f64{76, 47, 97, 107, 123, 139, 159, 152, 191, 201, 207, 200}
+fit, _ := st.nls(rate, mm, {200, 0.1}, {"Vm", "K"}, &d)
+defer st.nls_destroy(&fit)
+fmt.print(st.nls_summary(&fit, context.temp_allocator))
+lo, hi, _ := st.nls_profile_intervals(&fit)
+defer delete(lo)
+defer delete(hi)
+for nm, j in fit.names {fmt.printf("%-3s Wald [%.4f, %.4f]  profile [%.4f, %.4f]\n", nm, fit.ci_low[j], fit.ci_high[j], lo[j], hi[j])}
+```
+
+```
+Nonlinear least squares: 12 observations, 2 parameters
+
+                   Estimate     Std. Error    t value   Pr(>|t|)
+Vm                  212.684        6.94716     30.615  3.241e-11
+K                 0.0641213     0.00828095      7.743  1.565e-05
+
+Residual standard error: 10.9337 on 10 degrees of freedom
+Log-likelihood -44.6355, AIC 95.271, BIC 96.7257
+Iterations: 26, achieved convergence tolerance: 7.34e-14
+Vm  Wald [197.2045, 228.1630]  profile [197.3019, 229.2891]
+K   Wald [0.0457, 0.0826]  profile [0.0469, 0.0862]
+```
+
+The profile intervals are skewed to the right: the data constrain large values of K less than small ones.
+
+A start far from the solution can leave the fit on a plateau where the model stops depending on a parameter. `converged` is then false, as for NIST's BoxBOD and MGH10 problems from their first start values, where R's `nls` fails too.
+
+### Model selection
+
+`glm_extract_aic(&fit, k)` returns R's `extractAIC`: the number of coefficients and -2 log-likelihood + k · coefficients (+ 2 for an estimated dispersion). k = 2 gives AIC, k = ln n BIC. The log-likelihood is R's: for Gamma, inverse Gaussian and Gaussian models with a non-identity link it uses the dispersion deviance / n, where the fit's own `aic` uses the Pearson dispersion (as statsmodels). For the negative binomial it does not count α (MASS's `extractAIC.negbin`).
+
+`glm_drop1(&fit, test, k)` refits the model without each term and `glm_add1(&fit, columns, names, test, k)` with each candidate term. They return a `Term_Table` with one row per term (the first, `<none>`, is the model itself): the change in coefficients, the deviance, the AIC and, with `test`, a likelihood-ratio (`.LRT`) or `.F` test with its p-value. As in R, the AIC of a refit is approximated from its deviance (n ln(deviance/n) for Gaussian models, deviance/dispersion otherwise) and anchored at the fit's AIC, and a negative binomial keeps its α.
+
+Terms come from the column names: the indicator columns `g[T.a]`, `g[T.b]` of a String predictor of `glm_from_df` form the term `g`, and a column named `a:b` is the interaction of a and b (build it as the product of the columns). Selection respects marginality as R does: a term is not dropped while an interaction containing it is in the model, and an interaction is not added before its lower-order terms. A candidate whose columns are collinear with the model (an empty cell of an interaction, which `glm` refuses where R drops aliased columns) gets a row of NaN and is passed over.
+
+`glm_step(&fit, columns, names, options)` is R's `step` (MASS's `stepAIC`). At each step it makes the deletion or addition with the lowest AIC, until none lowers it. The candidates for addition are the fit's own terms and the terms of `columns`. `Step_Options` sets the direction (by default both ways when candidates are given, else backward, as R), the penalty `k` (ln n for BIC), the terms to `keep` and the maximum number of steps. The result holds the selected fit and the path: each change with the change of residual df and deviance, and the AIC after it. Free it with `step_result_destroy`.
+
+R's swiss data: fertility in 47 French-speaking provinces of Switzerland in 1888 against five socio-economic indicators:
+
+```odin
+fertility := []f64{80.2, 83.1, 92.5, 85.8, 76.9, 76.1, 83.8, 92.4, 82.4, 82.9, 87.1, 64.1, 66.9, 68.9, 61.7, 68.3, 71.7, 55.7, 54.3, 65.1, 65.5, 65, 56.6, 57.4, 72.5, 74.2, 72, 60.5, 58.3, 65.4, 75.5, 69.3, 77.3, 70.5, 79.4, 65, 92.2, 79.3, 70.4, 65.7, 72.7, 64.4, 77.6, 67.6, 35, 44.7, 42.8}
+agriculture := []f64{17, 45.1, 39.7, 36.5, 43.5, 35.3, 70.2, 67.8, 53.3, 45.2, 64.5, 62, 67.5, 60.7, 69.3, 72.6, 34, 19.4, 15.2, 73, 59.8, 55.1, 50.9, 54.1, 71.2, 58.1, 63.5, 60.8, 26.8, 49.5, 85.9, 84.9, 89.7, 78.2, 64.9, 75.9, 84.6, 63.1, 38.4, 7.7, 16.7, 17.6, 37.6, 18.7, 1.2, 46.6, 27.7}
+examination := []f64{15, 6, 5, 12, 17, 9, 16, 14, 12, 16, 14, 21, 14, 19, 22, 18, 17, 26, 31, 19, 22, 14, 22, 20, 12, 14, 6, 16, 25, 15, 3, 7, 5, 12, 7, 9, 3, 13, 26, 29, 22, 35, 15, 25, 37, 16, 22}
+education := []f64{12, 9, 5, 7, 15, 7, 7, 8, 7, 13, 6, 12, 7, 12, 5, 2, 8, 28, 20, 9, 10, 3, 12, 6, 1, 8, 3, 10, 19, 8, 2, 6, 2, 6, 3, 9, 3, 13, 12, 11, 13, 32, 7, 7, 53, 29, 29}
+catholic := []f64{9.96, 84.84, 93.4, 33.77, 5.16, 90.57, 92.85, 97.16, 97.67, 91.38, 98.61, 8.52, 2.27, 4.43, 2.82, 24.2, 3.3, 12.11, 2.15, 2.84, 5.23, 4.52, 15.14, 4.2, 2.4, 5.23, 2.56, 7.72, 18.46, 6.1, 99.71, 99.68, 100, 98.96, 98.22, 99.06, 99.46, 96.83, 5.62, 13.79, 11.22, 16.92, 4.97, 8.65, 42.34, 50.43, 58.33}
+infant_mortality := []f64{22.2, 22.2, 20.2, 20.3, 20.6, 26.6, 23.6, 24.9, 21, 24.4, 24.5, 16.5, 19.1, 22.7, 18.7, 21.2, 20, 20.2, 10.8, 20, 18, 22.4, 16.7, 15.3, 21, 23.8, 18, 16.3, 20.9, 22.5, 15.1, 19.8, 18.3, 19.4, 20.2, 17.8, 16.3, 18.1, 20.3, 20.5, 18.9, 23, 20, 19.5, 18, 18.2, 19.3}
+lm1, _ := st.glm(fertility, {agriculture, examination, education, catholic, infant_mortality}, {"Agriculture", "Examination", "Education", "Catholic", "Infant.Mortality"}, .Gaussian)
+defer st.glm_destroy(&lm1)
+t, _ := st.glm_drop1(&lm1, .F)
+defer st.term_table_destroy(&t)
+for r in t.rows {fmt.printf("%-17s %3.0f  %8.2f  %7.3f  %6.3f  %8.3g\n", r.term, r.df, r.deviance, r.aic, r.statistic, r.p_value)}
+s, _ := st.glm_step(&lm1)
+defer st.step_result_destroy(&s)
+for e in s.path {fmt.printf("%-16s resid df %.0f  deviance %8.3f  AIC %.4f\n", e.change if e.change != "" else "(start)", e.residual_df, e.residual_deviance, e.aic)}
+fmt.println("selected:", s.fit.names)
+```
+
+```
+<none>            NaN   2105.04  326.072     NaN       NaN
+Agriculture         1   2412.76  330.484   5.993    0.0187
+Examination         1   2158.07  325.241   1.033     0.315
+Education           1   3267.60  344.738  22.643  2.43e-05
+Catholic            1   2552.75  333.135   8.720   0.00519
+Infant.Mortality    1   2513.79  332.412   7.961   0.00734
+(start)          resid df 41  deviance 2105.043  AIC 326.0716
+- Examination    resid df 42  deviance 2158.069  AIC 325.2408
+selected: ["Intercept", "Agriculture", "Education", "Catholic", "Infant.Mortality"]
+```
+
+The deviances, F values and p-values are those of R's `drop1(lm1, test = "F")`, and the step drops Examination as R's `step(lm1)` does. R prints the AIC of an `lm` fit on another scale, n ln(RSS/n) + 2p: 189.8606 for the selected model, which is the AIC above minus the constant n (ln 2π + 1) + 2. The selections are the same on both scales.
+
+`information_criteria(llf, k, n)` returns AIC, AICc, BIC and HQIC for any log-likelihood with k parameters from n observations; the ARIMA, ARIMAX, SARIMA, GARCH and ADF fits of `analytics` compute theirs with it. `akaike_weights(criteria)` turns the criteria of competing models into weights exp(-Δ/2) / Σ exp(-Δ/2): for the full and the selected swiss model 0.398 and 0.602.
+
+## 39. Accuracy and validation
 
 ### Distributions
 
@@ -3757,11 +4044,11 @@ The exact null distributions were also checked against integer counts of the arr
 The tests added later were compared with 40-digit computations on the algorithms of R and scipy, with exact rational ranks and exact integer counts for their discrete distributions: 131 Poisson and Cochran-Armitage tests (within 1.0e-14), 180 median, Brunner-Munzel and Jonckheere-Terpstra tests (1.8e-14), 225 Fligner-Killeen, Ansari-Bradley and Mood tests (3.3e-15), 101 Cramér-von Mises, k-sample Anderson-Darling and runs tests (1.2e-13; one-sample Cramér-von Mises p-values to 1.2e-15 absolute) and 91 partial correlations and comparisons of correlations (1.3e-13). Along the way:
 - **scipy 1.10** agrees within 2.4e-14 for `median_test`, `brunnermunzel`, `fligner`, `mood`, `anderson_ksamp` and `cramervonmises_2samp`. Its exact `ansari` p-value is off by 1.7e-7 at 54 x 54 values, and its one-sample `cramervonmises` reports p = 6e-10 where the true value is near 0.
 - **statsmodels 0.13.5's** `test_poisson_2indep` (exact-cond) agrees within 1.1e-13, but stops with a ZeroDivisionError when the second count is 0.
-- **R's** `poisson.test` reports a wrong expected count for a null ratio other than 1 (see section 11).
+- **R's** `poisson.test` reports a wrong expected count for a null ratio other than 1 (see section 12).
 
 `stats_tests_more_test` checks all of these with a tolerance of 1e-12, and that the Jonckheere-Terpstra test on two samples is the exact Mann-Whitney test and the Cochran-Armitage test on two groups is Pearson's chi-squared.
 
-`stats_tests_test` checks the tests on published data with known answers (Student's sleep data, Mendel's peas, the tea-tasting and twin-conviction tables, the Hollander & Wolfe examples of R's documentation), the exact distributions above, the conventions of section 9 and the DataFrame helpers.
+`stats_tests_test` checks the tests on published data with known answers (Student's sleep data, Mendel's peas, the tea-tasting and twin-conviction tables, the Hollander & Wolfe examples of R's documentation), the exact distributions above, the conventions of section 10 and the DataFrame helpers.
 
 ### Analysis of variance
 
@@ -4061,7 +4348,23 @@ lowess on 100,000 points takes 0.15 s, and loess 0.06 s with 1 predictor or 0.28
 
 `stats_smoothing_test` checks these against the references: tolerance 1e-10 for loess and for smoothing splines with λ given, the search's 1e-6 for searched spar, 1e-7 for gam, and half a unit in the last printed digit for R's printed values. `linalg_kernels_test` checks the band kernels.
 
-## 38. Quick reference
+### Descriptive statistics
+
+- **Quantiles:** a line-by-line port of R's `quantile.default` in double precision is the reference, and wotan agrees with it bit for bit on all nine types (19,900 values with ties, an offset of 10⁶, infinities and p = k/n). R's regression test PR#16672 (quantiles never decrease in p) passes for every type. numpy 1.23 differs in two places: for type 2 it does not average at p = k/n when n · p is not an exact integer in floating point, and its type 3 is wrong (the median of 1 to 5 is 3 where R and SAS give 2).
+- **Skewness, kurtosis and their standard errors:** within 6e-14 of 50-digit mpmath for all three estimators, with an offset of 10⁶ included; scipy loses 1.6e-9 and pandas 1.4e-8 there.
+- **Weighted means and variances, `describe`:** within 3e-16 of 50-digit mpmath and the exact order statistics.
+
+### Regression diagnostics, nonlinear least squares and model selection
+
+- **Influence measures (52 GLMs, every family and link, trials, offsets, estimated α):** against IRLS in 50-digit mpmath with R's definitions, within 4e-11. That is the floor set by rounding the coefficients to double precision, for tiny residuals; with a response near 10⁴ it is 1.8e-10. For linear models DFBETA and σ without the observation agree with exact leave-one-out refits to 1.3e-14 and 2e-16. R's published example (stats-Ex.Rout.save) agrees completely: the 250 DFBETAS of the LifeCycleSavings regression, the influential rows and their flags, PRESS = 798.939, and Irwin's Cook's distances. statsmodels' DFBETAS lose 9e-6 with a response near 10⁴.
+- **Deviance residuals:** the unit deviances of the binomial, Poisson, negative binomial and gamma families are computed without the cancellation of their two terms when y is near μ; the textbook form loses up to 1e-9 there.
+- **VIF and GVIF:** within 9e-16 of the inverse correlation matrix and car's determinant formula in mpmath.
+- **nls:** the NIST StRD nonlinear regression problems from both of their starts, with numerical and analytic Jacobians: every fit that converges agrees with the certified parameters, standard errors, residual sum of squares and residual standard deviation to at least 9.2 digits, typically 10.5 to 11. BoxBOD and MGH10 from their first starts are reported as not converged (R's `nls` fails on both; MINPACK solves MGH10). Lanczos1 has a residual sum of squares of 1.4 · 10⁻²⁵, which double precision gives to about 3 digits, though its parameters are correct to 10.6. R's published examples agree to their printed digits: DNase1, the weighted Puromycin fit, and the BOD profile (to R's profile tolerance). MASS's wtloss profile limits agree within 5e-5, the error of R's spline interpolation; the exact limits satisfy τ = t quantile to 1e-9 when checked by independent scipy refits.
+- **Model selection:** R's published `drop1` and `add1` tables (glm.D93, swiss), `extractAIC` values and MASS's two birthwt `stepAIC` paths (one with 28 interaction terms and 2 squares as candidates) agree in every printed digit: 74 values. `glm_extract_aic` matches R's family AIC formulas (scipy densities) to 2e-16 for every family, and the paths of forward, backward and BIC selection match a brute-force search.
+
+`stats_descriptive_test` checks quantiles bit for bit and the moments to 1e-12; `stats_diagnostics_test` checks influence measures to 1e-9, NIST problems to 9 correct digits, and the published R and MASS values to their printed digits.
+
+## 40. Quick reference
 
 ### Distributions
 
@@ -4384,3 +4687,35 @@ Types: `Cox_Variance`, `Cox_Data`, `Na_Ties`, `Na_Options`, `Na_Result`, `Cox_Re
 | `gam_anova(&res)`, `gam_summary(&res)` | `Gam_Anova` (free with `gam_anova_destroy`); text summary |
 
 Types: `Lowess_Result`, `Loess_Degree`, `Loess_Family`, `Loess_Surface`, `Loess_Statistics`, `Loess_Trace_Hat`, `Loess_Options`, `Loess_Result`, `Loess_Prediction`, `Spline_Kind`, `Spline_Options`, `Spline_Basis`, `Smooth_Spline_Criterion`, `Smooth_Spline_Options`, `Smooth_Spline_Result`, `Gam_Options`, `Gam_Result`, `Gam_Anova`, `Gam_Anova_Row`, `Gam_Npar_Row`.
+
+### Descriptive statistics
+
+| Procedure | Returns |
+|---|---|
+| `quantile(x, p, type)`, `quantiles(x, probs, type)`, `quantile_sorted(s, p, type)` | sample quantiles, R's types 1-9 (default 7) |
+| `median(x)`, `iqr(x, type)`, `fivenum(x)` | median, interquartile range, Tukey's five numbers |
+| `skewness(x, estimator)`, `kurtosis(x, estimator, excess)` | skewness and (excess) kurtosis: `.Adjusted`, `.Moment`, `.Minitab` |
+| `skewness_se(n)`, `kurtosis_se(n)` | their standard errors for normal data |
+| `ecdf(x)`, `ecdf_eval(&e, t)` | the empirical distribution function; free with `ecdf_destroy` |
+| `weighted_mean(x, w)`, `weighted_variance(x, w, kind)` | weighted mean; variance for frequency, reliability or population weights |
+| `describe(x, options)` | `Description`: counts, moments, quantiles, MAD, trimmed mean, skewness, kurtosis |
+| `describe_from_df(&df, names, options)` | a DataFrame with one row per column; free with `core.destroy_dataframe` |
+
+Types: `Moment_Estimator`, `Weights_Kind`, `Ecdf`, `Description`, `Describe_Options`.
+
+### Regression diagnostics, nonlinear least squares and model selection
+
+| Procedure | Returns |
+|---|---|
+| `glm_residuals(&fit, kind)` | deviance, Pearson, working or response residuals |
+| `glm_influence(&fit)` | `Glm_Influence`: leverages, standardized and studentized residuals, Cook's distance, DFFITS, covratio, DFBETA(S), flags; free with `glm_influence_destroy` |
+| `vif(columns)`, `glm_vif(&fit)` | variance inflation factors; `Vif_Result` with car's GVIF (free with `vif_result_destroy`) |
+| `nls(y, model, start, names, user_data, options)` | `Nls_Result`; free with `nls_destroy` |
+| `nls_profile_intervals(&fit, level)`, `nls_profile_point(&fit, j, value)` | profile-t confidence limits; τ and the refitted parameters at one value |
+| `nls_anova(&restricted, &full)`, `nls_summary(&fit)` | F test of nested fits; text summary |
+| `glm_extract_aic(&fit, k)` | R's `extractAIC`: (coefficients, AIC with penalty k) |
+| `glm_drop1(&fit, test, k)`, `glm_add1(&fit, columns, names, test, k)` | `Term_Table` of single-term deletions or additions; free with `term_table_destroy` |
+| `glm_step(&fit, columns, names, options)` | `Step_Result`: the selected fit and the path; free with `step_result_destroy` |
+| `information_criteria(llf, k, n)`, `akaike_weights(criteria)` | AIC, AICc, BIC, HQIC; Akaike weights |
+
+Types: `Glm_Residual`, `Glm_Influence`, `Influence_Flag`, `Influence_Flags`, `Vif_Result`, `Nls_Model_Func`, `Nls_Jacobian_Func`, `Nls_Options`, `Nls_Result`, `Term_Test`, `Term_Row`, `Term_Table`, `Step_Direction`, `Step_Options`, `Step_Entry`, `Step_Result`, `Glm_Data`.

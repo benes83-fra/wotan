@@ -46,13 +46,15 @@ Wotan is a library for data analysis, statistics and quantitative finance in Odi
 
 **Statistics** (`stats`)
 - Distributions: normal, log-normal, t, chi-squared, F, gamma, beta, exponential, uniform, Cauchy, Laplace, logistic, Gumbel, Weibull, generalized extreme value, Pareto, generalized Pareto, binomial, Poisson, negative binomial, geometric, hypergeometric, and noncentral t, chi-squared and F. Each has densities, tails and quantiles accurate far into the tails, moments and random draws
+- Descriptive statistics: quantiles of R's nine types, skewness and kurtosis (three estimators, standard errors), ECDF, weighted means and variances, `describe` for samples and DataFrame columns
 - Fitting distributions: maximum likelihood fits with standard errors and AIC for 18 distributions; probability (Q-Q) plots
 - Special functions: incomplete gamma and beta functions and their inverses, digamma, trigamma
 - Hypothesis tests: t (Student, Welch, paired), z, binomial and proportion tests, chi-squared, Fisher's exact, Mann–Whitney, Wilcoxon, Kruskal–Wallis, Kolmogorov–Smirnov, Shapiro–Wilk, Shapiro–Francia, Anderson–Darling, Jarque–Bera, Levene, Bartlett, correlation tests; Poisson and Cochran–Armitage trend tests, Mood's median, Brunner–Munzel and Jonckheere–Terpstra tests, Fligner–Killeen, Ansari–Bradley and Mood scale tests, Cramér–von Mises, k-sample Anderson–Darling and runs tests, partial correlation and comparisons of correlations; multiple-testing corrections
 - ANOVA: one-way (also Welch and Brown–Forsythe), factorial with Type I/II/III sums of squares, Tukey's HSD, Games–Howell, Dunnett
 - Paired and repeated measures: sign test, McNemar, Bowker, Stuart–Maxwell, Cochran's Q, Friedman, Page's trend test, repeated-measures ANOVA with sphericity corrections
 - Nonparametric extras: Cohen's and Fleiss' kappa, Krippendorff's alpha, Dunn's test, permutation tests, bootstrap intervals (BCa), kernel density estimation with R's bandwidth rules
-- Generalized linear models: Gaussian, binomial, Poisson, gamma, inverse Gaussian and negative binomial families with any link, offsets and likelihood-ratio tests
+- Generalized linear models: Gaussian, binomial, Poisson, gamma, inverse Gaussian and negative binomial families with any link, offsets and likelihood-ratio tests; residuals and influence measures (Cook's distance, DFFITS, DFBETAS), VIF and GVIF, `drop1` / `add1` and stepwise selection by AIC or BIC
+- Nonlinear least squares (`nls`) with standard errors and profile confidence intervals
 - Quantile regression (exact, with R's standard errors), robust M-regression (Huber, bisquare, Hampel, Andrew), ordinal regression (ordered logit, probit and other links), multinomial logit
 - Zero-inflated and hurdle count models, Tobit, beta regression, parametric survival (Weibull, log-normal, log-logistic; right, left and interval censoring), GEE for clustered data
 - Survival analysis: Kaplan–Meier and Nelson–Aalen, log-rank tests (with weights and strata), Cox proportional hazards with (start, stop] data, time-varying covariates, case weights and robust variances, Cox residuals and the proportional-hazards test (`cox.zph`); competing risks: cumulative incidence, Gray's test, Fine–Gray regression
@@ -317,7 +319,7 @@ wotan/
 ├── parquet/            Parquet format: Thrift metadata, encodings, Snappy
 ├── zstd/               Zstandard compression and decompression
 ├── linalg/             matrices and decompositions (LU, QR, SVD, eigen, Cholesky)
-├── stats/              distributions and fitting, hypothesis tests, effect sizes, robust statistics, meta-analysis, ANOVA, repeated measures, agreement, resampling, KDE, GLMs, quantile, robust, ordinal and multinomial regression, count, censored, bounded and clustered regression, survival, mixed models, power, multivariate, smoothing and GAMs
+├── stats/              distributions and fitting, hypothesis tests, effect sizes, robust statistics, meta-analysis, ANOVA, repeated measures, agreement, resampling, KDE, GLMs, quantile, robust, ordinal and multinomial regression, count, censored, bounded and clustered regression, survival, mixed models, power, multivariate, smoothing and GAMs, descriptive statistics, regression diagnostics, nls and model selection
 ├── analytics/          time series, statistical tests, Kalman filters, GARCH
 │   └── ML/             classical machine learning
 ├── tensor/             autograd engine

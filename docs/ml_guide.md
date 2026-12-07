@@ -560,6 +560,13 @@ For model calibration, `optim.calibrate(params, objective, user_data, config)` d
 
 The Hull-White, G2++ and prospect-theory calibrations use it ([rates guide, section 4](finance_rates_credit_guide.md#4-hull-white-caps-floors-and-swaptions), [behavioral finance guide, section 3](behavioral_finance_guide.md#calibration)). The default `method`, `.Optimizer`, steps with a first-order optimizer from `config.optimizer` (SGD, Adam or RMSProp) instead.
 
+For a sum of squared residuals, `optim.least_squares(params, residual, n_residuals, user_data, config)` minimises ½ Σ r_i(x)² by Levenberg-Marquardt over box-bounded parameters (the same `Calibration_Param`). Every iterate stays in the box; a parameter on a bound whose gradient points out of the box is held there for the step. Each step solves the damped Gauss-Newton system by QR on the stacked matrix [J; √(μ D)], so the conditioning of J is not squared, and the damping μ follows the ratio of actual to predicted decrease (Nielsen 1999). `Least_Squares_Config` options:
+- `jacobian`: a procedure that fills the Jacobian of the residuals (n_residuals × n, row-major). Without it, central differences with step `fd_step` (relative, default 1e-6) are used, on several threads with `parallel = true`.
+- `accumulate_scaling`: damp each parameter by the largest diagonal of JᵀJ seen so far (MINPACK's scaling) instead of the current one. This keeps a parameter whose column vanishes on a plateau, such as an exponential that underflows, from jumping far.
+- `max_iter`, `ftol`, `xtol`, `gtol`: stop after that many iterations, or when the relative decrease of the cost, the step, or the projected gradient falls below its tolerance (defaults 100, 1e-12, 1e-10, 1e-14).
+
+The result holds the parameters, the cost, the RMS of the residuals, whether a tolerance was met, and the counts of iterations and residual evaluations; free it with `least_squares_result_free`. The SABR and Heston calibrations use it, and `stats.nls` builds nonlinear regression with standard errors and profile confidence intervals on it ([statistics guide, section 38](stats_guide.md#38-regression-diagnostics-nonlinear-least-squares-and-model-selection)).
+
 ### Naive Bayes and k-nearest neighbours
 
 `gnb_fit` is scikit-learn's `GaussianNB` (the optional third argument is `var_smoothing`, default 1e-9). `knn_fit` stores a copy of the training data; `k` is the number of neighbours and `.Distance` weights them by 1/distance (`.Uniform` is a plain vote). Both accept any class labels and have a `predict_proba`:
