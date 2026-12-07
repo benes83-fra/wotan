@@ -533,8 +533,7 @@ arima_fit :: proc(y: []f64, p, d, q: int, allocator := context.allocator) -> Ari
 	k := p + q + 1
 	n := n_eff
 
-	res.aic = -2.0 * res.loglik + 2.0 * f64(k)
-	res.bic = -2.0 * res.loglik + f64(k) * math.ln(f64(n))
+	res.aic, _, res.bic, _ = st.information_criteria(res.loglik, f64(k), f64(n))
 
 	return res
 }

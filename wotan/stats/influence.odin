@@ -410,14 +410,14 @@ _glm_model_of :: proc(r: ^Glm_Result) -> _Glm_Model {
 		link      = r.link,
 		alpha     = r.alpha,
 		y         = r.data.y,
-		yc        = make([]f64, n, context.temp_allocator),
+		yc        = r.data.y_complement,
+		counts    = r.data.counts,
 		prior     = r.data.prior,
 		offset    = r.data.offset,
 		cols      = make([][]f64, p, context.temp_allocator),
 		intercept = r.intercept,
 		cur       = r.params,
 	}
-	for v, i in r.data.y {m.yc[i] = 1 - v}
 	for j in 0 ..< p {m.cols[j] = r.data.x[j * n:(j + 1) * n]}
 	return m
 }

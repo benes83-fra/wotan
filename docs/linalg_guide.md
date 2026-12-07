@@ -910,6 +910,33 @@ The QR kernels store the factorization in LINPACK's compact form: R in the upper
 
 None of the kernels allocate, except `chol_inverse` and `qr_r_inverse_cross`, which use the temp allocator for one work buffer, and `svd_jacobi_inplace` without a `work` buffer. The `Matrix` procedures `cholesky_try`, `forward_substitute_simd`, `backward_substitute_simd` and `svd_jacobi` call these kernels, and so does `qr_decompose_thin` for tall matrices.
 
+**Banded matrices.** A symmetric positive definite matrix with m bands above the diagonal (a smoothing spline's system has m = 3) is stored as its upper band, column by column, as LINPACK's `dpbfa` stores it. Entry (i, j) with j − m ≤ i ≤ j sits at `abd[j*(m+1) + m + i - j]`, so the diagonal is `abd[j*(m+1) + m]`. Factoring, solving and the band of the inverse then take O(n m²) time and no extra memory. The band of the inverse holds the entries of (RᵀR)⁻¹ inside the band, without forming the rest of the inverse.
+
+```odin
+// tridiag(-1, 2, -1), n = 5, one band above the diagonal
+n, m :: 5, 1
+abd: [2 * n]f64
+for j in 0 ..< n {
+	abd[j * 2 + 1] = 2
+	if j > 0 {abd[j * 2] = -1}
+}
+if !l.band_chol_factor(abd[:], n, m) {fmt.println("not positive definite"); return}
+b := []f64{1, 0, 0, 0, 1}
+l.band_chol_solve(abd[:], n, m, b)
+sig: [2 * n]f64
+l.band_chol_inverse_band(abd[:], n, m, sig[:])
+fmt.printf("x = %.4f %.4f %.4f %.4f %.4f
+", b[0], b[1], b[2], b[3], b[4])
+fmt.printf("diagonal of the inverse: %.4f %.4f %.4f %.4f %.4f
+", sig[1], sig[3], sig[5], sig[7], sig[9])
+```
+
+```
+x = 1.0000 1.0000 1.0000 1.0000 1.0000
+diagonal of the inverse: 0.8333 1.3333 1.5000 1.3333 0.8333
+```
+
+
 | Kernel | Does |
 |---|---|
 | `chol_factor(a, n, rel_tol = 0)` | A = L·Lᵀ in place, L in the lower triangle, upper triangle zeroed; ok |
@@ -923,6 +950,9 @@ None of the kernels allocate, except `chol_inverse` and `qr_r_inverse_cross`, wh
 | `qr_r_solve(a, m, rank, y, cols)`, `qr_r_inverse_cross(a, m, rank, cov, cols)` | R·b = y in place; (RᵀR)⁻¹ |
 | `svd_jacobi_inplace(u, m, n, v, s, work = nil)` | one-sided Jacobi SVD of a row-major m×n slice: U in place, V, s sorted descending |
 | `svd_sort_desc(u, rows, ncol, s, v, vrows)` | sort singular values descending with their columns |
+| `band_chol_factor(abd, n, m)` | A = RᵀR in place for a band matrix with m bands above the diagonal (LINPACK `dpbfa`); ok |
+| `band_chol_solve(abd, n, m, b)` | (RᵀR) x = b in place (LINPACK `dpbsl`) |
+| `band_chol_inverse_band(abd, n, m, sig)` | the entries of (RᵀR)⁻¹ inside the band, in the same layout |
 
 ## 13. Memory management
 
@@ -1027,4 +1057,4 @@ The coefficients, standard errors and t-values agree with `statsmodels.OLS(y, X)
 | SVD | `svd`, `svd_thin`, `svd_jacobi`, `pinv` |
 | Condition number | `cond2_svd`, `cond2_svd_thin`, `cond2_sym`, `rcond2_svd`, `rcond2_sym`, `rcond1(&A, &Ainv)` (1-norm, exact from the inverse) |
 | Vector kernels | `vec_*_simd`, `axpy_simd`, `ger_simd`, `sum_simd`, `rotate_pair_simd` |
-| Slice kernels (in place, ok) | `chol_factor`, `chol_solve`, `chol_inverse`, `chol_factor_semidefinite`, `lower_solve`, `lower_t_solve`, `lower_solve_matrix`, `lu_factor`, `lu_solve_factored`, `gauss_jordan_inverse`, `qr_factor`, `qr_qty`, `qr_qy`, `qr_r_solve`, `qr_r_inverse_cross`, `svd_jacobi_inplace`, `svd_sort_desc` |
+| Slice kernels (in place, ok) | `chol_factor`, `chol_solve`, `chol_inverse`, `chol_factor_semidefinite`, `lower_solve`, `lower_t_solve`, `lower_solve_matrix`, `lu_factor`, `lu_solve_factored`, `gauss_jordan_inverse`, `qr_factor`, `qr_qty`, `qr_qy`, `qr_r_solve`, `qr_r_inverse_cross`, `svd_jacobi_inplace`, `svd_sort_desc`, `band_chol_factor`, `band_chol_solve`, `band_chol_inverse_band` |

@@ -49,42 +49,45 @@ Glm_Options :: struct {
 }
 
 Glm_Result :: struct {
-	family:         Family,
-	link:           Link, // the link used (never .Default)
-	intercept:      bool,
-	use_t:          bool,
-	names:          []string, // "Intercept" first, then the predictors
-	params:         []f64,
-	std_errors:     []f64,
-	statistics:     []f64, // params / std_errors: z, or t with use_t
-	p_values:       []f64, // two-sided
-	ci_low:         []f64,
-	ci_high:        []f64,
-	cov:            []f64, // covariance of the parameters, p x p row-major, scaled
+	family:           Family,
+	link:             Link, // the link used (never .Default)
+	intercept:        bool,
+	use_t:            bool,
+	names:            []string, // "Intercept" first, then the predictors
+	params:           []f64,
+	std_errors:       []f64,
+	statistics:       []f64, // params / std_errors: z, or t with use_t
+	p_values:         []f64, // two-sided
+	ci_low:           []f64,
+	ci_high:          []f64,
+	cov:              []f64, // covariance of the parameters, p x p row-major, scaled
 	fitted:           []f64, // mu of every observation (proportions for Binomial)
 	linear_predictor: []f64, // eta = X beta + offset
-	n:              int,
-	df_model:       f64, // parameters besides the intercept
-	df_resid:       f64, // n - parameters
-	deviance:       f64,
-	null_deviance:  f64, // deviance of the intercept-only model (with the offset)
-	pearson_chi2:   f64,
-	scale:          f64, // dispersion: pearson_chi2 / df_resid for Gaussian, Gamma, Inverse_Gaussian; 1 otherwise
-	log_likelihood: f64,
-	aic:            f64, // -2 llf + 2 k, k the parameters (+1 for an estimated scale or alpha, as R)
-	bic:            f64, // -2 llf + k ln n
-	alpha:          f64, // Negative_Binomial's alpha (estimated or given); 0 otherwise
-	iterations:     int,
-	converged:      bool,
-	data:           Glm_Data, // the fitted data, for residuals, influence measures and refits
+	n:                int,
+	df_model:         f64, // parameters besides the intercept
+	df_resid:         f64, // n - parameters
+	deviance:         f64,
+	null_deviance:    f64, // deviance of the intercept-only model (with the offset)
+	pearson_chi2:     f64,
+	scale:            f64, // dispersion: pearson_chi2 / df_resid for Gaussian, Gamma, Inverse_Gaussian; 1 otherwise
+	log_likelihood:   f64,
+	aic:              f64, // -2 llf + 2 k, k the parameters (+1 for an estimated scale or alpha, as R)
+	bic:              f64, // -2 llf + k ln n
+	alpha:            f64, // Negative_Binomial's alpha (estimated or given); 0 otherwise
+	iterations:       int,
+	converged:        bool,
+	data:             Glm_Data, // the fitted data, for residuals, influence measures and refits
 }
 
 // The data of a fit, kept by glm (copies).
 Glm_Data :: struct {
-	x:      []f64, // design, n x p column-major: column j is x[j*n:(j+1)*n], the intercept column first
-	y:      []f64, // response on the family's scale (proportions for Binomial with trials)
-	prior:  []f64, // prior weights: the trials for Binomial with trials, otherwise 1
-	offset: []f64, // nil without an offset
+	x:            []f64, // design, n x p column-major: column j is x[j*n:(j+1)*n], the intercept column first
+	y:            []f64, // response on the family's scale (proportions for Binomial with trials)
+	y_complement: []f64, // 1 - y, from the counts for Binomial with trials
+	prior:        []f64, // prior weights: the trials for Binomial with trials, otherwise 1
+	offset:       []f64, // nil without an offset
+	counts:       bool, // Binomial with trials (log-likelihood with the binomial coefficients)
+	options:      Glm_Options, // the options of the fit (link resolved; offset = this offset, trials nil)
 }
 
 // Fits a GLM of y on the columns x[j] (one slice per predictor, all of
@@ -157,18 +160,38 @@ glm :: proc(
 	}
 	for c, j in x {m.cols[j + (1 if intercept else 0)] = c}
 
+	return _glm_fit_model(&m, names, family, options, allocator)
+}
+
+// The fit of a prepared model: IRLS (with alpha for the negative binomial),
+// then the statistics; m.cols holds the intercept column first when
+// m.intercept. Shared by glm and the refits of model selection.
+@(private)
+_glm_fit_model :: proc(
+	m: ^_Glm_Model,
+	names: []string,
+	family: Family,
+	options: Glm_Options,
+	allocator := context.allocator,
+) -> (
+	res: Glm_Result,
+	ok: bool,
+) {
+	n, p := len(m.y), len(m.cols)
+	link, intercept := m.link, m.intercept
+	conf := options.confidence if options.confidence != 0 else 0.95
 	alpha := options.alpha
 	estimate_alpha := family == .Negative_Binomial && alpha == 0
 	beta: []f64
 	if estimate_alpha {
 		// glm.nb: Poisson start, then alternate the GLM fit and the ML alpha
 		m.family = .Poisson
-		fit := _glm_irls(&m, nil) or_return
+		fit := _glm_irls(m, nil) or_return
 		m.family = .Negative_Binomial
 		theta := _nb_theta_ml(m.y, fit.mu, math.nan_f64())
 		for _ in 0 ..< 100 {
 			m.alpha = 1 / theta
-			fit = _glm_irls(&m, fit.beta) or_return
+			fit = _glm_irls(m, fit.beta) or_return
 			t2 := _nb_theta_ml(m.y, fit.mu, theta)
 			done := abs(t2 - theta) <= 1e-13 * theta
 			theta = t2
@@ -176,12 +199,12 @@ glm :: proc(
 		}
 		alpha = 1 / theta
 		m.alpha = alpha
-		fit = _glm_irls(&m, fit.beta) or_return
+		fit = _glm_irls(m, fit.beta) or_return
 		beta = fit.beta
 		res.iterations, res.converged = fit.iterations, fit.converged
 	} else {
 		m.alpha = alpha
-		fit := _glm_irls(&m, nil) or_return
+		fit := _glm_irls(m, nil) or_return
 		beta = fit.beta
 		res.iterations, res.converged = fit.iterations, fit.converged
 	}
@@ -191,10 +214,10 @@ glm :: proc(
 	mu := make([]f64, n, context.temp_allocator)
 	muc := make([]f64, n, context.temp_allocator)
 	dmu := make([]f64, n, context.temp_allocator)
-	_glm_eta(&m, beta, eta)
+	_glm_eta(m, beta, eta)
 	for i in 0 ..< n {mu[i], muc[i], dmu[i] = _linkinv(link, eta[i])}
 	m.cur = beta
-	cov_unscaled, cov_ok := _glm_cov(&m, mu, muc, dmu)
+	cov_unscaled, cov_ok := _glm_cov(m, mu, muc, dmu)
 	if !cov_ok {
 		// only after a fit that ran into the boundary; no standard errors then
 		cov_unscaled = make([]f64, p * p, context.temp_allocator)
@@ -206,23 +229,23 @@ glm :: proc(
 	res.alpha = alpha if family == .Negative_Binomial else 0
 	res.df_resid = f64(n - p)
 	res.df_model = f64(p - (1 if intercept else 0))
-	res.deviance = _glm_deviance(&m, mu, muc)
+	res.deviance = _glm_deviance(m, mu, muc)
 	pearson: _Sum
 	for i in 0 ..< n {
-		d := _resid(&m, mu, i)
+		d := _resid(m, mu, i)
 		_sum_add(&pearson, m.prior[i] * d * d / _variance(family, mu[i], muc[i], alpha))
 	}
 	res.pearson_chi2 = _sum(pearson)
 	estimated_scale := family == .Gaussian || family == .Gamma || family == .Inverse_Gaussian
 	res.scale = res.pearson_chi2 / res.df_resid if estimated_scale else 1
-	res.log_likelihood = _glm_llf(&m, mu, muc, res.scale, res.deviance)
+	res.log_likelihood = _glm_llf(m, mu, muc, res.scale, res.deviance)
 	k := f64(p) + (1 if estimated_scale || estimate_alpha else 0)
 	res.aic = -2 * res.log_likelihood + 2 * k
 	res.bic = -2 * res.log_likelihood + k * math.ln(f64(n))
 
 	// null model: intercept only, with the offset
 	{
-		nm := m
+		nm := m^
 		nm.cols = m.cols[:1]
 		if !intercept {
 			nm.cols = make([][]f64, 1, context.temp_allocator)
@@ -260,14 +283,20 @@ glm :: proc(
 		res.ci_low[j], res.ci_high[j] = beta[j] - crit * se, beta[j] + crit * se
 	}
 	res.fitted = make([]f64, n, allocator)
-	_glm_eta(&m, beta, eta)
+	_glm_eta(m, beta, eta)
 	for i in 0 ..< n {res.fitted[i], _, _ = _linkinv(link, eta[i])}
 	res.linear_predictor = slice.clone(eta, allocator)
 	res.data.x = make([]f64, n * p, allocator)
 	for c, j in m.cols {copy(res.data.x[j * n:(j + 1) * n], c)}
 	res.data.y = slice.clone(m.y, allocator)
+	res.data.y_complement = slice.clone(m.yc, allocator)
 	res.data.prior = slice.clone(m.prior, allocator)
 	if m.offset != nil {res.data.offset = slice.clone(m.offset, allocator)}
+	res.data.counts = m.counts
+	res.data.options = options
+	res.data.options.link = link
+	res.data.options.offset = res.data.offset
+	res.data.options.trials = nil
 	return res, true
 }
 
@@ -371,6 +400,7 @@ glm_destroy :: proc(r: ^Glm_Result, allocator := context.allocator) {
 	delete(r.linear_predictor, allocator)
 	delete(r.data.x, allocator)
 	delete(r.data.y, allocator)
+	delete(r.data.y_complement, allocator)
 	delete(r.data.prior, allocator)
 	delete(r.data.offset, allocator)
 	r^ = {}

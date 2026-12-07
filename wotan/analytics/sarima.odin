@@ -1,6 +1,7 @@
 package analytics
 
 import w "../core"
+import st "../stats"
 import "core:math"
 import "core:mem"
 
@@ -385,8 +386,7 @@ sarima_fit :: proc(
 	k := p + q + P + Q + 1
 	n := len(y2)
 
-	aic := -2.0 * ll + 2.0 * f64(k)
-	bic := -2.0 * ll + f64(k) * math.ln(f64(n))
+	aic, _, bic, _ := st.information_criteria(ll, f64(k), f64(n))
 
 	return SarimaFitResult {
 		phi = phi,

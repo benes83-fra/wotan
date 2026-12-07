@@ -489,8 +489,7 @@ _garch_fit_impl :: proc(
 
 	log_lik := -best_loss
 	k := f64(n_params)
-	aic := 2.0 * k - 2.0 * log_lik
-	bic := k * math.ln_f64(f64(n)) - 2.0 * log_lik
+	aic, _, bic, _ := st.information_criteria(log_lik, k, f64(n))
 
 	persistence := 0.0
 	if spec.variance != .EGARCH {for i in 0 ..< p {persistence += params.alpha[i]}}

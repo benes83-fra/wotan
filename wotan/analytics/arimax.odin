@@ -1,6 +1,7 @@
 package analytics
 
 import w "../core"
+import st "../stats"
 import l "../linalg"
 import ml "./ML"
 import "core:math"
@@ -85,8 +86,7 @@ arimax_fit :: proc(
 	_ = best_f
 	res.converged = converged
 	kk := f64(p + q + k + 1)
-	res.aic = -2 * res.loglik + 2 * kk
-	res.bic = -2 * res.loglik + kk * math.ln(f64(len(ctx.z)))
+	res.aic, _, res.bic, _ = st.information_criteria(res.loglik, kk, f64(len(ctx.z)))
 	return res
 }
 

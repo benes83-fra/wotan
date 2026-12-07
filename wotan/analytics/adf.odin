@@ -1,6 +1,7 @@
 package analytics
 
 import w "../core"
+import st "../stats"
 import l "../linalg"
 import "core:math"
 import "core:mem"
@@ -353,8 +354,7 @@ adf_core :: proc(
 
 	loglik := -0.5 * f64(T) * (math.ln_f64(2.0 * math.PI) + 1.0 + math.ln(rss / f64(T)))
 
-	aic = -2.0 * loglik + 2.0 * f64(k)
-	bic = -2.0 * loglik + f64(k) * math.ln(f64(T))
+	aic, _, bic, _ = st.information_criteria(loglik, f64(k), f64(T))
 
 	return
 }
