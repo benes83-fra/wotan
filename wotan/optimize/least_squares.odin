@@ -20,7 +20,8 @@ import "core:mem"
 // and clipped to the box. The damping μ follows the
 // ratio of actual to predicted decrease of the step actually taken (Nielsen
 // 1999). The Jacobian comes from central differences (one-sided at a bound),
-// its 2n probes optionally in parallel. Solutions on a bound are found exactly.
+// its 2n probes optionally in parallel, unless config.jacobian gives it
+// analytically. Solutions on a bound are found exactly.
 //
 // Stops (converged) when the relative decrease of the cost falls below ftol,
 // the step below xtol·(|x| + xtol), or the projected gradient below gtol.
@@ -29,16 +30,26 @@ import "core:mem"
 // Fills residuals (length n_residuals) at the parameter values x
 Residual_Func :: proc(x: []f64, residuals: []f64, user_data: rawptr)
 
+// Fills jac (n_residuals x n, row-major) with the derivatives of the
+// residuals by the parameters at x
+Jacobian_Func :: proc(x: []f64, jac: []f64, user_data: rawptr)
+
 Least_Squares_Config :: struct {
-	max_iter: int, // 0 = 100
-	ftol:     f64, // 0 = 1e-12
-	xtol:     f64, // 0 = 1e-10
-	gtol:     f64, // 0 = 1e-14
-	fd_step:  f64, // finite-difference step, scaled by 1 + |x| (0 = 1e-6)
+	max_iter:           int, // 0 = 100
+	ftol:               f64, // 0 = 1e-12
+	xtol:               f64, // 0 = 1e-10
+	gtol:               f64, // 0 = 1e-14
+	fd_step:            f64, // finite-difference step, scaled by 1 + |x| (0 = 1e-6)
 	// Evaluate the 2n Jacobian probes in parallel. The residual function must
 	// then be safe to call from several threads (scratch memory from
 	// context.temp_allocator only). Results are identical to a serial run.
-	parallel: bool,
+	parallel:           bool,
+	// Analytic Jacobian of the residuals; nil = central differences
+	jacobian:           Jacobian_Func,
+	// Damp each parameter by the largest diag(JᵀJ) seen so far instead of the
+	// current one (MINPACK's lmder scaling): keeps parameters whose column
+	// vanishes on a plateau (an exponential that underflows) from jumping
+	accumulate_scaling: bool,
 }
 
 Least_Squares_Result :: struct {
@@ -117,28 +128,34 @@ least_squares :: proc(
 	}
 
 	mu, nu := 0.0, 2.0
+	scale := make([]f64, n, allocator)
+	defer delete(scale, allocator)
 	outer: for iter in 0 ..< max_iter {
 		result.iterations = iter + 1
 		w.TEMP_GUARD() // per-iteration scratch
 
-		// Jacobian: central differences, one-sided where a bound is within h
-		for j in 0 ..< n {
-			h := fd_step * (1.0 + abs(x[j]))
-			steps[2 * j] = h if x[j] + h <= hi[j] else 0
-			steps[2 * j + 1] = -h if x[j] - h >= lo[j] else 0
-		}
-		if config.parallel {
-			util.parallel_for(2 * n, &job, _ls_probe_range)
+		// Jacobian: analytic, or central differences, one-sided where a bound is within h
+		if config.jacobian != nil {
+			config.jacobian(x, J.data, user_data)
 		} else {
-			_ls_probe_range(&job, 0, 2 * n)
-		}
-		result.evaluations += 2 * n
-		for j in 0 ..< n {
-			hp, hm := steps[2 * j], steps[2 * j + 1]
-			plus := probe_res[(2 * j) * m:][:m] if hp != 0 else r
-			minus := probe_res[(2 * j + 1) * m:][:m] if hm != 0 else r
-			span := hp - hm
-			for i in 0 ..< m {J.data[i * n + j] = (plus[i] - minus[i]) / span if span > 0 else 0}
+			for j in 0 ..< n {
+				h := fd_step * (1.0 + abs(x[j]))
+				steps[2 * j] = h if x[j] + h <= hi[j] else 0
+				steps[2 * j + 1] = -h if x[j] - h >= lo[j] else 0
+			}
+			if config.parallel {
+				util.parallel_for(2 * n, &job, _ls_probe_range)
+			} else {
+				_ls_probe_range(&job, 0, 2 * n)
+			}
+			result.evaluations += 2 * n
+			for j in 0 ..< n {
+				hp, hm := steps[2 * j], steps[2 * j + 1]
+				plus := probe_res[(2 * j) * m:][:m] if hp != 0 else r
+				minus := probe_res[(2 * j + 1) * m:][:m] if hm != 0 else r
+				span := hp - hm
+				for i in 0 ..< m {J.data[i * n + j] = (plus[i] - minus[i]) / span if span > 0 else 0}
+			}
 		}
 
 		// Gradient g = Jᵀr and Gauss-Newton matrix A = JᵀJ (gain ratio, scaling)
@@ -146,6 +163,10 @@ least_squares :: proc(
 		g := l.xty(&J, r, context.temp_allocator)
 		max_diag := 0.0
 		for a in 0 ..< n {max_diag = max(max_diag, A.data[a * n + a])}
+		for a in 0 ..< n {
+			d := A.data[a * n + a]
+			scale[a] = max(scale[a], d) if config.accumulate_scaling else d
+		}
 
 		// Active set: parameters on a bound that the descent direction −g leaves
 		n_free := 0
@@ -180,7 +201,7 @@ least_squares :: proc(
 				ia := idx[a]
 				row := stacked.data[(m + a) * n_free:][:n_free]
 				for &v in row {v = 0}
-				row[a] = math.sqrt(mu * max(A.data[ia * n + ia], 1e-12 * max_diag))
+				row[a] = math.sqrt(mu * max(scale[ia], 1e-12 * max_diag))
 			}
 			sol := l.lstsq(&stacked, rhs, .QR, context.temp_allocator)
 			delta := sol.beta
