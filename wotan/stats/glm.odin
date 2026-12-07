@@ -60,7 +60,9 @@ Glm_Result :: struct {
 	p_values:         []f64, // two-sided
 	ci_low:           []f64,
 	ci_high:          []f64,
-	cov:              []f64, // covariance of the parameters, p x p row-major, scaled
+	cov:              []f64, // covariance of the parameters, p x p row-major, scaled (see glm_set_robust_cov)
+	cov_type:         Cov_Type, // .Model, or the sandwich set by glm_set_robust_cov
+	clusters:         int, // groups of a Cluster covariance (t statistics on clusters - 1 df)
 	fitted:           []f64, // mu of every observation (proportions for Binomial)
 	linear_predictor: []f64, // eta = X beta + offset
 	n:                int,
@@ -272,16 +274,8 @@ _glm_fit_model :: proc(
 	res.ci_high = make([]f64, p, allocator)
 	res.cov = make([]f64, p * p, allocator)
 	for v, i in cov_unscaled {res.cov[i] = v * res.scale}
-	crit :=
-		student_t_isf(Student_T{res.df_resid}, (1 - conf) / 2) if options.use_t else normal_isf(STANDARD_NORMAL, (1 - conf) / 2)
-	for j in 0 ..< p {
-		se := math.sqrt(res.cov[j * p + j])
-		res.std_errors[j] = se
-		res.statistics[j] = beta[j] / se
-		res.p_values[j] =
-			_p_t(res.statistics[j], res.df_resid, .Two_Sided) if options.use_t else _p_normal(res.statistics[j], .Two_Sided)
-		res.ci_low[j], res.ci_high[j] = beta[j] - crit * se, beta[j] + crit * se
-	}
+	res.data.options.confidence = conf
+	_glm_wald_table(&res)
 	res.fitted = make([]f64, n, allocator)
 	_glm_eta(m, beta, eta)
 	for i in 0 ..< n {res.fitted[i], _, _ = _linkinv(link, eta[i])}
@@ -423,13 +417,111 @@ glm_predict :: proc(
 	for c in x {if len(c) != n {return nil, false}}
 	if offset != nil && len(offset) != n {return nil, false}
 	mu = make([]f64, n, allocator)
-	for i in 0 ..< n {
-		eta := r.params[0] if r.intercept else 0
-		for c, j in x {eta += r.params[j + k] * c[i]}
-		if offset != nil {eta += offset[i]}
-		mu[i], _, _ = _linkinv(r.link, eta)
-	}
+	for i in 0 ..< n {mu[i], _, _ = _linkinv(r.link, _glm_new_eta(r, x, offset, i))}
 	return mu, true
+}
+
+// Predictions for new observations with standard errors and intervals (R's
+// predict.glm(se.fit = TRUE), predict.lm(interval = ), statsmodels'
+// get_prediction). x[j] holds predictor j as in the fit (without the
+// intercept column); options.offset gives the offsets.
+//
+// se_linear = √(xᵀ V x) with V the parameter covariance (the fit's or
+// options.cov), se_fit = |dμ/dη| se_linear. Confidence intervals are
+// η ± q se_linear mapped through the inverse link, so they stay inside the
+// range of the mean; q is the t quantile with use_t (on df_resid, or
+// clusters - 1 after a Cluster glm_set_robust_cov), else the normal one.
+// Prediction intervals (Gaussian family with identity link only, as
+// predict.lm) are μ ± t √(se_fit² + σ²/w), t on df_resid. ok is
+// false for columns or options of the wrong length, negative weights
+// or a prediction interval for another model.
+glm_prediction :: proc(
+	r: ^Glm_Result,
+	x: [][]f64,
+	options := Predict_Options{},
+	allocator := context.allocator,
+) -> (
+	pred: Model_Prediction,
+	ok: bool,
+) {
+	k := 1 if r.intercept else 0
+	p := len(r.params)
+	if len(x) + k != p {return}
+	opts := options
+	n := len(x[0]) if len(x) > 0 else len(opts.offset)
+	for c in x {if len(c) != n {return}}
+	cov, conf := _predict_check(&opts, r.cov, n, p) or_return
+	if opts.interval == .Prediction && !(r.family == .Gaussian && r.link == .Identity) {return}
+
+	pred.residual_scale = math.sqrt(r.scale)
+	pred.df = math.inf_f64(1)
+	if opts.interval == .Prediction {
+		pred.df = r.df_resid
+	} else if r.use_t {
+		pred.df = _glm_wald_df(r)
+	}
+	q := 0.0
+	if opts.interval != .None {
+		q =
+			student_t_isf(Student_T{pred.df}, (1 - conf) / 2) if !math.is_inf(pred.df) else normal_isf(STANDARD_NORMAL, (1 - conf) / 2)
+	}
+	_predict_alloc(&pred, n, opts.interval, allocator)
+	pred.linear = make([]f64, n, allocator)
+	pred.se_linear = make([]f64, n, allocator)
+	g := make([]f64, p, context.temp_allocator)
+	defer delete(g, context.temp_allocator)
+	for i in 0 ..< n {
+		if r.intercept {g[0] = 1}
+		for c, j in x {g[j + k] = c[i]}
+		eta := _glm_new_eta(r, x, opts.offset, i)
+		se := _quad_se(cov, g)
+		mu, _, dmu := _linkinv(r.link, eta)
+		pred.fit[i], pred.se_fit[i] = mu, abs(dmu) * se
+		pred.linear[i], pred.se_linear[i] = eta, se
+		switch opts.interval {
+		case .None:
+		case .Confidence:
+			pred.low[i], pred.high[i] = _link_interval(r.link, eta - q * se, eta + q * se)
+		case .Prediction:
+			wi := opts.weights[i] if opts.weights != nil else 1
+			s := math.sqrt(se * se + r.scale / wi)
+			pred.low[i], pred.high[i] = mu - q * s, mu + q * s
+		}
+	}
+	return pred, true
+}
+
+// the means over the linear predictors [lo, hi]: the image of the interval
+// under the inverse link, also where it crosses 0 (the pole of the inverse
+// link, the end of the domain of 1/√η, the minimum of η²)
+@(private = "file")
+_link_interval :: proc(l: Link, lo, hi: f64) -> (low, high: f64) {
+	a, _, _ := _linkinv(l, lo)
+	b, _, _ := _linkinv(l, hi)
+	low, high = min(a, b), max(a, b)
+	if lo < 0 && hi > 0 {
+		#partial switch l {
+		case .Inverse:
+			return math.inf_f64(-1), math.inf_f64(1)
+		case .Sqrt:
+			return 0, max(a, b)
+		}
+	}
+	if l == .Inverse_Squared && lo <= 0 {
+		if hi <= 0 {return math.nan_f64(), math.nan_f64()}
+		return b, math.inf_f64(1)
+	}
+	return low, high
+}
+
+// the linear predictor of new observation i
+@(private = "file")
+_glm_new_eta :: proc(r: ^Glm_Result, x: [][]f64, offset: []f64, i: int) -> f64 {
+	k := 1 if r.intercept else 0
+	eta := r.params[0] if r.intercept else 0
+	for c, j in x {eta += r.params[j + k] * c[i]}
+	if offset != nil {eta += offset[i]}
+	return eta
 }
 
 // Likelihood-ratio test of a model against a larger one that contains it:

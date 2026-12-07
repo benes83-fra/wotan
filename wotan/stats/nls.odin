@@ -48,7 +48,9 @@ Nls_Result :: struct {
 	p_values:       []f64, // two-sided, t with df_resid
 	ci_low:         []f64, // Wald intervals params ± t std_errors (see nls_profile_intervals)
 	ci_high:        []f64,
-	cov:            []f64, // σ² (Jᵀ W J)⁻¹, p x p row-major
+	cov:            []f64, // σ² (Jᵀ W J)⁻¹, p x p row-major (see nls_set_robust_cov)
+	cov_type:       Cov_Type, // .Model, or the sandwich set by nls_set_robust_cov
+	clusters:       int, // groups of a Cluster covariance (t statistics on clusters - 1 df)
 	fitted:         []f64,
 	residuals:      []f64, // y - fitted (unweighted)
 	n:              int, // observations with positive weight
@@ -59,6 +61,7 @@ Nls_Result :: struct {
 	aic:            f64, // -2 llf + 2 (p + 1)
 	bic:            f64,
 	convergence:    f64, // relative offset at the solution (R's "achieved convergence tolerance")
+	confidence:     f64, // level of ci_low / ci_high
 	iterations:     int, // Levenberg-Marquardt + Gauss-Newton iterations
 	converged:      bool, // relative offset <= 1e-6 (R's default stops at 1e-5)
 	// the problem, kept for nls_profile_intervals (user_data must still be valid then)
@@ -182,14 +185,8 @@ nls :: proc(
 	res.p_values = make([]f64, p, allocator)
 	res.ci_low = make([]f64, p, allocator)
 	res.ci_high = make([]f64, p, allocator)
-	crit := student_t_isf(Student_T{res.df_resid}, (1 - conf) / 2)
-	for j in 0 ..< p {
-		se := math.sqrt(res.cov[j * p + j])
-		res.std_errors[j] = se
-		res.statistics[j] = theta[j] / se
-		res.p_values[j] = _p_t(res.statistics[j], res.df_resid, .Two_Sided)
-		res.ci_low[j], res.ci_high[j] = theta[j] - crit * se, theta[j] + crit * se
-	}
+	res.confidence = conf
+	_nls_wald_table(&res)
 
 	// log-likelihood (R's logLik.nls; zero weights left out)
 	{
@@ -287,6 +284,186 @@ nls_profile_point :: proc(
 	tau = math.sqrt(max(fit.rss - r.rss, 0)) / r.sigma
 	if value < r.params[j] {tau = -tau}
 	return tau, slice.clone(theta, allocator), true
+}
+
+// Predictions at m new points with delta-method standard errors and
+// intervals (R's predict.nls gives the values only; the intervals are
+// those of investr::predFit). user_data describes the new points the way
+// the fit's user_data describes the data: the fit's model fills m values
+// from it, and its jacobian (or Richardson differences) the gradient g of
+// each prediction. se_fit = √(gᵀ V g) with V the parameter covariance (the
+// fit's or options.cov); intervals are fit ± t se_fit, or
+// fit ± t √(se_fit² + σ²/w) for prediction intervals, t on df_resid
+// (clusters - 1 for confidence intervals after a Cluster
+// nls_set_robust_cov).
+// options.offset is not used (ok = false when given).
+nls_prediction :: proc(
+	r: ^Nls_Result,
+	user_data: rawptr,
+	m: int,
+	options := Predict_Options{},
+	allocator := context.allocator,
+) -> (
+	pred: Model_Prediction,
+	ok: bool,
+) {
+	p := len(r.params)
+	if m <= 0 || p == 0 || r.model == nil || options.offset != nil || !(r.df_resid > 0) {return}
+	opts := options
+	cov, conf := _predict_check(&opts, r.cov, m, p) or_return
+	w.TEMP_GUARD(ignore = _is_temp(allocator))
+	pr := _nls_problem_of(r)
+	pr.y = make([]f64, m, context.temp_allocator)
+	pr.weights = nil
+	pr.user_data = user_data
+	jac := make([]f64, m * p, context.temp_allocator)
+	if pr.jacobian != nil {
+		pr.jacobian(r.params, jac, user_data)
+	} else {
+		_nls_fd_jacobian(&pr, r.params, jac)
+	}
+
+	pred.residual_scale = r.sigma
+	pred.df = r.df_resid if opts.interval == .Prediction else _nls_wald_df(r)
+	q := student_t_isf(Student_T{pred.df}, (1 - conf) / 2) if opts.interval != .None else 0
+	_predict_alloc(&pred, m, opts.interval, allocator)
+	r.model(r.params, pred.fit, user_data)
+	s2 := r.sigma * r.sigma
+	for i in 0 ..< m {
+		se := _quad_se(cov, jac[i * p:(i + 1) * p])
+		pred.se_fit[i] = se
+		mu := pred.fit[i]
+		switch opts.interval {
+		case .None:
+		case .Confidence:
+			pred.low[i], pred.high[i] = mu - q * se, mu + q * se
+		case .Prediction:
+			wi := opts.weights[i] if opts.weights != nil else 1
+			s := math.sqrt(se * se + s2 / wi)
+			pred.low[i], pred.high[i] = mu - q * s, mu + q * s
+		}
+	}
+	return pred, true
+}
+
+// The sandwich covariance of the parameters (R's sandwich::vcovHC and
+// friends on an nls fit; see sandwich_cov): bread (Jᵀ W J)⁻¹, scores
+// w_i e_i J_i, leverages of √W J. Observations with weight 0 are left out
+// (groups are given for all observations of the fit); cluster_adjust
+// Default is Full. .Model gives the fit's σ² (Jᵀ W J)⁻¹. Uses the model
+// and user_data of the fit.
+nls_robust_cov :: proc(
+	r: ^Nls_Result,
+	options: Robust_Cov_Options,
+	allocator := context.allocator,
+) -> (
+	cov: []f64,
+	ok: bool,
+) {
+	cov, _, ok = _nls_robust_cov(r, options, allocator)
+	return
+}
+
+// Replaces the covariance of the fit by a sandwich (or, with .Model, the
+// model-based one again) and recomputes std_errors, statistics, p_values
+// and the Wald intervals (t on df_resid, clusters - 1 for Cluster). Sets
+// cov_type and clusters; nls_prediction uses the new covariance. Leaves
+// the fit unchanged when ok is false.
+nls_set_robust_cov :: proc(r: ^Nls_Result, options: Robust_Cov_Options) -> (ok: bool) {
+	w.TEMP_GUARD()
+	cov, G := _nls_robust_cov(r, options, context.temp_allocator) or_return
+	if len(r.cov) != len(cov) {return}
+	copy(r.cov, cov)
+	r.cov_type = options.type
+	r.clusters = G
+	_nls_wald_table(r)
+	return true
+}
+
+@(private = "file")
+_nls_wald_df :: proc(r: ^Nls_Result) -> f64 {
+	return f64(r.clusters - 1) if r.cov_type == .Cluster else r.df_resid
+}
+
+@(private = "file")
+_nls_wald_table :: proc(r: ^Nls_Result) {
+	p := len(r.params)
+	df := _nls_wald_df(r)
+	crit := student_t_isf(Student_T{df}, (1 - r.confidence) / 2)
+	for j in 0 ..< p {
+		se := math.sqrt(r.cov[j * p + j])
+		b := r.params[j]
+		r.std_errors[j] = se
+		r.statistics[j] = b / se
+		r.p_values[j] = _p_t(r.statistics[j], df, .Two_Sided)
+		r.ci_low[j], r.ci_high[j] = b - crit * se, b + crit * se
+	}
+}
+
+@(private = "file")
+_nls_robust_cov :: proc(
+	r: ^Nls_Result,
+	options: Robust_Cov_Options,
+	allocator: mem.Allocator,
+) -> (
+	cov: []f64,
+	clusters: int,
+	ok: bool,
+) {
+	p := len(r.params)
+	if p == 0 || r.model == nil {return}
+	n := len(r.y)
+	if options.type == .Cluster && len(options.groups) != n {return}
+	w.TEMP_GUARD(ignore = _is_temp(allocator))
+	ta := context.temp_allocator
+	pr := _nls_problem_of(r)
+	// QR of √W J: bread (Jᵀ W J)⁻¹ and the leverages
+	a := _nls_weighted_jacobian(&pr, r.params, nil)
+	qraux := make([]f64, p, ta)
+	rank, fok := la.qr_factor(a, n, p, qraux, .Fail, 1e-28)
+	if !fok || rank < p {return}
+	bread := make([]f64, p * p, ta)
+	la.qr_r_inverse_cross(a, n, p, bread)
+	if options.type == .Model {
+		cov = make([]f64, p * p, allocator)
+		s2 := r.sigma * r.sigma
+		for v, i in bread {cov[i] = v * s2}
+		return cov, 0, true
+	}
+	hat := make([]f64, n, ta)
+	{
+		col := make([]f64, n, ta)
+		for j in 0 ..< p {
+			for &v in col {v = 0}
+			col[j] = 1
+			la.qr_qy(a, n, qraux, p, col)
+			for i in 0 ..< n {hat[i] += col[i] * col[i]}
+		}
+	}
+	// unweighted Jacobian rows of the observations with positive weight
+	full := make([]f64, n * p, ta)
+	if pr.jacobian != nil {
+		pr.jacobian(r.params, full, pr.user_data)
+	} else {
+		_nls_fd_jacobian(&pr, r.params, full)
+	}
+	m := r.n
+	x := make([]f64, m * p, ta)
+	res := make([]f64, m, ta)
+	h := make([]f64, m, ta)
+	opts := options
+	if options.type == .Cluster {opts.groups = make([]int, m, ta)}
+	k := 0
+	for i in 0 ..< n {
+		wi := r.weights[i] if r.weights != nil else 1
+		if wi == 0 {continue}
+		copy(x[k * p:(k + 1) * p], full[i * p:(i + 1) * p])
+		res[k] = wi * r.residuals[i]
+		h[k] = hat[i]
+		if options.type == .Cluster {opts.groups[k] = options.groups[i]}
+		k += 1
+	}
+	return sandwich_cov(bread, x, res, h, opts, allocator)
 }
 
 // F test of nested fits to the same data (R's anova.nls): restricted has

@@ -114,12 +114,10 @@ glm_influence :: proc(
 	ta := context.temp_allocator
 	m := _glm_model_of(r)
 	n, p := r.n, len(r.params)
-	mu, muc, dmu := _glm_mu_of(r)
-	wt := make([]f64, n, ta)
+	mu, muc, _ := _glm_mu_of(r)
 	pear := make([]f64, n, ta)
 	for i in 0 ..< n {
 		v := _variance(m.family, mu[i], muc[i], m.alpha)
-		wt[i] = m.prior[i] * dmu[i] * dmu[i] / v
 		pear[i] = _resid(&m, mu, i) * math.sqrt(m.prior[i] / v)
 	}
 	dev := glm_residuals(r, .Deviance, ta) or_return
@@ -135,22 +133,7 @@ glm_influence :: proc(
 		for &v in e {if abs(v) < 100 * math.F64_EPSILON * med {v = 0}}
 	}
 
-	// QR of √W X; hat_i = Σ_j Q[i, j]², Q from Q e_j as R's lminfl
-	a, qraux, _ := _wqr_factor(m.cols, wt, nil) or_return
-	q := make([]f64, n * p, ta) // row-major n x p
-	hat := make([]f64, n, ta)
-	col := make([]f64, n, ta)
-	for j in 0 ..< p {
-		for &v in col {v = 0}
-		col[j] = 1
-		la.qr_qy(a, n, qraux, p, col)
-		for i in 0 ..< n {
-			q[i * p + j] = col[i]
-			hat[i] += col[i] * col[i]
-		}
-	}
-	TOL :: 10 * math.F64_EPSILON
-	for &h in hat {if h >= 1 - TOL {h = 1}}
+	a, q, hat, _ := _glm_hat(r) or_return
 
 	// leave-one-out σ
 	sse: _Sum
@@ -420,6 +403,37 @@ _glm_model_of :: proc(r: ^Glm_Result) -> _Glm_Model {
 	}
 	for j in 0 ..< p {m.cols[j] = r.data.x[j * n:(j + 1) * n]}
 	return m
+}
+
+// The QR of √W X at a fit (W the working weights), Q (n x p row-major,
+// from Q e_j as R's lminfl), the leverages hat_i = Σ_j Q[i, j]² (those
+// within 10 eps of 1 set to 1) and the working weights; temp allocator
+@(private)
+_glm_hat :: proc(r: ^Glm_Result) -> (a: []f64, q: []f64, hat: []f64, wt: []f64, ok: bool) {
+	if r.data.y == nil {return}
+	ta := context.temp_allocator
+	m := _glm_model_of(r)
+	n, p := r.n, len(r.params)
+	mu, muc, dmu := _glm_mu_of(r)
+	wt = make([]f64, n, ta)
+	for i in 0 ..< n {wt[i] = m.prior[i] * dmu[i] * dmu[i] / _variance(m.family, mu[i], muc[i], m.alpha)}
+	qraux: []f64
+	a, qraux, _ = _wqr_factor(m.cols, wt, nil) or_return
+	q = make([]f64, n * p, ta)
+	hat = make([]f64, n, ta)
+	col := make([]f64, n, ta)
+	for j in 0 ..< p {
+		for &v in col {v = 0}
+		col[j] = 1
+		la.qr_qy(a, n, qraux, p, col)
+		for i in 0 ..< n {
+			q[i * p + j] = col[i]
+			hat[i] += col[i] * col[i]
+		}
+	}
+	TOL :: 10 * math.F64_EPSILON
+	for &h in hat {if h >= 1 - TOL {h = 1}}
+	return a, q, hat, wt, true
 }
 
 // mu, 1 - mu and dmu/deta at the fit (temp allocator)

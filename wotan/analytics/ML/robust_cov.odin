@@ -1,9 +1,9 @@
 package ML
 
 import l "../../linalg"
+import st "../../stats"
 import "core:math"
 import "core:mem"
-import "core:slice"
 
 // ============================================================================
 // Robust standard errors for OLS (statsmodels OLS(...).fit(cov_type=…))
@@ -66,12 +66,11 @@ ols_set_robust_cov :: proc(res: ^OLSResult, X: ^l.Matrix(f64), spec: RobustCovSp
 	defer l.matrix_free(&B)
 	_ols_inverse(&XtX, &B)
 
-	// x_i e_i (scaled for HC2 / HC3)
-	xu := make([]f64, n * k, context.temp_allocator)
-	defer delete(xu, context.temp_allocator)
-	for i in 0 ..< n {
-		w := e[i]
-		if spec.type == .HC2 || spec.type == .HC3 {
+	// leverages for HC2 / HC3
+	hat: []f64
+	if spec.type == .HC2 || spec.type == .HC3 {
+		hat = make([]f64, n, context.temp_allocator)
+		for i in 0 ..< n {
 			xi := X.data[i * k:(i + 1) * k]
 			h := 0.0
 			for a in 0 ..< k {
@@ -79,75 +78,36 @@ ols_set_robust_cov :: proc(res: ^OLSResult, X: ^l.Matrix(f64), spec: RobustCovSp
 				for b in 0 ..< k {s += B.data[a * k + b] * xi[b]}
 				h += xi[a] * s
 			}
-			w = e[i] / math.sqrt(1 - h) if spec.type == .HC2 else e[i] / (1 - h)
-		}
-		for a in 0 ..< k {xu[i * k + a] = X.data[i * k + a] * w}
-	}
-
-	// meat
-	M := l.matrix_new(f64, k, k, context.temp_allocator)
-	defer l.matrix_free(&M)
-	add_outer :: proc(M: ^l.Matrix(f64), u, v: []f64, wgt: f64) {
-		k := M.rows
-		for a in 0 ..< k {
-			for b in 0 ..< k {M.data[a * k + b] += wgt * u[a] * v[b]}
+			hat[i] = h
 		}
 	}
-	df_inf := f64(res.df_resid)
-	scale := 1.0
+	opts := st.Robust_Cov_Options {
+		hac_correction = spec.hac_correction,
+		groups         = spec.groups,
+		cluster_adjust = .None if spec.cluster_no_correction else .Full,
+	}
 	switch spec.type {
 	case .NonRobust:
-	case .HC0, .HC1, .HC2, .HC3:
-		for i in 0 ..< n {add_outer(&M, xu[i * k:(i + 1) * k], xu[i * k:(i + 1) * k], 1)}
-		if spec.type == .HC1 do scale = f64(n) / f64(n - k)
+	case .HC0:
+		opts.type = .HC0
+	case .HC1:
+		opts.type = .HC1
+	case .HC2:
+		opts.type = .HC2
+	case .HC3:
+		opts.type = .HC3
 	case .HAC:
-		L := spec.maxlags
-		if L < 0 do L = int(math.floor(4 * math.pow(f64(n) / 100, 2.0 / 9.0)))
-		for i in 0 ..< n {add_outer(&M, xu[i * k:(i + 1) * k], xu[i * k:(i + 1) * k], 1)}
-		for j in 1 ..= min(L, n - 1) {
-			wj := 1 - f64(j) / f64(L + 1)
-			for t in j ..< n {
-				add_outer(&M, xu[t * k:(t + 1) * k], xu[(t - j) * k:(t - j + 1) * k], wj)
-				add_outer(&M, xu[(t - j) * k:(t - j + 1) * k], xu[t * k:(t + 1) * k], wj)
-			}
-		}
-		if spec.hac_correction do scale = f64(n) / f64(n - k)
+		opts.type = .HAC
+		if spec.maxlags >= 0 do opts.maxlags = spec.maxlags
 	case .Cluster:
+		opts.type = .Cluster
 		if len(spec.groups) != n do panic("ols_set_robust_cov: need one group label per observation")
-		labels := slice.clone(spec.groups, context.temp_allocator)
-		defer delete(labels, context.temp_allocator)
-		slice.sort(labels)
-		uniq := slice.unique(labels)
-		G := len(uniq)
-		if G < 2 do panic("ols_set_robust_cov: need at least 2 clusters")
-		sums := make([]f64, G * k, context.temp_allocator)
-		defer delete(sums, context.temp_allocator)
-		for i in 0 ..< n {
-			g, _ := slice.binary_search(uniq, spec.groups[i])
-			for a in 0 ..< k {sums[g * k + a] += xu[i * k + a]}
-		}
-		for g in 0 ..< G {add_outer(&M, sums[g * k:(g + 1) * k], sums[g * k:(g + 1) * k], 1)}
-		if !spec.cluster_no_correction do scale = f64(G) / f64(G - 1) * f64(n - 1) / f64(n - k)
-		df_inf = f64(G - 1) // statsmodels adjust_df
 	}
-
-	// V = B M B · scale
-	tmp := l.matrix_new(f64, k, k, context.temp_allocator)
-	defer l.matrix_free(&tmp)
-	for a in 0 ..< k {
-		for b in 0 ..< k {
-			s := 0.0
-			for c in 0 ..< k {s += B.data[a * k + c] * M.data[c * k + b]}
-			tmp.data[a * k + b] = s
-		}
-	}
-	for a in 0 ..< k {
-		for b in 0 ..< k {
-			s := 0.0
-			for c in 0 ..< k {s += tmp.data[a * k + c] * B.data[c * k + b]}
-			res.vcov.data[a * k + b] = scale * s
-		}
-	}
+	V, G, ok := st.sandwich_cov(B.data, X.data[:n * k], e, hat, opts, context.temp_allocator)
+	if !ok do panic("ols_set_robust_cov: invalid specification (fewer than 2 clusters, n <= k)")
+	copy(res.vcov.data, V)
+	df_inf := f64(res.df_resid)
+	if spec.type == .Cluster do df_inf = f64(G - 1) // statsmodels adjust_df
 
 	// coefficient inference
 	crit := student_t_ppf(0.975, df_inf) if spec.use_t else _NORM_975
@@ -156,7 +116,8 @@ ols_set_robust_cov :: proc(res: ^OLSResult, X: ^l.Matrix(f64), spec: RobustCovSp
 		res.stderr[j] = se
 		t := res.beta[j] / se if se > 0 else math.nan_f64()
 		res.tvalues[j] = t
-		res.pvalues[j] = student_t_sf2(t, df_inf) if spec.use_t else math.erfc(math.abs(t) / math.SQRT_TWO)
+		res.pvalues[j] =
+			student_t_sf2(t, df_inf) if spec.use_t else math.erfc(math.abs(t) / math.SQRT_TWO)
 		res.ci_low[j] = res.beta[j] - crit * se
 		res.ci_high[j] = res.beta[j] + crit * se
 	}
