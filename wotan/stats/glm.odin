@@ -90,6 +90,14 @@ Glm_Data :: struct {
 	offset:       []f64, // nil without an offset
 	counts:       bool, // Binomial with trials (log-likelihood with the binomial coefficients)
 	options:      Glm_Options, // the options of the fit (link resolved; offset = this offset, trials nil)
+	factors:      []Glm_Factor, // String predictors of glm_from_df (nil after glm)
+}
+
+// A String predictor of glm_from_df: its levels in the order of the
+// indicator columns, the first one (the reference) without a column
+Glm_Factor :: struct {
+	name:   string,
+	levels: []string,
 }
 
 // Fits a GLM of y on the columns x[j] (one slice per predictor, all of
@@ -377,7 +385,22 @@ glm_from_df :: proc(
 		for r, i in rows {v[i], _ = w.column_at_numeric(extra_cols[e], r)}
 		if e == 0 {opts.trials = v} else {opts.offset = v}
 	}
-	return glm(y, cols[:], names[:], family, opts, allocator)
+	res = glm(y, cols[:], names[:], family, opts, allocator) or_return
+	nf := 0
+	for pr in preds {if pr.num == nil {nf += 1}}
+	if nf > 0 {
+		res.data.factors = make([]Glm_Factor, nf, allocator)
+		k := 0
+		for pr, j in preds {
+			if pr.num != nil {continue}
+			f := &res.data.factors[k]
+			f.name = strings.clone(predictors[j], allocator)
+			f.levels = make([]string, len(pr.labels), allocator)
+			for l, i in pr.labels {f.levels[i] = strings.clone(l, allocator)}
+			k += 1
+		}
+	}
+	return res, true
 }
 
 glm_destroy :: proc(r: ^Glm_Result, allocator := context.allocator) {
@@ -397,6 +420,12 @@ glm_destroy :: proc(r: ^Glm_Result, allocator := context.allocator) {
 	delete(r.data.y_complement, allocator)
 	delete(r.data.prior, allocator)
 	delete(r.data.offset, allocator)
+	for f in r.data.factors {
+		delete(f.name, allocator)
+		for l in f.levels {delete(l, allocator)}
+		delete(f.levels, allocator)
+	}
+	delete(r.data.factors, allocator)
 	r^ = {}
 }
 
@@ -494,7 +523,7 @@ glm_prediction :: proc(
 // the means over the linear predictors [lo, hi]: the image of the interval
 // under the inverse link, also where it crosses 0 (the pole of the inverse
 // link, the end of the domain of 1/√η, the minimum of η²)
-@(private = "file")
+@(private)
 _link_interval :: proc(l: Link, lo, hi: f64) -> (low, high: f64) {
 	a, _, _ := _linkinv(l, lo)
 	b, _, _ := _linkinv(l, hi)

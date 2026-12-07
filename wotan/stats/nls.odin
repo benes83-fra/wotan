@@ -380,7 +380,7 @@ nls_set_robust_cov :: proc(r: ^Nls_Result, options: Robust_Cov_Options) -> (ok: 
 	return true
 }
 
-@(private = "file")
+@(private)
 _nls_wald_df :: proc(r: ^Nls_Result) -> f64 {
 	return f64(r.clusters - 1) if r.cov_type == .Cluster else r.df_resid
 }
