@@ -128,7 +128,7 @@ smooth_spline :: proc(
 	if tol == 0 {
 		xs := make([]f64, n, ta)
 		for oi, i in order {xs[i] = x[oi]}
-		tol = 1e-6 * (_quantile7(xs, 0.75) - _quantile7(xs, 0.25))
+		tol = 1e-6 * (quantile_sorted(xs, 0.75) - quantile_sorted(xs, 0.25))
 	}
 	if !(tol > 0) || math.is_inf(tol) {return}
 	xm := 0.0

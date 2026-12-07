@@ -732,8 +732,8 @@ fit_cauchy :: proc(x: []f64) -> (res: Fit_Result(Cauchy), ok: bool) {
 	s := _sorted(x)
 	if !(s[len(s) - 1] > s[0]) {return {}, false}
 	med := _median_sorted(s)
-	q1 := _quantile_sorted(s, 0.25)
-	q3 := _quantile_sorted(s, 0.75)
+	q1 := quantile_sorted(s, 0.25)
+	q3 := quantile_sorted(s, 0.75)
 	s0 := 0.5 * (q3 - q1)
 	if !(s0 > 0) {s0 = 0.5 * (s[len(s) - 1] - s[0]) / f64(len(s))}
 	m := _Ml {
@@ -746,15 +746,6 @@ fit_cauchy :: proc(x: []f64) -> (res: Fit_Result(Cauchy), ok: bool) {
 	return _fit_numeric(&m, {med, s0, 0}, {0, 1, 2}, proc(th: [3]f64, _: f64) -> Cauchy {
 		return Cauchy{th[0], th[1]}
 	})
-}
-
-// linear interpolation quantile of a sorted slice (R type 7)
-@(private)
-_quantile_sorted :: proc(s: []f64, p: f64) -> f64 {
-	h := f64(len(s) - 1) * p
-	i := int(math.floor(h))
-	if i >= len(s) - 1 {return s[len(s) - 1]}
-	return s[i] + (h - f64(i)) * (s[i + 1] - s[i])
 }
 
 // ---------------------------------------------------------------------------

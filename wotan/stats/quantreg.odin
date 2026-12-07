@@ -735,7 +735,7 @@ _rq_cov :: proc(
 		s := slice.clone(r, ta)
 		slice.sort(s)
 		_, v := _mean_var(r)
-		iqr := (_quantile_sorted(s, 0.75) - _quantile_sorted(s, 0.25)) / 1.34
+		iqr := (quantile_sorted(s, 0.75) - quantile_sorted(s, 0.25)) / 1.34
 		bw =
 			(normal_ppf(STANDARD_NORMAL, tau + h) - normal_ppf(STANDARD_NORMAL, tau - h)) *
 			min(math.sqrt(v), iqr)

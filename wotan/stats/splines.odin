@@ -179,7 +179,7 @@ _spline_make :: proc(
 			knots = make([]f64, nik, allocator)
 			for i in 0 ..< nik {
 				p := _seq_point(i + 1, nik + 2)
-				knots[i] = _quantile7(inside[:], p)
+				knots[i] = quantile_sorted(inside[:], p)
 			}
 			// interior knots equal to a boundary knot are moved inside
 			kmin, kmax := slice.min(knots), slice.max(knots)
@@ -225,19 +225,6 @@ _seq_point :: proc(i, n: int) -> f64 {
 	if i == n - 1 {return 1}
 	by := 1.0 / f64(n - 1)
 	return f64(i) * by if i < n / 2 else 1 - f64(n - 1 - i) * by
-}
-
-// R's quantile type 7 on sorted values
-@(private)
-_quantile7 :: proc(s: []f64, p: f64) -> f64 {
-	n := len(s)
-	index := 1 + f64(max(n - 1, 0)) * p
-	lo := int(math.floor(index))
-	hi := int(math.ceil(index))
-	q := s[lo - 1]
-	h := index - f64(lo)
-	if index > f64(lo) && s[hi - 1] != q {q = (1 - h) * q + h * s[hi - 1]}
-	return q
 }
 
 // the basis at x; with outside, points beyond the boundary knots are
