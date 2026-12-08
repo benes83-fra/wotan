@@ -4567,7 +4567,7 @@ lowess on 100,000 points takes 0.15 s, and loess 0.06 s with 1 predictor or 0.28
 - **Marginal means:** the reference grids equal a brute-force enumeration of every combination of levels to 4e-16, the means and intervals agree with mpmath within 1e-13. emmeans' published pigs examples (means, standard errors, intervals and Tukey pairs) agree to their printed digits.
 - **Power transformations:** against mpmath (17 cases: both families, λ from -50 to 50, data near 10⁻⁸ and 10⁶, linear-model designs) the maximum-likelihood λ within 8.7e-12, the log-likelihood within 1.9e-11, the transformations within 8.5e-14 and the interval limits within 1.7e-9. scipy's and sklearn's λ agree within 3e-8, the tolerance of their Brent searches; for data near 10⁶ scipy's variance loses all precision (it reports λ = -1855). Box and Cox's poison data give -0.7502 (their -0.75); car's Wool example -0.05915, where car prints -0.0592 because its optimizer stops short.
 
-`stats_inference_test` checks predictions, covariances, hypotheses and transformations to 1e-9 or better against these references, and the published sandwich, multcomp, emmeans, Box-Cox and car values to their printed digits.
+`stats_inference_test` checks predictions, covariances, hypotheses and transformations to 1e-9 or better against these references (Tukey p-values to 1e-7 against scipy), and the published sandwich, multcomp, emmeans, Box-Cox and car values to their printed digits.
 
 `stats_descriptive_test` checks quantiles bit for bit and the moments to 1e-12; `stats_diagnostics_test` checks influence measures to 1e-9, NIST problems to 9 correct digits, and the published R and MASS values to their printed digits.
 
