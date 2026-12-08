@@ -66,6 +66,7 @@ Wotan is a library for data analysis, statistics and quantitative finance in Odi
 - Meta-analysis: random-effects models (REML, DerSimonian-Laird, Paule-Mandel and more), meta-regression, subgroups, effect sizes from summary data, Mantel-Haenszel and Peto, Egger, Begg and trim-and-fill, forest and funnel plots
 - Power analysis and sample sizes for t, z, ANOVA, chi-squared and F tests; Cohen's effect sizes
 - Multivariate: normal and t probabilities, Hotelling's T² (also with unequal covariances), MANOVA, Box's M, Mardia, Henze–Zirkler and Royston normality tests, Bartlett's sphericity test
+- Components, factors and clusters: PCA, varimax / quartimax / equamax / promax rotations, maximum-likelihood factor analysis, canonical correlation, linear discriminant analysis, hierarchical clustering (R's eight methods), Cronbach's alpha, intraclass correlations
 - Works on slices and directly on DataFrame columns
 
 **Time series and linear algebra** (`analytics`, `linalg`)
@@ -320,7 +321,7 @@ wotan/
 ├── parquet/            Parquet format: Thrift metadata, encodings, Snappy
 ├── zstd/               Zstandard compression and decompression
 ├── linalg/             matrices and decompositions (LU, QR, SVD, eigen, Cholesky)
-├── stats/              distributions and fitting, hypothesis tests, effect sizes, robust statistics, meta-analysis, ANOVA, repeated measures, agreement, resampling, KDE, GLMs, quantile, robust, ordinal and multinomial regression, count, censored, bounded and clustered regression, survival, mixed models, power, multivariate, smoothing and GAMs, descriptive statistics, regression diagnostics, nls and model selection, prediction intervals, robust covariances, contrasts, marginal means, power transforms
+├── stats/              distributions and fitting, hypothesis tests, effect sizes, robust statistics, meta-analysis, ANOVA, repeated measures, agreement, resampling, KDE, GLMs, quantile, robust, ordinal and multinomial regression, count, censored, bounded and clustered regression, survival, mixed models, power, multivariate (PCA, factor analysis, LDA, clustering, reliability), smoothing and GAMs, descriptive statistics, regression diagnostics, nls and model selection, prediction intervals, robust covariances, contrasts, marginal means, power transforms
 ├── analytics/          time series, statistical tests, Kalman filters, GARCH
 │   └── ML/             classical machine learning
 ├── tensor/             autograd engine

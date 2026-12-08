@@ -431,24 +431,26 @@ _kolmogn_dmtw :: proc(n: int, d: f64) -> f64 {
 	return clamp(p, 0, 1)
 }
 
-// C = A B for m x m row-major matrices
+// C = A B for row-major A (m x l) and B (l x n); l and n default to m
 @(private)
-_matmul :: proc(A, B, C: []f64, m: int) {
-	for &v in C[:m * m] {v = 0}
+_matmul :: proc(A, B, C: []f64, m: int, l := 0, n := 0) {
+	l := l if l > 0 else m
+	n := n if n > 0 else m
+	for &v in C[:m * n] {v = 0}
 	am := la.Matrix(f64) {
 		rows = m,
-		cols = m,
-		data = A[:m * m],
+		cols = l,
+		data = A[:m * l],
 	}
 	bm := la.Matrix(f64) {
-		rows = m,
-		cols = m,
-		data = B[:m * m],
+		rows = l,
+		cols = n,
+		data = B[:l * n],
 	}
 	cm := la.Matrix(f64) {
 		rows = m,
-		cols = m,
-		data = C[:m * m],
+		cols = n,
+		data = C[:m * n],
 	}
 	la.matmul_nn_acc_simd(&am, &bm, &cm)
 }

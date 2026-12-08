@@ -445,8 +445,8 @@ for t in 0 ..< T {rows[t] = R.data[t * N:(t + 1) * N]}
 ```
 
 **Statistical factors.**
-- `factor_analysis(rows, n_factors)` is principal-axis factoring of the correlation matrix, as R's `psych::fa(fm = "pa")`. It starts from the squared multiple correlations and iterates the communalities. It returns `loadings[f][v]`, communalities, uniquenesses and eigenvalues (the sum of squared loadings per factor). Free it with `factor_analysis_free`.
-- `varimax_rotation(loadings)` rotates the loadings, with Kaiser normalization (R's default).
+- `factor_analysis(rows, n_factors)` is principal-axis factoring of the correlation matrix, as R's `psych::fa(fm = "pa")`. It starts from the squared multiple correlations and iterates the communalities. It returns `loadings[f][v]`, communalities, uniquenesses and eigenvalues (the sum of squared loadings per factor). Free it with `factor_analysis_free`. For maximum-likelihood factor analysis with a test of fit, see `stats.factanal` (stats guide, section 40).
+- `varimax_rotation(loadings)` rotates the loadings to the varimax maximum, with Kaiser normalization (R's default). It uses `stats.rotate_loadings`, which also offers quartimax, equamax and promax.
 - `compute_factor_scores(rows, &fa)` gives regression (Thurstone) scores.
 - `extract_market_factor(rows)` returns the first principal component's scores, signed to load positively, and the share of variance it explains.
 - `decompose_risk(rows, n_factors)` reports the same split per asset as a `RiskDecomposition`. Free it with `risk_decomposition_free`.

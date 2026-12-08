@@ -3,6 +3,7 @@ package finance
 import ana "../analytics"
 import w "../core"
 import l "../linalg"
+import st "../stats"
 import "core:fmt"
 import "core:math"
 import "core:mem"
@@ -34,6 +35,7 @@ RotationMethod :: enum {
 // (loadings = eigenvector·sqrt(eigenvalue)) and iterate until the communalities
 // change by less than tol. Communalities are clamped to [0, 1] (Heywood cases).
 // loadings[f][v]; eigenvalues are the sums of squared loadings per factor
+// (stats.factanal is the maximum-likelihood method with its test of fit)
 factor_analysis :: proc(
 	data: [][]f64,
 	n_factors: int,
@@ -181,17 +183,20 @@ factor_analysis_free :: proc(
 }
 
 // ============================================================================
-// Varimax Rotation (SIMD OPTIMIZED)
+// Varimax Rotation
 // ============================================================================
-// Kaiser's varimax by pairwise planar rotations: each pair of factors is turned
-// by the angle that maximises the varimax criterion for that pair, sweeping
-// until the rotations fall below tol. With normalize (Kaiser normalisation, the
-// default of R's varimax) each variable's loadings are scaled to unit length
-// during the rotation. Reaches the same maximum as R's SVD algorithm
+// Kaiser's varimax (stats.rotate_loadings, R's SVD algorithm): loadings[f][v]
+// in, the rotated loadings[f][v] out. With normalize (Kaiser normalisation,
+// the default of R's varimax) each variable's loadings are scaled to unit
+// length during the rotation. Iterates until the varimax criterion grows by
+// less than the factor tol or max_iter rounds. The loadings settle to about
+// sqrt(tol): the default 1e-14 stops at the rounding level of the criterion,
+// at the maximum (R's default 1e-5 can stop 1e-2 short of it in the loadings
+// when the criterion is flat).
 varimax_rotation :: proc(
 	loadings: [][]f64,
-	max_iter: int = 100,
-	tol: f64 = 1e-6,
+	max_iter: int = 1000,
+	tol: f64 = 1e-14,
 	allocator: mem.Allocator = context.allocator,
 	normalize: bool = true,
 ) -> [][]f64 {
@@ -199,80 +204,23 @@ varimax_rotation :: proc(
 	if n_factors < 2 {return _copy_matrix(loadings, allocator)}
 	n_vars := len(loadings[0])
 
-	L := _copy_matrix(loadings, allocator)
-	row_norm := make([]f64, n_vars, context.temp_allocator)
-	defer delete(row_norm, context.temp_allocator)
-	for r in 0 ..< n_vars {
-		row_norm[r] = 1.0
-		if normalize {
-			ss := 0.0
-			for f in 0 ..< n_factors {ss += L[f][r] * L[f][r]}
-			if ss > 0 {row_norm[r] = math.sqrt(ss)}
-			for f in 0 ..< n_factors {L[f][r] /= row_norm[r]}
-		}
+	flat := make([]f64, n_vars * n_factors, context.temp_allocator)
+	defer delete(flat, context.temp_allocator)
+	for f in 0 ..< n_factors {
+		for v in 0 ..< n_vars {flat[v * n_factors + f] = loadings[f][v]}
 	}
-
-	u := make([]f64, n_vars, allocator)
-	v := make([]f64, n_vars, allocator)
-	Li_sq := make([]f64, n_vars, allocator)
-	Lj_sq := make([]f64, n_vars, allocator)
-	Li_Lj := make([]f64, n_vars, allocator)
-	defer {
-		delete(u, allocator)
-		delete(v, allocator)
-		delete(Li_sq, allocator)
-		delete(Lj_sq, allocator)
-		delete(Li_Lj, allocator)
-	}
-
-	for iter in 0 ..< max_iter {
-		delta := 0.0
-
-		for i in 0 ..< n_factors - 1 {
-			for j in i + 1 ..< n_factors {
-				Li := L[i]
-				Lj := L[j]
-
-				l.vec_mul_simd(Li, Li, Li_sq)
-				l.vec_mul_simd(Lj, Lj, Lj_sq)
-				l.vec_mul_simd(Li, Lj, Li_Lj)
-
-				l.vec_sub_simd(Li_sq, Lj_sq, u)
-				l.vec_scale_simd(Li_Lj, 2.0, v)
-
-				X := l.sum_simd(u)
-				Y := l.sum_simd(v)
-
-				sum_u2 := l.dot_simd(u, u)
-				sum_v2 := l.dot_simd(v, v)
-				sum_uv := l.dot_simd(u, v)
-
-				n := f64(n_vars)
-				A_val := (sum_u2 - sum_v2) - (X * X - Y * Y) / n
-				B_val := 2.0 * sum_uv - (2.0 * X * Y) / n
-
-				if math.abs(A_val) < 1e-10 && math.abs(B_val) < 1e-10 {
-					continue
-				}
-
-				phi := math.atan2(B_val, A_val) / 4.0
-				cos_phi := math.cos(phi)
-				sin_phi := math.sin(phi)
-
-				// Li' = c Li + s Lj, Lj' = -s Li + c Lj (rotate_pair_simd turns by -s)
-				l.rotate_pair_simd(cos_phi, -sin_phi, Li, Lj, n_vars)
-
-				delta += math.abs(sin_phi) + math.abs(1.0 - cos_phi)
-			}
-		}
-
-		if delta < tol {break}
-	}
-
-	if normalize {
-		for f in 0 ..< n_factors {
-			for r in 0 ..< n_vars {L[f][r] *= row_norm[r]}
-		}
+	rot, ok := st.rotate_loadings(
+		flat,
+		n_factors,
+		{method = .Varimax, no_normalize = !normalize, eps = tol, max_iter = max_iter},
+		context.temp_allocator,
+	)
+	if !ok {return _copy_matrix(loadings, allocator)}
+	defer st.rotation_destroy(&rot, context.temp_allocator)
+	L := make([][]f64, n_factors, allocator)
+	for f in 0 ..< n_factors {
+		L[f] = make([]f64, n_vars, allocator)
+		for v in 0 ..< n_vars {L[f][v] = rot.loadings[v * n_factors + f]}
 	}
 	return L
 }

@@ -1,6 +1,7 @@
 package ml_finance
 
 import l "../linalg"
+import st "../stats"
 import "core:math"
 import "core:mem"
 
@@ -8,7 +9,7 @@ import "core:mem"
 // Hierarchical Risk Parity (López de Prado 2016)
 // ============================================================================
 // 1. Correlation distance d_ij = √(½(1 − ρ_ij)).
-// 2. Single-linkage clustering, by default on the distance between the
+// 2. Single-linkage clustering (stats.hclust), by default on the distance between the
 //    distance columns d̃_ij = ‖d_·i − d_·j‖ (the paper's step; PyPortfolioOpt
 //    clusters on d itself: .Correlation_Distance). Merges are numbered as in
 //    scipy's linkage (cluster n + k from step k, smaller id first).
@@ -74,54 +75,37 @@ hrp_allocate_cov :: proc(
 		}
 	}
 
-	// 2. single linkage on the chosen distance; nodes 0..n-1 leaves, n+k merges
-	m := 2 * n - 1
-	D := make([]f64, m * m, context.temp_allocator)
+	// 2. single linkage on the chosen distance (stats.hclust; scipy's ids:
+	//    leaves 0..n-1, merge k is node n+k, smaller id first)
+	D := make([]f64, n * (n - 1) / 2, context.temp_allocator)
 	defer delete(D, context.temp_allocator)
+	idx := 0
 	for i in 0 ..< n {
-		for j in 0 ..< n {
+		for j in i + 1 ..< n {
 			if linkage == .Correlation_Distance {
-				D[i * m + j] = d[i * n + j]
+				D[idx] = d[i * n + j]
 			} else {
 				s := 0.0
 				for k in 0 ..< n {
 					x := d[k * n + i] - d[k * n + j]
 					s += x * x
 				}
-				D[i * m + j] = math.sqrt(s)
+				D[idx] = math.sqrt(s)
 			}
-		}
-	}
-	left := make([]int, max(n - 1, 0), context.temp_allocator)
-	right := make([]int, max(n - 1, 0), context.temp_allocator)
-	active := make([]bool, m, context.temp_allocator)
-	defer {
-		delete(left, context.temp_allocator)
-		delete(right, context.temp_allocator)
-		delete(active, context.temp_allocator)
-	}
-	for i in 0 ..< n {active[i] = true}
-	for step in 0 ..< n - 1 {
-		best, bi, bj := math.F64_MAX, -1, -1
-		for i in 0 ..< n + step {
-			if !active[i] {continue}
-			for j in i + 1 ..< n + step {
-				if active[j] && D[i * m + j] < best {best, bi, bj = D[i * m + j], i, j}
-			}
-		}
-		node := n + step
-		active[bi], active[bj], active[node] = false, false, true
-		left[step], right[step] = bi, bj
-		for k in 0 ..< node {
-			if !active[k] {continue}
-			v := min(D[bi * m + k], D[bj * m + k])
-			D[node * m + k], D[k * m + node] = v, v
+			idx += 1
 		}
 	}
 
 	// 3. leaf order (left before right)
 	order := make([]int, n, allocator)
-	{
+	if n == 1 {
+		order[0] = 0
+	} else {
+		tree, ok := st.hclust(D, .Single, nil, context.temp_allocator)
+		assert(ok, "hrp_allocate_cov: non-finite correlation distances")
+		defer st.hclust_destroy(&tree, context.temp_allocator)
+		z := st.hclust_scipy_linkage(&tree, context.temp_allocator)
+		defer delete(z, context.temp_allocator)
 		stack := make([dynamic]int, 0, n, context.temp_allocator)
 		defer delete(stack)
 		append(&stack, 2 * n - 2)
@@ -132,7 +116,8 @@ hrp_allocate_cov :: proc(
 				order[k] = node
 				k += 1
 			} else {
-				append(&stack, right[node - n], left[node - n])
+				s := node - n
+				append(&stack, int(z[4 * s + 1]), int(z[4 * s]))
 			}
 		}
 	}

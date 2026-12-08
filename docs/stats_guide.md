@@ -18,7 +18,7 @@ The `stats` package holds classical statistics:
 - **Stratified tables and robust statistics:** the Cochran-Mantel-Haenszel and Breslow-Day tests; trimmed means and Yuen's tests, the MAD, Qn and Sn scale estimators, and Huber and Tukey M-estimators.
 - **Meta-analysis:** fixed- and random-effects models with seven estimators of the between-study variance, meta-regression, subgroups, effect sizes from summary data, Mantel-Haenszel and Peto pooling, tests for small-study effects, trim-and-fill, forest and funnel plots.
 - **Power analysis:** power and sample size for t-, z-, ANOVA, chi-squared and F tests, solving for whichever quantity is missing.
-- **Multivariate statistics:** multivariate normal and t probabilities, Hotelling's T² (also with unequal covariances), MANOVA with all four statistics, Box's M, the Mardia, Henze-Zirkler and Royston tests of multivariate normality, and Bartlett's test of sphericity.
+- **Multivariate statistics:** multivariate normal and t probabilities, Hotelling's T² (also with unequal covariances), MANOVA with all four statistics, Box's M, the Mardia, Henze-Zirkler and Royston tests of multivariate normality, and Bartlett's test of sphericity; principal components, factor rotations, maximum-likelihood factor analysis, canonical correlation, linear discriminant analysis, hierarchical clustering, Cronbach's alpha and intraclass correlations.
 - **Smoothing:** lowess, local regression (loess) with standard errors and tests, B-spline and natural spline bases for regressions, smoothing splines with the smoothness chosen by cross-validation, and generalized additive models.
 - **Diagnostics, nonlinear regression and model selection:** influence measures and variance inflation factors for GLMs, nonlinear least squares with profile confidence intervals, single-term deletions and additions, stepwise selection by AIC or BIC, and information criteria for any model.
 - **Inference on fitted models:** standard errors and intervals for predictions, robust (sandwich) covariances, Wald tests of linear hypotheses, contrasts with multiplicity adjustment, estimated marginal means, and Box-Cox and Yeo-Johnson transformations.
@@ -66,8 +66,9 @@ All of it matches scipy.stats, statsmodels and R, at their accuracy or better.
 37. [Smoothing: lowess, loess, splines and additive models](#37-smoothing-lowess-loess-splines-and-additive-models)
 38. [Regression diagnostics, nonlinear least squares and model selection](#38-regression-diagnostics-nonlinear-least-squares-and-model-selection)
 39. [Inference on fitted models: predictions, robust covariances, hypotheses, power transformations](#39-inference-on-fitted-models-predictions-robust-covariances-hypotheses-power-transformations)
-40. [Accuracy and validation](#40-accuracy-and-validation)
-41. [Quick reference](#41-quick-reference)
+40. [Multivariate statistics II: components, factors, discriminants, clusters and reliability](#40-multivariate-statistics-ii-components-factors-discriminants-clusters-and-reliability)
+41. [Accuracy and validation](#41-accuracy-and-validation)
+42. [Quick reference](#42-quick-reference)
 
 ## 1. Setup
 
@@ -4153,7 +4154,272 @@ llf at -1: 119.2961
 
 Box and Cox found λ = -0.75 and recommended λ = -1, inside the interval.
 
-## 40. Accuracy and validation
+## 40. Multivariate statistics II: components, factors, discriminants, clusters and reliability
+
+This section covers the methods that describe the structure of many variables at once: which directions carry the variance, which latent factors explain the correlations, how two sets of variables relate, which linear combinations separate groups, how observations cluster, and how reliably a set of items or raters measures one thing.
+
+| Tool | Use it for | R |
+|---|---|---|
+| `pca`, `pca_from_cov`, `pca_predict` | principal components: standard deviations, loadings, scores, the variance summary | `prcomp`, `princomp` |
+| `rotate_loadings` | varimax, quartimax, equamax and promax rotations of loadings | `varimax`, `promax` |
+| `factanal` | maximum-likelihood factor analysis with the test of fit and factor scores | `factanal` |
+| `cancor` | canonical correlations, coefficients and sequential tests | `cancor` (tests as SAS's CANCORR) |
+| `lda`, `lda_predict` | linear discriminant analysis and classification | MASS's `lda`, `predict.lda` |
+| `distances`, `hclust`, `cutree`, `cophenetic` | hierarchical clustering | `dist`, `hclust`, `cutree`, `cophenetic` |
+| `cronbach_alpha`, `icc` | internal consistency of a scale, agreement of raters on a continuous scale | psych's `alpha`, `ICC` |
+
+Data come as rows: `x[i]` is observation i, every row the same length. Matrices that come back are flat and row-major, with their dimensions in the result. Every procedure has a `_from_df` variant (except the clustering ones) that reads numeric DataFrame columns and leaves out rows with a null or NaN, as R's `na.omit`.
+
+The examples use the small data set of R's `?factanal` help page: 18 subjects answering 6 items, where items 1-2, 3-4 and 5-6 go together:
+
+```odin
+v := [][]f64 {
+	{1, 1, 3, 3, 1, 1}, {1, 2, 3, 3, 1, 1}, {1, 1, 3, 4, 1, 1}, {1, 1, 3, 3, 1, 2}, {1, 1, 3, 3, 1, 1},
+	{1, 1, 1, 1, 3, 3}, {1, 2, 1, 1, 3, 3}, {1, 1, 1, 2, 3, 3}, {1, 2, 1, 1, 3, 4}, {1, 1, 1, 1, 3, 3},
+	{3, 3, 1, 1, 1, 1}, {3, 4, 1, 1, 1, 1}, {3, 3, 1, 2, 1, 1}, {3, 3, 1, 1, 1, 2}, {3, 3, 1, 1, 1, 1},
+	{4, 4, 5, 5, 6, 6}, {5, 6, 4, 6, 4, 5}, {6, 5, 6, 4, 5, 4},
+}
+```
+
+### Principal components
+
+`pca(x, options)` is R's `prcomp`: the singular value decomposition of the centred data (scaled with `scale`) gives the loadings, the scores and the component standard deviations. It returns a `Pca_Result`; free it with `pca_destroy`.
+
+| Field | Meaning |
+|---|---|
+| `sdev` | standard deviations of all min(n, p) components, decreasing |
+| `proportion`, `cumulative` | each component's share of the total variance and the running sum (R's `summary`; the data of a scree plot) |
+| `loadings` | p x k: column j is component j (R's `rotation`) |
+| `scores` | n x k: the data in component coordinates (R's `x`) |
+| `center`, `scale` | what was subtracted and divided (nil when not used) |
+
+`Pca_Options`:
+- `scale`: divide each variable by its standard deviation, which is the PCA of the correlation matrix. Use it when the variables have different units.
+- `no_center`: do not subtract the means.
+- `population`: divisor n instead of n - 1, as `princomp`.
+- `rank`, `tol`: keep only the first `rank` components, or those with sdev above `tol` · sdev[0], in `loadings` and `scores`. `sdev` keeps all of them, as in R.
+
+The sign of a component is arbitrary. Here the largest loading of each component is positive. R's signs come from LAPACK, so a column may be flipped against R's.
+
+`pca_from_cov(cov, options)` starts from a covariance matrix (with `scale`, from the correlation matrix it implies), as `princomp(covmat = )`. It has no scores. `pca_predict(&r, newdata)` gives the scores of new rows. `pca_from_df(df, names, options)` reads DataFrame columns. analytics' `pca_dataframe` remains the lighter tool for finance pipelines, with sklearn's conventions.
+
+```odin
+pc, _ := st.pca(v, {scale = true})
+defer st.pca_destroy(&pc)
+fmt.printf("sdev %.4f\ncumulative %.4f\n", pc.sdev, pc.cumulative)
+```
+
+```
+sdev [1.9225, 1.0359, 1.0004, 0.4013, 0.2024, 0.1677]
+cumulative [0.6160, 0.7949, 0.9617, 0.9885, 0.9953, 1.0000]
+```
+
+Three components carry 96% of the variance: the three pairs of items.
+
+### Rotations
+
+`rotate_loadings(loadings, k, options)` rotates a p x k loading matrix towards simple structure, where each variable loads on few factors. It returns a `Rotation_Result` with the rotated `loadings`, the `rotation` matrix T (rotated = loadings · T, R's `rotmat`) and `phi`, the correlations of the rotated factors. Free it with `rotation_destroy`.
+
+| `Rotation_Method` | Rotation |
+|---|---|
+| `.Varimax` | orthogonal; maximizes the variance of the squared loadings within each factor (R's default) |
+| `.Quartimax` | orthogonal; simplifies the rows: each variable on as few factors as possible |
+| `.Equamax` | orthogonal; between the two (orthomax with γ = k/2) |
+| `.Promax` | oblique: varimax, then a least-squares fit to the loadings raised to the power `power` (default 4); the factors become correlated, see `phi` |
+
+The orthogonal rotations use R's algorithm, which stops when the criterion grows by less than the factor `eps`. The loadings settle to about √eps, so the default 1e-14 stops at the rounding level of the criterion, at the maximum. R's default is 1e-5: pass `eps = 1e-5` to get R's results exactly. When the criterion is flat near its maximum (two factors on one dimension, say), R's stops up to 1e-2 short of it. `no_normalize` turns off Kaiser's normalization of the rows. `finance.varimax_rotation` uses this procedure.
+
+statsmodels' `rotate_factors(A, "equamax")` is orthomax with γ = 1/p, which is not Kaiser's equamax; its Crawford-Ferguson rotation with κ = k/(2p) is.
+
+### Factor analysis
+
+`factanal(x, factors, options)` fits the factor model R = ΛΛᵀ + Ψ by maximum likelihood, as R's `factanal`: k common factors with loadings Λ, plus the uniqueness ψ of each variable, the share of its variance that the factors do not explain. It returns a `Factanal_Result`; free it with `factanal_destroy`.
+
+| Field | Meaning |
+|---|---|
+| `loadings` | p x k, rotated and in R's order: factors by decreasing sum of squares, each column summing to a positive value |
+| `uniquenesses` | ψ, between `lower` (0.005) and 1 |
+| `rotation`, `phi` | the rotation matrix and, for promax, the factor correlations |
+| `scores` | n x k factor scores, when asked for |
+| `objective`, `statistic`, `dof`, `p_value` | the minimized discrepancy and Bartlett's χ² test that k factors suffice (NaN when dof = 0 or without n) |
+
+`Factanal_Options` takes the rotation (`Rotation_Options`, varimax to the maximum by default; `no_rotation` keeps the unrotated solution), the scores (`.Regression`: Thomson's, times φ after promax; `.Bartlett`: weighted least squares), the lower bound and starting uniquenesses. `factanal_from_cov(cov, factors, n_obs)` works from a covariance or correlation matrix; with `n_obs` = 0 there is no test.
+
+R minimizes with L-BFGS-B and stops about 1e-8 short of the minimum. Here a projected Newton method reaches it, also when uniquenesses sit at the lower bound (Heywood cases). There, R's uniquenesses and fit match to their printed digits.
+
+`finance.factor_analysis` is principal-axis factoring (psych's `fa(fm = "pa")`), without a test.
+
+```odin
+fa, _ := st.factanal(v, 3)
+defer st.factanal_destroy(&fa)
+fmt.printf("uniquenesses %.3f\n", fa.uniquenesses)
+for i in 0 ..< 6 {fmt.printf("v%d %.3f\n", i + 1, fa.loadings[i * 3:i * 3 + 3])}
+fp, _ := st.factanal(v, 2, {rotation = {method = .Promax}, scores = .Regression})
+defer st.factanal_destroy(&fp)
+fmt.printf("phi %.3f\nchi2 %.3f df %v p %.4f\n", fp.phi, fp.statistic, fp.dof, fp.p_value)
+```
+
+```
+uniquenesses [0.005, 0.101, 0.005, 0.224, 0.084, 0.005]
+v1 [0.944, 0.183, 0.267]
+v2 [0.904, 0.235, 0.160]
+v3 [0.235, 0.210, 0.946]
+v4 [0.179, 0.242, 0.828]
+v5 [0.241, 0.881, 0.286]
+v6 [0.192, 0.959, 0.196]
+phi [1.000, 0.578, 0.578, 1.000]
+chi2 23.139 df 4 p 0.0001
+```
+
+The uniquenesses, the fit and the two-factor test are R's. R's varimax loadings differ in the third decimal (0.905 for v2, say): R's rotation stops short of the maximum here, and `rotation = {eps = 1e-5}` gives R's loadings. With three factors the model has no degrees of freedom left; two factors are rejected (p = 0.0001).
+
+### Canonical correlation
+
+`cancor(x, y, options)` finds the pairs of linear combinations of x and of y (the same observations) that correlate most, as R's `cancor`. It returns a `Cancor_Result`; free it with `cancor_destroy`.
+
+| Field | Meaning |
+|---|---|
+| `cor` | the canonical correlations, decreasing; m = min(rank x, rank y) of them |
+| `xcoef`, `ycoef` | p x m and q x m coefficients. As in R, the canonical variates x · xcoef have unit sum of squares; multiply by √(n - 1) for unit variance |
+| `x_structure`, `y_structure` | correlations of each variable with each canonical variate, which are easier to read than the coefficients |
+| `tests` | for each j, the test that the correlations from the j-th on are all zero: Wilks' Λ with Bartlett's χ² and with Rao's F |
+
+Collinear columns get zero coefficients, as in R. `no_xcenter` and `no_ycenter` turn off the centring. R's `cancor` has no tests. They follow SAS's CANCORR. statsmodels' `CanCorr.corr_test` uses (n - q - 1) - (p - q + 1)/2 in Rao's F where the formula has n - 1 - (p + q + 1)/2, so its F differs whenever p ≠ q.
+
+```odin
+x := make([][]f64, 18)
+y := make([][]f64, 18)
+for r, i in v {x[i] = r[:3]; y[i] = r[3:]}
+cc, _ := st.cancor(x, y)
+defer st.cancor_destroy(&cc)
+fmt.printf("cancor %.4f\n", cc.cor)
+for t, j in cc.tests {fmt.printf("  %d: wilks %.4f chi2 %.3f df %v p %.4g\n", j, t.wilks, t.chi_square, t.df, t.p_chi_square)}
+```
+
+```
+cancor [0.9227, 0.4624, 0.2697]
+  0: wilks 0.1084 chi2 29.996 df 9 p 0.0004394
+  1: wilks 0.7290 chi2 4.268 df 4 p 0.371
+  2: wilks 0.9273 chi2 1.020 df 1 p 0.3126
+```
+
+Only the first canonical correlation is significant.
+
+### Linear discriminant analysis
+
+`lda(x, groups, options)` finds the linear combinations that separate the groups best relative to the spread within them, as MASS's `lda`. `groups` holds any integer codes; the groups are their sorted distinct values. It returns an `Lda_Result`; free it with `lda_destroy`.
+
+| Field | Meaning |
+|---|---|
+| `scaling` | p x r: the linear discriminants (MASS's `scaling`); scores x · scaling have pooled within-group variance 1 |
+| `svd`, `proportion` | the ratio of between- to within-group standard deviation of each discriminant, and svd² / Σ svd² ("proportion of trace") |
+| `means`, `prior`, `counts`, `levels` | group means (g x p), priors, sizes and codes |
+
+`Lda_Options` takes the `prior` (default: the group proportions), the `method` (`.Moment`: pooled covariance with divisor n - g, as R; `.Mle`: divisor n) and `tol`: directions with singular values below it count as collinear and are dropped. `lda_from_df(df, group, names)` takes the groups from a String, Int or Bool column, whose labels end up in `labels`.
+
+`lda_predict(&r, newdata, prior, dimen)` classifies new rows with Gaussian class densities and the pooled covariance: `class` (indexes into `levels` / `labels`), `posterior` (n x g) and `scores`. `prior` replaces the fit's priors, `dimen` uses only the first discriminants. sklearn's `LinearDiscriminantAnalysis` gives the same posteriors.
+
+```odin
+g := []int{0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 0, 1, 2}
+ld, _ := st.lda(v, g)
+defer st.lda_destroy(&ld)
+pr, _ := st.lda_predict(&ld, {{1, 1, 3, 3, 2, 2}, {5, 5, 1, 1, 1, 1}})
+defer st.lda_prediction_destroy(&pr)
+fmt.printf("svd %.4f proportion %.4f class %v\n", ld.svd, ld.proportion, pr.class)
+```
+
+```
+svd [20.0907, 4.6872] proportion [0.9484, 0.0516] class [0, 2]
+```
+
+### Hierarchical clustering
+
+`distances(x, metric, p)` gives the dissimilarities between the rows of x as R's `dist`, condensed: the n(n-1)/2 values d(i, j), i < j, in the order (0,1), (0,2), .., (1,2), .. (also scipy's `pdist` order). Metrics: `.Euclidean`, `.Maximum`, `.Manhattan`, `.Canberra` (terms 0/0 left out and the sum scaled up for them, as R), `.Binary` and `.Minkowski` with power p.
+
+`hclust(d, method, members)` clusters from condensed dissimilarities. It is a port of R's own code, so merges, ties and the order are R's. It returns an `Hclust_Result`; free it with `hclust_destroy`.
+
+| Field | Meaning |
+|---|---|
+| `merge` | (n-1) x 2 in R's convention: -i is observation i (1-based), +k the cluster formed at step k |
+| `height` | the dissimilarity at each merge |
+| `order` | the observations (0-based) in the order of the dendrogram's leaves |
+
+| `Linkage` | Distance between clusters |
+|---|---|
+| `.Complete` (default) | the largest pairwise dissimilarity |
+| `.Single` | the smallest |
+| `.Average` | the mean over all pairs (UPGMA) |
+| `.Mcquitty` | the mean of the two merged clusters' distances (WPGMA) |
+| `.Median`, `.Centroid` | the distance between (weighted) centroids; pass squared Euclidean distances, as in R |
+| `.Ward_D2` | Ward's minimum variance method on Euclidean distances (scipy's `ward`) |
+| `.Ward_D` | Ward's update on the dissimilarities as given (R's `ward.D`, meant for squared distances) |
+
+`hclust_rows(x, method, metric)` computes the distances itself and squares them for `.Median` and `.Centroid`. `members` gives sizes for objects that are themselves clusters.
+
+`cutree(&r, k)` assigns each observation to one of k clusters, numbered from 0 in the order the clusters first appear among the observations (R's numbers minus one). `cutree_height(&r, h)` cuts at height h; it refuses trees whose heights decrease, which median and centroid trees can do. `cophenetic(&r)` gives, for each pair, the height at which they first join (condensed). `hclust_scipy_linkage(&r)` returns the tree as scipy's linkage matrix Z. With tied dissimilarities, R and scipy may build different trees; this follows R. ml_finance's hierarchical risk parity clusters with `hclust`.
+
+```odin
+d, _ := st.distances([][]f64{{0, 0}, {0, 1}, {4, 0}, {4, 1.5}, {10, 0}, {10, 2}})
+defer delete(d)
+hc, _ := st.hclust(d, .Average)
+defer st.hclust_destroy(&hc)
+k3, _ := st.cutree(&hc, 3)
+defer delete(k3)
+fmt.printf("merge %v\nheight %.4f\norder %v\ncutree 3 %v\n", hc.merge, hc.height, hc.order, k3)
+```
+
+```
+merge [-1, -2, -3, -4, -5, -6, 1, 2, 3, 4]
+height [1.0000, 1.5000, 2.0000, 4.1066, 8.1035]
+order [4, 5, 0, 1, 2, 3]
+cutree 3 [0, 0, 1, 1, 2, 2]
+```
+
+### Reliability
+
+`cronbach_alpha(x, confidence)` measures how consistently the items (columns) of a scale measure one thing, with the item analysis of psych's `alpha`. It returns an `Alpha_Result`; free it with `alpha_destroy`.
+- `raw_alpha`: Cronbach's alpha from the covariances. `std_alpha`: the same from the correlations. `g6`: Guttman's λ6.
+- `average_r`, `median_r`, `var_r`: the inter-item correlations. `signal_noise`: k r̄ / (1 - r̄).
+- `ase` with `duhachek_low` / `duhachek_high`, and `feldt_low` / `feldt_high`: psych's two intervals.
+- `mean`, `sd`: of the scale score, the mean of each subject's items.
+- `drop[i]`: the statistics without item i. With two items, one is left and they are NaN.
+- `items[i]`: `raw_r` (correlation with the score), `std_r`, `r_cor` (corrected for the item's overlap with the score), `r_drop` (correlation with the other items' score), `mean`, `sd`.
+
+Reverse-keyed items must be reversed first.
+
+`icc(x, confidence)` gives the six intraclass correlations of Shrout and Fleiss (1979) for subjects (rows) rated by raters (columns), with psych's F tests and intervals. Pick the row of `rows` that fits the design:
+
+| `Icc_Type` | Raters | Measures | McGraw and Wong, irr's `icc` |
+|---|---|---|---|
+| `.ICC1` | different raters for each subject | agreement of one rater | oneway, single |
+| `.ICC2` | a random sample of raters, all rating everyone | absolute agreement of one rater | twoway, agreement, single |
+| `.ICC3` | these raters only | consistency of one rater | twoway, consistency, single |
+| `.ICC1k`, `.ICC2k`, `.ICC3k` | as above | the same for the mean of the k raters | ..., average |
+
+The result also holds the mean squares of the two-way analysis of variance. `cronbach_alpha_from_df` and `icc_from_df` read DataFrame columns. For agreement on categories, see Cohen's and Fleiss' kappa and Krippendorff's alpha (section 21).
+
+```odin
+al, _ := st.cronbach_alpha(v)
+defer st.alpha_destroy(&al)
+fmt.printf("alpha %.4f std %.4f G6 %.4f Feldt [%.4f, %.4f]\n", al.raw_alpha, al.std_alpha, al.g6, al.feldt_low, al.feldt_high)
+sf := [][]f64{{9, 2, 5, 8}, {6, 1, 3, 2}, {8, 4, 6, 8}, {7, 1, 2, 6}, {10, 5, 6, 9}, {6, 2, 4, 7}}
+ic, _ := st.icc(sf)
+for row, t in ic.rows {fmt.printf("%v %.2f F %.2f p %.5f [%.3f, %.3f]\n", t, row.icc, row.f, row.p_value, row.lower, row.upper)}
+```
+
+```
+alpha 0.8752 std 0.8752 G6 0.9730 Feldt [0.7582, 0.9467]
+ICC1 0.17 F 1.79 p 0.16477 [-0.133, 0.723]
+ICC2 0.29 F 11.03 p 0.00013 [0.019, 0.761]
+ICC3 0.71 F 11.03 p 0.00013 [0.342, 0.946]
+ICC1k 0.44 F 1.79 p 0.16477 [-0.884, 0.912]
+ICC2k 0.62 F 11.03 p 0.00013 [0.071, 0.927]
+ICC3k 0.91 F 11.03 p 0.00013 [0.676, 0.986]
+```
+
+The ICCs are Shrout and Fleiss's example (four judges, six targets). The judges rank the targets consistently (ICC3 0.71), but differ in their levels, so their absolute agreement is low (ICC2 0.29).
+
+## 41. Accuracy and validation
 
 ### Distributions
 
@@ -4569,9 +4835,21 @@ lowess on 100,000 points takes 0.15 s, and loess 0.06 s with 1 predictor or 0.28
 
 `stats_inference_test` checks predictions, covariances, hypotheses and transformations to 1e-9 or better against these references (Tukey p-values to 1e-7 against scipy), and the published sandwich, multcomp, emmeans, Box-Cox and car values to their printed digits.
 
+### Multivariate statistics II
+
+- **Principal components:** standard deviations, loadings and scores within 3e-15 of 30-digit mpmath singular value decompositions (correlation and covariance, princomp's divisor, no centring, n < p with an orthonormal completion of the null components); `pca_from_cov` within 8e-16 of mpmath eigen decompositions. R's `prcomp(USArrests, scale. = TRUE)` agrees to its printed digits. Data offset by 1e8 keep scores accurate to 1e-9 of their size: the mean itself is a double (R has the same limit).
+- **Rotations:** at R's eps 1e-5, a port of R's `varimax` and `promax` gives the same loadings, rotation matrices and factor correlations within 5e-16 and the same iteration counts. At the default eps 1e-14 they agree with the port run to convergence within 6e-13; varimax and quartimax reach statsmodels' GPA criterion within 2e-15 and equamax its Crawford-Ferguson criterion (κ = k/2p) within 1e-13.
+- **Factor analysis:** the uniquenesses satisfy the optimality conditions with a 30-digit gradient below 3e-12, and agree within 1e-12 with the optimum polished by a Newton step; loadings, rotations, factor correlations and scores agree within 7e-13, the test within 3e-13, and the objective is never above scipy's L-BFGS-B at its tightest settings. R's `?factanal` example agrees to its printed digits (the loadings with R's eps 1e-5), statsmodels' `Factor(method = "ml")` within its optimizer's 1.4e-6.
+- **Canonical correlation:** correlations, coefficients and structure correlations within 1e-15 of 30-digit mpmath; the Wilks, Bartlett and Rao tests within 3e-13. R's `cancor(LifeCycleSavings)` agrees to its printed digits. statsmodels' `CanCorr` agrees within 4e-16 when both sets have the same number of variables; otherwise its Rao F is off (see section 40).
+- **Discriminant analysis:** a port of MASS's `lda` and `predict.lda` agrees within 1e-14 (coefficients) and 5e-15 (posteriors), sklearn's posteriors within 4e-15. R's `lda(Species ~ ., iris)` agrees to its printed digits.
+- **Clustering:** merges, orders and heights identical, bit for bit, to a transcription of R's `hclust.f` on 27 trees (all eight methods, many ties, members); scipy's linkage, cophenetic distances and partitions agree except where tied dissimilarities let the two break ties differently. `distances` equals scipy's `pdist` and R's definitions exactly.
+- **Reliability:** ports of psych's `alpha` and `ICC` (with 40-digit F and normal quantiles) agree within 1.3e-14; Shrout and Fleiss's example gives psych's published ICCs, F tests, p-values and intervals.
+
+`stats_multivariate_more_test` checks these against the same references with tolerances from 1e-9 (factor analysis) to 1e-14 (clustering), and the published R, MASS and psych values to their printed digits.
+
 `stats_descriptive_test` checks quantiles bit for bit and the moments to 1e-12; `stats_diagnostics_test` checks influence measures to 1e-9, NIST problems to 9 correct digits, and the published R and MASS values to their printed digits.
 
-## 41. Quick reference
+## 42. Quick reference
 
 ### Distributions
 
@@ -4945,3 +5223,23 @@ Types: `Glm_Residual`, `Glm_Influence`, `Influence_Flag`, `Influence_Flags`, `Vi
 | `power_fit(x, family, options)` | `Power_Fit`: λ, log-likelihood, profile interval |
 
 Types: `Predict_Interval`, `Predict_Options`, `Model_Prediction`, `Cov_Type`, `Cluster_Adjust`, `Robust_Cov_Options`, `Contrast_Adjust`, `Contrast_Options`, `Contrast_Result`, `Marginal_Weights`, `Marginal_At`, `Marginal_Options`, `Marginal_Means`, `Glm_Factor`, `Power_Family`, `Power_Fit_Options`, `Power_Fit`.
+
+### Multivariate statistics II
+
+| Procedure | Returns |
+|---|---|
+| `pca(x, options)`, `pca_from_cov(cov, options)`, `pca_from_df(df, names, options)` | `Pca_Result`; free with `pca_destroy` |
+| `pca_predict(&r, newdata)` | scores of new rows, n x k (to `delete`) |
+| `rotate_loadings(loadings, k, options)` | `Rotation_Result`; free with `rotation_destroy` |
+| `factanal(x, factors, options)`, `factanal_from_cov(cov, factors, n_obs, options)`, `factanal_from_df(df, factors, names, options)` | `Factanal_Result`; free with `factanal_destroy` |
+| `cancor(x, y, options)`, `cancor_from_df(df, x_names, y_names, options)` | `Cancor_Result`; free with `cancor_destroy` |
+| `lda(x, groups, options)`, `lda_from_df(df, group, names, options)` | `Lda_Result`; free with `lda_destroy` |
+| `lda_predict(&r, newdata, prior, dimen)` | `Lda_Prediction`; free with `lda_prediction_destroy` |
+| `distances(x, metric, p)` | condensed dissimilarities (to `delete`) |
+| `hclust(d, method, members)`, `hclust_rows(x, method, metric)` | `Hclust_Result`; free with `hclust_destroy` |
+| `cutree(&r, k)`, `cutree_height(&r, h)` | cluster of each observation (to `delete`) |
+| `cophenetic(&r)`, `hclust_scipy_linkage(&r)` | condensed cophenetic distances; scipy's Z, (n-1) x 4 (to `delete`) |
+| `cronbach_alpha(x, confidence)`, `cronbach_alpha_from_df(df, names, confidence)` | `Alpha_Result`; free with `alpha_destroy` |
+| `icc(x, confidence)`, `icc_from_df(df, raters, confidence)` | `Icc_Result` |
+
+Types: `Pca_Options`, `Pca_Result`, `Rotation_Method`, `Rotation_Options`, `Rotation_Result`, `Factor_Scores`, `Factanal_Options`, `Factanal_Result`, `Cancor_Options`, `Cancor_Test`, `Cancor_Result`, `Lda_Method`, `Lda_Options`, `Lda_Result`, `Lda_Prediction`, `Distance_Metric`, `Linkage`, `Hclust_Result`, `Alpha_Drop`, `Alpha_Item`, `Alpha_Result`, `Icc_Type`, `Icc_Row`, `Icc_Result`.

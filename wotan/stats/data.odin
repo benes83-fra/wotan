@@ -233,3 +233,47 @@ _int_key :: proc(c: ^w.Column, i: int) -> (int, bool) {
 _is_temp :: proc(a: mem.Allocator) -> bool {
 	return a.data == context.temp_allocator.data && a.procedure == context.temp_allocator.procedure
 }
+
+// The rows of the named numeric columns (all Int, Float and Bool columns
+// when names is nil), leaving out every row with a null or NaN in one of
+// them (complete cases, R's na.omit), in one block from allocator. ok is
+// false for an unknown or non-numeric column or no columns.
+@(private)
+_df_complete_rows :: proc(
+	df: ^w.DataFrame,
+	names: []string,
+	allocator: mem.Allocator,
+) -> (
+	rows: [][]f64,
+	used: []string,
+	ok: bool,
+) {
+	cols := make([dynamic]^w.Column, 0, 8, context.temp_allocator)
+	if names == nil {
+		for &c in df.columns {
+			if c.type == .Int || c.type == .Float || c.type == .Bool {append(&cols, &c)}
+		}
+	} else {
+		for nm in names {append(&cols, _numeric_column(df, nm) or_return)}
+	}
+	p := len(cols)
+	if p == 0 {return}
+	n := cols[0].len
+	keep := make([dynamic]int, 0, n, context.temp_allocator)
+	row_loop: for r in 0 ..< n {
+		for c in cols {
+			v, null := w.column_at_numeric(c, r)
+			if null || v != v {continue row_loop}
+		}
+		append(&keep, r)
+	}
+	flat := make([]f64, len(keep) * p, allocator)
+	rows = make([][]f64, len(keep), allocator)
+	for r, i in keep {
+		rows[i] = flat[i * p:(i + 1) * p]
+		for c, j in cols {rows[i][j], _ = w.column_at_numeric(c, r)}
+	}
+	used = make([]string, p, allocator)
+	for c, j in cols {used[j] = c.name}
+	return rows, used, true
+}
