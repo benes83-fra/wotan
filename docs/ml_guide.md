@@ -319,7 +319,7 @@ cluster   [0.1065, 0.0871, 0.1774]  p = [0.0002, 0.0000, 0.4305]
 | `cluster_no_correction` | Cluster: skip the G/(G-1)·(n-1)/(n-k) correction |
 | `use_t` | t and F tests with finite degrees of freedom (n - k, or G - 1 for clusters) instead of normal and chi-squared |
 
-As in statsmodels, robust inference uses the normal distribution unless `use_t` is set. The conventions match `OLS(...).fit(cov_type=...)` of statsmodels, and [`ols_robust_reference_test.odin`](../tests/ols_robust_reference_test.odin) checks every type against it. If you already have an OLS result, `ml.ols_set_robust_cov(&res, &X, {type = .HC1})` converts it in place (`res.cov_type` becomes `.HC1`).
+As in statsmodels, robust inference uses the normal distribution unless `use_t` is set. The conventions match `OLS(...).fit(cov_type=...)` of statsmodels, and [`ols_robust_reference_test.odin`](../tests/ols_robust_reference_test.odin) checks every type against it. If you already have an OLS result, `ml.ols_set_robust_cov(&res, &X, {type = .HC1})` converts it in place (`res.cov_type` becomes `.HC1`). The sandwich itself is `stats.sandwich_cov`, which also gives GLMs and `nls` fits their robust covariances ([statistics guide, section 39](stats_guide.md#39-inference-on-fitted-models-predictions-robust-covariances-hypotheses-power-transformations)).
 
 ### Weighted and generalised least squares
 

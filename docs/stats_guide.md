@@ -21,6 +21,7 @@ The `stats` package holds classical statistics:
 - **Multivariate statistics:** multivariate normal and t probabilities, Hotelling's T² (also with unequal covariances), MANOVA with all four statistics, Box's M, the Mardia, Henze-Zirkler and Royston tests of multivariate normality, and Bartlett's test of sphericity.
 - **Smoothing:** lowess, local regression (loess) with standard errors and tests, B-spline and natural spline bases for regressions, smoothing splines with the smoothness chosen by cross-validation, and generalized additive models.
 - **Diagnostics, nonlinear regression and model selection:** influence measures and variance inflation factors for GLMs, nonlinear least squares with profile confidence intervals, single-term deletions and additions, stepwise selection by AIC or BIC, and information criteria for any model.
+- **Inference on fitted models:** standard errors and intervals for predictions, robust (sandwich) covariances, Wald tests of linear hypotheses, contrasts with multiplicity adjustment, estimated marginal means, and Box-Cox and Yeo-Johnson transformations.
 
 All of it matches scipy.stats, statsmodels and R, at their accuracy or better.
 
@@ -64,8 +65,9 @@ All of it matches scipy.stats, statsmodels and R, at their accuracy or better.
 36. [Survival analysis II: time-varying covariates, diagnostics and competing risks](#36-survival-analysis-ii-time-varying-covariates-diagnostics-and-competing-risks)
 37. [Smoothing: lowess, loess, splines and additive models](#37-smoothing-lowess-loess-splines-and-additive-models)
 38. [Regression diagnostics, nonlinear least squares and model selection](#38-regression-diagnostics-nonlinear-least-squares-and-model-selection)
-39. [Accuracy and validation](#39-accuracy-and-validation)
-40. [Quick reference](#40-quick-reference)
+39. [Inference on fitted models: predictions, robust covariances, hypotheses, power transformations](#39-inference-on-fitted-models-predictions-robust-covariances-hypotheses-power-transformations)
+40. [Accuracy and validation](#40-accuracy-and-validation)
+41. [Quick reference](#41-quick-reference)
 
 ## 1. Setup
 
@@ -74,7 +76,7 @@ import st "wotan/stats"
 import "core:fmt"
 ```
 
-The distributions and special functions allocate nothing except `sample`, which returns a slice to `delete`. The tests take slices and return their results by value; their scratch memory comes from `context.temp_allocator` and is released before they return. The fits of section 8 return their results by value, while its probability plots return memory to free. Otherwise only `p_adjust`, the DataFrame helpers of section 17, the ANOVA tables, Tukey's HSD, Games-Howell and Dunnett results (section 18), `paired_table` (section 19), the repeated-measures ANOVA results (section 20), Dunn's test (section 21), the permutation and bootstrap results when they keep their distributions (section 22), the density estimates and the slices from `kde_evaluate`, `kde_grid`, `kde_sample` and `gaussian_kde_sample` (section 23), the GLM results (section 24) and the regressions of sections 34 and 35, the survival results (sections 25 and 36), the mixed model results (section 26) and, in section 31, the effect sizes, meta-regressions, predictions, subgroups, trim-and-fill and leave-one-out results return memory to free. The power calculations of section 32 allocate nothing. Of section 9, `quantiles`, `ecdf` and `describe_from_df` return memory to free; of section 38, the residuals, influence measures, VIF results, `nls` fits and profile limits, term tables and step results.
+The distributions and special functions allocate nothing except `sample`, which returns a slice to `delete`. The tests take slices and return their results by value; their scratch memory comes from `context.temp_allocator` and is released before they return. The fits of section 8 return their results by value, while its probability plots return memory to free. Otherwise only `p_adjust`, the DataFrame helpers of section 17, the ANOVA tables, Tukey's HSD, Games-Howell and Dunnett results (section 18), `paired_table` (section 19), the repeated-measures ANOVA results (section 20), Dunn's test (section 21), the permutation and bootstrap results when they keep their distributions (section 22), the density estimates and the slices from `kde_evaluate`, `kde_grid`, `kde_sample` and `gaussian_kde_sample` (section 23), the GLM results (section 24) and the regressions of sections 34 and 35, the survival results (sections 25 and 36), the mixed model results (section 26) and, in section 31, the effect sizes, meta-regressions, predictions, subgroups, trim-and-fill and leave-one-out results return memory to free. The power calculations of section 32 allocate nothing. Of section 9, `quantiles`, `ecdf` and `describe_from_df` return memory to free; of section 38, the residuals, influence measures, VIF results, `nls` fits and profile limits, term tables and step results; of section 39, the predictions, robust covariances, term tables, contrast results, marginal means and transformed values.
 
 ## 2. Distributions as values
 
@@ -1626,7 +1628,8 @@ The estimated scale (dispersion) is Pearson's χ² divided by the residual degre
 | `alpha` | the negative binomial's α |
 | `n`, `df_model`, `df_resid`, `iterations`, `converged` | |
 | `linear_predictor` | η = Xβ + offset for every observation |
-| `data` | the data of the fit (design, response, prior weights, offset, options), which the diagnostics and refits of section 38 use |
+| `data` | the data of the fit (design, response, prior weights, offset, options, and the levels of `glm_from_df`'s String predictors), which the diagnostics and refits of section 38 and the marginal means of section 39 use |
+| `cov_type`, `clusters` | `.Model`, or the sandwich set by `glm_set_robust_cov` (section 39), and its number of clusters |
 
 statsmodels' `aic` does not count the scale, and its `bic` in 0.13 is deviance-based. The values here are R's `AIC` and `BIC` for Gaussian (identity link), binomial, Poisson and negative binomial fits. For Gamma, inverse Gaussian and other Gaussian fits the log-likelihood uses the Pearson dispersion, as statsmodels; R uses deviance / n there, and `glm_extract_aic` (section 38) gives R's value.
 
@@ -1707,7 +1710,7 @@ The negative binomial's standard errors are those of the GLM at the estimated α
 ### Tests and prediction
 
 - **`glm_lr_test(&restricted, &full)`:** the likelihood-ratio test of nested models, 2(llf_full − llf_restricted) against χ² with the difference in the number of coefficients. Both fits need the same family and observations.
-- **`glm_predict(&res, x, offset)`:** returns μ for new rows. Pass the predictors as at fitting, without the intercept column.
+- **`glm_predict(&res, x, offset)`:** returns μ for new rows. Pass the predictors as at fitting, without the intercept column. `glm_prediction` (section 39) adds standard errors and intervals.
 - **`glm_summary(&res, allocator)`:** returns the table above as a string.
 
 Residuals, influence measures, variance inflation factors and stepwise selection are in section 38.
@@ -3956,7 +3959,201 @@ The deviances, F values and p-values are those of R's `drop1(lm1, test = "F")`, 
 
 `information_criteria(llf, k, n)` returns AIC, AICc, BIC and HQIC for any log-likelihood with k parameters from n observations; the ARIMA, ARIMAX, SARIMA, GARCH and ADF fits of `analytics` compute theirs with it. `akaike_weights(criteria)` turns the criteria of competing models into weights exp(-Δ/2) / Σ exp(-Δ/2): for the full and the selected swiss model 0.398 and 0.602.
 
-## 39. Accuracy and validation
+## 39. Inference on fitted models: predictions, robust covariances, hypotheses, power transformations
+
+This section covers what you ask of a model once it is fitted: how certain its predictions are, standard errors that hold when its variance assumptions do not, tests and intervals for combinations of its coefficients, and a transformation of the response that makes a normal model fit.
+
+| Tool | Use it for | R |
+|---|---|---|
+| `glm_prediction`, `nls_prediction` | standard errors and confidence or prediction intervals for new observations | `predict(se.fit = TRUE)`, `predict.lm(interval = )`, investr's `predFit` |
+| `glm_set_robust_cov`, `nls_set_robust_cov` | heteroskedasticity-, autocorrelation- and cluster-robust (sandwich) covariances | sandwich's `vcovHC`, `NeweyWest`, `vcovCL` |
+| `wald_test`, `glm_wald_test`, `nls_wald_test`, `glm_wald_terms` | joint Wald tests of linear hypotheses Lβ = c | car's `linearHypothesis`, `Anova(type = 3)` |
+| `linear_contrasts`, `glm_contrasts` | linear combinations of coefficients with multiplicity-adjusted tests and intervals | multcomp's `glht` |
+| `glm_marginal_means`, `glm_pairwise` | estimated marginal means of factor levels and their pairwise differences | emmeans' `emmeans`, `pairs` |
+| `power_transform`, `power_fit` | Box-Cox and Yeo-Johnson transformations and the maximum-likelihood λ | MASS's `boxcox`, scipy's `boxcox`, `yeojohnson` |
+
+Everything that takes a fit uses the covariance stored in it. Set a robust covariance first, and predictions, Wald tests, contrasts and marginal means all use it.
+
+### Predictions
+
+`glm_prediction(&fit, x, options)` returns a `Model_Prediction` for new rows x (one slice per predictor, as at fitting, without the intercept column). Free it with `model_prediction_destroy`.
+
+| Field | Meaning |
+|---|---|
+| `fit`, `se_fit` | the predicted mean μ and its standard error \|dμ/dη\| · se of η (R's `predict(type = "response", se.fit = TRUE)`) |
+| `linear`, `se_linear` | the linear predictor η and √(xᵀ V x) |
+| `low`, `high` | the interval; nil without one |
+| `df`, `residual_scale` | the t degrees of freedom of the interval (Inf for normal quantiles) and σ = √dispersion |
+
+`Predict_Options` chooses the interval (`.None`, `.Confidence`, `.Prediction`) and its level, and takes the offsets of the new rows, their weights and a covariance to use instead of the fit's.
+- **Confidence intervals** are η ± q · se, mapped through the inverse link, so they stay within the range of the mean: a probability interval lies inside [0, 1]. q is the t quantile on `df_resid` with `use_t`, else the normal one. When the interval of η crosses the edge of the link's domain (0 for the inverse, 1/√η and η² links), the interval of μ is what the link makes of it: ±Inf for the inverse link, for example.
+- **Prediction intervals** cover a new observation: μ ± t √(se² + σ²/w), with the weight w of the new row (0 gives ±Inf). They exist for the Gaussian family with identity link, as R's `predict.lm`.
+
+`nls_prediction(&fit, user_data, m, options)` does the same for `nls`. `user_data` describes the m new points the way the fit's `user_data` describes the data: the model procedure is called with it. The standard errors are the delta method's √(gᵀ V g), g the gradient of the prediction (from the fit's Jacobian procedure, else numerical differences), and the intervals use the t quantile on `df_resid`. R's `predict.nls` gives the values only; investr's `predFit` gives these intervals.
+
+Irwin's dose-response data (section 38) and the Puromycin fit of section 38:
+
+```odin
+irwin, _ := st.glm({0, 2, 14, 19, 30}, {{1, 2, 3, 4, 5}}, {"dose"}, .Binomial, {trials = {40, 40, 40, 40, 40}})
+defer st.glm_destroy(&irwin)
+pr, _ := st.glm_prediction(&irwin, {{0.5, 3, 6}}, {interval = .Confidence})
+defer st.model_prediction_destroy(&pr)
+for d, i in ([]f64{0.5, 3, 6}) {
+	fmt.printf("dose %.1f: p %.4f (se %.4f)  95%% [%.4f, %.4f]  logit %.3f (se %.3f)\n", d, pr.fit[i], pr.se_fit[i], pr.low[i], pr.high[i], pr.linear[i], pr.se_linear[i])
+}
+// the Puromycin fit: new concentrations through a new Data value
+newd := Data{conc = {0.05, 0.5, 2}}
+np, _ := st.nls_prediction(&fit, &newd, 3, {interval = .Prediction})
+defer st.model_prediction_destroy(&np)
+for c, i in newd.conc {
+	fmt.printf("conc %.2f: rate %.2f (se %.2f)  95%% prediction [%.2f, %.2f]\n", c, np.fit[i], np.se_fit[i], np.low[i], np.high[i])
+}
+```
+
+```
+dose 0.5: p 0.0143 (se 0.0083)  95% [0.0046, 0.0440]  logit -4.233 (se 0.589)
+dose 3.0: p 0.2332 (se 0.0398)  95% [0.1644, 0.3199]  logit -1.190 (se 0.222)
+dose 6.0: p 0.9214 (se 0.0327)  95% [0.8287, 0.9660]  logit 2.462 (se 0.452)
+conc 0.05: rate 93.18 (se 4.85)  95% prediction [66.54, 119.83]
+conc 0.50: rate 188.51 (se 4.42)  95% prediction [162.24, 214.78]
+conc 2.00: rate 206.08 (se 6.12)  95% prediction [178.16, 234.00]
+```
+
+The interval at dose 0.5 is not symmetric around 0.0143: it is symmetric on the logit scale.
+
+### Robust covariances
+
+`glm_set_robust_cov(&fit, options)` replaces the covariance of a fit by a sandwich and recomputes the standard errors, statistics, p-values and intervals. `glm_robust_cov(&fit, options)` returns the matrix (p x p, row-major) and leaves the fit as it is. With the bread B, the model-based covariance without its scale, and the score u_i = r_i x_i of each observation:
+
+V = c · B (Σ u_i u_iᵀ) B
+
+| `Cov_Type` | Meaning |
+|---|---|
+| `.Model` | the model-based covariance (sets a fit back) |
+| `.HC0` | White's estimator, c = 1 |
+| `.HC1` | c = n / (n - p) |
+| `.HC2`, `.HC3` | r_i divided by √(1 - h_i) or 1 - h_i, h the leverages; HC3 is close to the jackknife and the safest choice in small samples |
+| `.HAC` | Newey-West: adds Σ_j (1 - j/(L+1)) (Γ_j + Γ_jᵀ), Γ_j = Σ_t u_t u_{t-j}ᵀ, for observations in time order; `maxlags` L (nil: ⌊4 (n/100)^(2/9)⌋), `hac_correction` multiplies by n/(n - p) |
+| `.Cluster` | sums the scores within each group of `groups`; `cluster_adjust` sets c |
+
+`Cluster_Adjust` follows R and Stata. `.Full`, G/(G-1) · (n-1)/(n-p), is the factor of Stata's `regress`, R's `vcovCL` on `lm` and statsmodels. `.Groups`, G/(G-1), is that of R's `vcovCL` on `glm` and Stata's maximum-likelihood estimators. `.None` leaves it out. `.Default` means `.Full` for the Gaussian family with identity link and `.Groups` for other GLMs. After `.Cluster`, t statistics (with `use_t`) and intervals use G - 1 degrees of freedom, as statsmodels; `fit.cov_type` and `fit.clusters` record what is set.
+
+For a GLM the bread is (Xᵀ W X)⁻¹ with the working weights, the scores x_i w_i (y_i - μ_i) / μ'_i and the leverages those of `glm_influence`; the dispersion cancels. This is R's sandwich package (its bread and estfun for `glm`). statsmodels differs in two places: its GLM `HC1` is HC0, and for non-canonical links it uses the observed instead of the expected information as bread. For `nls` the bread is (Jᵀ W J)⁻¹ and the scores w_i e_i J_i (`nls_set_robust_cov`, `nls_robust_cov`).
+
+`sandwich_cov(bread, x, resid, hat, options)` is the computation itself, for other estimators: `analytics`' `ols_set_robust_cov` uses it.
+
+Greene's public school expenditures (sandwich's PublicSchools data without Wisconsin, income in units of 10,000 dollars), a quadratic in income:
+
+```odin
+fit, _ := st.glm(expenditure, {inc, inc2}, {"Income", "Income2"}, .Gaussian, {use_t = true})
+defer st.glm_destroy(&fit)
+fmt.printf("classical se: %.4f\n", fit.std_errors)
+st.glm_set_robust_cov(&fit, {type = .HC0})
+fmt.printf("HC0 se:       %.4f\n", fit.std_errors)
+st.glm_set_robust_cov(&fit, {type = .HC3})
+fmt.printf("HC3 se:       %.4f  p %.4f\n", fit.std_errors, fit.p_values)
+```
+
+```
+classical se: [327.2925, 828.9855, 519.0768]
+HC0 se:       [460.8917, 1243.0430, 829.9927]
+HC3 se:       [1095.0006, 2975.4114, 1995.2420]  p [0.4507, 0.5406, 0.4304]
+```
+
+These are Greene's Table 14.3. Alaska's expenditure dominates the fit; with HC3, which accounts for its leverage, none of the coefficients is significant.
+
+### Linear hypotheses and contrasts
+
+`wald_test(params, cov, L, c, df)` tests Lβ = c for any estimates with a covariance (L is q x p row-major, c nil for 0). With df = 0 the statistic W = (Lβ - c)ᵀ (L V Lᵀ)⁻¹ (Lβ - c) is chi-squared on q degrees of freedom; with df > 0 it is F = W / q on (q, df). Redundant rows of L count once (a generalized inverse). `glm_wald_test(&fit, L, c)` and `nls_wald_test` call it with the fit's estimates, covariance and degrees of freedom (F with `use_t`, chi-squared otherwise). `glm_wald_terms(&fit)` tests every term (the columns `g[T.a]`, `g[T.b]` together, as in section 38) and returns a `Term_Table`; this is statsmodels' `wald_test_terms` and car's `Anova(type = 3, test.statistic = "Wald")`.
+
+`linear_contrasts(params, cov, L, c, df, names, options)` returns each row of Lβ - c with its standard error, statistic, p-value and interval in a `Contrast_Result` (free it with `contrast_result_destroy`); `glm_contrasts(&fit, L, c, names, options)` takes them from a fit. `Contrast_Options.adjust` controls the multiplicity:
+
+| `Contrast_Adjust` | p-values | Intervals |
+|---|---|---|
+| `.Single_Step` (default) | P(max_j \|T_j\| >= \|t_i\|) under the joint multivariate t (or normal) distribution of the statistics: multcomp's default | simultaneous, from the quantile of max \|T_j\| |
+| `.Tukey` | the studentized range for the k (k - 1) / 2 differences of k means: emmeans' default for pairs | simultaneous |
+| `.Bonferroni`, `.Sidak` | `p_adjust` | at level 1 - α/q or (1 - α)^(1/q) |
+| `.Holm`, `.Holm_Sidak`, `.Hochberg`, `.Hommel` | `p_adjust` | Bonferroni (Sidak for Holm-Sidak) |
+| `.BH`, `.BY` | false discovery rate | unadjusted |
+| `.None` | unadjusted | unadjusted |
+
+The single-step probabilities come from `mvt_probability` (section 33): to about 1e-13 for normal statistics with up to three contrasts or one-factor correlations, otherwise by the lattice rule to `options.mvt.abs_tol` (1e-4 by default; multcomp uses 1e-3). With t statistics and several contrasts that costs up to a few seconds. Contrasts with correlation ±1 and singular sets (contrasts that are combinations of others) are allowed, as in multcomp. One-sided alternatives give one-sided intervals.
+
+### Marginal means
+
+`glm_marginal_means(&fit, factors, options)` estimates the mean response at each level of a factor (or each combination of levels of several factors), averaged over the other factors and with the covariates at their means: emmeans' estimated marginal means. The levels come from `glm_from_df`, which stores each String predictor's levels in `fit.data.factors`. For a fit from `glm` the factors are read from the column names `g[T.x]`, and `options.reference_label` names the reference level, which has no column.
+
+Each column of the model is evaluated on the reference grid. An indicator `g[T.x]` is 1 at level x of a factor in the means; for another factor it is its weight, 1/L with `.Equal` weights (emmeans' default) or the level's share of the observations with `.Proportional`. A column named `a:b` is the product of its parts. A covariate takes its mean, or the value given in `options.at`. A covariate and its square entered as separate columns are both held at their means, as emmeans does. `Marginal_Means` holds the labels, the linear predictor with its standard error, the mean on the response scale with its delta-method standard error, the interval mapped through the inverse link, and the grid rows `L` (cells x p). Free it with `marginal_means_destroy`.
+
+`glm_pairwise(&fit, &mm, options)` returns all differences "a - b" of the means on the linear-predictor scale, with the adjustment of `options` (`.Tukey` as emmeans' `pairs`, `.Single_Step` as multcomp). For log and logit links, exp of an estimate and of its interval is a ratio or an odds ratio of the means.
+
+R's warpbreaks data, breaks per loom by wool (A, B) and tension (L, M, H), through `glm_from_df` (the String columns' levels sort alphabetically, so H is the reference here; the means do not depend on it):
+
+```odin
+fit, _ := st.glm_from_df(&df, "breaks", {"wool", "tension"}, .Gaussian, {use_t = true})
+defer st.glm_destroy(&fit)
+terms, _ := st.glm_wald_terms(&fit)
+defer st.term_table_destroy(&terms)
+for r in terms.rows {fmt.printf("%-9s df %.0f  F %7.3f  p %.4g\n", r.term, r.df, r.statistic, r.p_value)}
+mm, _ := st.glm_marginal_means(&fit, {"tension"})
+defer st.marginal_means_destroy(&mm)
+for l, i in mm.labels {fmt.printf("tension %s: mean %.3f (se %.3f)  95%% [%.3f, %.3f]\n", l, mm.linear[i], mm.se_linear[i], mm.ci_low[i], mm.ci_high[i])}
+pairs, _ := st.glm_pairwise(&fit, &mm, {adjust = .Tukey})
+defer st.contrast_result_destroy(&pairs)
+for nm, i in pairs.names {fmt.printf("%-6s %8.3f  se %.3f  t %6.3f  p %.4f  [%7.3f, %7.3f]\n", nm, pairs.estimate[i], pairs.std_error[i], pairs.statistic[i], pairs.p_value[i], pairs.ci_low[i], pairs.ci_high[i])}
+// coefficients: Intercept, wool[T.B], tension[T.L], tension[T.M]
+c, _ := st.glm_contrasts(&fit, {0, 0, 1, -0.5}, names = {"L - (M + H)/2"})
+defer st.contrast_result_destroy(&c)
+fmt.printf("%s: %.3f  se %.3f  p %.4f\n", c.names[0], c.estimate[0], c.std_error[0], c.p_value[0])
+wt, _ := st.glm_wald_test(&fit, {0, 0, 1, 0, 0, 0, 0, 1})
+fmt.printf("tension = 0: F %.3f on (%.0f, %.0f), p %.4g\n", wt.statistic, wt.df, wt.df2, wt.p_value)
+```
+
+```
+Intercept df 1  F  60.316  p 3.828e-10
+wool      df 1  F   3.339  p 0.07361
+tension   df 2  F   7.537  p 0.001378
+tension H: mean 21.667 (se 2.738)  95% [16.167, 27.166]
+tension L: mean 36.389 (se 2.738)  95% [30.889, 41.889]
+tension M: mean 26.389 (se 2.738)  95% [20.889, 31.889]
+H - L   -14.722  se 3.872  t -3.802  p 0.0011  [-24.076,  -5.369]
+H - M    -4.722  se 3.872  t -1.219  p 0.4474  [-14.076,   4.631]
+L - M    10.000  se 3.872  t  2.582  p 0.0336  [  0.647,  19.353]
+L - (M + H)/2: 12.361  se 3.354  p 0.0006
+tension = 0: F 7.537 on (2, 50), p 0.001378
+```
+
+The pairs are R's `TukeyHSD(aov(breaks ~ wool + tension), "tension")`.
+
+### Power transformations
+
+`power_transform(x, λ, family)` applies the Box-Cox transformation (x > 0) or Yeo-Johnson's (any x):
+
+- Box-Cox: (x^λ - 1) / λ, and log x at λ = 0;
+- Yeo-Johnson: ((x + 1)^λ - 1) / λ for x >= 0 and -((1 - x)^(2-λ) - 1) / (2 - λ) for x < 0, with the logarithms at λ = 0 and λ = 2.
+
+Both are computed with expm1 and log1p, so a λ near 0 (or 2) loses no digits. `power_transform_inverse` undoes them.
+
+`power_log_likelihood(x, λ, family, design)` is the profile log-likelihood of λ, up to a constant: (λ - 1) Σ J(x_i) - n/2 ln(RSS(λ) / n), J the logarithm of the transformation's derivative and RSS the residual sum of squares of the transformed values. Without a design they are compared with their mean (scipy's `boxcox_llf` and `yeojohnson_llf`); with design columns, with the least-squares fit on an intercept and the columns (MASS's `boxcox` for a linear model, whose values are n/2 ln n higher). `power_fit(x, family, options)` returns the maximum-likelihood λ, the log-likelihood there and the profile interval where it stays within χ²₁(confidence)/2 of the maximum (±Inf when it never falls that far).
+
+Box and Cox's (1964) poison data: survival times of animals under three poisons and four treatments. The additive model fits the reciprocal survival time, the rate of dying, much better than the time itself:
+
+```odin
+fit, _ := st.power_fit(time, .Box_Cox, {design = design}) // design: indicators of poisons 2, 3 and treatments B, C, D
+fmt.printf("lambda %.4f  95%% [%.4f, %.4f]  log-likelihood %.4f\n", fit.lambda, fit.ci_low, fit.ci_high, fit.log_likelihood)
+for l in ([]f64{1, 0, -1}) {fmt.printf("llf at %2.0f: %.4f\n", l, st.power_log_likelihood(time, l, .Box_Cox, design))}
+```
+
+```
+lambda -0.7502  95% [-1.1380, -0.3561]  log-likelihood 120.0986
+llf at  1: 91.7182
+llf at  0: 113.5606
+llf at -1: 119.2961
+```
+
+Box and Cox found λ = -0.75 and recommended λ = -1, inside the interval.
+
+## 40. Accuracy and validation
 
 ### Distributions
 
@@ -4362,9 +4559,19 @@ lowess on 100,000 points takes 0.15 s, and loess 0.06 s with 1 predictor or 0.28
 - **nls:** the NIST StRD nonlinear regression problems from both of their starts, with numerical and analytic Jacobians: every fit that converges agrees with the certified parameters, standard errors, residual sum of squares and residual standard deviation to at least 9.2 digits, typically 10.5 to 11. BoxBOD and MGH10 from their first starts are reported as not converged (R's `nls` fails on both; MINPACK solves MGH10). Lanczos1 has a residual sum of squares of 1.4 · 10⁻²⁵, which double precision gives to about 3 digits, though its parameters are correct to 10.6. R's published examples agree to their printed digits: DNase1, the weighted Puromycin fit, and the BOD profile (to R's profile tolerance). MASS's wtloss profile limits agree within 5e-5, the error of R's spline interpolation; the exact limits satisfy τ = t quantile to 1e-9 when checked by independent scipy refits.
 - **Model selection:** R's published `drop1` and `add1` tables (glm.D93, swiss), `extractAIC` values and MASS's two birthwt `stepAIC` paths (one with 28 interaction terms and 2 squares as candidates) agree in every printed digit: 74 values. `glm_extract_aic` matches R's family AIC formulas (scipy densities) to 2e-16 for every family, and the paths of forward, backward and BIC selection match a brute-force search.
 
+### Inference on fitted models
+
+- **Predictions:** `glm_prediction` agrees with 50-digit mpmath (IRLS to convergence, the delta method) within 3e-13 on 19 fits: every family, offsets, weights, intervals that cross the edge of the link's domain. `nls_prediction` agrees within 5e-15 with analytic and 6.3e-13 with numerical gradients. statsmodels' `get_prediction` agrees within its own fit tolerance (1.6e-8); scipy 1.10's t quantile, which statsmodels uses, is off by 1.7e-9 at the 90% level.
+- **Robust covariances:** against mpmath sandwiches (81 cases: every family and link, every covariance type and cluster adjustment, `nls` with zero weights) within 7.6e-13, the coefficient tables within 1.3e-11. R's sandwich package agrees to its printed digits on PublicSchools (classical, HC0, HC3), Investment (Newey-West) and PetersenCL (clustered, with Stata's `regress` and `brl` values). On sandwich's InstInnovation example (a clustered Poisson model with 147 coefficients) wotan differs from the printed standard errors by 4e-7: R evaluates the sandwich with the working weights of its last IRLS iteration, one step behind the coefficients; at the converged fit wotan agrees with an independent computation to 2e-13. statsmodels agrees to 2.4e-15 for canonical links. `analytics`' robust OLS gives bit-identical results through `sandwich_cov`.
+- **Wald tests and contrasts:** Wald and term tests within 3e-14 of mpmath with a pseudo-inverse and of statsmodels' `wald_test`, estimates and standard errors within 2.5e-15, the eight `p_adjust` methods within 4e-15 of statsmodels' `multipletests`, intervals within 2.6e-13. Single-step p-values agree with exact integration for two contrasts (2.5e-9, the reference's accuracy) and within 9e-5 with scipy's multivariate normal and Monte Carlo for larger and singular sets. multcomp's published warpbreaks example agrees within its own Monte Carlo error of 1e-3, and with the exact Tukey values (`TukeyHSD`'s digits) to 2e-4; its one-sided example with contrasts of correlation -1 gives its 0.0232. Tukey p-values agree with scipy's studentized range wherever scipy is not 0 (below about 1e-17).
+- **Marginal means:** the reference grids equal a brute-force enumeration of every combination of levels to 4e-16, the means and intervals agree with mpmath within 1e-13. emmeans' published pigs examples (means, standard errors, intervals and Tukey pairs) agree to their printed digits.
+- **Power transformations:** against mpmath (17 cases: both families, λ from -50 to 50, data near 10⁻⁸ and 10⁶, linear-model designs) the maximum-likelihood λ within 8.7e-12, the log-likelihood within 1.9e-11, the transformations within 8.5e-14 and the interval limits within 1.7e-9. scipy's and sklearn's λ agree within 3e-8, the tolerance of their Brent searches; for data near 10⁶ scipy's variance loses all precision (it reports λ = -1855). Box and Cox's poison data give -0.7502 (their -0.75); car's Wool example -0.05915, where car prints -0.0592 because its optimizer stops short.
+
+`stats_inference_test` checks predictions, covariances, hypotheses and transformations to 1e-9 or better against these references, and the published sandwich, multcomp, emmeans, Box-Cox and car values to their printed digits.
+
 `stats_descriptive_test` checks quantiles bit for bit and the moments to 1e-12; `stats_diagnostics_test` checks influence measures to 1e-9, NIST problems to 9 correct digits, and the published R and MASS values to their printed digits.
 
-## 40. Quick reference
+## 41. Quick reference
 
 ### Distributions
 
@@ -4719,3 +4926,22 @@ Types: `Moment_Estimator`, `Weights_Kind`, `Ecdf`, `Description`, `Describe_Opti
 | `information_criteria(llf, k, n)`, `akaike_weights(criteria)` | AIC, AICc, BIC, HQIC; Akaike weights |
 
 Types: `Glm_Residual`, `Glm_Influence`, `Influence_Flag`, `Influence_Flags`, `Vif_Result`, `Nls_Model_Func`, `Nls_Jacobian_Func`, `Nls_Options`, `Nls_Result`, `Term_Test`, `Term_Row`, `Term_Table`, `Step_Direction`, `Step_Options`, `Step_Entry`, `Step_Result`, `Glm_Data`.
+
+### Inference on fitted models
+
+| Procedure | Returns |
+|---|---|
+| `glm_prediction(&fit, x, options)`, `nls_prediction(&fit, user_data, m, options)` | `Model_Prediction`: means, standard errors, linear predictor, interval; free with `model_prediction_destroy` |
+| `glm_set_robust_cov(&fit, options)`, `nls_set_robust_cov(&fit, options)` | replaces the covariance and the coefficient table by a sandwich (or `.Model` again) |
+| `glm_robust_cov(&fit, options)`, `nls_robust_cov(&fit, options)` | the sandwich covariance, p x p |
+| `sandwich_cov(bread, x, resid, hat, options)` | the sandwich of any estimator, and the number of clusters |
+| `wald_test(params, cov, L, c, df)`, `glm_wald_test(&fit, L, c)`, `nls_wald_test(&fit, L, c)` | `Test_Result`: chi-squared or F |
+| `glm_wald_terms(&fit)` | `Term_Table` of per-term Wald tests; free with `term_table_destroy` |
+| `linear_contrasts(params, cov, L, c, df, names, options)`, `glm_contrasts(&fit, L, c, names, options)` | `Contrast_Result`; free with `contrast_result_destroy` |
+| `glm_marginal_means(&fit, factors, options)` | `Marginal_Means`; free with `marginal_means_destroy` |
+| `glm_pairwise(&fit, &mm, options)` | `Contrast_Result` of all pairwise differences |
+| `power_transform(x, λ, family)`, `power_transform_inverse(y, λ, family)` | transformed values (to `delete`) |
+| `power_log_likelihood(x, λ, family, design)` | the profile log-likelihood of λ |
+| `power_fit(x, family, options)` | `Power_Fit`: λ, log-likelihood, profile interval |
+
+Types: `Predict_Interval`, `Predict_Options`, `Model_Prediction`, `Cov_Type`, `Cluster_Adjust`, `Robust_Cov_Options`, `Contrast_Adjust`, `Contrast_Options`, `Contrast_Result`, `Marginal_Weights`, `Marginal_At`, `Marginal_Options`, `Marginal_Means`, `Glm_Factor`, `Power_Family`, `Power_Fit_Options`, `Power_Fit`.
