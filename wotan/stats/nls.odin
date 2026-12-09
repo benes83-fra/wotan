@@ -16,7 +16,7 @@ import "core:strings"
 // (confint.nls), the log-likelihood with AIC and BIC (logLik.nls) and the
 // F test of nested models (anova.nls).
 //
-// The fit runs optimize.least_squares (bounded Levenberg-Marquardt) from
+// The fit runs optimize.least_squares (MINPACK's trust region) from
 // the start values, then polishes with Gauss-Newton steps (Householder QR
 // of √W J, step halving) until Bates and Watts' relative offset - the
 // convergence criterion R reports - stops falling. The Jacobian is the
@@ -36,7 +36,7 @@ Nls_Options :: struct {
 	jacobian:   Nls_Jacobian_Func, // nil: Richardson-extrapolated differences
 	lower:      []f64, // bounds per parameter (nil = none; ±Inf allowed)
 	upper:      []f64,
-	max_iter:   int, // Levenberg-Marquardt iterations (0 = 500)
+	max_iter:   int, // trust-region iterations (0 = 500)
 	confidence: f64, // level of ci_low / ci_high (0 = 0.95)
 }
 
@@ -62,7 +62,7 @@ Nls_Result :: struct {
 	bic:            f64,
 	convergence:    f64, // relative offset at the solution (R's "achieved convergence tolerance")
 	confidence:     f64, // level of ci_low / ci_high
-	iterations:     int, // Levenberg-Marquardt + Gauss-Newton iterations
+	iterations:     int, // trust-region + Gauss-Newton iterations
 	converged:      bool, // relative offset <= 1e-6 (R's default stops at 1e-5)
 	// the problem, kept for nls_profile_intervals (user_data must still be valid then)
 	model:          Nls_Model_Func,
@@ -700,7 +700,7 @@ _nls_ls_jacobian :: proc(x: []f64, jac: []f64, data: rawptr) {
 }
 
 // Fits the free parameters (all but fixed; -1 = none) from theta, in place:
-// Levenberg-Marquardt, then Gauss-Newton until the relative offset stops
+// MINPACK's trust region, then Gauss-Newton until the relative offset stops
 // falling
 @(private = "file")
 _nls_fit :: proc(pr: ^_Nls_Problem, theta: []f64, fixed: int) -> (fit: _Nls_Fit) {
@@ -717,7 +717,7 @@ _nls_fit :: proc(pr: ^_Nls_Problem, theta: []f64, fixed: int) -> (fit: _Nls_Fit)
 		return
 	}
 
-	// Levenberg-Marquardt
+	// MINPACK's trust-region Levenberg-Marquardt
 	{
 		params := make([]opt.Calibration_Param, k, ta)
 		for j, c in free {params[c] = {
@@ -726,14 +726,14 @@ _nls_fit :: proc(pr: ^_Nls_Problem, theta: []f64, fixed: int) -> (fit: _Nls_Fit)
 				upper = _nls_hi(pr, j),
 			}}
 		cfg := opt.Least_Squares_Config {
-			max_iter           = pr.max_iter,
+			max_iter = pr.max_iter,
 			// stop only when no step lowers the cost (or max_iter): the
 			// Gauss-Newton polish below decides convergence
-			ftol               = 1e-300,
-			xtol               = 1e-300,
-			gtol               = 1e-300,
-			jacobian           = _nls_ls_jacobian if pr.jacobian != nil else nil,
-			accumulate_scaling = true,
+			ftol     = 1e-300,
+			xtol     = 1e-300,
+			gtol     = 1e-300,
+			jacobian = _nls_ls_jacobian if pr.jacobian != nil else nil,
+			method   = .Trust_Region,
 		}
 		ls := opt.least_squares(params, _nls_ls_residual, n, pr, cfg, ta)
 		ok := true

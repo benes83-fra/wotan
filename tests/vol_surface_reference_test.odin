@@ -804,6 +804,147 @@ vol_surface_reference_test :: proc(allocator: mem.Allocator) {
 				gap,
 			),
 		)
+
+		// Trust_Region = MINPACK lmder: scipy.optimize.leastsq with the analytic
+		// Jacobian (Dfun) and default tolerances takes the same number of
+		// Jacobian and residual evaluations to the same point. NIST MGH10
+		// (Meyer) from both starts, Bard from (1, 1, 1).
+		Meyer :: struct {
+			x, y: []f64,
+		}
+		MX := [?]f64{50, 55, 60, 65, 70, 75, 80, 85, 90, 95, 100, 105, 110, 115, 120, 125}
+		MY := [?]f64 {
+			34780,
+			28610,
+			23650,
+			19630,
+			16370,
+			13720,
+			11540,
+			9744,
+			8261,
+			7030,
+			6005,
+			5147,
+			4427,
+			3820,
+			3307,
+			2872,
+		}
+		meyer := Meyer{MX[:], MY[:]}
+		meyer_res :: proc(b, f: []f64, ud: rawptr) {
+			d := (^Meyer)(ud)
+			for x, i in d.x {f[i] = b[0] * math.exp(b[1] / (x + b[2])) - d.y[i]}
+		}
+		meyer_jac :: proc(b, J: []f64, ud: rawptr) {
+			d := (^Meyer)(ud)
+			for x, i in d.x {
+				e := math.exp(b[1] / (x + b[2]))
+				J[3 * i] = e
+				J[3 * i + 1] = b[0] * e / (x + b[2])
+				J[3 * i + 2] = -b[0] * e * b[1] / ((x + b[2]) * (x + b[2]))
+			}
+		}
+		bard_res :: proc(b, f: []f64, _: rawptr) {
+			Y := [15]f64 {
+				0.14,
+				0.18,
+				0.22,
+				0.25,
+				0.29,
+				0.32,
+				0.35,
+				0.39,
+				0.37,
+				0.58,
+				0.73,
+				0.96,
+				1.34,
+				2.10,
+				4.39,
+			}
+			for i in 0 ..< 15 {
+				u := f64(i + 1)
+				f[i] = b[0] + u / (b[1] * (16 - u) + b[2] * min(u, 16 - u)) - Y[i]
+			}
+		}
+		bard_jac :: proc(b, J: []f64, _: rawptr) {
+			for i in 0 ..< 15 {
+				u := f64(i + 1)
+				v, w := 16 - u, min(u, 16 - u)
+				d := b[1] * v + b[2] * w
+				J[3 * i] = 1
+				J[3 * i + 1] = -u * v / (d * d)
+				J[3 * i + 2] = -u * w / (d * d)
+			}
+		}
+		Mp_Case :: struct {
+			start:      [3]f64,
+			meyer:      bool,
+			njev, nfev: int,
+			x:          [3]f64,
+		}
+		CASES := [?]Mp_Case {
+			{
+				{2, 400000, 25000},
+				true,
+				250,
+				286,
+				{0.00560963647187849, 6181.346346159816, 345.22363461987015},
+			},
+			{
+				{0.02, 4000, 250},
+				true,
+				116,
+				126,
+				{0.005609636476948197, 6181.346345409355, 345.2236345945456},
+			},
+			{{1, 1, 1}, false, 5, 6, {0.0824105765758334, 1.1330366534715044, 2.343694638941154}},
+		}
+		same_counts := true
+		worst_x := 0.0
+		for c in CASES {
+			c := c
+			params := []opt.Calibration_Param {
+				{"b1", c.start[0], -inf, inf, .Linear},
+				{"b2", c.start[1], -inf, inf, .Linear},
+				{"b3", c.start[2], -inf, inf, .Linear},
+			}
+			cfg := opt.Least_Squares_Config {
+				method   = .Trust_Region,
+				max_iter = 1000,
+				jacobian = meyer_jac if c.meyer else bard_jac,
+			}
+			fit := opt.least_squares(
+				params,
+				meyer_res if c.meyer else bard_res,
+				16 if c.meyer else 15,
+				&meyer if c.meyer else nil,
+				cfg,
+			)
+			defer opt.least_squares_result_free(&fit)
+			same_counts &&= fit.converged && fit.iterations == c.njev && fit.evaluations == c.nfev
+			for v, i in fit.x {worst_x = max(worst_x, abs(v - c.x[i]) / abs(c.x[i]))}
+		}
+		ros_tr := opt.least_squares(
+			[]opt.Calibration_Param{{"x1", -1, -2, 0.5, .Linear}, {"x2", 1, -1, 2, .Linear}},
+			proc(x, res: []f64, _: rawptr) {res[0] = 10 * (x[1] - x[0] * x[0]); res[1] = 1 - x[0]},
+			2,
+			nil,
+			{method = .Trust_Region},
+		)
+		defer opt.least_squares_result_free(&ros_tr)
+		gap_tr := max(abs(ros_tr.x[0] - RR[0]), abs(ros_tr.x[1] - RR[1]))
+		expect(
+			&passed,
+			&total,
+			same_counts && worst_x < 1e-12 && gap_tr < 1e-6,
+			fmt.tprintf(
+				"least_squares .Trust_Region = MINPACK lmder (scipy leastsq): NIST MGH10 from both starts and Bard in the same Jacobian / residual evaluations, x to %.1e; bounded Rosenbrock on the bound (%.1e)",
+				worst_x,
+				gap_tr,
+			),
+		)
 	}
 
 	// --- black_scholes_call deep out of the money (was 1 + erf, cancelling) ---
