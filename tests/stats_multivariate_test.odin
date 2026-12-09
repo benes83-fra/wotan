@@ -7177,6 +7177,89 @@ stats_multivariate_test :: proc(allocator: mem.Allocator) {
 			all_ok && n > 0,
 			"mvn/mvt lattice rule: within its error estimate, the same result twice",
 		)
+
+		// nearly singular correlations (smallest eigenvalues 0.012 and 1.2e-4),
+		// default options. The integrand is 1 except on thin slabs; batches
+		// combined by their estimated variances drifted 2.5e-4 above the
+		// probability with an error estimate of 3.4e-5, as scipy's mvndst does
+		// at 1e6 points. References: 0.99818222 (scrambled Sobol in two
+		// orders, mvndst with 5e7 points, Monte Carlo 1e8), 0.379864307
+		// (mvndst, 2e-9; wotan to 1.5e-7 at abs_tol 2e-7)
+		{
+			R0 := []f64{1, .48, -.5, .05, .48, 1, .5, .02, -.5, .5, 1, -.1, .05, .02, -.1, 1}
+			c := 3.5
+			r1, ok1 := st.mvn_probability(
+				[]f64{-c, -c, -c, -c},
+				[]f64{c, c, c, c},
+				nil,
+				R0,
+				{method = .Lattice},
+			)
+			R5 := []f64 {
+				1.0,
+				0.3999373071370369,
+				-0.7370903708231332,
+				-0.5249920711522679,
+				-0.3472704778080047,
+				0.3999373071370369,
+				1.0,
+				0.11583588069327364,
+				-0.9564793078474713,
+				-0.9895534777514091,
+				-0.7370903708231332,
+				0.11583588069327364,
+				1.0000000000000002,
+				0.14395298741188145,
+				-0.18771808128365144,
+				-0.5249920711522679,
+				-0.9564793078474713,
+				0.14395298741188145,
+				0.9999999999999999,
+				0.9188795007618734,
+				-0.3472704778080047,
+				-0.9895534777514091,
+				-0.18771808128365144,
+				0.9188795007618734,
+				1.0000000000000002,
+			}
+			r2, ok2 := st.mvn_probability(
+				[]f64 {
+					-1.2597888374396498,
+					-0.48495974287449745,
+					-3.37280682589932,
+					math.inf_f64(-1),
+					-4.340626763430059,
+				},
+				[]f64 {
+					1.0432794229589253,
+					0.8508759339968647,
+					3.206382734583777,
+					1.4459689534827835,
+					3.379334559110493,
+				},
+				nil,
+				R5,
+				{method = .Lattice},
+			)
+			d1, d2 := abs(r1.probability - 0.99818222), abs(r2.probability - 0.379864307)
+			expect(
+				&passed,
+				&total,
+				ok1 &&
+				ok2 &&
+				d1 <= r1.error + 2e-7 &&
+				d2 <= r2.error + 1e-8 &&
+				r1.error < 5e-5 &&
+				r2.error < 1e-5,
+				fmt.tprintf(
+					"mvn lattice rule on nearly singular correlations: deviations %.1e, %.1e within the error estimates %.1e, %.1e",
+					d1,
+					d2,
+					r1.error,
+					r2.error,
+				),
+			)
+		}
 	}
 
 	// 3. all pairwise contrasts of k means: the studentized range

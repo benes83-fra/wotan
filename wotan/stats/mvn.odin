@@ -20,10 +20,13 @@ import "core:math"
 // - Genz's lattice rule (Genz 1992, Genz and Bretz 2002, as in mvtnorm's
 //   GenzBretz): the variables are ordered by the Gibson-Glasbey-Elston rule,
 //   the integral is transformed into one over the unit cube and averaged
-//   over a randomly shifted Richtmyer lattice with antithetic points. Its
-//   error is a statistical estimate: 3.5 standard errors of the mean over 12
-//   independent random shifts. The shifts come from a fixed seed, so the
-//   result is the same in every run.
+//   over a randomly shifted rank-1 lattice (the embedded lattice of Cools,
+//   Kuo and Nuyens; Richtmyer's beyond 1024 dimensions) with antithetic
+//   points, in batches of doubling size. Its error is a statistical
+//   estimate: 3.5 standard errors of the mean over 12 independent random
+//   shifts per batch, the batches combined with weights fixed in advance.
+//   The shifts come from a fixed seed, so the result is the same in every
+//   run.
 
 Mvn_Method :: enum {
 	Auto, // quadrature for one-factor correlations and d <= 3 (normal), the lattice rule otherwise
@@ -860,13 +863,15 @@ _mv_lattice :: proc(
 	}
 	abs_tol := options.abs_tol if options.abs_tol > 0 else 1e-5
 	max_eval := options.max_evaluations if options.max_evaluations > 0 else 1_000_000
-	// Richtmyer generators: fractional parts of square roots of primes
+	// generators: Cools-Kuo-Nuyens (_LATTICE_Z) up to 1024 dimensions, else
+	// Richtmyer's fractional parts of square roots of primes
+	embedded := nw <= len(_LATTICE_Z)
 	alpha := make([]f64, nw)
 	delta := make([]f64, nw)
 	w := make([]f64, nw)
 	wa := make([]f64, nw)
 	defer {delete(alpha); delete(delta); delete(w); delete(wa)}
-	{
+	if !embedded {
 		n, cand := 0, 2
 		for n < nw {
 			prime := true
@@ -881,7 +886,7 @@ _mv_lattice :: proc(
 	}
 	SHIFTS :: 12
 	seed := options.seed ~ 0x2545f4914f6cdd1d
-	est, var := 0.0, -1.0
+	est, wsum, wvar := 0.0, 0.0, 0.0
 	npts, batches := 128, 0
 	for {
 		vals: [SHIFTS]f64
@@ -890,7 +895,15 @@ _mv_lattice :: proc(
 			acc: _Sum
 			for i in 1 ..= npts {
 				for j in 0 ..< nw {
-					x := f64(i) * alpha[j] + delta[j]
+					x: f64
+					if embedded {
+						// i z / n mod 1 exactly: n = npts is a power of 2
+						x =
+							f64((u64(i - 1) * u64(_LATTICE_Z[j])) & u64(npts - 1)) / f64(npts) +
+							delta[j]
+					} else {
+						x = f64(i) * alpha[j] + delta[j]
+					}
 					x -= math.floor(x)
 					w[j] = abs(2 * x - 1)
 					wa[j] = 1 - w[j]
@@ -906,20 +919,24 @@ _mv_lattice :: proc(
 		vk := 0.0
 		for v in vals {vk += (v - mean) * (v - mean)}
 		vk /= SHIFTS * (SHIFTS - 1)
-		// combine with the earlier batches by inverse variances
-		if var < 0 || vk == 0 {
-			est, var = mean, vk
-		} else if var > 0 {
-			wt := var / (var + vk)
-			est += wt * (mean - est)
-			var = var * vk / (var + vk)
-		}
-		err = 3.5 * math.sqrt(var)
+		// combine with the earlier batches by weights fixed in advance, n²
+		// (the variance of a lattice rule falls about as 1/n²). Weights from
+		// the estimated variances would favour a batch whose shifts all missed
+		// a narrow region of the integrand: its mean and its variance are both
+		// off in the same direction.
+		wb := f64(npts) * f64(npts)
+		wsum += wb
+		est += (wb / wsum) * (mean - est)
+		wvar += wb * wb * vk
+		err = 3.5 * math.sqrt(wvar) / wsum
 		batches += 1
+		// the embedded lattice extends to 2^20 points; beyond, further
+		// batches of that size with new shifts
+		next := npts * 2 if npts < 1 << 20 else npts
 		// a single batch's variance estimate is too unreliable to stop on
 		if (batches >= 2 && err <= max(abs_tol, options.rel_tol * abs(est))) ||
-		   evals + 4 * SHIFTS * npts > max_eval {break}
-		npts *= 2
+		   evals + 2 * SHIFTS * next > max_eval {break}
+		npts = next
 	}
 	return clamp(est, 0, 1), err, evals
 }
