@@ -2849,13 +2849,31 @@ The coefficients are the exact minimum, found by a simplex method like R's defau
 
 | Field | Meaning |
 |---|---|
-| `se` | `.Nid` (default): Huber sandwich with a local sparsity estimate from fits at tau ± h, R's `se = "nid"`; `.Iid`: assumes identically distributed errors, R's `"iid"`; `.Ker`: Powell's kernel sandwich, R's `"ker"` |
+| `se` | `.Nid` (default): Huber sandwich with a local sparsity estimate from fits at tau ± h, R's `se = "nid"`; `.Iid`: assumes identically distributed errors, R's `"iid"`; `.Ker`: Powell's kernel sandwich, R's `"ker"`; `.Rank`: intervals by inverting the rank-score test, R's `"rank"` (see below) |
 | `weights` | positive case weights; R multiplies the rows of x and y by them |
 | `no_intercept` | leave out the constant |
 | `bofinger` | Bofinger's bandwidth instead of Hall and Sheather's (R's `hs = FALSE`) |
-| `confidence` | level of the intervals (default 0.95) |
+| `confidence` | level of the intervals (default 0.95; 0.90 for `.Rank`, R's `alpha = 0.1`) |
+| `rank_nid` | `.Rank` only: the test with local sparsities from fits at tau ± h (R's `iid = FALSE`, Koenker and Machado 1999) instead of identically distributed errors |
 
-The standard errors are those of R's `summary.rq`. R's default for n ≤ 1000 is a different kind of interval, the inversion of a rank test, which wotan does not compute; R's default for larger n is `"nid"`. The t statistics and p-values use n − p degrees of freedom, as R does. For `.Iid`, R estimates the sparsity from a median regression of a few ordered residuals; with small n that fit is often not unique, so R's value then depends on its simplex path.
+The standard errors are those of R's `summary.rq`. R's default for larger n is `"nid"`; for n ≤ 1000 it is the rank-inversion interval, `.Rank`. The t statistics and p-values use n − p degrees of freedom, as R does. For `.Iid`, R estimates the sparsity from a median regression of a few ordered residuals; with small n that fit is often not unique, so R's value then depends on its simplex path.
+
+**Rank-inversion intervals.** `se = .Rank` gives the intervals of R's `summary.rq(se = "rank")` (`rq.fit.br(ci = TRUE)`). For coefficient j and a value b, the model without x_j is fitted to y − b·x_j. Its dual solution, the regression rank scores, gives the rank test of β_j = b (Gutenbrunner, Jurečková, Koenker and Portnoy 1993). The interval is the set of b that this test does not reject at the t quantile with n − p degrees of freedom. The test statistic is a step function of b. It is followed from the estimate outward by parametric linear programming, and the end points are interpolated linearly between the last step inside and the first step outside, as R does. The intervals need not be symmetric and do not rely on a density estimate. `std_errors`, `p_values` and `cov` are NaN, since R reports none for this method. A side that the test never rejects is ±Inf, where R prints ±1.797693e+308. A model with a single column has no intervals (NaN), as in R. The parametric programming is a port of quantreg's Fortran `rqbr`, so the intervals are R's also for tied data and non-unique fits.
+
+```odin
+rk, _ := st.quantreg(food, {income}, {"income"}, 0.5, {se = .Rank})
+defer st.quantreg_destroy(&rk)
+for name, j in rk.names {
+    fmt.printf("%-9s %.4f  [%.4f, %.4f]\n", name, rk.params[j], rk.ci_low[j], rk.ci_high[j])
+}
+```
+
+```
+Intercept 87.0318  [6.7129, 129.6548]
+income    0.4417  [0.4114, 0.5541]
+```
+
+These are 90 % intervals, R's default level for this method.
 
 The result also holds the minimized objective, the objective of the intercept-only model and Koenker and Machado's pseudo-R² `1 - objective / objective_null`, the `bandwidth` of the sparsity estimate and, for `.Iid`, the `sparsity`. `quantreg_predict(&res, x)` gives the fitted quantiles of new rows.
 
@@ -4749,7 +4767,7 @@ statsmodels 0.13.5's `combine_effects` does not truncate the DerSimonian-Laird �
 
 ### Quantile, robust, ordinal and multinomial regression
 
-- **Quantile regression (108 cases):** the references are HiGHS linear-programming solutions polished to the exact optimal vertex with 40-digit arithmetic and certified optimal, and R's `summary.rq` standard errors (from the quantreg 5.97 source) evaluated in mpmath. n from 15 to 3,000, tau from 0.05 to 0.95, weights, no intercept, data near 1e6, tied data. The coefficients are exact; objectives, standard errors and p-values agree within 4e-15, intervals within 4e-14. 2,000 random designs with heavy ties all reach the optimum. R's published `barro` fits (quantreg's tests) agree to their 8 digits. statsmodels' `QuantReg` reweights least squares and is 1e-9 to 3e-7 from the minimum.
+- **Quantile regression (108 cases):** the references are HiGHS linear-programming solutions polished to the exact optimal vertex with 40-digit arithmetic and certified optimal, and R's `summary.rq` standard errors (from the quantreg 5.97 source) evaluated in mpmath. n from 15 to 3,000, tau from 0.05 to 0.95, weights, no intercept, data near 1e6, tied data. The coefficients are exact; objectives, standard errors and p-values agree within 4e-15, intervals within 4e-14. 2,000 random designs with heavy ties all reach the optimum. R's published `barro` fits (quantreg's tests) agree to their 8 digits. The rank-inversion intervals (`.Rank`) were compared on 55 fits (Engel at five quantiles, random designs with 15 to 400 rows and up to 6 columns, heavy-tailed and heteroscedastic errors, ties, weights, a non-unique fit, `rank_nid`) with R's Fortran `rqbr` compiled from the quantreg 5.97 source: they agree within 1.5e-14. With R's Engel table in the quantreg vignette they agree to its 5 decimals. Rebuilding the intervals from the definition, with restricted fits by HiGHS, rank scores from its dual solution and the test statistic followed outward by bisection, agrees within 6e-10, the precision of that bisection. scipy 1.10's `t.ppf` is off by up to 7e-10 at around 50 degrees of freedom (`t.ppf(0.95, 44)` = 1.6802299754 against 1.6802299766). Intervals computed with it differ from R's, whose `qt` is accurate, as wotan's t quantile is. statsmodels' `QuantReg` reweights least squares and is 1e-9 to 3e-7 from the minimum.
 - **Robust regression (72 cases):** all four ψ functions, the three scale equations and the five covariances, against 40-digit solutions of the estimating equations reached from the same reweighting path. Agreement within 2.4e-15; statsmodels' estimates within 3e-9, the limit of its stopping rule. On `stackloss`, SAS's published values agree to their 4 decimals. R's `MASS::rlm` values differ by up to 9e-5: replaying MASS's iterations with its 1e-4 stopping rule reproduces R's printed values to 1e-8, so R reports a point short of the solution.
 - **Ordinal regression (35 cases):** all five links, 2 to 6 categories, weights, offsets, thresholds only, data near 1e6. Against 50-digit maxima, coefficients, standard errors and probabilities agree within 4e-14 and the likelihoods within 3e-15. R's published `polr` fits of `ologit_ucla` are up to 6e-4 from the maximum (their log-likelihood is 3e-7 lower); statsmodels' `OrderedModel` with a strict tolerance agrees with wotan to 1e-7.
 - **Multinomial logit (12 cases):** against 50-digit maxima within 3.2e-14. Stata 11's `mlogit` on `anes96` (944 observations, 7 categories, 36 coefficients) agrees to its printed digits: standard errors within 5e-9, the log-likelihood within 4e-11. With two categories both `polr` and `mnlogit` equal the logistic GLM.

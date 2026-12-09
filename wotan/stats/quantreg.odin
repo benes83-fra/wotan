@@ -17,6 +17,9 @@ Quantreg_Se :: enum {
 	Nid, // Huber sandwich with a local sparsity from fits at tau +- h (R se = "nid"; R's default for n > 1000)
 	Iid, // iid errors: sparsity from the order statistics of the residuals (R se = "iid", Koenker and Bassett)
 	Ker, // Powell's kernel sandwich with a normal kernel (R se = "ker")
+	// intervals by inverting the rank-score test (R se = "rank", R's default
+	// for n < 1001); no standard errors, p-values or covariance (NaN)
+	Rank,
 }
 
 // Options of quantreg and quantreg_from_df. The zero value is R's
@@ -27,7 +30,10 @@ Quantreg_Options :: struct {
 	weights:      []f64, // positive case weights (nil = all 1); R multiplies the rows of x and y by them
 	no_intercept: bool, // leave out the constant column
 	bofinger:     bool, // Bofinger's bandwidth n^(-1/5) instead of Hall and Sheather's n^(-1/3) (R hs = FALSE)
-	confidence:   f64, // level of the intervals (0 = 0.95)
+	confidence:   f64, // level of the intervals (0 = 0.95; for Rank 0.90, R's alpha = 0.1)
+	// Rank: the test with local sparsities from fits at tau ± h (R's
+	// rq.fit.br iid = FALSE, Koenker and Machado 1999) instead of iid errors
+	rank_nid:     bool,
 }
 
 Quantreg_Result :: struct {
@@ -85,7 +91,8 @@ quantreg :: proc(
 		if len(wts) != n {return {}, false}
 		for v in wts {if !(v > 0) || math.is_inf(v) {return {}, false}}
 	}
-	conf := options.confidence if options.confidence != 0 else 0.95
+	conf :=
+		options.confidence if options.confidence != 0 else (0.90 if options.se == .Rank else 0.95)
 	if !_valid_confidence(conf) {return {}, false}
 	w.TEMP_GUARD(ignore = _is_temp(allocator))
 	ta := context.temp_allocator
@@ -142,6 +149,10 @@ quantreg :: proc(
 	_rq_rows(&mc)
 	ct, bw, sparsity := _rq_cov(&mc, tau, options, r)
 	cov := _uncentre_cov(ct, shift)
+	rank_lo, rank_hi: []f64
+	if options.se == .Rank {
+		rank_lo, rank_hi, bw = _rq_rank_intervals(&m, tau, conf, options.rank_nid)
+	}
 
 	res.tau, res.se, res.intercept = tau, options.se, icpt
 	res.n, res.df_resid = n, f64(n - p)
@@ -169,6 +180,9 @@ quantreg :: proc(
 		res.p_values[j] = _p_t(res.statistics[j], res.df_resid, .Two_Sided)
 		res.ci_low[j] = params[j] - crit * se
 		res.ci_high[j] = params[j] + crit * se
+		if options.se == .Rank {
+			res.ci_low[j], res.ci_high[j] = rank_lo[j], rank_hi[j]
+		}
 	}
 	res.fitted = make([]f64, n, allocator)
 	res.residuals = make([]f64, n, allocator)
@@ -730,6 +744,8 @@ _rq_cov :: proc(
 			f[i] = max(0, 2 * h / (d - EPS_R))
 		}
 		return _rq_sandwich(m, f, tau), bw, sparsity
+	case .Rank:
+		return nan_cov(p), math.nan_f64(), sparsity
 	case .Ker:
 		for tau - h < 0 || tau + h > 1 {h /= 2}
 		s := slice.clone(r, ta)
@@ -782,4 +798,76 @@ _rq_sandwich :: proc(m: ^_Rq, f: []f64, tau: f64) -> []f64 {
 		}
 	}
 	return cov
+}
+
+// rq.fit.br(ci = TRUE, alpha = 1 - conf, tcrit = TRUE) on the weighted
+// design: q_j = 1 / [(Xᵀ F X)⁻¹]_jj with F = 1 (iid) or the local
+// sparsities of R's iid = FALSE. NaN intervals for a single column (R gives
+// none: the test needs a model without the coefficient) or a premature end.
+// Also returns the bandwidth (NaN for iid).
+@(private = "file")
+_rq_rank_intervals :: proc(m: ^_Rq, tau, conf: f64, nid: bool) -> (lo, hi: []f64, bw: f64) {
+	n, p := m.n, m.p
+	ta := context.temp_allocator
+	lo = make([]f64, p, ta)
+	hi = make([]f64, p, ta)
+	for j in 0 ..< p {lo[j], hi[j] = math.nan_f64(), math.nan_f64()}
+	bw = math.nan_f64()
+	if p < 2 {return}
+	f := make([]f64, n, ta)
+	for &v in f {v = 1}
+	if nid {
+		// R: h from Hall-Sheather, f = pmax(eps, 2h / (dyhat - eps)), eps = eps^(2/3)
+		EPS :: 3.666852862501036e-11
+		h := _rq_bandwidth(tau, n, false)
+		for tau - h < 0 || tau + h > 1 {h /= 2}
+		bw = h
+		fh, hok := _rq_solve(m, tau + h, nil)
+		fl, lok := _rq_solve(m, tau - h, nil)
+		if !hok || !lok {return}
+		for i in 0 ..< n {
+			row := m.rows[i * p:][:p]
+			d := 0.0
+			for v, j in row {d += v * ((fh.beta[j] - fl.beta[j]) + (fh.beta_lo[j] - fl.beta_lo[j]))}
+			f[i] = max(EPS, 2 * h / (d - EPS))
+		}
+	}
+	// q_j: the sum of squared residuals of x_j regressed on the other columns
+	// by least squares weighted with f (R: lm(x[, j] ~ x[, -j] - 1, weights =
+	// f)$resid; = 1 / [(XᵀX)⁻¹]_jj when f = 1)
+	qn := make([]f64, p, ta)
+	a := make([]f64, n * (p - 1), ta)
+	rhs := make([]f64, n, ta)
+	qraux := make([]f64, p - 1, ta)
+	for j in 0 ..< p {
+		c := 0
+		for k in 0 ..< p {
+			if k == j {continue}
+			for i in 0 ..< n {a[c * n + i] = math.sqrt(f[i]) * m.cols[k][i]}
+			c += 1
+		}
+		for i in 0 ..< n {rhs[i] = math.sqrt(f[i]) * m.cols[j][i]}
+		rank, ok := la.qr_factor(a, n, p - 1, qraux, .Fail, 1e-28)
+		if !ok || rank < p - 1 {return}
+		la.qr_qty(a, n, qraux, p - 1, rhs)
+		la.qr_r_solve(a, n, p - 1, rhs)
+		s: _Sum
+		for i in 0 ..< n {
+			fit := 0.0
+			c = 0
+			for k in 0 ..< p {
+				if k == j {continue}
+				fit += m.cols[k][i] * rhs[c]
+				c += 1
+			}
+			e := m.cols[j][i] - fit
+			_sum_add(&s, e * e)
+		}
+		qn[j] = _sum(s)
+	}
+	cutoff := student_t_isf(Student_T{f64(n - p)}, (1 - conf) / 2)
+	if !_rq_rank_ci(m.cols, m.y, tau, qn, cutoff, lo, hi) {
+		for j in 0 ..< p {lo[j], hi[j] = math.nan_f64(), math.nan_f64()}
+	}
+	return
 }
