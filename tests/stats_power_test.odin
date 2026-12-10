@@ -457,6 +457,87 @@ stats_power_test :: proc(allocator: mem.Allocator) {
 		)
 	}
 
+	// 6b. the log-rank test: Schoenfeld's and Freedman's formulas against
+	// 40-digit mpmath (closed forms, roots by mpmath's solvers); gsDesign's
+	// nEvents(hr = 0.75) = 379.35 events
+	{
+		worst := 0.0
+		M :: st.Logrank_Power_Method
+		// method, value from the library, mpmath reference
+		Case :: struct {
+			got, want: f64,
+		}
+		cases := make([dynamic]Case, context.temp_allocator)
+		wants := [2][7]f64 {
+			{
+				379.3508004143726981783,
+				181.2021658911627583454,
+				0.5296288995547364145930,
+				0.3132694149820676187460,
+				0.6058261679543884354160,
+				1.624678905357931120943,
+				0.07070821689094144275950,
+			},
+			{
+				384.5941649569837465249,
+				158.9247738042893693350,
+				0.5240924362220981740839,
+				0.3392105692327660854746,
+				0.5992565468135116361262,
+				1.568008260183495512133,
+				0.07589581626037803812229,
+			},
+		}
+		for m, k in ([2]M{.Schoenfeld, .Freedman}) {
+			d1, _ := st.solve_power_logrank(hazard_ratio = 0.75, power = 0.8, method = m)
+			d2, _ := st.solve_power_logrank(
+				hazard_ratio = 0.6,
+				power = 0.9,
+				alpha = 0.025,
+				allocation = 2.0 / 3,
+				method = m,
+				alternative = .Less,
+			)
+			p1 := st.power_logrank(0.75, 200, method = m)
+			p2 := st.power_logrank(1.3, 150, allocation = 0.3, method = m)
+			h1, _ := st.solve_power_logrank(events = 125, power = 0.8, method = m)
+			h2, _ := st.solve_power_logrank(
+				events = 125,
+				power = 0.8,
+				allocation = 0.3,
+				method = m,
+				alternative = .Greater,
+			)
+			a1, _ := st.solve_power_logrank(
+				hazard_ratio = 0.7,
+				events = 300,
+				alpha = math.QNAN_F64,
+				power = 0.9,
+				method = m,
+			)
+			for g, j in ([7]f64{d1, d2, p1, p2, h1, h2, a1}) {append(&cases, Case{g, wants[k][j]})}
+		}
+		for c in cases {worst = max(worst, abs(c.got - c.want) / abs(c.want))}
+		// two-sided Schoenfeld power is the same for HR and 1/HR; power = alpha at HR = 1
+		sym :=
+			abs(st.power_logrank(0.7, 250) - st.power_logrank(1 / 0.7, 250)) < 1e-15 &&
+			abs(st.power_logrank(1, 250, alpha = 0.01) - 0.01) < 1e-15
+		_, b1 := st.solve_power_logrank(hazard_ratio = 0.75, power = 0.8, allocation = 1)
+		_, b2 := st.solve_power_logrank(events = 10, power = 0.999999, method = .Freedman) // Freedman's mean is bounded
+		nan_ok :=
+			math.is_nan(st.power_logrank(0, 100)) &&
+			math.is_nan(st.power_logrank(0.7, 100, allocation = 0))
+		expect(
+			&passed,
+			&total,
+			worst <= 1e-13 && sym && !b1 && !b2 && nan_ok,
+			fmt.tprintf(
+				"log-rank power, Schoenfeld and Freedman: events, power, hazard ratio, alpha, unequal allocation, one-sided (worst %.1e); HR and 1/HR, HR = 1 gives alpha; invalid input",
+				worst,
+			),
+		)
+	}
+
 	// 7. invalid input and powers out of reach
 	{
 		_, a1 := st.solve_power_t_one_sample(power = 0.8) // two unknowns

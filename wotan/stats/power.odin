@@ -253,6 +253,101 @@ solve_power_f_test :: proc(
 }
 
 // ---------------------------------------------------------------------------
+// The log-rank test
+
+// The approximation behind the power of the log-rank test.
+Logrank_Power_Method :: enum {
+	// the log-rank statistic is normal with mean log(HR) √(d p (1 - p)):
+	// d = (z_α + z_β)² / (p (1 - p) log² HR) events (gsDesign's nEvents)
+	Schoenfeld,
+	// mean √d √φ (HR - 1) / (1 + φ HR) with φ = p / (1 - p):
+	// d = (z_α + z_β)² (1 + φ HR)² / (φ (HR - 1)²) (lifelines' power_under_cph)
+	Freedman,
+}
+
+// Power of the log-rank test (two groups) with `events` events in total
+// when the hazard ratio of group 1 against group 0 is hazard_ratio and a
+// share `allocation` of the subjects is in group 1. Power depends on the
+// number of events, not of subjects: a trial needs events / P(event)
+// subjects. Greater is the alternative HR > 1, Less HR < 1. NaN for invalid
+// arguments.
+power_logrank :: proc(
+	hazard_ratio, events: f64,
+	alpha := 0.05,
+	allocation := 0.5,
+	method := Logrank_Power_Method.Schoenfeld,
+	alternative := Alternative.Two_Sided,
+) -> f64 {
+	es := _logrank_effect(hazard_ratio, allocation, method)
+	if math.is_nan(es) {return math.nan_f64()}
+	return _power_eval(_Power_Spec{test = .Z_One, alternative = alternative}, es, events, alpha)
+}
+
+// Solves for the one of hazard_ratio, events, alpha and power left at NaN
+// (see the head of this file). Solved for the hazard ratio, it returns the
+// ratio below 1 for Two_Sided and Less, above 1 for Greater; with Schoenfeld's
+// method and Two_Sided its reciprocal has the same power. ok = false when no
+// hazard ratio reaches the power (Freedman's mean is bounded).
+//
+//     d, _ := stats.solve_power_logrank(hazard_ratio = 0.75, power = 0.8)   // 379.4 events
+solve_power_logrank :: proc(
+	hazard_ratio := math.QNAN_F64,
+	events := math.QNAN_F64,
+	alpha := 0.05,
+	power := math.QNAN_F64,
+	allocation := 0.5,
+	method := Logrank_Power_Method.Schoenfeld,
+	alternative := Alternative.Two_Sided,
+) -> (
+	value: f64,
+	ok: bool,
+) {
+	if !(allocation > 0 && allocation < 1) {return}
+	es := math.QNAN_F64
+	if !math.is_nan(hazard_ratio) {
+		es = _logrank_effect(hazard_ratio, allocation, method)
+		if math.is_nan(es) {return}
+	}
+	spec := _Power_Spec {
+		test        = .Z_One,
+		alternative = alternative,
+	}
+	value = _power_solve(spec, es, events, alpha, power) or_return
+	if !math.is_nan(hazard_ratio) {return value, true}
+	// the effect found: two-sided power depends on |effect|, take the side below 1
+	e := value
+	if alternative == .Two_Sided {e = -abs(e)}
+	p := allocation
+	switch method {
+	case .Schoenfeld:
+		return math.exp(e / math.sqrt(p * (1 - p))), true
+	case .Freedman:
+		// e (1 + φ HR) = √φ (HR - 1)  =>  HR = (√φ + e) / (√φ - e φ)
+		phi := p / (1 - p)
+		sp := math.sqrt(phi)
+		num, den := sp + e, sp - e * phi
+		if !(num > 0 && den > 0) {return 0, false}
+		return num / den, true
+	}
+	return 0, false
+}
+
+// the standardised mean of the log-rank statistic per √event; NaN for
+// invalid arguments
+@(private)
+_logrank_effect :: proc(hr, p: f64, method: Logrank_Power_Method) -> f64 {
+	if !(hr > 0) || math.is_inf(hr) || !(p > 0 && p < 1) {return math.nan_f64()}
+	switch method {
+	case .Schoenfeld:
+		return math.ln(hr) * math.sqrt(p * (1 - p))
+	case .Freedman:
+		phi := p / (1 - p)
+		return math.sqrt(phi) * (hr - 1) / (1 + phi * hr)
+	}
+	return math.nan_f64()
+}
+
+// ---------------------------------------------------------------------------
 // Effect sizes
 
 // Cohen's h for two proportions: 2 asin(sqrt(p1)) - 2 asin(sqrt(p2))

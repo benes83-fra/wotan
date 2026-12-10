@@ -1728,6 +1728,7 @@ Survival data record how long subjects last until an event: death, relapse, fail
 km, ok := st.kaplan_meier(weeks, relapsed)        // survival curve
 lr, _ := st.logrank_test(weeks, relapsed, group)  // do the curves of the groups differ?
 cox, _ := st.cox_ph(weeks, relapsed, {treated, age}, {"treated", "age"})  // hazard ratios
+rm, _ := st.rmst_test(weeks, relapsed, group, tau = 23)  // mean time without event up to 23 weeks
 ```
 
 Section 36 adds (start, stop] data with time-varying covariates, case weights and robust variances, the Nelson-Aalen estimator, Cox residuals, the test of proportional hazards, and competing risks.
@@ -1786,6 +1787,38 @@ Conventions:
 - **The median** is the first time S(t) falls below 0.5. If S(t) is exactly 0.5 on a stretch, the median is the midpoint between the start of that stretch and the time S falls below, as in R. Its interval is where the lower and upper bands cross 0.5. NaN means not reached.
 - **Once S(t) = 0** (the last subject at risk had the event), the standard error and the interval are NaN, as R's `NA`.
 - **`km_survival_at(&km, t)`** returns S(t): 1 before the first time, NaN after the last observed time (the curve is unknown there) unless it has reached 0.
+
+### Restricted mean survival time
+
+The median is undefined when fewer than half of the subjects have the event, and a hazard ratio assumes that the ratio stays the same over time. The restricted mean survival time (RMST) needs neither: it is the area under the Kaplan-Meier curve up to a time τ, ∫₀^τ S(t) dt, the expected time without event within the first τ time units. Two groups are compared by the difference of their RMSTs, the time gained, or by their ratio.
+
+`km_rmst(&km, tau)` returns the RMST of a curve and its standard error, as R's `print(survfit, rmean = tau)`. `rmst_test(time, event, group, tau, confidence)` compares two groups as survRM2's `rmst2`. With tau = NaN (the default) it takes the smaller of the two groups' largest times, survRM2's default.
+
+```odin
+rm, _ := st.rmst_test(weeks, relapse, group)   // group: 0 = 6-MP, 1 = placebo
+fmt.printf("tau = %v weeks\n", rm.tau)
+for g in 0 ..< 2 {
+    fmt.printf("  group %d: RMST %.3f (se %.3f, %.3f to %.3f)\n", rm.labels[g], rm.rmst[g], rm.std_error[g], rm.ci_low[g], rm.ci_high[g])
+}
+fmt.printf("difference %.3f (%.3f to %.3f), p = %.3g\n", rm.difference, rm.difference_low, rm.difference_high, rm.difference_p)
+fmt.printf("ratio %.3f (%.3f to %.3f), p = %.3g\n", rm.ratio, rm.ratio_low, rm.ratio_high, rm.ratio_p)
+```
+
+```
+tau = 23 weeks
+  group 0: RMST 17.909 (se 1.553, 14.865 to 20.953)
+  group 1: RMST 8.667 (se 1.377, 5.967 to 11.366)
+difference -9.243 (-13.311 to -5.174), p = 8.5e-06
+ratio 0.484 (0.339 to 0.690), p = 6.1e-05
+```
+
+Over the first 23 weeks, patients on placebo stayed in remission 9.2 weeks less than those on 6-MP: 8.7 weeks against 17.9.
+
+The details:
+- **The standard error** is √(Σ A_j² d_j / (n_j (n_j − d_j))) over the event times t_j ≤ τ, with A_j = ∫_{t_j}^τ S(t) dt, as survival and survRM2 compute it. A time where every subject at risk has the event adds nothing, since S = 0 after it.
+- **The intervals** are RMST ± z se per group and for the difference; the ratio's interval and test are formed on the log scale by the delta method.
+- **`Rmst_Result`** holds `tau`, `labels` (the two group labels in increasing order), `n`, `events`, `rmst`, `std_error`, `ci_low`, `ci_high` per group, then `difference`, `difference_se`, `difference_low`, `difference_high`, `difference_p` and `ratio`, `ratio_low`, `ratio_high`, `ratio_p`. Index 0 is the smaller label; the difference and ratio are group 1 against group 0.
+- **ok = false** when tau is not above 0, or lies beyond the last time of a curve that has not reached 0 there (the curve is unknown). `rmst_test` also returns ok = false without exactly two groups, for lengths that differ, a non-finite time or a confidence outside (0, 1).
 
 ### Comparing groups: the log-rank test
 
@@ -1874,6 +1907,7 @@ Prediction and output:
 - **`cox_predict(&res, x)`** returns the relative risks exp(xᵀβ) of new subjects (x as at fitting, one slice per covariate).
 - **`cox_survival(&res, x, t, stratum = 0)`** returns S(t | x) = exp(−H₀(t) exp(xᵀβ)) for one subject; `stratum` is the label used in `options.strata`.
 - **`cox_summary(&res, allocator)`** returns the table above as a string.
+- **`concordance_index(time, event, risk, options)`** returns Harrell's C of any risk scores under the rule of `Cox_Result.concordance`, where a higher score means an earlier event. Its main use is a model's linear predictor xᵀβ on subjects it was not fitted to (external validation, as R's `concordance(fit, newdata = ...)`). `options.entry`, `options.strata` and `options.weights` act as in `cox_ph`. It returns ok = false for lengths that differ, non-finite values or no comparable pair. On the leukemia data, `concordance_index(weeks, relapse, placebo)` gives 0.6900, the concordance of the fit above.
 
 `cox_ph_from_df(&df, time, event, covariates, options, strata = "", entry = "", weights = "", cluster = "")` takes DataFrame columns. Int, Float and Bool covariates enter as numbers. A String covariate with L labels enters as L − 1 indicators named `"name[T.label]"` against its first label in sorted order, as in `glm_from_df`. Rows with a null in a column used are left out.
 
@@ -2626,6 +2660,41 @@ The solvers return (value, ok). ok is false when:
 - no value reaches the power: a power at or below alpha, a zero effect, or a sample size beyond 10^15.
 
 Solving for the effect size of a one-sided `.Less` test gives a negative d. Solving for the power only evaluates it.
+
+### The log-rank test
+
+The power of a survival comparison depends on the number of events, not of subjects. `power_logrank(hazard_ratio, events, alpha, allocation, method, alternative)` gives the power of the log-rank test of two groups when the hazard ratio of group 1 against group 0 is `hazard_ratio` and a share `allocation` (default 0.5) of the subjects is in group 1. `solve_power_logrank` solves for the one of `hazard_ratio`, `events`, `alpha` and `power` left at NaN.
+
+```odin
+d, _ := st.solve_power_logrank(hazard_ratio = 0.75, power = 0.8)
+fmt.printf("events for HR 0.75, 80%% power:   %.1f\n", d)
+d2, _ := st.solve_power_logrank(hazard_ratio = 0.75, power = 0.8, method = .Freedman)
+fmt.printf("  with Freedman's formula:        %.1f\n", d2)
+fmt.printf("power with 200 events:           %.4f\n", st.power_logrank(0.75, 200))
+h, _ := st.solve_power_logrank(events = 125, power = 0.8)
+fmt.printf("HR detected with 125 events:     %.4f\n", h)
+d3, _ := st.solve_power_logrank(hazard_ratio = 0.6, power = 0.9, alpha = 0.025, allocation = 2.0 / 3, alternative = .Less)
+fmt.printf("2:1, one-sided 2.5%%, HR 0.6, 90%%: %.1f\n", d3)
+```
+
+```
+events for HR 0.75, 80% power:   379.4
+  with Freedman's formula:        384.6
+power with 200 events:           0.5296
+HR detected with 125 events:     0.6058
+2:1, one-sided 2.5%, HR 0.6, 90%: 181.2
+```
+
+A trial needs events / P(event) subjects: if 40% of the patients are expected to die during follow-up, 380 deaths take about 950 patients.
+
+`Logrank_Power_Method` selects the approximation of the log-rank statistic under the alternative:
+
+| `method` | Mean of the statistic | Events for power 1 − β |
+|---|---|---|
+| `.Schoenfeld` (default; gsDesign's `nEvents`) | log(HR) √(d p (1 − p)) | (z_α + z_β)² / (p (1 − p) log² HR) |
+| `.Freedman` (lifelines' `power_under_cph`) | √d √φ (HR − 1) / (1 + φ HR), φ = p / (1 − p) | (z_α + z_β)² (1 + φ HR)² / (φ (HR − 1)²) |
+
+The statistic is treated as normal with variance 1, so the power counts both tails of a two-sided test. `.Greater` is the alternative HR > 1 and `.Less` HR < 1. Solved for the hazard ratio, a two-sided or `.Less` problem returns the ratio below 1 and `.Greater` the one above 1. With Schoenfeld's method, a two-sided problem gives its reciprocal the same power: 125 events detect 0.6058 or 1.6507. Freedman's mean is bounded, so a power beyond its reach gives ok = false.
 
 ### The noncentral distributions behind it
 
@@ -4723,6 +4792,8 @@ They covered every interval type of `kaplan_meier`, all log-rank weights with an
 
 statsmodels 0.13.5 agrees to 1e-14 on ordinary data. With covariates near 10^6 its `PHReg` does not centre them: its standard errors were off by 1.3e-4 and its coefficients by 2.5e-9. Its `baseline_cumulative_hazard` reports H₀ just before each event time (H₀(t−)), so its values are shifted by one event time against R's `basehaz` and the values here.
 
+The restricted mean survival times reproduce the printed output of survRM2's vignette for the Mayo PBC trial (τ = 10 years; RMSTs 7.146 and 7.283, difference −0.137 with interval −0.939 to 0.665). At τ = 5, 10, 12 years and the default τ, they agree within 5.3e-15 with a 50-digit implementation that integrates the exact Kaplan-Meier curve piece by piece. `concordance_index` equals a brute-force count over all pairs, with tied times and scores, delayed entry, weights and strata.
+
 `stats_survival_test` checks R's printed results for the AML and leukemia data and the 50-digit values on the leukemia, heart transplant and a generated stratified set. It also checks the DataFrame entries, prediction, the summary and the conventions.
 
 ### Linear mixed models
@@ -4768,6 +4839,8 @@ The dietox fits agree with lme4's printed results to the digits shown, up to the
 statsmodels 0.13.5 has two further problems:
 - `GofChisquarePower` ignores `ddof`: it always uses n_bins − 1 degrees of freedom.
 - `FTestPower` uses its `df_num` as the denominator degrees of freedom and `df_denom` as the numerator. `power_f_test(f, df_num, df_denom)` equals statsmodels' `FTestPower().power(f, df_num = df_denom, df_denom = df_num)`.
+
+The log-rank powers and solutions (both methods, unequal allocation, one- and two-sided) agree with 40-digit mpmath closed forms and roots within 6.3e-16. Schoenfeld's 379.35 events for a hazard ratio of 0.75 at 80% power is gsDesign's `nEvents` result.
 
 `stats_power_test` checks 45 distribution values, 17 powers and 10 solutions against these references with a tolerance of 1e-12, and the conventions, draws and effect sizes.
 
@@ -5095,6 +5168,8 @@ Types: `Alternative`, `Method`, `Test_Result`, `Mean_Test_Result`, `Binomial_Tes
 |---|---|
 | `kaplan_meier(time, event, options)` | `Km_Result`: the survival table, median with interval; free with `km_destroy` |
 | `km_survival_at(&km, t)` | S(t) of a Kaplan-Meier estimate |
+| `km_rmst(&km, tau)` | restricted mean survival time up to tau, its standard error |
+| `rmst_test(time, event, group, tau, confidence)` | `Rmst_Result`: RMST per group, difference and ratio with intervals and p-values |
 | `logrank_test(time, event, group, options)` | `Logrank_Result`: χ², df, p, observed and expected events; free with `logrank_destroy` |
 | `logrank_test_from_df(&df, time, event, group, options, strata)` | the same from DataFrame columns, plus the group labels |
 | `cox_ph(time, event, x, names, options)` | `Cox_Result`; free with `cox_destroy` |
@@ -5102,8 +5177,9 @@ Types: `Alternative`, `Method`, `Test_Result`, `Mean_Test_Result`, `Binomial_Tes
 | `cox_predict(&res, x)` | relative risks exp(xᵀβ) |
 | `cox_survival(&res, x, t, stratum)` | S(t \| x) from Breslow's baseline |
 | `cox_summary(&res)` | the summary table as a string |
+| `concordance_index(time, event, risk, options)` | Harrell's C of any risk scores, e.g. on new subjects |
 
-Types: `Km_Conf_Type`, `Km_Options`, `Km_Result`, `Logrank_Weight`, `Logrank_Options`, `Logrank_Result`, `Cox_Ties`, `Cox_Options`, `Cox_Result`.
+Types: `Km_Conf_Type`, `Km_Options`, `Km_Result`, `Rmst_Result`, `Logrank_Weight`, `Logrank_Options`, `Logrank_Result`, `Cox_Ties`, `Cox_Options`, `Cox_Result`.
 
 ### Linear mixed models
 
@@ -5178,8 +5254,9 @@ Types: `Mixed_Method`, `Mixed_Options`, `Mixed_Result`.
 | one-way ANOVA | `power_anova(f, nobs, alpha, k_groups)` | `solve_power_anova` |
 | chi-squared goodness of fit | `power_chi2_gof(w, nobs, alpha, n_bins, ddof)` | `solve_power_chi2_gof` |
 | F test | `power_f_test(f, df_num, df_denom, alpha, ncc)` | `solve_power_f_test(df_num, ...)` |
+| log-rank (two groups) | `power_logrank(hazard_ratio, events, alpha, allocation, method, alternative)` | `solve_power_logrank` (hazard_ratio, events, alpha or power) |
 
-Effect sizes: `cohen_d`, `cohen_d_one_sample`, `cohen_h`, `cohen_f`, `cohen_w`.
+Effect sizes: `cohen_d`, `cohen_d_one_sample`, `cohen_h`, `cohen_f`, `cohen_w`. Type: `Logrank_Power_Method`.
 
 ### Multivariate statistics
 

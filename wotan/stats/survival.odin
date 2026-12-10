@@ -169,6 +169,128 @@ km_survival_at :: proc(r: ^Km_Result, t: f64) -> f64 {
 	return r.survival[lo]
 }
 
+// Restricted mean survival time of a Kaplan-Meier estimate: the area
+// ∫₀^τ S(t) dt under the curve up to tau, the expected time without event
+// within the first tau time units (R's print(survfit, rmean = tau),
+// survRM2's rmst1). The standard error is
+// √(Σ A_j² d_j / (n_j (n_j - d_j))) over the event times t_j ≤ tau, with
+// A_j = ∫_{t_j}^τ S(t) dt. Returns ok = false when tau is not above 0 or
+// lies beyond the last observed time while S is still above 0 there (the
+// curve is unknown).
+km_rmst :: proc(r: ^Km_Result, tau: f64) -> (rmst, std_error: f64, ok: bool) {
+	m := len(r.time)
+	if m == 0 || !(tau > 0) || math.is_inf(tau) {return}
+	if tau > r.time[m - 1] && r.survival[m - 1] != 0 {return}
+	// rows with time < tau; S is constant on [time[j], time[j + 1])
+	last := 0
+	for last < m && r.time[last] < tau {last += 1}
+	// walk back from tau: area holds ∫_{time[j]}^τ S
+	area: _Sum
+	vs: _Sum
+	right := tau
+	for j := last - 1; j >= 0; j -= 1 {
+		_sum_add(&area, r.survival[j] * (right - r.time[j]))
+		right = r.time[j]
+		d, nr := r.n_events[j], r.n_at_risk[j]
+		if d > 0 && d < nr {
+			a := _sum(area)
+			_sum_add(&vs, a * a * d / (nr * (nr - d)))
+		}
+	}
+	// before the first time S = 1
+	_sum_add(&area, min(right, tau))
+	return _sum(area), math.sqrt(_sum(vs)), true
+}
+
+// The comparison of two groups by their restricted mean survival times, as
+// survRM2's rmst2. Index 0 is the group with the smaller label; the
+// difference and ratio are group 1 against group 0.
+Rmst_Result :: struct {
+	tau:             f64,
+	labels:          [2]int,
+	n, events:       [2]int,
+	rmst:            [2]f64, // ∫₀^τ S(t) dt per group
+	std_error:       [2]f64,
+	ci_low, ci_high: [2]f64, // rmst ± z se
+	difference:      f64, // rmst[1] - rmst[0]
+	difference_se:   f64,
+	difference_low:  f64,
+	difference_high: f64,
+	difference_p:    f64, // two-sided z test of no difference
+	ratio:           f64, // rmst[1] / rmst[0], interval and test on the log scale
+	ratio_low:       f64,
+	ratio_high:      f64,
+	ratio_p:         f64,
+	confidence:      f64,
+}
+
+// Compares the restricted mean survival times up to tau of the two groups
+// in group (any two integer labels). tau = NaN takes the smaller of the two
+// groups' largest times, survRM2's default. Unlike the hazard ratio, the
+// difference needs no proportional hazards: it is the time without event
+// gained within the first tau time units. Returns ok = false for different
+// lengths, a non-finite time, not exactly two groups, an invalid confidence,
+// or a tau that one group's curve does not reach (see km_rmst).
+//
+//     rm, _ := stats.rmst_test(years, died, arm, tau = 10)
+//     fmt.println(rm.difference, rm.difference_low, rm.difference_high, rm.difference_p)
+rmst_test :: proc(
+	time: []f64,
+	event: []bool,
+	group: []int,
+	tau := math.QNAN_F64,
+	confidence := 0.95,
+) -> (
+	res: Rmst_Result,
+	ok: bool,
+) {
+	n := len(time)
+	if n == 0 || len(event) != n || len(group) != n || !_all_finite(time) {return}
+	if !_valid_confidence(confidence) {return}
+	w.TEMP_GUARD()
+	ta := context.temp_allocator
+	labels := _int_labels(group, ta)
+	if len(labels) != 2 {return}
+	t_g: [2][dynamic]f64
+	ev_g: [2][dynamic]bool
+	for g in 0 ..< 2 {
+		t_g[g] = make([dynamic]f64, 0, n, ta)
+		ev_g[g] = make([dynamic]bool, 0, n, ta)
+	}
+	for i in 0 ..< n {
+		g := 0 if group[i] == labels[0] else 1
+		append(&t_g[g], time[i])
+		append(&ev_g[g], event[i])
+	}
+	tau := tau
+	if math.is_nan(tau) {
+		tau = min(slice.max(t_g[0][:]), slice.max(t_g[1][:]))
+	}
+	z := normal_isf(STANDARD_NORMAL, (1 - confidence) / 2)
+	for g in 0 ..< 2 {
+		km := kaplan_meier(t_g[g][:], ev_g[g][:], allocator = ta) or_return
+		res.rmst[g], res.std_error[g] = km_rmst(&km, tau) or_return
+		res.ci_low[g] = res.rmst[g] - z * res.std_error[g]
+		res.ci_high[g] = res.rmst[g] + z * res.std_error[g]
+		res.n[g], res.events[g] = km.n, km.events
+		res.labels[g] = labels[g]
+	}
+	res.tau, res.confidence = tau, confidence
+	res.difference = res.rmst[1] - res.rmst[0]
+	res.difference_se = math.hypot(res.std_error[0], res.std_error[1])
+	res.difference_low = res.difference - z * res.difference_se
+	res.difference_high = res.difference + z * res.difference_se
+	res.difference_p = 2 * normal_sf(STANDARD_NORMAL, abs(res.difference) / res.difference_se)
+	// log ratio by the delta method
+	lr := math.ln(res.rmst[1] / res.rmst[0])
+	se := math.hypot(res.std_error[0] / res.rmst[0], res.std_error[1] / res.rmst[1])
+	res.ratio = res.rmst[1] / res.rmst[0]
+	res.ratio_low = math.exp(lr - z * se)
+	res.ratio_high = math.exp(lr + z * se)
+	res.ratio_p = 2 * normal_sf(STANDARD_NORMAL, abs(lr) / se)
+	return res, true
+}
+
 // How tied events enter the cumulative hazard (R's survfit ctype).
 Na_Ties :: enum {
 	Nelson_Aalen, // d / n per time (ctype = 1)

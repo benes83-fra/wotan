@@ -474,6 +474,56 @@ cox_summary :: proc(r: ^Cox_Result, allocator := context.allocator) -> string {
 	return strings.to_string(b)
 }
 
+// Harrell's concordance index of any risk scores, e.g. the linear predictor
+// of a Cox model on patients it was not fitted to (external validation): an
+// event at time t is compared with every subject at risk at t that has a
+// later time or is censored at t; the pair is concordant when the event has
+// the higher score, and counts one half when the scores are equal. A higher
+// score means a higher risk, as R's concordance(fit, newdata = ...) and
+// Cox_Result.concordance. options.entry, options.strata and options.weights
+// act as in cox_ph (pairs are formed within strata and weigh the product of
+// the weights); the other fields are ignored. 0.5 is no better than chance.
+// Returns ok = false for different lengths, non-finite values, an entry not
+// below its time, a weight not above 0, or no comparable pair.
+//
+//     lp := ...                       // xᵀβ of the new patients
+//     c, _ := stats.concordance_index(years, died, lp)
+concordance_index :: proc(
+	time: []f64,
+	event: []bool,
+	risk: []f64,
+	options := Cox_Options{},
+) -> (
+	c: f64,
+	ok: bool,
+) {
+	n := len(time)
+	if n == 0 ||
+	   len(event) != n ||
+	   len(risk) != n ||
+	   !_all_finite(time) ||
+	   !_all_finite(risk) {return}
+	if options.entry != nil {
+		if len(options.entry) != n {return}
+		for e, i in options.entry {if !(e < time[i]) || math.is_inf(e) {return}}
+	}
+	if options.strata != nil && len(options.strata) != n {return}
+	if options.weights != nil {
+		if len(options.weights) != n {return}
+		for v in options.weights {if !(v > 0) || math.is_inf(v) {return}}
+	}
+	w.TEMP_GUARD()
+	opts := Cox_Options {
+		entry   = options.entry,
+		strata  = options.strata,
+		weights = options.weights,
+	}
+	m := _cox_model(time, event, {risk}, opts)
+	m.xc[0] = risk // the scores themselves: centring could merge close values
+	c = _cox_concordance(&m, {1})
+	return c, !math.is_nan(c)
+}
+
 // ---------------------------------------------------------------------------
 
 // rows sorted by stratum and time, covariates centred at their means

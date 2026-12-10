@@ -703,6 +703,249 @@ stats_survival_more_test :: proc(allocator: mem.Allocator) {
 		)
 	}
 	{
+		// restricted mean survival time: survRM2's vignette (Mayo PBC trial,
+		// years, tau = 10) and 50-digit references from a separate
+		// implementation (exact Kaplan-Meier, the area integrated piece by
+		// piece for every event time)
+		yrs: [dynamic]f64
+		dead: [dynamic]bool
+		arm: [dynamic]int
+		yrs.allocator, dead.allocator, arm.allocator = ta, ta, ta
+		for tok in strings.fields(SV_PBC, ta) {
+			p := strings.split(tok, ":", ta)
+			d, _ := strconv.parse_f64(p[0])
+			s, _ := strconv.parse_int(p[1])
+			a, _ := strconv.parse_int(p[2])
+			append(&yrs, d / 365.25)
+			append(&dead, s == 2)
+			append(&arm, 1 if a == 1 else 0) // 1 = D-penicillamine
+		}
+		s: _SV_Section
+		// tau, then rmst/se placebo, rmst/se D-pen, difference with interval
+		// and p, ratio with interval and p
+		REF :: [4][13]f64 {
+			{
+				10,
+				7.2834157611682549217,
+				0.29547809223559289242,
+				7.1464929962987774448,
+				0.28277484956329479729,
+				-0.13692276486947747691,
+				-0.93851908630620095087,
+				0.66467355656724599705,
+				0.73778608753858396147,
+				0.98120074847306050825,
+				0.8780524358022737812,
+				1.0964663037742478168,
+				0.73770732825300943567,
+			},
+			{
+				5,
+				4.1820424378452576718,
+				0.11911967950926243562,
+				4.3016377010946196915,
+				0.10604448167666865956,
+				0.11959526324936201964,
+				-0.19298630489217023051,
+				0.43217683139089426979,
+				0.45331976965743387163,
+				1.0285973337255233367,
+				0.95538951536910065728,
+				1.1074147852025653669,
+				0.45415981748196856122,
+			},
+			{
+				12,
+				8.049952617364291662,
+				0.37616428060200411286,
+				7.9238928418791891469,
+				0.36602291915203544728,
+				-0.12605977548510251507,
+				-1.154755874049430978,
+				0.9026363230792259479,
+				0.81019042306769314004,
+				0.98434030838725894329,
+				0.86539830573341772858,
+				1.1196299279726086366,
+				0.8101637964406242805,
+			},
+			{
+				math.QNAN_F64,
+				8.1884371350981876982,
+				0.39462127272534485034,
+				8.0459975296666883671,
+				0.38362272920750340345,
+				-0.14243960543149933108,
+				-1.2211186490176274104,
+				0.93623943815462874826,
+				0.7957792857167201752,
+				0.98260478732614812519,
+				0.86034787534788408358,
+				1.1222346166495235734,
+				0.79574769553568580802,
+			},
+		}
+		ok_all := true
+		for ref in REF {
+			r, ok := st.rmst_test(yrs[:], dead[:], arm[:], ref[0])
+			ok_all &&= ok
+			got := [12]f64 {
+				r.rmst[0],
+				r.std_error[0],
+				r.rmst[1],
+				r.std_error[1],
+				r.difference,
+				r.difference_low,
+				r.difference_high,
+				r.difference_p,
+				r.ratio,
+				r.ratio_low,
+				r.ratio_high,
+				r.ratio_p,
+			}
+			for g, j in got {_sv_note(&s, abs(g - ref[1 + j]) / abs(ref[1 + j]), fmt.tprintf("tau %v [%d]", ref[0], j))}
+		}
+		// the default tau: the smaller of the arms' largest times, 4523 days
+		rd, _ := st.rmst_test(yrs[:], dead[:], arm[:])
+		_sv_note(&s, abs(rd.tau - 4523 / 365.25) / rd.tau, "default tau")
+		// survRM2's printed output for tau = 10, to its 3 decimals
+		r10, _ := st.rmst_test(yrs[:], dead[:], arm[:], 10)
+		printed := [][2]f64 {
+			{r10.rmst[1], 7.146},
+			{r10.std_error[1], 0.283},
+			{r10.rmst[0], 7.283},
+			{r10.std_error[0], 0.295},
+			{r10.difference, -0.137},
+			{r10.difference_low, -0.939},
+			{r10.difference_high, 0.665},
+			{r10.difference_p, 0.738},
+			{r10.ratio, 0.981},
+			{r10.ratio_low, 0.878},
+			{r10.ratio_high, 1.096},
+			{r10.ratio_p, 0.738},
+		}
+		pub_ok := r10.labels == {0, 1} && r10.n == {154, 158} && r10.events == {60, 65}
+		for p in printed {pub_ok &&= abs(p[0] - p[1]) <= 0.0005 * (1 + 1e-7)}
+		// by hand: events at 1, 2, 3 of three subjects; S = 2/3, 1/3, 0.
+		// RMST(5) = 1 + 2/3 + 1/3 = 2; se² = 1² / 6 + (1/3)² / 2 (none at 3)
+		km, _ := st.kaplan_meier([]f64{1, 2, 3}, []bool{true, true, true}, allocator = ta)
+		v, se, hok := st.km_rmst(&km, 5)
+		_sv_note(&s, abs(v - 2) / 2, "by hand")
+		_sv_note(&s, abs(se - math.sqrt(2.0) / 3) / se, "by hand se")
+		// km_rmst on one arm = rmst_test's value
+		km1, _ := st.kaplan_meier(yrs[:], dead[:], allocator = ta)
+		_, _, a1 := st.km_rmst(&km1, 10)
+		// invalid: tau beyond the last time with S > 0, tau <= 0, three groups
+		_, _, b1 := st.km_rmst(&km1, 20)
+		_, _, b2 := st.km_rmst(&km1, 0)
+		_, b3 := st.rmst_test(yrs[:], dead[:], arm[:], 13)
+		three := make([]int, len(arm), ta)
+		for a, i in arm {three[i] = a + (i % 2) * (1 - a) * 2} 	// placebo split into labels 0 and 2
+		_, b4 := st.rmst_test(yrs[:], dead[:], three, 5)
+		_, b5 := st.rmst_test(yrs[:], dead[:], arm[:], 10, confidence = 1)
+		edge_ok := hok && a1 && !b1 && !b2 && !b3 && !b4 && !b5
+		report(
+			&passed,
+			&total,
+			s,
+			1e-13,
+			"rmst_test / km_rmst against 50-digit references (PBC trial, tau 5, 10, 12, default; by hand)",
+		)
+		expect(
+			&passed,
+			&total,
+			ok_all && pub_ok && edge_ok,
+			"rmst_test reproduces survRM2's printed PBC output (tau = 10); ok = false for tau beyond a curve, tau <= 0, three groups, confidence 1",
+		)
+	}
+	{
+		// concordance_index: brute force over all pairs (R's rule), on data
+		// with tied times, tied scores, delayed entry, weights and strata;
+		// = Cox_Result.concordance on the fit's own linear predictor
+		n := 240
+		tm := make([]f64, n, ta)
+		ev := make([]bool, n, ta)
+		en := make([]f64, n, ta)
+		wt := make([]f64, n, ta)
+		sg := make([]int, n, ta)
+		sc := make([]f64, n, ta)
+		x1 := make([]f64, n, ta)
+		x2 := make([]f64, n, ta)
+		for i in 0 ..< n {
+			// a fixed pseudo-random sequence (no shared generator state)
+			u := math.mod(f64(i) * 0.6180339887498949 + 0.1, 1)
+			v := math.mod(f64(i) * 0.7548776662466927 + 0.3, 1)
+			q := math.mod(f64(i) * 0.5698402909980532 + 0.7, 1)
+			x1[i], x2[i] = u, math.round(4 * v)
+			tm[i] = math.round(20 * (0.2 + q) * math.exp(-u)) + 1 // ties
+			ev[i] = math.mod(f64(i) * 0.41421356, 1) < 0.65
+			en[i] = 0 if i % 3 != 0 else math.floor(tm[i] / 2) - 0.5
+			wt[i] = 1 + f64(i % 4) * 0.5
+			sg[i] = i % 2
+			sc[i] = math.round(5 * u + x2[i]) // tied scores
+		}
+		brute :: proc(tm, en, wt, sc: []f64, ev: []bool, sg: []int) -> f64 {
+			num, den := 0.0, 0.0
+			for i in 0 ..< len(tm) {
+				if !ev[i] {continue}
+				t := tm[i]
+				for j in 0 ..< len(tm) {
+					if j == i || sg[j] != sg[i] {continue}
+					if en != nil && !(en[j] < t) {continue}
+					if !(tm[j] > t || (tm[j] == t && !ev[j])) {continue}
+					ww := 1.0 if wt == nil else wt[i] * wt[j]
+					den += ww
+					if sc[i] > sc[j] {num += ww} else if sc[i] == sc[j] {num += ww / 2}
+				}
+			}
+			return num / den
+		}
+		zero := make([]int, n, ta)
+		worst := 0.0
+		c1, k1 := st.concordance_index(tm, ev, sc)
+		worst = max(worst, abs(c1 - brute(tm, nil, nil, sc, ev, zero)))
+		opts := st.Cox_Options {
+			entry   = en,
+			weights = wt,
+			strata  = sg,
+		}
+		c2, k2 := st.concordance_index(tm, ev, sc, opts)
+		worst = max(worst, abs(c2 - brute(tm, en, wt, sc, ev, sg)))
+		// a fit's own linear predictor
+		fit, _ := st.cox_ph(tm, ev, {x1, x2}, {"x1", "x2"}, opts, ta)
+		lp := make([]f64, n, ta)
+		for i in 0 ..< n {lp[i] = fit.params[0] * x1[i] + fit.params[1] * x2[i]}
+		c3, k3 := st.concordance_index(tm, ev, lp, opts)
+		worst = max(worst, abs(c3 - fit.concordance))
+		// by hand: events at 1 (score 2) and 3 (score 1), censored at 2;
+		// pairs (1,2) tied, (1,3) concordant, (1,4) discordant, (3,4)
+		// discordant: C = (1 + 1/2) / 4
+		c4, k4 := st.concordance_index(
+			[]f64{1, 2, 3, 4},
+			[]bool{true, false, true, true},
+			[]f64{2, 2, 1, 3},
+		)
+		worst = max(worst, abs(c4 - 0.375))
+		_, b1 := st.concordance_index([]f64{1, 2}, []bool{false, false}, []f64{1, 2}) // no pair
+		_, b2 := st.concordance_index([]f64{1, 2}, []bool{true, true}, []f64{1}) // lengths
+		_, b3 := st.concordance_index([]f64{1, 2}, []bool{true, true}, []f64{1, math.inf_f64(1)})
+		_, b4 := st.concordance_index(
+			[]f64{1, 2},
+			[]bool{true, true},
+			[]f64{1, 2},
+			{entry = []f64{1, 0}},
+		)
+		expect(
+			&passed,
+			&total,
+			k1 && k2 && k3 && k4 && !b1 && !b2 && !b3 && !b4 && worst <= 1e-14,
+			fmt.tprintf(
+				"concordance_index: brute-force pairs with tied times and scores, entry, weights, strata; = cox_ph's concordance; by hand 0.375 (worst %.1e); ok = false without pairs or for invalid input",
+				worst,
+			),
+		)
+	}
+	{
 		// invalid input and edge cases
 		t := []f64{1, 2, 3, 4}
 		e := []bool{true, false, true, true}
@@ -1499,4 +1742,36 @@ PUB pr_crr3 params -0.2913 -0.06346 -0.4751
 PUB pr_crr3 se 0.3698 0.3566 0.3544
 PUB pr_crr1 params -0.1753
 PUB pr_crr1 se 0.354
+`
+
+// Mayo PBC trial (R's survival::pbc, the 312 randomised patients):
+// days:status:trt, status 2 = dead, trt 1 = D-penicillamine, 2 = placebo
+@(private = "file")
+SV_PBC :: `
+400:2:1 4500:0:1 1012:2:1 1925:2:1 1504:1:2 2503:2:2 1832:0:2 2466:2:2 2400:2:1 51:2:2 3762:2:2 304:2:2
+3577:0:2 1217:2:2 3584:2:1 3672:0:2 769:2:2 131:2:1 4232:0:1 1356:2:2 3445:0:2 673:2:1 264:2:2 4079:2:1
+4127:0:2 1444:2:2 77:2:2 549:2:2 4509:0:2 321:2:2 3839:2:2 4523:0:2 3170:2:2 3933:0:1 2847:2:2 3611:0:2
+223:2:1 3244:2:2 2297:2:1 4467:0:1 1350:2:1 4453:0:2 4556:0:1 3428:2:2 4025:0:2 2256:2:1 2576:0:2 4427:0:2
+708:2:2 2598:2:1 3853:2:2 2386:2:1 1000:2:1 1434:2:1 1360:2:1 1847:2:2 3282:2:1 4459:0:1 2224:2:1 4365:0:1
+4256:0:2 3090:2:2 859:2:2 1487:2:2 3992:0:1 4191:2:1 2769:2:2 4039:0:1 1170:2:1 3458:0:1 4196:0:2 4184:0:2
+4190:0:2 1827:2:1 1191:2:1 71:2:1 326:2:2 1690:2:1 3707:0:1 890:2:2 2540:2:1 3574:2:1 4050:0:1 4032:0:2
+3358:2:2 1657:2:1 198:2:1 2452:0:2 1741:2:1 2689:2:1 460:2:2 388:2:1 3913:0:1 750:2:1 130:2:2 3850:0:1
+611:2:2 3823:0:1 3820:0:2 552:2:2 3581:0:2 3099:0:1 110:2:2 3086:2:1 3092:1:2 3222:2:1 3388:0:2 2583:2:1
+2504:0:2 2105:2:1 2350:1:1 3445:2:2 980:2:1 3395:2:2 3422:0:2 3336:0:1 1083:2:1 2288:2:1 515:2:1 2033:1:1
+191:2:2 3297:0:1 971:2:1 3069:0:1 2468:1:2 824:2:1 3255:0:2 1037:2:1 3239:0:1 1413:2:2 850:2:2 2944:0:1
+2796:2:2 3149:0:2 3150:0:1 3098:0:1 2990:0:1 1297:2:1 2106:0:2 3059:0:1 3050:0:1 2419:2:2 786:2:2 943:2:2
+2976:0:2 2615:0:2 2995:0:1 1427:2:2 762:2:1 2891:0:2 2870:0:1 1152:2:1 2863:0:1 140:2:1 2666:0:2 853:2:2
+2835:0:2 2475:1:1 1536:2:2 2772:0:2 2797:0:2 186:2:2 2055:2:1 264:2:2 1077:2:1 2721:0:2 1682:2:1 2713:0:2
+1212:2:2 2692:0:1 2574:0:1 2301:0:2 2657:0:1 2644:0:1 2624:0:2 1492:2:1 2609:0:2 2580:0:1 2573:0:2 2563:0:2
+2556:0:1 2555:0:1 2241:1:2 974:2:2 2527:0:1 1576:2:1 733:2:2 2332:0:1 2456:0:2 2504:0:1 216:2:2 2443:0:1
+797:2:2 2449:0:1 2330:0:1 2363:0:1 2365:0:1 2357:0:2 1592:0:1 2318:0:2 2294:0:2 2272:0:1 2221:0:2 2090:2:2
+2081:2:1 2255:0:1 2171:0:1 904:2:1 2216:0:2 2224:0:2 2195:0:2 2176:0:2 2178:0:1 1786:2:2 1080:2:2 2168:0:1
+790:2:2 2170:0:1 2157:0:2 1235:2:1 2050:0:2 597:2:2 334:2:1 1945:0:1 2022:0:1 1978:0:2 999:2:1 1967:0:2
+348:2:1 1979:0:2 1165:2:2 1951:0:1 1932:0:1 1776:0:2 1882:0:2 1908:0:1 1882:0:1 1874:0:2 694:2:1 1831:0:1
+837:1:2 1810:0:1 930:2:2 1690:2:1 1790:0:2 1435:1:1 732:1:1 1785:0:2 1783:0:1 1769:0:2 1457:0:1 1770:0:1
+1765:0:1 737:1:1 1735:0:2 1701:0:1 1614:0:1 1702:0:1 1615:0:2 1656:0:2 1677:0:2 1666:0:2 1301:1:2 1542:1:2
+1084:1:2 1614:0:1 179:2:1 1191:2:1 1363:0:2 1568:0:1 1569:0:2 1525:0:1 1558:0:2 1447:1:1 1349:0:1 1481:0:1
+1434:0:2 1420:0:2 1433:0:2 1412:0:1 41:2:1 1455:0:2 1030:0:2 1418:0:2 1401:0:1 1408:0:1 1234:0:1 1067:1:2
+799:2:1 1363:0:1 901:1:1 1329:0:2 1320:0:2 1302:0:1 877:1:1 1321:0:2 533:1:1 1300:0:2 1293:0:1 207:2:2
+1295:0:2 1271:0:1 1250:0:2 1230:0:1 1216:0:2 1216:0:2 1149:0:2 1153:0:1 994:0:2 939:0:1 839:0:1 788:0:2
 `

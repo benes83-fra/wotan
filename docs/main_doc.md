@@ -110,6 +110,7 @@ And one more guide:
 | [sector rotation](e2e_sector_rotation_guide.md) (`examples/sector_rotation`) | a complete strategy on real data: Yahoo Finance prices, features without look-ahead, an LSTM on the GPU against a ridge regression and a momentum rule, purged walk-forward testing, long/short portfolios with trading costs, the probabilistic and deflated Sharpe ratios, charts, Excel and HTML output |
 | [volatility](e2e_volatility_guide.md) (`examples/volatility`) | volatility forecasting on 33 years of SPY and VIX data: GJR-GARCH, a HAR regression, an LSTM and a Mamba network on the GPU, Diebold–Mariano tests, hidden-Markov regimes, delta-hedged short straddles priced at the VIX, and a backtest of the 99% value at risk |
 | [personality](e2e_personality_guide.md) (`examples/personality`) | does a 50-statement Big Five questionnaire measure five traits? 19 692 real answers: data cleaning, parallel analysis, MAP and fit indices, maximum-likelihood factors with varimax and promax, split-half congruence, clustering of the statements, alpha and omega, t-tests, effect sizes, MANOVA, discriminant analysis and loess age curves |
+| [clinical trials](e2e_clinical_trials_guide.md) (`examples/clinical_trials`) | survival analysis of two classic trials (colon cancer chemotherapy, D-penicillamine in PBC) on their published patient data: Kaplan-Meier curves, log-rank and Cox models, proportional-hazards tests, restricted mean survival time, subgroups and interaction tests, log-rank power, competing risks, the Mayo prognostic model with martingale residuals, external validation and parametric models, time-varying laboratory values |
 | [audio profile](gpu_guide.md#audio-sized-training-steps) (`examples/audio_profile`) | memory and step time of FastSpeech 2- and Vocos-sized training steps (10-s clips, a GAN step on 1-s segments) on the CPU and the GPU, with a leak check |
 
 The [test catalog](test_catalog.md) lists every test file and what it checks.
@@ -124,7 +125,7 @@ Every path starts with the [core guide](core_guide.md), since most of Wotan read
 - **Portfolios and risk:** finance parts [5](finance_portfolio_guide.md) and [6](finance_risk_guide.md), then [ml_finance part 1](ml_finance_methods_guide.md) for the statistics that keep backtests honest.
 - **Machine learning for finance:** the [tensor](tensor_guide.md) and [neural network](nn_guide.md) guides first, then the five `ml_finance` parts. Part 1 is the foundation for the others.
 
-To see how the packages fit together in one program, read the [sector-rotation](e2e_sector_rotation_guide.md) or the [volatility](e2e_volatility_guide.md) example; for the statistics package on data outside finance, the [personality](e2e_personality_guide.md) example.
+To see how the packages fit together in one program, read the [sector-rotation](e2e_sector_rotation_guide.md) or the [volatility](e2e_volatility_guide.md) example; for the statistics package on data outside finance, the [personality](e2e_personality_guide.md) and [clinical trials](e2e_clinical_trials_guide.md) examples.
 
 The linear algebra guide is for when you need matrices directly. Most packages take and return slices or DataFrames.
 
