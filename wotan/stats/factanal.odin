@@ -39,20 +39,29 @@ Factanal_Options :: struct {
 }
 
 Factanal_Result :: struct {
-	loadings:     []f64, // p x k row-major, rotated and ordered
-	uniquenesses: []f64, // ψ_i (1 - communality)
-	rotation:     []f64, // k x k: loadings = unrotated · rotation (unrotated: Ψ^(1/2) V_k diag(sqrt(e - 1)), each column summing positive), columns ordered with the loadings (nil without rotation)
-	phi:          []f64, // k x k factor correlations of an oblique rotation (nil otherwise)
-	scores:       []f64, // n x k row-major (nil unless asked)
-	objective:    f64, // F at the minimum
-	statistic:    f64, // Bartlett's χ² = (n - 1 - (2p + 5)/6 - 2k/3) F (NaN without n or with dof = 0)
-	dof:          f64, // ((p - k)² - p - k) / 2
-	p_value:      f64,
-	converged:    bool,
-	iterations:   int,
-	n_obs:        int, // 0 when the covariance came without n
-	n_vars:       int,
-	n_factors:    int,
+	loadings:       []f64, // p x k row-major, rotated and ordered
+	uniquenesses:   []f64, // ψ_i (1 - communality)
+	rotation:       []f64, // k x k: loadings = unrotated · rotation (unrotated: Ψ^(1/2) V_k diag(sqrt(e - 1)), each column summing positive), columns ordered with the loadings (nil without rotation)
+	phi:            []f64, // k x k factor correlations of an oblique rotation (nil otherwise)
+	scores:         []f64, // n x k row-major (nil unless asked)
+	objective:      f64, // F at the minimum
+	statistic:      f64, // Bartlett's χ² = (n - 1 - (2p + 5)/6 - 2k/3) F (NaN without n or with dof = 0)
+	dof:            f64, // ((p - k)² - p - k) / 2
+	p_value:        f64,
+	// fit indices (NaN without n or with dof = 0)
+	rmsea:          f64, // sqrt(max(χ² - dof, 0) / (dof (n - 1)))
+	rmsea_low:      f64, // 90% interval from the noncentral χ² (Steiger and Lind)
+	rmsea_high:     f64,
+	tli:            f64, // Tucker-Lewis index (χ²₀/dof₀ - χ²/dof) / (χ²₀/dof₀ - 1)
+	cfi:            f64, // comparative fit index 1 - max(χ² - dof, 0) / max(χ²₀ - dof₀, χ² - dof, 0)
+	bic:            f64, // χ² - dof ln n (psych's BIC; compare models on the same data)
+	null_statistic: f64, // χ²₀ of independent variables: -(n - 1 - (2p + 5)/6) ln det R
+	null_dof:       f64, // p (p - 1) / 2
+	converged:      bool,
+	iterations:     int,
+	n_obs:          int, // 0 when the covariance came without n
+	n_vars:         int,
+	n_factors:      int,
 }
 
 factanal_destroy :: proc(r: ^Factanal_Result, allocator := context.allocator) {
@@ -239,10 +248,15 @@ _factanal_fit :: proc(
 	}
 
 	res.n_vars, res.n_factors, res.n_obs, res.dof = p, k, n, dof
-	res.statistic, res.p_value = math.nan_f64(), math.nan_f64()
+	nan := math.nan_f64()
+	res.statistic, res.p_value = nan, nan
+	res.rmsea, res.rmsea_low, res.rmsea_high, res.tli, res.cfi, res.bic =
+		nan, nan, nan, nan, nan, nan
+	res.null_statistic, res.null_dof = nan, 0.5 * f64(p * (p - 1))
 	if n > 0 && dof > 0 {
 		res.statistic = (f64(n) - 1 - f64(2 * p + 5) / 6 - 2 * f64(k) / 3) * res.objective
 		res.p_value = chi_squared_sf(Chi_Squared{df = dof}, res.statistic)
+		_factanal_fit_indices(&res, r, n)
 	}
 	res.uniquenesses = make([]f64, p, allocator)
 	copy(res.uniquenesses, psi)
@@ -288,6 +302,31 @@ _factanal_fit :: proc(
 		}
 	}
 	return res, true
+}
+
+// RMSEA with its 90% interval, TLI, CFI and BIC from Bartlett's χ² and
+// that of the null model (uncorrelated variables, Bartlett's multiplier
+// without the factor term), as psych's fa reports them.
+@(private = "file")
+_factanal_fit_indices :: proc(res: ^Factanal_Result, r: []f64, n: int) {
+	p := res.n_vars
+	l := make([]f64, p * p, context.temp_allocator)
+	copy(l, r)
+	if !la.chol_factor(l, p, 1e-12) {return}
+	logdet := 0.0
+	for i in 0 ..< p {logdet += 2 * math.ln(l[i * p + i])}
+	chi, dof := res.statistic, res.dof
+	chi0, dof0 := -(f64(n) - 1 - f64(2 * p + 5) / 6) * logdet, res.null_dof
+	res.null_statistic = chi0
+	scale := dof * f64(n - 1)
+	res.rmsea = math.sqrt(max(chi - dof, 0) / scale)
+	res.rmsea_low = math.sqrt(_ncx2_ncp(chi, dof, 0.05, true) / scale)
+	res.rmsea_high = math.sqrt(_ncx2_ncp(chi, dof, 0.05, false) / scale)
+	res.tli = (chi0 / dof0 - chi / dof) / (chi0 / dof0 - 1)
+	d := max(chi - dof, 0)
+	d0 := max(chi0 - dof0, d)
+	res.cfi = 1 - d / d0 if d0 > 0 else 1
+	res.bic = chi - dof * math.ln(f64(n))
 }
 
 // Projected Newton on lower <= ψ <= 1 (Bertsekas 1982): uniquenesses

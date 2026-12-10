@@ -184,6 +184,83 @@ cronbach_alpha_from_df :: proc(
 	return cronbach_alpha(rows, confidence, allocator)
 }
 
+// McDonald's omega from a maximum-likelihood factor model (factanal) of
+// the standardised items, with psych's omega definitions: the total
+// variance of the unit-weighted sum is V = 1ᵀR1, and
+//
+//     omega_total = (V - Σ ψ_i) / V          (any number of factors)
+//     omega_h     = (Σ λ_i)² / V              (one factor only)
+//
+// omega_total is the share of the sum's variance that is common to the
+// items; it does not depend on the rotation. With one factor omega_h is
+// the share due to that factor; it differs from omega_total by the
+// residual correlations the factor leaves. psych's omega fits by minimum
+// residual instead, so its values differ in about the third decimal.
+// Reverse-keyed items must be reversed beforehand, as for alpha.
+Omega_Result :: struct {
+	omega_total:  f64,
+	omega_h:      f64, // NaN with more than one factor (that needs a Schmid-Leiman solution)
+	loadings:     []f64, // p x k of the fit (varimax-rotated when k > 1)
+	uniquenesses: []f64,
+	n_factors:    int,
+	n_items:      int,
+	n_obs:        int,
+}
+
+omega_destroy :: proc(r: ^Omega_Result, allocator := context.allocator) {
+	delete(r.loadings, allocator)
+	delete(r.uniquenesses, allocator)
+	r^ = {}
+}
+
+// McDonald's omega of the items in the columns of x (rows: subjects) with
+// the given number of factors. ok is false where factanal fails (ragged
+// or non-finite rows, a constant item, too many factors, n <= p) and for
+// fewer than 3 items.
+mcdonald_omega :: proc(
+	x: [][]f64,
+	factors := 1,
+	allocator := context.allocator,
+) -> (
+	res: Omega_Result,
+	ok: bool,
+) {
+	p := _mv_columns(x) or_return
+	if p < 3 {return}
+	w.TEMP_GUARD(ignore = _is_temp(allocator))
+	fa := factanal(x, factors, {}, context.temp_allocator) or_return
+	r := _correlation_of_rows(x, p) or_return
+	v, upsi, slam := 0.0, 0.0, 0.0
+	for e in r {v += e}
+	for u in fa.uniquenesses {upsi += u}
+	res.omega_total = (v - upsi) / v
+	res.omega_h = math.nan_f64()
+	if factors == 1 {
+		for l in fa.loadings {slam += l}
+		res.omega_h = slam * slam / v
+	}
+	res.loadings = slice.clone(fa.loadings, allocator)
+	res.uniquenesses = slice.clone(fa.uniquenesses, allocator)
+	res.n_factors, res.n_items, res.n_obs = factors, p, len(x)
+	return res, true
+}
+
+// mcdonald_omega on numeric DataFrame columns (all Int, Float and Bool
+// columns when names is nil), rows with a null or NaN left out.
+mcdonald_omega_from_df :: proc(
+	df: ^w.DataFrame,
+	names: []string = nil,
+	factors := 1,
+	allocator := context.allocator,
+) -> (
+	res: Omega_Result,
+	ok: bool,
+) {
+	w.TEMP_GUARD(ignore = _is_temp(allocator))
+	rows, _ := _df_complete_rows(df, names, context.temp_allocator) or_return
+	return mcdonald_omega(rows, factors, allocator)
+}
+
 // The six intraclass correlations of Shrout and Fleiss (1979), named as
 // in psych's ICC; McGraw and Wong (1996) / irr's icc names in brackets.
 Icc_Type :: enum {
@@ -389,7 +466,7 @@ _alpha_one :: proc(c, r: []f64, k: int, idx: []int) -> (d: Alpha_Drop) {
 
 // squared multiple correlations 1 - 1 / (R⁻¹)_ii, clamped to [0, 1]
 // (psych's smc; the pseudo-inverse when R is singular)
-@(private = "file")
+@(private)
 _smc :: proc(r: []f64, m: int) -> []f64 {
 	out := make([]f64, m, context.temp_allocator)
 	l := make([]f64, m * m, context.temp_allocator)

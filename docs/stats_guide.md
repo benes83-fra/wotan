@@ -4180,11 +4180,12 @@ This section covers the methods that describe the structure of many variables at
 |---|---|---|
 | `pca`, `pca_from_cov`, `pca_predict` | principal components: standard deviations, loadings, scores, the variance summary | `prcomp`, `princomp` |
 | `rotate_loadings` | varimax, quartimax, equamax and promax rotations of loadings | `varimax`, `promax` |
-| `factanal` | maximum-likelihood factor analysis with the test of fit and factor scores | `factanal` |
+| `factanal` | maximum-likelihood factor analysis with the test of fit, RMSEA, TLI, CFI, BIC and factor scores | `factanal`; psych's `fa` for the indices |
+| `parallel_analysis`, `map_test`, `factor_congruence` | how many factors to keep; whether two factor solutions agree | psych's `fa.parallel`, `VSS` (MAP), `factor.congruence` |
 | `cancor` | canonical correlations, coefficients and sequential tests | `cancor` (tests as SAS's CANCORR) |
 | `lda`, `lda_predict` | linear discriminant analysis and classification | MASS's `lda`, `predict.lda` |
 | `distances`, `hclust`, `cutree`, `cophenetic` | hierarchical clustering | `dist`, `hclust`, `cutree`, `cophenetic` |
-| `cronbach_alpha`, `icc` | internal consistency of a scale, agreement of raters on a continuous scale | psych's `alpha`, `ICC` |
+| `cronbach_alpha`, `mcdonald_omega`, `icc` | internal consistency of a scale, agreement of raters on a continuous scale | psych's `alpha`, `omega`, `ICC` |
 
 Data come as rows: `x[i]` is observation i, every row the same length. Matrices that come back are flat and row-major, with their dimensions in the result. Every procedure has a `_from_df` variant (except the clustering ones) that reads numeric DataFrame columns and leaves out rows with a null or NaN, as R's `na.omit`.
 
@@ -4260,10 +4261,19 @@ statsmodels' `rotate_factors(A, "equamax")` is orthomax with γ = 1/p, which is 
 | `rotation`, `phi` | the rotation matrix and, for promax, the factor correlations |
 | `scores` | n x k factor scores, when asked for |
 | `objective`, `statistic`, `dof`, `p_value` | the minimized discrepancy and Bartlett's χ² test that k factors suffice (NaN when dof = 0 or without n) |
+| `rmsea`, `rmsea_low`, `rmsea_high`, `tli`, `cfi`, `bic` | fit indices (NaN when dof = 0 or without n), see below |
+| `null_statistic`, `null_dof` | Bartlett's χ² of the model with no factors, uncorrelated variables, and its p(p - 1)/2 degrees of freedom |
 
 `Factanal_Options` takes the rotation (`Rotation_Options`, varimax to the maximum by default; `no_rotation` keeps the unrotated solution), the scores (`.Regression`: Thomson's, times φ after promax; `.Bartlett`: weighted least squares), the lower bound and starting uniquenesses. `factanal_from_cov(cov, factors, n_obs)` works from a covariance or correlation matrix; with `n_obs` = 0 there is no test.
 
 R minimizes with L-BFGS-B and stops about 1e-8 short of the minimum. Here a projected Newton method reaches it, also when uniquenesses sit at the lower bound (Heywood cases). There, R's uniquenesses and fit match to their printed digits.
+
+The χ² test rejects every model of real data once n is large, because no model is exactly true. The fit indices measure how far off a model is instead:
+- **RMSEA**, √(max(χ² − dof, 0) / (dof (n − 1))): the misfit per degree of freedom, with a 90% interval from the noncentral χ² (Steiger and Lind). Below 0.05 is usually read as close fit, above 0.10 as poor.
+- **TLI** (Tucker-Lewis) and **CFI**: the improvement over the null model, (χ²₀/dof₀ − χ²/dof) / (χ²₀/dof₀ − 1) and 1 − max(χ² − dof, 0) / max(χ²₀ − dof₀, χ² − dof, 0). Above 0.95 is usually read as good fit.
+- **BIC**, χ² − dof ln n, as psych reports it: lower is better, for models of the same data.
+
+psych's `fa` computes its RMSEA as √(max(χ²/(dof n) − 1/(n − 1), 0)), a variant that differs from the usual formula above by about 1/n.
 
 `finance.factor_analysis` is principal-axis factoring (psych's `fa(fm = "pa")`), without a test.
 
@@ -4289,7 +4299,54 @@ phi [1.000, 0.578, 0.578, 1.000]
 chi2 23.139 df 4 p 0.0001
 ```
 
-The uniquenesses, the fit and the two-factor test are R's. R's varimax loadings differ in the third decimal (0.905 for v2, say): R's rotation stops short of the maximum here, and `rotation = {eps = 1e-5}` gives R's loadings. With three factors the model has no degrees of freedom left; two factors are rejected (p = 0.0001).
+The uniquenesses, the fit and the two-factor test are R's. R's varimax loadings differ in the third decimal (0.905 for v2, say): R's rotation stops short of the maximum here, and `rotation = {eps = 1e-5}` gives R's loadings. With three factors the model has no degrees of freedom left; two factors are rejected (p = 0.0001). The fit indices of the two-factor model agree: `fp.rmsea` is 0.531 with interval [0.334, 0.749], TLI 0.177, CFI 0.781.
+
+### How many factors
+
+The number of factors is a choice, and the usual criteria often disagree, so it helps to compute several.
+
+`parallel_analysis(x, options)` is Horn's parallel analysis, as psych's `fa.parallel` with simulated data. It compares the eigenvalues of the correlation matrix with those of correlation matrices of uncorrelated normal data of the same size, and keeps the leading factors whose eigenvalue is larger. It does this twice: for principal components (eigenvalues of R) and for principal axes (R with the squared multiple correlations on the diagonal, psych's `SMC = TRUE`). It returns a `Parallel_Result`; free it with `parallel_destroy`.
+- `observed_pc`, `observed_fa`: the observed eigenvalues, decreasing.
+- `pc_mean`, `pc_quantile`, `fa_mean`, `fa_quantile`: the simulated eigenvalues, position by position.
+- `retain_pc`, `retain_fa`: how many leading observed eigenvalues exceed the simulated quantile.
+
+`Parallel_Options`: `iterations` (default 20, as psych), `quantile` (default 0.95) and `use_mean`, which compares with the simulated mean instead, as in Horn's original. The simulated data come from `context.random_generator`, so a seeded generator gives the same result every run. `parallel_analysis_from_cor(r, n_obs, options)` starts from a correlation matrix.
+
+`map_test(x)` is Velicer's minimum average partial test. After removing the first m principal components, it averages the squared partial correlations between the variables. Components that carry common variance lower the average; the m with the smallest average is the number to keep. `squared[m]` and `fourth[m]` (the fourth powers, Velicer, Eaton and Fava 2000) are given for m = 0 .. p − 2, and `retain`, `retain_fourth` are their minima. m = 0 is the average squared correlation itself; psych's `VSS` starts at m = 1. `map_test_from_cor(r)` takes a correlation matrix. Free the result with `map_destroy`.
+
+`factor_congruence(a, b, p)` gives Tucker's congruence between every column of two p-row loading matrices: Σ aᵢbᵢ / √(Σ aᵢ² Σ bᵢ²). Values above 0.95 are usually read as the same factor. Use it to compare solutions from two samples or two methods. The order and signs of factors are arbitrary, so match the columns by the largest absolute value.
+
+```odin
+state := rand.create(1)
+context.random_generator = rand.default_random_generator(&state)
+pa, _ := st.parallel_analysis(v, {iterations = 1000})
+defer st.parallel_destroy(&pa)
+fmt.printf("observed %.3f\nrandom   %.3f\nretain %d (components), %d (principal axes)\n", pa.observed_pc, pa.pc_quantile, pa.retain_pc, pa.retain_fa)
+mp, _ := st.map_test(v)
+defer st.map_destroy(&mp)
+fmt.printf("MAP %.4f retain %d\n", mp.squared, mp.retain)
+f3, _ := st.factanal(v, 3)
+defer st.factanal_destroy(&f3)
+pc, _ := st.pca(v, {scale = true, rank = 3})
+defer st.pca_destroy(&pc)
+rc, _ := st.rotate_loadings(pc.loadings, 3)
+defer st.rotation_destroy(&rc)
+cg, _ := st.factor_congruence(f3.loadings, rc.loadings, 6)
+defer delete(cg)
+fmt.printf("congruence %.3f\n", cg)
+```
+
+```
+observed [3.696, 1.073, 1.001, 0.161, 0.041, 0.028]
+random   [2.221, 1.651, 1.259, 0.973, 0.725, 0.474]
+retain 1 (components), 1 (principal axes)
+MAP [0.3281, 0.2945, 0.5269, 0.3898, 0.4567] retain 1
+congruence [0.223, 0.951, 0.214, 0.948, 0.214, 0.231, 0.254, 0.227, 0.937]
+```
+
+With only 18 subjects, both criteria keep one factor, although the data were built from three pairs of items: the second and third eigenvalues are no larger than chance at this size. The congruence matrix pairs each of the three maximum-likelihood factors with one varimax-rotated principal component (0.94 to 0.95).
+
+With very many observations the opposite happens. The simulated eigenvalues then sit close to 1 (components) or 0 (principal axes), so small factors of no interest pass, and the fit indices keep improving with every factor. The [personality example](e2e_personality_guide.md) shows this on 19 692 people.
 
 ### Canonical correlation
 
@@ -4405,6 +4462,12 @@ cutree 3 [0, 0, 1, 1, 2, 2]
 
 Reverse-keyed items must be reversed first.
 
+`mcdonald_omega(x, factors)` gives McDonald's omega from a maximum-likelihood factor model (`factanal`) of the standardised items, with psych's `omega` definitions. With V = 1ᵀR1, the variance of the sum of the standardised items:
+- `omega_total` = (V − Σ ψᵢ) / V, the share of the sum's variance that the items have in common. It does not depend on the rotation.
+- `omega_h` = (Σ λᵢ)² / V, the share due to the one factor, for `factors` = 1 (NaN otherwise; with more factors it needs a Schmid-Leiman solution).
+
+The result also holds the `loadings` and `uniquenesses` of the fit; free it with `omega_destroy`. psych's `omega` fits by minimum residual instead of maximum likelihood, so its values differ in about the third decimal. Alpha equals omega_total only when the items load equally on one factor; with unequal loadings alpha is lower. When the items measure several things, alpha can be well above omega_h, as in the example below. `mcdonald_omega_from_df(df, names, factors)` reads DataFrame columns.
+
 `icc(x, confidence)` gives the six intraclass correlations of Shrout and Fleiss (1979) for subjects (rows) rated by raters (columns), with psych's F tests and intervals. Pick the row of `rows` that fits the design:
 
 | `Icc_Type` | Raters | Measures | McGraw and Wong, irr's `icc` |
@@ -4420,6 +4483,11 @@ The result also holds the mean squares of the two-way analysis of variance. `cro
 al, _ := st.cronbach_alpha(v)
 defer st.alpha_destroy(&al)
 fmt.printf("alpha %.4f std %.4f G6 %.4f Feldt [%.4f, %.4f]\n", al.raw_alpha, al.std_alpha, al.g6, al.feldt_low, al.feldt_high)
+om, _ := st.mcdonald_omega(v, 3)
+defer st.omega_destroy(&om)
+o1, _ := st.mcdonald_omega(v, 1)
+defer st.omega_destroy(&o1)
+fmt.printf("omega_total (3 factors) %.4f; one factor: omega_total %.4f omega_h %.4f\n", om.omega_total, o1.omega_total, o1.omega_h)
 sf := [][]f64{{9, 2, 5, 8}, {6, 1, 3, 2}, {8, 4, 6, 8}, {7, 1, 2, 6}, {10, 5, 6, 9}, {6, 2, 4, 7}}
 ic, _ := st.icc(sf)
 for row, t in ic.rows {fmt.printf("%v %.2f F %.2f p %.5f [%.3f, %.3f]\n", t, row.icc, row.f, row.p_value, row.lower, row.upper)}
@@ -4427,6 +4495,7 @@ for row, t in ic.rows {fmt.printf("%v %.2f F %.2f p %.5f [%.3f, %.3f]\n", t, row
 
 ```
 alpha 0.8752 std 0.8752 G6 0.9730 Feldt [0.7582, 0.9467]
+omega_total (3 factors) 0.9809; one factor: omega_total 0.8556 omega_h 0.6678
 ICC1 0.17 F 1.79 p 0.16477 [-0.133, 0.723]
 ICC2 0.29 F 11.03 p 0.00013 [0.019, 0.761]
 ICC3 0.71 F 11.03 p 0.00013 [0.342, 0.946]
@@ -4435,7 +4504,7 @@ ICC2k 0.62 F 11.03 p 0.00013 [0.071, 0.927]
 ICC3k 0.91 F 11.03 p 0.00013 [0.676, 0.986]
 ```
 
-The ICCs are Shrout and Fleiss's example (four judges, six targets). The judges rank the targets consistently (ICC3 0.71), but differ in their levels, so their absolute agreement is low (ICC2 0.29).
+The six items share 98% of the variance of their sum with three factors. One factor accounts for only 67% (omega_h): the items measure three things, which a single alpha of 0.88 does not show. The ICCs are Shrout and Fleiss's example (four judges, six targets). The judges rank the targets consistently (ICC3 0.71), but differ in their levels, so their absolute agreement is low (ICC2 0.29).
 
 ## 41. Accuracy and validation
 
@@ -4858,6 +4927,7 @@ lowess on 100,000 points takes 0.15 s, and loess 0.06 s with 1 predictor or 0.28
 - **Principal components:** standard deviations, loadings and scores within 3e-15 of 30-digit mpmath singular value decompositions (correlation and covariance, princomp's divisor, no centring, n < p with an orthonormal completion of the null components); `pca_from_cov` within 8e-16 of mpmath eigen decompositions. R's `prcomp(USArrests, scale. = TRUE)` agrees to its printed digits. Data offset by 1e8 keep scores accurate to 1e-9 of their size: the mean itself is a double (R has the same limit).
 - **Rotations:** at R's eps 1e-5, a port of R's `varimax` and `promax` gives the same loadings, rotation matrices and factor correlations within 5e-16 and the same iteration counts. At the default eps 1e-14 they agree with the port run to convergence within 6e-13; varimax and quartimax reach statsmodels' GPA criterion within 2e-15 and equamax its Crawford-Ferguson criterion (κ = k/2p) within 1e-13.
 - **Factor analysis:** the uniquenesses satisfy the optimality conditions with a 30-digit gradient below 3e-12, and agree within 1e-12 with the optimum polished by a Newton step; loadings, rotations, factor correlations and scores agree within 7e-13, the test within 3e-13, and the objective is never above scipy's L-BFGS-B at its tightest settings. R's `?factanal` example agrees to its printed digits (the loadings with R's eps 1e-5), statsmodels' `Factor(method = "ml")` within its optimizer's 1.4e-6.
+- **Fit indices, factor retention, omega:** RMSEA with its interval, TLI, CFI, BIC and the null χ² within 9e-15 of 40-digit mpmath evaluations at the polished optimum (the interval ends from a 40-digit noncentral χ² series); on 19 692 Big Five answers and 1 to 8 factors within 2e-10 of statsmodels' ML fits (its optimizer's precision). MAP within 5e-15 of mpmath, and within 1.3e-13 of residualising the 19 692 x 50 Big Five answers on their component scores; the parallel analysis eigenvalues within 3e-14 of mpmath, and the simulated means within 2 standard errors of 20 000 numpy runs. Omega within 1.2e-13 of 40-digit likelihood fits polished by Newton steps, and within 4e-10 of an independent BFGS fit on the Big Five scales.
 - **Canonical correlation:** correlations, coefficients and structure correlations within 1e-15 of 30-digit mpmath; the Wilks, Bartlett and Rao tests within 3e-13. R's `cancor(LifeCycleSavings)` agrees to its printed digits. statsmodels' `CanCorr` agrees within 4e-16 when both sets have the same number of variables; otherwise its Rao F is off (see section 40).
 - **Discriminant analysis:** a port of MASS's `lda` and `predict.lda` agrees within 1e-14 (coefficients) and 5e-15 (posteriors), sklearn's posteriors within 4e-15. R's `lda(Species ~ ., iris)` agrees to its printed digits.
 - **Clustering:** merges, orders and heights identical, bit for bit, to a transcription of R's `hclust.f` on 27 trees (all eight methods, many ties, members); scipy's linkage, cophenetic distances and partitions agree except where tied dissimilarities let the two break ties differently. `distances` equals scipy's `pdist` and R's definitions exactly.
@@ -5257,7 +5327,11 @@ Types: `Predict_Interval`, `Predict_Options`, `Model_Prediction`, `Cov_Type`, `C
 | `hclust(d, method, members)`, `hclust_rows(x, method, metric)` | `Hclust_Result`; free with `hclust_destroy` |
 | `cutree(&r, k)`, `cutree_height(&r, h)` | cluster of each observation (to `delete`) |
 | `cophenetic(&r)`, `hclust_scipy_linkage(&r)` | condensed cophenetic distances; scipy's Z, (n-1) x 4 (to `delete`) |
+| `parallel_analysis(x, options)`, `parallel_analysis_from_cor(r, n_obs, options)` | `Parallel_Result`; free with `parallel_destroy` |
+| `map_test(x)`, `map_test_from_cor(r)` | `Map_Result`; free with `map_destroy` |
+| `factor_congruence(a, b, p)` | ka x kb congruence coefficients (to `delete`) |
 | `cronbach_alpha(x, confidence)`, `cronbach_alpha_from_df(df, names, confidence)` | `Alpha_Result`; free with `alpha_destroy` |
+| `mcdonald_omega(x, factors)`, `mcdonald_omega_from_df(df, names, factors)` | `Omega_Result`; free with `omega_destroy` |
 | `icc(x, confidence)`, `icc_from_df(df, raters, confidence)` | `Icc_Result` |
 
-Types: `Pca_Options`, `Pca_Result`, `Rotation_Method`, `Rotation_Options`, `Rotation_Result`, `Factor_Scores`, `Factanal_Options`, `Factanal_Result`, `Cancor_Options`, `Cancor_Test`, `Cancor_Result`, `Lda_Method`, `Lda_Options`, `Lda_Result`, `Lda_Prediction`, `Distance_Metric`, `Linkage`, `Hclust_Result`, `Alpha_Drop`, `Alpha_Item`, `Alpha_Result`, `Icc_Type`, `Icc_Row`, `Icc_Result`.
+Types: `Pca_Options`, `Pca_Result`, `Rotation_Method`, `Rotation_Options`, `Rotation_Result`, `Factor_Scores`, `Factanal_Options`, `Factanal_Result`, `Cancor_Options`, `Cancor_Test`, `Cancor_Result`, `Lda_Method`, `Lda_Options`, `Lda_Result`, `Lda_Prediction`, `Distance_Metric`, `Linkage`, `Hclust_Result`, `Parallel_Options`, `Parallel_Result`, `Map_Result`, `Alpha_Drop`, `Alpha_Item`, `Alpha_Result`, `Omega_Result`, `Icc_Type`, `Icc_Row`, `Icc_Result`.
