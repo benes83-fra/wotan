@@ -22,6 +22,7 @@ The `stats` package holds classical statistics:
 - **Smoothing:** lowess, local regression (loess) with standard errors and tests, B-spline and natural spline bases for regressions, smoothing splines with the smoothness chosen by cross-validation, and generalized additive models.
 - **Diagnostics, nonlinear regression and model selection:** influence measures and variance inflation factors for GLMs, nonlinear least squares with profile confidence intervals, single-term deletions and additions, stepwise selection by AIC or BIC, and information criteria for any model.
 - **Inference on fitted models:** standard errors and intervals for predictions, robust (sandwich) covariances, Wald tests of linear hypotheses, contrasts with multiplicity adjustment, estimated marginal means, and Box-Cox and Yeo-Johnson transformations.
+- **Trends and extremes:** the Mann-Kendall test (also seasonal, and with the Hamed-Rao correction for autocorrelation), Sen's slope with its interval, Pettitt's change-point test, GEV return levels with delta-method and profile-likelihood intervals, and GEV regression with covariates in the location and scale.
 
 All of it matches scipy.stats, statsmodels and R, at their accuracy or better.
 
@@ -67,8 +68,9 @@ All of it matches scipy.stats, statsmodels and R, at their accuracy or better.
 38. [Regression diagnostics, nonlinear least squares and model selection](#38-regression-diagnostics-nonlinear-least-squares-and-model-selection)
 39. [Inference on fitted models: predictions, robust covariances, hypotheses, power transformations](#39-inference-on-fitted-models-predictions-robust-covariances-hypotheses-power-transformations)
 40. [Multivariate statistics II: components, factors, discriminants, clusters and reliability](#40-multivariate-statistics-ii-components-factors-discriminants-clusters-and-reliability)
-41. [Accuracy and validation](#41-accuracy-and-validation)
-42. [Quick reference](#42-quick-reference)
+41. [Trends, change points and extremes](#41-trends-change-points-and-extremes)
+42. [Accuracy and validation](#42-accuracy-and-validation)
+43. [Quick reference](#43-quick-reference)
 
 ## 1. Setup
 
@@ -77,7 +79,7 @@ import st "wotan/stats"
 import "core:fmt"
 ```
 
-The distributions and special functions allocate nothing except `sample`, which returns a slice to `delete`. The tests take slices and return their results by value; their scratch memory comes from `context.temp_allocator` and is released before they return. The fits of section 8 return their results by value, while its probability plots return memory to free. Otherwise only `p_adjust`, the DataFrame helpers of section 17, the ANOVA tables, Tukey's HSD, Games-Howell and Dunnett results (section 18), `paired_table` (section 19), the repeated-measures ANOVA results (section 20), Dunn's test (section 21), the permutation and bootstrap results when they keep their distributions (section 22), the density estimates and the slices from `kde_evaluate`, `kde_grid`, `kde_sample` and `gaussian_kde_sample` (section 23), the GLM results (section 24) and the regressions of sections 34 and 35, the survival results (sections 25 and 36), the mixed model results (section 26) and, in section 31, the effect sizes, meta-regressions, predictions, subgroups, trim-and-fill and leave-one-out results return memory to free. The power calculations of section 32 allocate nothing. Of section 9, `quantiles`, `ecdf` and `describe_from_df` return memory to free; of section 38, the residuals, influence measures, VIF results, `nls` fits and profile limits, term tables and step results; of section 39, the predictions, robust covariances, term tables, contrast results, marginal means and transformed values.
+The distributions and special functions allocate nothing except `sample`, which returns a slice to `delete`. The tests take slices and return their results by value; their scratch memory comes from `context.temp_allocator` and is released before they return. The fits of section 8 return their results by value, while its probability plots return memory to free. Otherwise only `p_adjust`, the DataFrame helpers of section 17, the ANOVA tables, Tukey's HSD, Games-Howell and Dunnett results (section 18), `paired_table` (section 19), the repeated-measures ANOVA results (section 20), Dunn's test (section 21), the permutation and bootstrap results when they keep their distributions (section 22), the density estimates and the slices from `kde_evaluate`, `kde_grid`, `kde_sample` and `gaussian_kde_sample` (section 23), the GLM results (section 24) and the regressions of sections 34 and 35, the survival results (sections 25 and 36), the mixed model results (section 26) and, in section 31, the effect sizes, meta-regressions, predictions, subgroups, trim-and-fill and leave-one-out results return memory to free. The power calculations of section 32 allocate nothing. Of section 9, `quantiles`, `ecdf` and `describe_from_df` return memory to free; of section 38, the residuals, influence measures, VIF results, `nls` fits and profile limits, term tables and step results; of section 39, the predictions, robust covariances, term tables, contrast results, marginal means and transformed values; of section 41, the seasonal Mann-Kendall and GEV regression results.
 
 ## 2. Distributions as values
 
@@ -305,7 +307,7 @@ These are Coles' estimates:
 
 The shape is within half a standard error of 0. The Gumbel distribution (shape 0) has the lower AIC, so the simpler model is enough.
 
-`fit.dist` is an ordinary distribution value, so every procedure of sections 2 to 6 applies to it. Above, `isf(fit.dist, 0.01)` is the level exceeded with probability 1% in a year.
+`fit.dist` is an ordinary distribution value, so every procedure of sections 2 to 6 applies to it. Above, `isf(fit.dist, 0.01)` is the level exceeded with probability 1% in a year; `gev_return_level` (section 41) gives it with a confidence interval.
 
 ### The result
 
@@ -4575,7 +4577,135 @@ ICC3k 0.91 F 11.03 p 0.00013 [0.676, 0.986]
 
 The six items share 98% of the variance of their sum with three factors. One factor accounts for only 67% (omega_h): the items measure three things, which a single alpha of 0.88 does not show. The ICCs are Shrout and Fleiss's example (four judges, six targets). The judges rank the targets consistently (ICC3 0.71), but differ in their levels, so their absolute agreement is low (ICC2 0.29).
 
-## 41. Accuracy and validation
+## 41. Trends, change points and extremes
+
+Rank-based tests for trends and shifts in a series observed over time, and the extreme value tools beyond the fit of section 8: return levels with their intervals, and a GEV whose parameters move with covariates. The [climate example](e2e_climate_guide.md) uses all of them on 133 years of daily weather at Potsdam.
+
+### Mann-Kendall and Sen's slope
+
+`mann_kendall(x, options)` tests for a monotonic trend in `x`, a series in time order (R's `trend::mk.test`, pymannkendall's `original_test`). The statistic S counts the pairs of values in which the later one is larger, minus those in which it is smaller. Under no trend and independent values, S is approximately normal with variance (n (n-1) (2n+5) - Σ t (t-1) (2t+5)) / 18, summed over groups of t tied values. The test needs no normality and no straight line; S takes O(n log n).
+
+`sens_slope(x, t, confidence)` is the matching estimate of the trend (R's `trend::sens.slope`): the median of the slopes (x_j - x_i) / (t_j - t_i) over all pairs. With `t = nil` the times are 0, 1, ..., n-1. One outlier cannot move it far. Its interval takes the slopes at ranks (k ∓ C) / 2 with C = z(1 - a/2) √Var S, rounded as R rounds them. It needs O(n²) time and memory, fine for annual or monthly series.
+
+The flow of the Nile at Aswan, 1871 to 1970 (R's `Nile`):
+
+```odin
+mk, _ := st.mann_kendall(nile)
+hr, _ := st.mann_kendall(nile, {hamed_rao = true})
+sen, _ := st.sens_slope(nile, years) // years 1871 .. 1970
+```
+
+```
+Mann-Kendall: S -1387, tau -0.281, z -4.128, p 3.66e-05
+Hamed-Rao: variance x 2.143, z -2.820, p 0.0048
+Sen's slope -2.60 per year (95% CI -3.63 to -1.43), intercept 5886.8
+```
+
+| Field of `Mann_Kendall_Result` | Meaning |
+|---|---|
+| `s`, `var_s` | the statistic and its variance (ties corrected, times the Hamed-Rao factor) |
+| `z`, `p_value` | the normal test, with the continuity correction sign(S) (\|S\| - 1) unless `no_continuity` |
+| `tau` | Kendall's tau of x against time, S / D with D corrected for ties (as R's `mk.test`) |
+| `correction` | the Hamed-Rao factor n / n* (1 without it) |
+| `n` | the number of values |
+
+Like most tests, Mann-Kendall assumes independent values. A series whose neighbours are alike (positive autocorrelation) finds trends too often. With `hamed_rao = true` the variance of S is multiplied by Hamed and Rao's (1998) factor 1 + 2 / (n (n-1) (n-2)) Σ (n-k)(n-k-1)(n-k-2) r_k. The r_k are the autocorrelations of the ranks of the series after Sen's trend is removed, at the lags where they are significant (R's `modifiedmk::mmkh`, pymannkendall's `hamed_rao_modification_test`). The Nile's flows are autocorrelated: the factor is 2.1, and z falls from -4.1 to -2.8. `lags` limits the lags used, and `lag_significance` sets the level of the significance check (0.05).
+
+`Sens_Slope_Result` holds `slope`, `intercept` (median(x) - slope median(t)), `ci_low`, `ci_high` (NaN when the interval reaches past the slopes, in very short series), `n` and `pairs`, the number of slopes.
+
+### The seasonal Mann-Kendall test
+
+`seasonal_mann_kendall(x, period, options)` tests a series with a seasonal cycle, such as monthly values with `period = 12` (Hirsch, Slack and Smith 1982; R's `trend::smk.test`). Each season is compared only with the same season of other cycles, and the seasons' statistics and variances are added. `x` starts with season 0 and need not end with a complete cycle. The result keeps every season's test (`season`, a `Mann_Kendall_Result` each) and Sen's slope (`slopes`), and the seasonal Sen slope over all within-season pairs (`slope`, per cycle). Free it with `seasonal_mann_kendall_destroy`.
+
+The monthly temperatures at Nottingham, 1920 to 1939 (R's `nottem`, °F):
+
+```odin
+sm, _ := st.seasonal_mann_kendall(nottem, 12)
+defer st.seasonal_mann_kendall_destroy(&sm)
+```
+
+```
+seasonal: S 224, z 2.092, p 0.0364, slope 0.050 per year
+August: S 80, p 0.0102, slope 0.222
+```
+
+The seasons are taken as independent of each other, as in R's `smk.test`. When the seasons of a year are correlated (a warm January followed by a warm February), the test is too liberal; Hirsch and Slack (1984) allow for that with the covariances between seasons, which this procedure does not do.
+
+### Pettitt's change-point test
+
+`pettitt_test(x)` looks for a single shift in the level of a series (Pettitt 1979; R's `trend::pettitt.test`). With the average ranks r of x, U_k = 2 Σ_{i<=k} r_i - k (n + 1) is the Mann-Whitney statistic of the first k values against the rest. The shift is where |U_k| peaks, and K = max |U_k| is the statistic. The p-value is Pettitt's approximation 2 exp(-6 K² / (n³ + n²)), good for p <= 0.5.
+
+```odin
+pt, _ := st.pettitt_test(nile)
+// nile[:pt.change] before the shift, nile[pt.change:] after
+```
+
+```
+Pettitt: K 1617, p 3.59e-07; the shift comes after 28 values: 1899 is the first year after
+```
+
+The drop in the Nile's flow around 1898 is the classic example of change-point analysis (Cobb 1978). The test says that the two parts differ; it does not say that the change was abrupt. A steady trend also gives a small p-value, with the "change" somewhere in the middle.
+
+### Return levels
+
+The T-year return level is the value that an annual maximum exceeds with probability 1/T: the 1 - 1/T quantile of the fitted GEV, `isf(fit.dist, 1 / T)`. `gev_return_level(fit, x, period, confidence, method)` adds its standard error and interval to a fit of `fit_gen_extreme`:
+- **`.Profile`** (the default): every level z whose profile log-likelihood is within χ²₁(confidence) / 2 of the maximum. For each trial level the shape and scale are refitted with the location tied to z, as in Coles (2001, section 3.3.3), R's ismev `gev.prof` and extRemes' `ci(..., method = "proflik")`. The interval follows the likelihood, which is skewed for long return periods. It needs the data `x`. The upper limit is +Inf when the likelihood never falls far enough.
+- **`.Delta`:** level ± z(1 - a/2) se, with the delta-method standard error from the fit's covariance. Symmetric; pass `x = nil`.
+
+Continuing the Port Pirie example of section 8:
+
+```odin
+fit, _ := st.fit_gen_extreme(port_pirie)
+for T in ([]f64{10, 100}) {
+	d, _ := st.gev_return_level(fit, nil, T, method = .Delta)
+	p, _ := st.gev_return_level(fit, port_pirie, T)
+}
+```
+
+```
+ 10 years: 4.296 m, se 0.055; delta 4.188 to 4.404; profile 4.205 to 4.445
+100 years: 4.688 m, se 0.159; delta 4.377 to 5.000; profile 4.490 to 5.261
+```
+
+For 10 years the two intervals nearly agree. For 100 years the profile interval is shifted upwards: the data rule out low levels more firmly than high ones. Long return periods extrapolate far beyond the data, and the likelihood grows lopsided there. `Return_Level` holds `period`, `level`, `std_error`, `ci_low`, `ci_high` and `method`.
+
+### GEV regression
+
+When the climate changes, the distribution of the annual maxima moves with it. `gev_regression(y, x, names, z, scale_names, options)` fits a GEV whose location is x β and whose log scale is z γ, each with an intercept (z = nil for a constant scale), with a constant shape. This is ismev's `gev.fit` with `mul` and `sigl`, and extRemes' `fevd` with `location.fun` and `scale.fun`. The fit is maximum likelihood by Newton's method from the stationary fit, on centred covariates. The standard errors come from the observed information, as in both R packages.
+
+The result compares the fit with the stationary GEV (`fit_gen_extreme` of the same data) by a likelihood-ratio test of all covariate coefficients. `gev_regression_distribution(&r, x_row, z_row)` gives the GEV for given covariates, as a `Gen_Extreme` value for every procedure of sections 2 to 6. `gev_regression_return_level(&r, period, x_row, z_row, confidence)` gives the return level there with a delta-method interval: the 100-year level "in the climate of" a given year.
+
+Port Pirie's sea levels show no trend:
+
+```odin
+reg, _ := st.gev_regression(port_pirie, {years}, {"year"}, nil, nil)
+defer st.gev_regression_destroy(&reg)
+rl, _ := st.gev_regression_return_level(&reg, 100, {1987})
+```
+
+```
+Intercept           4.56857 (2.58402)
+year               -0.00035 (0.00132)
+scale_Intercept    -1.61961 (0.10205)
+shape              -0.05046 (0.09780)
+log-likelihood 4.375 against 4.339 stationary: LR 0.072 on 1 df, p 0.788
+100-year level in 1987: 4.676 m (4.353 to 4.999)
+```
+
+The year's coefficient is a fraction of its standard error, and the likelihood ratio is far from significant. The hottest day of the year at Potsdam, in the climate example, is a case where the trend is real (p = 8e-6).
+
+| Field of `Gev_Regression_Result` | Meaning |
+|---|---|
+| `names`, `params`, `std_errors`, `statistics`, `p_values`, `ci_low`, `ci_high`, `cov` | the coefficients: "Intercept" and the location predictors, then "scale_Intercept" and "scale_<z>" (on the log scale), then "shape" |
+| `n_location`, `n_scale` | the coefficients of each model, intercepts included |
+| `location`, `scale`, `shape` | the fitted parameters of every observation |
+| `log_likelihood`, `aic`, `bic`, `n` | |
+| `stationary_log_likelihood`, `lr_statistic`, `lr_df`, `lr_p_value` | the test against the stationary GEV (NaN without covariates) |
+| `iterations`, `converged` | |
+
+`ok` is false when the lengths differ, a value is not finite, columns are collinear, there are not more than parameters + 2 observations, or the stationary fit fails. As for `fit_gen_extreme`, the maximum likelihood estimate is regular only for shape > -1/2.
+
+## 42. Accuracy and validation
 
 ### Distributions
 
@@ -5010,7 +5140,17 @@ lowess on 100,000 points takes 0.15 s, and loess 0.06 s with 1 predictor or 0.28
 
 `stats_descriptive_test` checks quantiles bit for bit and the moments to 1e-12; `stats_diagnostics_test` checks influence measures to 1e-9, NIST problems to 9 correct digits, and the published R and MASS values to their printed digits.
 
-## 42. Quick reference
+### Trends, change points and extremes
+
+- **Mann-Kendall, Sen, Pettitt:** S, its variance, z, p and tau, Sen's slope with its 95% and 90% intervals, and Pettitt's statistic, change point and p-value agree within 3e-15 with a line-by-line Python port of R's `trend` package (`mk.test`, `sens.slope`, `pettitt.test`) on R's `Nile` and on Potsdam's annual maximum temperatures; pymannkendall agrees as well. S equals its O(n²) definition on series with many ties, and tau and the uncorrected p-value equal `kendall`'s tau-b and asymptotic p-value against time.
+- **Hamed-Rao:** the variance factor, z and p within 3e-15 of a port of R's `modifiedmk::mmkh` and of pymannkendall's `hamed_rao_modification_test`.
+- **Seasonal Mann-Kendall:** the totals and every season's S, p-value and Sen slope on R's `nottem` within 2e-15 of a port of `trend::smk.test` and of pymannkendall's `seasonal_test`.
+- **Return levels:** on Port Pirie, the level within 1e-14 of 40-digit mpmath, the delta-method standard error within 3e-12 (the fit's numerical Hessian), the profile-likelihood limits within 2e-15 of mpmath (10 years) and of an independent SciPy profile (100 years, and Potsdam's heavy-tailed precipitation maxima). The fit gives Coles' (2001) printed estimates and standard errors.
+- **GEV regression:** with a linear trend in the location of Potsdam's annual maxima, coefficients, log-likelihood and the 100-year levels of 1900 and 2025 within 6e-16 of 40-digit mpmath maxima, the observed-information standard errors within 7e-13; with a trend in the log scale as well, within SciPy's optimizer's 6e-7. Without covariates it reproduces `fit_gen_extreme`.
+
+`stats_trend_test` checks these against the same references, with tolerances from 1e-6 (the SciPy fit) to 1e-14.
+
+## 43. Quick reference
 
 ### Distributions
 
@@ -5412,3 +5552,18 @@ Types: `Predict_Interval`, `Predict_Options`, `Model_Prediction`, `Cov_Type`, `C
 | `icc(x, confidence)`, `icc_from_df(df, raters, confidence)` | `Icc_Result` |
 
 Types: `Pca_Options`, `Pca_Result`, `Rotation_Method`, `Rotation_Options`, `Rotation_Result`, `Factor_Scores`, `Factanal_Options`, `Factanal_Result`, `Cancor_Options`, `Cancor_Test`, `Cancor_Result`, `Lda_Method`, `Lda_Options`, `Lda_Result`, `Lda_Prediction`, `Distance_Metric`, `Linkage`, `Hclust_Result`, `Parallel_Options`, `Parallel_Result`, `Map_Result`, `Alpha_Drop`, `Alpha_Item`, `Alpha_Result`, `Omega_Result`, `Icc_Type`, `Icc_Row`, `Icc_Result`.
+
+### Trends, change points and extremes
+
+| Procedure | Returns |
+|---|---|
+| `mann_kendall(x, options)` | `Mann_Kendall_Result` |
+| `seasonal_mann_kendall(x, period, options)` | `Seasonal_Mann_Kendall_Result`; free with `seasonal_mann_kendall_destroy` |
+| `sens_slope(x, t, confidence)` | `Sens_Slope_Result` |
+| `pettitt_test(x)` | `Pettitt_Result` |
+| `gev_return_level(fit, x, period, confidence, method)` | `Return_Level` |
+| `gev_regression(y, x, names, z, scale_names, options)` | `Gev_Regression_Result`; free with `gev_regression_destroy` |
+| `gev_regression_distribution(&r, x_row, z_row)` | the `Gen_Extreme` at those covariates |
+| `gev_regression_return_level(&r, period, x_row, z_row, confidence)` | `Return_Level` (delta method) |
+
+Types: `Mann_Kendall_Options`, `Mann_Kendall_Result`, `Seasonal_Mann_Kendall_Result`, `Sens_Slope_Result`, `Pettitt_Result`, `Return_Level_Method`, `Return_Level`, `Gev_Regression_Options`, `Gev_Regression_Result`.

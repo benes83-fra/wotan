@@ -475,7 +475,7 @@ Every number in the output above was recomputed independently in Python, from th
 
 Gray's test was not recomputed here: its implementation is checked against cmprsk's own outputs in `stats_survival_more_test`. statsmodels' `PHReg` with entry times gives a slightly different fit on the (start, stop] rows (likelihood-ratio χ² 473.0 against 474.2). It counts a row as at risk at time t when the row starts exactly at t. 85 rows start at another patient's death time. R's `coxph` and wotan exclude such rows, and the NumPy fit with that rule reproduces wotan's numbers.
 
-The new procedures behind sections 3 to 5 (`rmst_test`, `km_rmst`, `power_logrank`, `solve_power_logrank`, `concordance_index`) are validated against high-precision references in `stats_survival_more_test` and `stats_power_test` ([stats guide, section 41](stats_guide.md#41-accuracy-and-validation)).
+The new procedures behind sections 3 to 5 (`rmst_test`, `km_rmst`, `power_logrank`, `solve_power_logrank`, `concordance_index`) are validated against high-precision references in `stats_survival_more_test` and `stats_power_test` ([stats guide, section 42](stats_guide.md#42-accuracy-and-validation)).
 
 ## 10. The packages used
 
