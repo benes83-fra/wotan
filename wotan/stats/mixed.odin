@@ -299,6 +299,53 @@ mixed_from_df :: proc(
 	ok: bool,
 ) {
 	w.TEMP_GUARD(ignore = _is_temp(allocator))
+	fr := _mixed_frame(df, response, predictors, group, random_slopes, nil) or_return
+	res = mixed_lm(
+		fr.y,
+		fr.x,
+		fr.names,
+		fr.groups,
+		fr.z,
+		random_slopes,
+		options,
+		allocator,
+	) or_return
+	for g in 0 ..< res.n_groups {
+		delete(res.group_names[g], allocator)
+		res.group_names[g] = strings.clone(fr.labels[res.group_ids[g]], allocator)
+	}
+	return res, true
+}
+
+// The columns of a mixed model from a DataFrame (temp): the response,
+// the fixed predictors (String columns as indicators "name[T.label]"
+// against the first sorted label), the group codes 0, 1, ... of the labels
+// left after dropping rows (labels[code]), the random-slope columns and the
+// numeric columns `extra` (trials, offset); rows with a null in any of them
+// are left out.
+@(private)
+_Mixed_Frame :: struct {
+	y:      []f64,
+	x:      [][]f64,
+	names:  []string,
+	groups: []int,
+	z:      [][]f64,
+	extra:  [][]f64,
+	labels: []string,
+}
+
+@(private)
+_mixed_frame :: proc(
+	df: ^w.DataFrame,
+	response: string,
+	predictors: []string,
+	group: string,
+	random_slopes: []string,
+	extra: []string,
+) -> (
+	fr: _Mixed_Frame,
+	ok: bool,
+) {
 	ta := context.temp_allocator
 	yc := _numeric_column(df, response) or_return
 	nrow := yc.len
@@ -310,6 +357,11 @@ mixed_from_df :: proc(
 	for name, k in random_slopes {
 		slopes[k] = _numeric_column(df, name) or_return
 		for i in 0 ..< nrow {_, null := w.column_at_numeric(slopes[k], i); if null {keep[i] = false}}
+	}
+	extras := make([]^w.Column, len(extra), ta)
+	for name, k in extra {
+		extras[k] = _numeric_column(df, name) or_return
+		for i in 0 ..< nrow {_, null := w.column_at_numeric(extras[k], i); if null {keep[i] = false}}
 	}
 	Pred :: struct {
 		num:    ^w.Column,
@@ -334,8 +386,8 @@ mixed_from_df :: proc(
 	rows := make([dynamic]int, 0, ta)
 	for k, i in keep {if k {append(&rows, i)}}
 	nr := len(rows)
-	y := make([]f64, nr, ta)
-	gr := make([]int, nr, ta)
+	fr.y = make([]f64, nr, ta)
+	fr.groups = make([]int, nr, ta)
 	// codes 0, 1, ... of the labels that remain after leaving out rows
 	remap := make([]int, len(glabels), ta)
 	for r in rows {remap[gcodes[r]] = 1}
@@ -343,7 +395,7 @@ mixed_from_df :: proc(
 	for &v, l in remap {
 		if v == 1 {v = len(used); append(&used, glabels[l])} else {v = -1}
 	}
-	for r, i in rows {y[i], _ = w.column_at_numeric(yc, r); gr[i] = remap[gcodes[r]]}
+	for r, i in rows {fr.y[i], _ = w.column_at_numeric(yc, r); fr.groups[i] = remap[gcodes[r]]}
 	cols := make([dynamic][]f64, 0, ta)
 	names := make([dynamic]string, 0, ta)
 	for pr, j in preds {
@@ -361,18 +413,21 @@ mixed_from_df :: proc(
 			append(&names, fmt.tprintf("%s[T.%s]", predictors[j], pr.labels[l]))
 		}
 	}
-	zc := make([][]f64, len(slopes), ta)
+	fr.x, fr.names = cols[:], names[:]
+	fr.z = make([][]f64, len(slopes), ta)
 	for s, k in slopes {
-		zc[k] = make([]f64, nr, ta)
-		for r, i in rows {zc[k][i], _ = w.column_at_numeric(s, r)}
+		fr.z[k] = make([]f64, nr, ta)
+		for r, i in rows {fr.z[k][i], _ = w.column_at_numeric(s, r)}
 	}
-	res = mixed_lm(y, cols[:], names[:], gr, zc, random_slopes, options, allocator) or_return
-	for g in 0 ..< res.n_groups {
-		delete(res.group_names[g], allocator)
-		res.group_names[g] = strings.clone(used[res.group_ids[g]], allocator)
+	fr.extra = make([][]f64, len(extras), ta)
+	for s, k in extras {
+		fr.extra[k] = make([]f64, nr, ta)
+		for r, i in rows {fr.extra[k][i], _ = w.column_at_numeric(s, r)}
 	}
-	return res, true
+	fr.labels = used[:]
+	return fr, true
 }
+
 
 mixed_destroy :: proc(r: ^Mixed_Result, allocator := context.allocator) {
 	for s in r.names {delete(s, allocator)}

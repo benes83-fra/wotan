@@ -13,7 +13,7 @@ The `stats` package holds classical statistics:
 - **Quantile, robust, ordinal and multinomial regression:** exact quantile regression with R's standard errors, M-estimation with four ψ functions, ordered logit, probit and other cumulative link models, and the multinomial logit.
 - **Count, censored, bounded, survival and clustered regression:** zero-inflated and hurdle count models, Tobit, beta regression, parametric survival (accelerated failure time) models with right, left and interval censoring, and generalized estimating equations.
 - **Survival analysis:** Kaplan-Meier and Nelson-Aalen curves with confidence intervals, log-rank tests with several weightings, Cox proportional hazards regression with time-varying covariates, case weights and robust variances, Cox residuals and the test of proportional hazards, and competing risks: cumulative incidence, Gray's test and Fine-Gray regression.
-- **Linear mixed models:** regression for grouped data with random intercepts and slopes, fitted by REML or ML.
+- **Mixed models:** regression for grouped data with random intercepts and slopes; linear models fitted by REML or ML, binomial and Poisson models (GLMMs) by the Laplace approximation or adaptive quadrature.
 - **Effect sizes and equivalence tests:** standardized mean differences, η², ω² and ε², Cramér's V, odds ratios, risk ratios and risk differences, all with confidence intervals; equivalence tests (TOST) for means and proportions.
 - **Stratified tables and robust statistics:** the Cochran-Mantel-Haenszel and Breslow-Day tests; trimmed means and Yuen's tests, the MAD, Qn and Sn scale estimators, and Huber and Tukey M-estimators.
 - **Meta-analysis:** fixed- and random-effects models with seven estimators of the between-study variance, meta-regression, subgroups, effect sizes from summary data, Mantel-Haenszel and Peto pooling, tests for small-study effects, trim-and-fill, forest and funnel plots.
@@ -53,7 +53,7 @@ All of it matches scipy.stats, statsmodels and R, at their accuracy or better.
 23. [Kernel density estimation](#23-kernel-density-estimation)
 24. [Generalized linear models](#24-generalized-linear-models)
 25. [Survival analysis](#25-survival-analysis)
-26. [Linear mixed models](#26-linear-mixed-models)
+26. [Linear and generalized linear mixed models](#26-linear-and-generalized-linear-mixed-models)
 27. [Effect sizes with confidence intervals](#27-effect-sizes-with-confidence-intervals)
 28. [Equivalence tests](#28-equivalence-tests)
 29. [Stratified 2 x 2 tables](#29-stratified-2-x-2-tables)
@@ -1958,7 +1958,7 @@ Prediction and output:
 
 The covariates are centred before fitting, so values far from zero (near 10^6) lose no digits in the information matrix. The partial likelihood, score and information are summed with compensated sums. Newton's method stops after a step below 1e-8 has been followed by one more step, which leaves the coefficients at full double precision.
 
-## 26. Linear mixed models
+## 26. Linear and generalized linear mixed models
 
 A linear mixed model is a regression for grouped data: repeated measurements of the same pigs, pupils in the same schools, readings from the same machines. Observations in one group share effects that a plain regression would treat as independent noise. The model is
 
@@ -2087,6 +2087,116 @@ Free `pred` and `pop` with `delete` (or pass an allocator).
 ```odin
 fit, ok := st.mixed_from_df(&df, "Weight", {"Time"}, "Pig", {"Time"})
 ```
+
+### Generalized linear mixed models
+
+`glmm` is the same model for binomial and Poisson responses, as R's `lme4::glmer`: the mean of y given the group's random effects b_g follows a GLM,
+
+```
+g(E[y | b]) = X β + Z b_g + offset,    b_g ~ N(0, Ψ) per group,
+```
+
+with g the link function. The likelihood integrates over the random effects, and has no closed form. It is approximated per group, around the most likely value of the group's random effects:
+- **Laplace** (the default, lme4's `nAGQ = 1`): a normal approximation to the integrand at its peak. It is accurate when each group has many observations or moderately many events.
+- **Adaptive Gauss-Hermite quadrature** with `n_agq` nodes (lme4's `nAGQ`): the integral by quadrature centred and scaled at the peak; more nodes, more accuracy. It works with one random effect only (a random intercept), as in lme4. With 0/1 data and small groups the Laplace approximation can understate the variance; 10 to 25 nodes then give the maximum-likelihood estimate to many digits.
+
+```odin
+res, ok := st.glmm(y, {x1}, {"x1"}, groups, nil, nil, .Binomial)               // random intercept, logit link
+res, ok := st.glmm(y, {x1}, {"x1"}, groups, {x1}, {"x1"}, .Poisson)           // intercept and slope on x1 vary by group
+res, ok := st.glmm(y, {x1}, {"x1"}, groups, nil, nil, .Binomial, {n_agq = 25}) // quadrature
+```
+
+The approximate deviance is minimised over the fixed effects and the random-effects covariance together, with its exact gradient, to the minimum itself. lme4 stops at the tolerance of its derivative-free optimiser, so its estimates agree with these to 3 or 4 digits.
+
+`Glmm_Options`:
+- `link`: for `.Binomial` `.Logit` (default), `.Probit` or `.Cloglog`; for `.Poisson` `.Log` (default), `.Identity` or `.Sqrt`.
+- `trials`: binomial trials per observation; y then counts the successes, as in `glm`. Without it, y is 0/1 or a proportion.
+- `offset`: added to the linear predictor, such as the log of the exposure for rates.
+- `n_agq`: 0 or 1 for Laplace, more for quadrature.
+- `no_intercept`, `no_random_intercept`, `confidence` and `max_iter` (Newton iterations, default 100) as for `mixed_lm`.
+
+`ok` is false for invalid input, including another family, a link the family lacks, and quadrature with more than one random effect.
+
+`Glmm_Result` has the fields of `Mixed_Result` that apply, and:
+
+| Field | Meaning |
+|---|---|
+| `params`, `std_errors`, `statistics`, `p_values`, `ci_low`, `ci_high` | fixed effects with Wald z-tests and intervals |
+| `cov` | covariance of the fixed effects: the fixed-effect block of 2 H⁻¹, H the Hessian of the deviance in all parameters (lme4's `vcov`). When a variance is 0 and H is singular, the inverse of the fixed-effect block alone. |
+| `cov_random`, `theta` | Ψ and its Cholesky factor (lme4's `theta`); there is no residual variance |
+| `random_effects` | the conditional modes of b_g (lme4's `ranef`), one row per group |
+| `fitted`, `linear_predictor` | μ and η of every observation, with its group's random effects |
+| `log_likelihood`, `deviance`, `aic`, `bic` | the approximate log-likelihood with the binomial and Poisson constants, as lme4's `logLik` |
+| `n_agq`, `link`, `iterations`, `converged` | |
+
+### Example: contagious bovine pleuropneumonia
+
+The cbpp data of lme4: new cases of the disease among the cattle of 15 Ethiopian herds, at 4 visits. The herds differ in their risk, so each gets a random intercept:
+
+```odin
+// cbpp (R's lme4): new cases of contagious bovine pleuropneumonia among
+// `size` zebu cattle of 15 herds in Ethiopia, at 4 visits
+herd := []int{1, 1, 1, 1, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 6, 6, 6, 6, 7, 7, 7, 7, 8, 9, 9, 9, 9, 10, 10, 10, 10, 11, 11, 11, 11, 12, 12, 12, 12, 13, 13, 13, 13, 14, 14, 14, 14, 15, 15, 15, 15}
+period := []int{1, 2, 3, 4, 1, 2, 3, 1, 2, 3, 4, 1, 2, 3, 4, 1, 2, 3, 4, 1, 2, 3, 4, 1, 2, 3, 4, 1, 1, 2, 3, 4, 1, 2, 3, 4, 1, 2, 3, 4, 1, 2, 3, 4, 1, 2, 3, 4, 1, 2, 3, 4, 1, 2, 3, 4}
+incidence := []f64{2, 3, 4, 0, 3, 1, 1, 8, 2, 0, 2, 2, 0, 2, 0, 5, 0, 0, 1, 3, 0, 0, 1, 8, 1, 3, 0, 12, 2, 0, 0, 0, 1, 1, 0, 2, 0, 5, 3, 1, 2, 1, 0, 0, 1, 2, 0, 0, 11, 0, 0, 0, 1, 1, 1, 0}
+size := []f64{14, 12, 9, 5, 22, 18, 21, 22, 16, 16, 20, 10, 10, 9, 6, 18, 25, 24, 4, 17, 17, 18, 20, 16, 10, 9, 5, 34, 9, 6, 8, 6, 22, 22, 18, 22, 25, 27, 22, 22, 10, 8, 6, 5, 21, 24, 19, 23, 19, 2, 3, 2, 19, 15, 15, 15}
+n := len(herd)
+p2, p3, p4 := make([]f64, n), make([]f64, n), make([]f64, n)
+for v, i in period {
+    p2[i] = 1 if v == 2 else 0
+    p3[i] = 1 if v == 3 else 0
+    p4[i] = 1 if v == 4 else 0
+}
+x := [][]f64{p2, p3, p4}
+names := []string{"period2", "period3", "period4"}
+
+res, ok := st.glmm(incidence, x, names, herd, nil, nil, .Binomial, {trials = size})
+defer st.glmm_destroy(&res)
+fmt.println(st.glmm_summary(&res, context.temp_allocator))
+
+q25, _ := st.glmm(incidence, x, names, herd, nil, nil, .Binomial, {trials = size, n_agq = 25})
+defer st.glmm_destroy(&q25)
+fmt.printf("25 nodes: period4 %.4f (se %.4f), herd variance %.4f, log-likelihood %.4f\n",
+    q25.params[3], q25.std_errors[3], q25.cov_random[0], q25.log_likelihood)
+```
+
+```
+Generalized linear mixed model: Binomial, Logit link (Laplace approximation)
+Observations: 56    Groups: 15
+Log-likelihood: -92.0263    Deviance: 184.053    AIC: 194.053    BIC: 204.179
+Iterations: 11
+                     coef     std err         z     P>|z|      [lower      upper]
+Intercept          -1.399      0.2325    -6.016  1.79e-09      -1.854     -0.9429
+period2           -0.9923      0.3066    -3.236   0.00121      -1.593     -0.3913
+period3            -1.129      0.3266    -3.455  0.000549      -1.769     -0.4885
+period4             -1.58      0.4274    -3.697  0.000218      -2.418     -0.7426
+Random effects (variance / covariance):
+Intercept Var      0.4125
+
+25 nodes: period4 -1.5795 (se 0.4276), herd variance 0.4193, log-likelihood -91.9834
+```
+
+The risk falls after the first visit: in period 4 the odds of a new case are exp(−1.58) ≈ 0.21 times those of period 1. The herds differ with a standard deviation of √0.4125 ≈ 0.64 on the log-odds scale. lme4 prints −1.3983, −0.9919, −1.1282, −1.5797, a variance of 0.4123, AIC 194.1 and BIC 204.2. With these herds of 9 to 34 animals, quadrature changes the estimates only in the third digit.
+
+### Prediction and tests
+
+`glmm_predict(&res, x, groups, z, offset, response)` gives μ (or η with `response = false`) for new rows. With `groups` (and the random-slope columns `z`), each row gets its group's conditional modes; without, or for a group not in the fit, b = 0, the prediction for a typical group:
+
+```odin
+// risk in period 1: a typical herd (b = 0), and herds 1, 8 and 15
+one := [][]f64{{0, 0, 0}, {0, 0, 0}, {0, 0, 0}}
+typical, _ := st.glmm_predict(&res, one)
+defer delete(typical)
+own, _ := st.glmm_predict(&res, one, []int{1, 8, 15})
+defer delete(own)
+fmt.printf("period 1: typical herd %.3f; herds 1, 8, 15: %.3f\n", typical[0], own)
+```
+
+```
+period 1: typical herd 0.198; herds 1, 8, 15: [0.308, 0.310, 0.127]
+```
+
+`glmm_lr_test(&restricted, &full)` compares nested fits by their likelihood ratio, with the difference in the number of parameters as degrees of freedom. Both fits need the same observations, family, link and approximation. `glmm_summary(&res)` gives the table above. `glmm_from_df(&df, response, predictors, group, random_slopes, family, options, trials, offset)` takes DataFrame columns as `mixed_from_df` does, and the trials and offset as column names. Free a result with `glmm_destroy`.
 
 ## 27. Effect sizes with confidence intervals
 
@@ -4983,6 +5093,36 @@ The dietox fits agree with lme4's printed results to the digits shown, up to the
 
 `stats_mixed_test` checks the dietox fits and four generated designs against the 50-digit references with a tolerance of 1e-9. It also checks lme4's printed dietox values, the DataFrame entry, prediction, the likelihood-ratio test, the summary and the conventions.
 
+### Generalized linear mixed models
+
+10 fits were compared with an independent implementation in Python (NumPy and SciPy) of the same approximations:
+- **Laplace:** each group's mode found by Newton steps, with the log determinant from the Fisher weights, as in lme4.
+- **Adaptive Gauss-Hermite quadrature:** around the same mode.
+
+The reference optimises the deviance by BFGS and Newton steps. Its standard errors are the β block of twice the inverse of a Richardson-extrapolated Hessian of the deviance in (θ, β). The fits covered:
+- R's cbpp (binomial with trials): Laplace, 5 and 25 nodes;
+- mlmRev's Contraception (1934 women in 60 districts): random intercepts with the logit, probit and cloglog links, and a logit random intercept with an urban slope;
+- MASS's epil (Poisson, 59 patients): Laplace, 9 nodes, and a random intercept with a slope.
+
+Agreement, worst case:
+
+| Quantity | Relative error |
+|---|---|
+| Fixed effects | 2.8e-8 |
+| Random-effects covariance | 3.8e-9 |
+| Log-likelihood | 2.7e-15 |
+| Standard errors | 1.7e-6 |
+
+The standard errors are limited by the finite differences of the reference; across step sizes the values here are stable to 1e-11. For probit and cloglog, the reference was Newton-polished from the estimate here. There its gradient was already zero (7e-8 in scaled units), and the polish moved the estimates by at most 3e-9.
+
+With 25 nodes, the cbpp log-likelihood equals the exact marginal likelihood (an adaptive integral over each herd with SciPy's `quad`) to 14 digits.
+
+lme4's printed cbpp fit agrees within its optimiser's tolerance: estimates within 1e-3, the herd variance 0.4123 against 0.4125 here, AIC 194.1 and BIC 204.2. Its printed standard errors (0.2312 to 0.4220) are about 1% smaller than the values here. They treat θ as known. The values here are the β block of the inverse of the full Hessian, which includes the uncertainty of θ; this is lme4's `vcov` with `use.hessian = TRUE`.
+
+When the groups are also a fixed effect, θ goes to 0 (4e-44) and the estimates, standard errors and log-likelihood equal those of `glm` to 1e-11.
+
+`stats_glmm_test` checks the 10 reference fits (estimates to 1e-7, standard errors to 3e-6) and the exact cbpp integral. It also checks lme4's printed cbpp fit, the boundary case, `glmm_from_df`, prediction, the likelihood-ratio test and invalid input.
+
 ### Power analysis and noncentral distributions
 
 1,785 values of the noncentral t, chi-squared and F distributions were compared with 50- to 700-digit references computed with mpmath:
@@ -5369,6 +5509,11 @@ Types: `Km_Conf_Type`, `Km_Options`, `Km_Result`, `Rmst_Result`, `Logrank_Weight
 | `mixed_lr_test(&restricted, &full)` | `Test_Result` of the likelihood-ratio test |
 | `mixed_predict(&res, x, groups, z)` | X beta for new rows, plus the groups' random effects when `groups` is given |
 | `mixed_summary(&res)` | the summary table as a string |
+| `glmm(y, x, names, groups, z, z_names, family, options)` | `Glmm_Result` of a binomial or Poisson GLMM; free with `glmm_destroy` |
+| `glmm_from_df(&df, response, predictors, group, random_slopes, family, options, trials, offset)` | `Glmm_Result` from DataFrame columns |
+| `glmm_predict(&res, x, groups, z, offset, response)` | μ (or η) for new rows, with the groups' conditional modes when `groups` is given |
+| `glmm_lr_test(&restricted, &full)` | `Test_Result` of the likelihood-ratio test |
+| `glmm_summary(&res)` | the summary table as a string |
 
 Types: `Mixed_Method`, `Mixed_Options`, `Mixed_Result`.
 
