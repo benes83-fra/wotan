@@ -228,6 +228,13 @@ Bootstrap_Method :: enum {
 	Basic, // reverse percentile: 2 θ̂ - the percentile interval
 }
 
+// How a resample is drawn from a sample of n values.
+Bootstrap_Resample :: enum {
+	IID, // n values with replacement (the default)
+	Moving_Block, // Künsch's moving blocks: blocks of block_size consecutive values, each starting anywhere, until n are drawn
+	Stationary, // Politis and Romano's stationary bootstrap: blocks of geometric length (mean block_size), wrapping around the end
+}
+
 Bootstrap_Result :: struct {
 	statistic:              f64, // on the observed data
 	ci_low, ci_high:        f64,
@@ -252,12 +259,19 @@ Bootstrap_Result :: struct {
 // BCa interval is NaN when the whole distribution lies on one side of the
 // observed statistic or the jackknife values are all equal (as in scipy).
 //
+// For dependent data, such as a time series, `resample` draws blocks of
+// consecutive values instead (Moving_Block, Stationary), which keep the
+// dependence within a block; block_size should exceed the range of the
+// dependence. With `paired`, every sample takes the same blocks. BCa
+// assumes independent observations, so blocks need Percentile or Basic.
+//
 // parallel = true draws and evaluates the resamples on several threads (see
 // the top of the file).
 //
 // ok = false: no sample, a sample with fewer than 2 values, a non-finite
 // value, unequal lengths with `paired`, n_resamples < 2, a confidence level
-// outside (0, 1) or a nil statistic.
+// outside (0, 1), a nil statistic, BCa with blocks, or a block_size below 1
+// or (Moving_Block) above a sample's length.
 bootstrap :: proc(
 	samples: [][]f64,
 	statistic: Statistic_Proc,
@@ -268,6 +282,8 @@ bootstrap :: proc(
 	paired := false,
 	keep_distribution := false,
 	parallel := false,
+	resample := Bootstrap_Resample.IID,
+	block_size := 1,
 	allocator := context.allocator,
 ) -> (
 	res: Bootstrap_Result,
@@ -275,12 +291,18 @@ bootstrap :: proc(
 ) {
 	if !_bootstrap_valid(samples, statistic, confidence, paired) ||
 	   n_resamples < 2 {return {}, false}
+	if resample != .IID {
+		if method == .BCa || block_size < 1 {return {}, false}
+		for s in samples {if resample == .Moving_Block && block_size > len(s) {return {}, false}}
+	}
 	w.TEMP_GUARD(ignore = _is_temp(allocator))
 	Job :: struct {
 		samples:   [][]f64,
 		statistic: Statistic_Proc,
 		user_data: rawptr,
 		paired:    bool,
+		resample:  Bootstrap_Resample,
+		block:     int,
 		dist:      []f64,
 		seeds:     []u64,
 	}
@@ -289,6 +311,8 @@ bootstrap :: proc(
 		statistic = statistic,
 		user_data = user_data,
 		paired    = paired,
+		resample  = resample,
+		block     = block_size,
 		dist      = make([]f64, n_resamples, context.temp_allocator),
 		seeds     = _block_seeds(n_resamples),
 	}
@@ -298,21 +322,25 @@ bootstrap :: proc(
 		samples := jb.samples
 		k, n := len(samples), len(samples[0])
 		work := make([][]f64, k, context.temp_allocator)
-		for s, j in samples {work[j] = make([]f64, len(s), context.temp_allocator)}
+		longest := 0
+		for s, j in samples {
+			work[j] = make([]f64, len(s), context.temp_allocator)
+			longest = max(longest, len(s))
+		}
+		idx := make([]int, longest, context.temp_allocator)
 		for blk in begin ..< end {
 			w.TEMP_GUARD()
 			state := rand.create(jb.seeds[blk])
 			context.random_generator = rand.default_random_generator(&state)
 			for b in blk * _RNG_BLOCK ..< min(len(jb.dist), (blk + 1) * _RNG_BLOCK) {
 				if jb.paired {
-					for i in 0 ..< n {
-						r := rand.int_max(n)
-						for j in 0 ..< k {work[j][i] = samples[j][r]}
-					}
+					_resample_indices(idx[:n], jb.resample, jb.block)
+					for j in 0 ..< k {for i in 0 ..< n {work[j][i] = samples[j][idx[i]]}}
 				} else {
 					for s, j in samples {
 						m := len(s)
-						for i in 0 ..< m {work[j][i] = s[rand.int_max(m)]}
+						_resample_indices(idx[:m], jb.resample, jb.block)
+						for i in 0 ..< m {work[j][i] = s[idx[i]]}
 					}
 				}
 				jb.dist[b] = jb.statistic(work, jb.user_data)
@@ -750,6 +778,30 @@ _stat_pearson_r :: proc(s: [][]f64, _: rawptr) -> f64 {
 
 // ---------------------------------------------------------------------------
 // internals: bootstrap
+
+// the observations of one resample of len(idx) values, from
+// context.random_generator
+@(private)
+_resample_indices :: proc(idx: []int, scheme: Bootstrap_Resample, block: int) {
+	n := len(idx)
+	switch scheme {
+	case .IID:
+		for i in 0 ..< n {idx[i] = rand.int_max(n)}
+	case .Moving_Block:
+		for i := 0; i < n; {
+			start := rand.int_max(n - block + 1)
+			for j in 0 ..< min(block, n - i) {idx[i] = start + j; i += 1}
+		}
+	case .Stationary:
+		// a new block with probability 1 / block, else the next value (circular)
+		p := 1 / f64(block)
+		pos := rand.int_max(n)
+		for i in 0 ..< n {
+			if i > 0 {pos = rand.int_max(n) if rand.float64() < p else (pos + 1) % n}
+			idx[i] = pos
+		}
+	}
+}
 
 @(private)
 _bootstrap_valid :: proc(

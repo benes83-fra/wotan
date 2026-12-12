@@ -191,51 +191,27 @@ extract_numeric_matrix :: proc(
 
 	return out
 }
-// Sample covariance with ddof = 1 (numpy.cov(data, rowvar=False))
+// Sample covariance with ddof = 1 (numpy.cov(data, rowvar=False)): linalg.covariance
+// on the rows; NaN for a single row, empty for no rows or columns
 covariance_matrix :: proc(data: [][]f64, allocator: mem.Allocator = context.allocator) -> [][]f64 {
 	rows := len(data)
-	if rows == 0 {
+	if rows == 0 || len(data[0]) == 0 {
 		return [][]f64{}
 	}
-	cols := len(data[0])
-	if cols == 0 {
-		return [][]f64{}
+	if rows < 2 {
+		cols := len(data[0])
+		nan := make([][]f64, cols, allocator)
+		for &row in nan {
+			row = make([]f64, cols, allocator)
+			for &v in row {v = math.nan_f64()}
+		}
+		return nan
 	}
-
-	// Step 1: Center the data (subtract column means)
-	// We do this in the new linalg format for efficiency
 	X := _to_linalg_matrix(data, context.temp_allocator)
 	defer l.matrix_free(&X)
-
-	// Compute column means
-	means := make([]f64, cols, context.temp_allocator)
-	for j in 0 ..< cols {
-		sum := 0.0
-		for i in 0 ..< rows {
-			sum += X.data[i * cols + j]
-		}
-		means[j] = sum / f64(rows)
-	}
-
-	// Center X in-place: X[i,j] -= means[j]
-	for j in 0 ..< cols {
-		for i in 0 ..< rows {
-			X.data[i * cols + j] -= means[j]
-		}
-	}
-
-	// Step 2: Compute covariance = (Xᵀ X) / (n - 1) using optimized xtx_simd
-	cov_linalg := l.xtx_simd(&X, allocator) // This is the SIMD-optimized version!
-	defer l.matrix_free(&cov_linalg)
-
-	// Scale by 1/(n-1)
-	scale := 1.0 / f64(rows - 1)
-	for i in 0 ..< cols * cols {
-		cov_linalg.data[i] *= scale
-	}
-
-	// Step 3: Convert back to [][]f64 for API compatibility
-	return _from_linalg_matrix(&cov_linalg, allocator)
+	cov := l.covariance(&X, context.temp_allocator)
+	defer l.matrix_free(&cov)
+	return _from_linalg_matrix(&cov, allocator)
 }
 extract_cov_matrix_row :: proc(
 	cov_df: ^w.DataFrame,

@@ -1432,6 +1432,45 @@ The first two tests are exact. The two-sided p-value of the means is 7/429 = 0.0
 
 **Speed and threads.** The statistic is called once per rearrangement or resample, so the cost is n_resamples times that of the statistic. With `parallel = true`, `permutation_test` and `bootstrap` evaluate the random rearrangements and resamples on several threads, with the same result as without it. Your statistic is then called from several threads at once, each with that thread's context (allocator and temp allocator), so it must not change shared state, `user_data` included. The three prebuilt permutation tests always run in parallel; exact enumerations run on one thread. On the test machine (16 threads), a permutation test of two samples of 50 with 9999 rearrangements takes about 9 ms on one thread and 1.4 ms in parallel, and a BCa bootstrap of 9999 resamples of 50 values 4 ms and 0.8 ms. Scratch memory comes from `context.temp_allocator` and is released before they return; the statistic may use the temp allocator too.
 
+### Dependent data: block bootstraps
+
+Resampling single observations assumes they are independent. For a time series, whose neighbouring values are alike, it understates the uncertainty. `resample = .Moving_Block` draws blocks of `block_size` consecutive values (Künsch), each starting anywhere in the series, until n values are drawn. `.Stationary` draws blocks of random length with mean `block_size`, wrapping around the end of the series (Politis and Romano). The dependence within a block is kept. Choose `block_size` longer than the range of the dependence. With `paired`, every sample takes the same blocks. BCa assumes independent observations, so use `.Percentile` or `.Basic` with blocks.
+
+The mean annual flow of the Nile over a century, where wet and dry years come in runs:
+
+```odin
+mean :: proc(s: [][]f64, _: rawptr) -> f64 {
+    m := 0.0
+    for v in s[0] {m += v}
+    return m / f64(len(s[0]))
+}
+
+main :: proc() {
+    gen := rand.create(7)
+    context.random_generator = rand.default_random_generator(&gen)
+
+    // annual flow of the Nile at Aswan, 1871-1970 (10^8 m³)
+    nile := []f64{1120, 1160, 963, 1210, 1160, 1160, 813, 1230, 1370, 1140, 995, 935, 1110, 994, 1020, 960, 1180, 799, 958, 1140, 1100, 1210, 1150, 1250, 1260, 1220, 1030, 1100, 774, 840, 874, 694, 940, 833, 701, 916, 692, 1020, 1050, 969, 831, 726, 456, 824, 702, 1120, 1100, 832, 764, 821, 768, 845, 864, 862, 698, 845, 744, 796, 1040, 759, 781, 865, 845, 944, 984, 897, 822, 1010, 771, 676, 649, 846, 812, 742, 801, 1040, 860, 874, 848, 890, 744, 749, 838, 1050, 918, 986, 797, 923, 975, 815, 1020, 906, 901, 1170, 912, 746, 919, 718, 714, 740}
+    s := [][]f64{nile}
+    iid, _ := st.bootstrap(s, mean, method = .Percentile)
+    blk, _ := st.bootstrap(s, mean, method = .Percentile, resample = .Moving_Block, block_size = 10)
+    sta, _ := st.bootstrap(s, mean, method = .Percentile, resample = .Stationary, block_size = 10)
+    fmt.printf("mean %.1f\n", iid.statistic)
+    fmt.printf("iid:          se %.1f  95%% [%.1f, %.1f]\n", iid.standard_error, iid.ci_low, iid.ci_high)
+    fmt.printf("moving block: se %.1f  95%% [%.1f, %.1f]\n", blk.standard_error, blk.ci_low, blk.ci_high)
+    fmt.printf("stationary:   se %.1f  95%% [%.1f, %.1f]\n", sta.standard_error, sta.ci_low, sta.ci_high)
+}
+```
+
+```
+mean 919.4
+iid:          se 16.8  95% [887.4, 953.2]
+moving block: se 32.0  95% [858.6, 981.2]
+stationary:   se 35.2  95% [855.5, 992.9]
+```
+
+The iid bootstrap gives the textbook s/√n; blocks of ten years double it, in line with a Newey-West standard error of the mean (29 to 39 for 5 to 15 lags, statsmodels).
+
 ## 23. Kernel density estimation
 
 A kernel density estimate is a smooth version of a histogram. It places a small bump, the *kernel*, on every observation and averages them. The width of the bumps, the *bandwidth*, decides how smooth the result is. Too small a bandwidth gives a spike at every observation; too large a bandwidth hides the shape of the data, such as two peaks. Choosing the bandwidth matters far more than choosing the kernel.
@@ -4886,7 +4925,7 @@ The statistic itself is your own procedure, so its rounding is yours as well. Th
 
 Bootstrap coverage in 1000 simulated samples of 30, at 95%: for the mean of normal data, BCa 0.942, percentile 0.932, basic 0.943. For the mean of exponential data, BCa 0.937, percentile 0.916, basic 0.904. Under the null hypothesis, Monte Carlo p-values fell at or below 0.05 in 4.5% to 5.0% of 1000 runs.
 
-`stats_resampling_test` checks exact p-values on Student's sleep data, decimals with tied splits, a correlation and user statistics of one to three samples. It also checks Monte Carlo p-values against exact ones, bootstrap intervals against exact references, reproducibility from a seed, BCa coverage, and the conventions. `stats_parallel_test` checks that every multi-threaded loop gives the same bits on one thread and on all: random permutations of each type and bootstrap resamples (also with `parallel` off), `parallel_analysis`, the lattice rule of `mvn_cdf` and `mvt_cdf`, the kernel density evaluations and `distances` (also against a direct double loop).
+`stats_resampling_test` checks exact p-values on Student's sleep data, decimals with tied splits, a correlation and user statistics of one to three samples. It also checks Monte Carlo p-values against exact ones, bootstrap intervals against exact references, reproducibility from a seed, BCa coverage, and the conventions. The moving-block and stationary bootstraps are checked in `step5_reference_test`: on an AR(0.5) series they raise the standard error of the mean well above the iid one, as they should, and BCa with blocks is rejected. `stats_parallel_test` checks that every multi-threaded loop gives the same bits on one thread and on all: random permutations of each type and bootstrap resamples (also with `parallel` off), `parallel_analysis`, the lattice rule of `mvn_cdf` and `mvt_cdf`, the kernel density evaluations and `distances` (also against a direct double loop).
 
 ### Kernel density estimation
 
@@ -5268,7 +5307,7 @@ Types: `Kappa_Weights`, `Kappa_Result`, `Fleiss_Method`, `Fleiss_Result`, `Alpha
 | `permutation_test_means(x, y, alternative, n_resamples)` | mean(x) - mean(y), independent samples |
 | `permutation_test_paired(x, y, alternative, n_resamples)` | mean of x[i] - y[i], signs exchanged |
 | `permutation_test_correlation(x, y, alternative, n_resamples)` | Pearson's r, pairings exchanged |
-| `bootstrap(samples, statistic, user_data, confidence, method, n_resamples, paired, keep_distribution, parallel)` | `Bootstrap_Result{statistic, ci_low, ci_high, standard_error, bootstrap_distribution}`; `method` is `.BCa`, `.Percentile` or `.Basic` |
+| `bootstrap(samples, statistic, user_data, confidence, method, n_resamples, paired, keep_distribution, parallel, resample, block_size)` | `Bootstrap_Result{statistic, ci_low, ci_high, standard_error, bootstrap_distribution}`; `method` is `.BCa`, `.Percentile` or `.Basic`; `resample` is `.IID`, `.Moving_Block` or `.Stationary` |
 | `bootstrap_interval(samples, statistic, distribution, user_data, confidence, method, paired)` | `Bootstrap_Result` from a given bootstrap distribution |
 
 Types: `Statistic_Proc`, `Permutation_Type`, `Permutation_Result`, `Bootstrap_Method`, `Bootstrap_Result`; constant `PERMUTATION_ALL`.

@@ -1,8 +1,10 @@
 package tests
 
 import ts "../wotan/analytics"
+import st "../wotan/stats"
 import "core:fmt"
 import "core:math"
+import "core:math/rand"
 import "core:mem"
 
 // Step-5 tools vs statsmodels 0.13.5 / scipy 1.10:
@@ -2903,49 +2905,6 @@ BOOT := [?]f64 {
 	2.3029773921492764,
 }
 @(private = "file")
-JACK := [?]f64 {
-	2.1940126540634046,
-	2.0914056197190583,
-	2.2014978407038504,
-	2.1551032707213236,
-	2.2009949506758946,
-	2.1689460821744375,
-	2.2188530237039856,
-	2.196772524042375,
-	2.219111357281302,
-	2.185228350172943,
-	2.179780792836705,
-	2.1191187857440528,
-	2.1175565575424193,
-	2.1705017740497183,
-	2.195174904538967,
-	2.2035902746971545,
-	2.1984696253141047,
-	2.1869657845314925,
-	2.21483567060346,
-	2.193172548500018,
-	2.1831592635061043,
-	2.2254486756377263,
-	2.1915403796447834,
-	2.2231452950208213,
-	2.1962910426321716,
-	2.2178653314021735,
-	2.0775190159221664,
-	2.1536763746378487,
-	2.110818630117049,
-	2.186747911840655,
-	2.192805477241611,
-	2.139481904417878,
-	2.2258560642827465,
-	2.1133963831730402,
-	2.205342609457219,
-	2.2083355652706396,
-	2.220667036775553,
-	1.9768072597210995,
-	2.2278619942207976,
-	2.161153749983153,
-}
-@(private = "file")
 DATA := [?]f64 {
 	1.4825188480491251,
 	5.4841931874786285,
@@ -5694,76 +5653,96 @@ step5_reference_test :: proc(allocator: mem.Allocator) {
 		)
 	}
 
-	// --- bootstrap ---
+	// --- bootstrap: stats.bootstrap_interval on scipy's bootstrap distribution,
+	// stats.bootstrap with iid and block resampling ---
 	{
 		th := 2.1762253089130477
-		lo, hi := ts.bootstrap_interval(th, BOOT[:], JACK[:], 0.95, .BCa)
+		mean :: proc(s: [][]f64, _: rawptr) -> f64 {
+			m := 0.0
+			for v in s[0] {m += v}
+			return m / f64(len(s[0]))
+		}
+		data := [1][]f64{DATA[:]}
+		bca, _ := st.bootstrap_interval(data[:], mean, BOOT[:])
 		expect(
 			&passed,
 			&total,
-			near(lo, 1.6935653154189219, 1e-12) && near(hi, 2.913448101004998, 1e-12),
-			"bootstrap BCa interval = scipy (same bootstrap distribution)",
+			near(bca.statistic, th, 1e-15) &&
+			near(bca.ci_low, 1.6935653154189219, 1e-12) &&
+			near(bca.ci_high, 2.913448101004998, 1e-12),
+			"bootstrap BCa interval = scipy (same bootstrap distribution, jackknife from the data)",
 		)
-		lo, hi = ts.bootstrap_interval(th, BOOT[:], nil, 0.95, .Percentile)
-		lo2, hi2 := ts.bootstrap_interval(th, BOOT[:], nil, 0.95, .Basic)
+		pc, _ := st.bootstrap_interval(data[:], mean, BOOT[:], method = .Percentile)
+		bs, _ := st.bootstrap_interval(data[:], mean, BOOT[:], method = .Basic)
 		expect(
 			&passed,
 			&total,
-			near(lo, 1.6273541250629573, 1e-12) &&
-			near(hi, 2.8198142569080917, 1e-12) &&
-			near(lo2, 1.5326363609180036, 1e-12) &&
-			near(hi2, 2.725096492763138, 1e-12),
+			near(pc.ci_low, 1.6273541250629573, 1e-12) &&
+			near(pc.ci_high, 2.8198142569080917, 1e-12) &&
+			near(bs.ci_low, 1.5326363609180036, 1e-12) &&
+			near(bs.ci_high, 2.725096492763138, 1e-12),
 			"bootstrap percentile and basic intervals = scipy",
 		)
-		mean :: proc(x: []f64, _: rawptr) -> f64 {
-			s := 0.0
-			for v in x {s += v}
-			return s / f64(len(x))
+		seeded :: proc(
+			s: [][]f64,
+			stat: st.Statistic_Proc,
+			seed: u64,
+			n_resamples: int,
+			method := st.Bootstrap_Method.BCa,
+			resample := st.Bootstrap_Resample.IID,
+			block_size := 1,
+		) -> st.Bootstrap_Result {
+			g := rand.create(seed)
+			context.random_generator = rand.default_random_generator(&g)
+			r, _ := st.bootstrap(
+				s,
+				stat,
+				method = method,
+				n_resamples = n_resamples,
+				resample = resample,
+				block_size = block_size,
+			)
+			return r
 		}
-		r1 := ts.bootstrap_ci(DATA[:], mean, n_resamples = 4000, seed = 7)
-		r2 := ts.bootstrap_ci(DATA[:], mean, n_resamples = 4000, seed = 7)
+		r1 := seeded(data[:], mean, 7, 4000)
+		r2 := seeded(data[:], mean, 7, 4000)
 		ok :=
-			r1.low == r2.low &&
-			r1.high == r2.high &&
-			r1.low < th &&
-			th < r1.high &&
+			r1.ci_low == r2.ci_low &&
+			r1.ci_high == r2.ci_high &&
+			r1.ci_low < th &&
+			th < r1.ci_high &&
 			near(r1.standard_error, 0.312094917250459, 0.08)
 		expect(
 			&passed,
 			&total,
 			ok,
 			fmt.tprintf(
-				"bootstrap_ci (BCa, seeded): reproducible, contains the mean, SE %.4f ≈ s/√n",
+				"bootstrap (BCa, seeded): reproducible, contains the mean, SE %.4f ≈ s/√n",
 				r1.standard_error,
 			),
 		)
 		// dependent data: block bootstrap SE of the mean is larger than the iid one for an AR(0.5) series
-		iid := ts.bootstrap_ci(AR[:], mean, n_resamples = 2000, method = .Percentile, seed = 3)
-		blk := ts.bootstrap_ci(
-			AR[:],
+		ar := [1][]f64{AR[:]}
+		iid := seeded(ar[:], mean, 3, 2000, .Percentile)
+		blk := seeded(ar[:], mean, 3, 2000, .Percentile, .Moving_Block, 10)
+		sta := seeded(ar[:], mean, 3, 2000, .Percentile, .Stationary, 10)
+		_, bca_blocks := st.bootstrap(ar[:], mean, resample = .Moving_Block, block_size = 10)
+		_, too_long := st.bootstrap(
+			ar[:],
 			mean,
-			n_resamples = 2000,
 			method = .Percentile,
-			resample = .MovingBlock,
-			block_size = 10,
-			seed = 3,
-		)
-		sta := ts.bootstrap_ci(
-			AR[:],
-			mean,
-			n_resamples = 2000,
-			method = .Percentile,
-			resample = .Stationary,
-			block_size = 10,
-			seed = 3,
+			resample = .Moving_Block,
+			block_size = len(AR) + 1,
 		)
 		expect(
 			&passed,
 			&total,
 			blk.standard_error > 1.3 * iid.standard_error &&
-			sta.standard_error > 1.3 * iid.standard_error,
+			sta.standard_error > 1.3 * iid.standard_error &&
+			!bca_blocks &&
+			!too_long,
 			fmt.tprintf(
-				"block bootstraps capture autocorrelation (SE iid %.3f, moving block %.3f, stationary %.3f)",
+				"block bootstraps capture autocorrelation (SE iid %.3f, moving block %.3f, stationary %.3f); BCa with blocks and blocks longer than the series give ok = false",
 				iid.standard_error,
 				blk.standard_error,
 				sta.standard_error,

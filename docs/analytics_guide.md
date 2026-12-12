@@ -22,7 +22,7 @@ The machine-learning subpackage `wotan/analytics/ML` (regressions, classifiers, 
 12. [VAR and Granger causality](#12-var-and-granger-causality)
 13. [Cointegration](#13-cointegration)
 14. [Kalman filters](#14-kalman-filters)
-15. [Regression diagnostics, bootstrap and optimisation](#15-regression-diagnostics-bootstrap-and-optimisation)
+15. [Regression diagnostics and optimisation](#15-regression-diagnostics-and-optimisation)
 16. [Memory management](#16-memory-management)
 17. [A complete example](#17-a-complete-example)
 18. [Quick reference](#18-quick-reference)
@@ -67,7 +67,7 @@ The package uses three kinds of input:
 
 | Input | Used by |
 |---|---|
-| `[]f64` | Tests, models and filters: ACF, ADF, ARIMA, GARCH, decomposition, bootstrap, ... |
+| `[]f64` | Tests, models and filters: ACF, ADF, ARIMA, GARCH, decomposition, ... |
 | `^w.DataFrame` + column names | Rolling and EWM statistics, rolling covariance and PCA, `df_acf`, `df_pacf`, the volatility helpers |
 | `^l.Matrix(f64)` (n × k, row-major) | VAR, Johansen, ARIMAX regressors, the regression tests |
 
@@ -1108,7 +1108,7 @@ UKF: price 103.0980  var(log price) 0.000078
 
 The control and smoother conventions (which `u[t]` or `F_seq[t]` belongs to which step) are spelled out in the doc comments in [`kalman.odin`](../wotan/analytics/kalman.odin) and checked in [`kalman_test.odin`](../tests/kalman_test.odin).
 
-## 15. Regression diagnostics, bootstrap and optimisation
+## 15. Regression diagnostics and optimisation
 
 **Regression diagnostics.** These tests take the residuals of a regression and, where needed, the regressor matrix (an `l.Matrix(f64)` that includes a constant column). They match statsmodels' `durbin_watson`, `het_breuschpagan`, `het_white`, `acorr_breusch_godfrey` and `het_arch`, and return an `LMTestResult` with the LM statistic, its χ² p-value and the F version. The example fits a straight line to data whose error spread grows with x:
 
@@ -1170,36 +1170,7 @@ Breusch–Pagan and White clearly detect the heteroskedasticity. (In practice yo
 | White | Homoskedastic errors | `white_test(resid, exog)` |
 | ARCH-LM | No ARCH effects | `arch_lm_test(resid, nlags)` |
 
-**Bootstrap.** `bootstrap_ci(data, statistic, ...)` computes a bootstrap confidence interval for any statistic, as `scipy.stats.bootstrap`. The statistic is a `proc(x: []f64, user_data: rawptr) -> f64`. Resampling can be iid, or by moving or stationary blocks for dependent data:
-
-```odin
-mean_stat :: proc(x: []f64, _: rawptr) -> f64 {
-    s := 0.0
-    for v in x {s += v}
-    return s / f64(len(x))
-}
-```
-
-```odin
-x := SALES
-r := ts.bootstrap_ci(x, mean_stat, n_resamples = 2000, seed = 42) // BCa, 95%
-fmt.printf("mean %.4f  95%% CI [%.4f, %.4f]  se %.4f\n", r.theta_hat, r.low, r.high, r.standard_error)
-rp := ts.bootstrap_ci(x, mean_stat, n_resamples = 2000, method = .Percentile, seed = 42)
-fmt.printf("percentile CI [%.4f, %.4f]\n", rp.low, rp.high)
-
-// dependent data: moving blocks of 8 observations
-rb := ts.bootstrap_ci(Y, mean_stat, n_resamples = 2000, method = .Percentile, resample = .MovingBlock, block_size = 8, seed = 42)
-ri := ts.bootstrap_ci(Y, mean_stat, n_resamples = 2000, method = .Percentile, seed = 42)
-fmt.printf("ARMA series mean: iid se %.4f  block se %.4f\n", ri.standard_error, rb.standard_error)
-```
-
-```
-mean 16.2375  95% CI [15.0076, 17.4304]  se 0.6284
-percentile CI [15.0208, 17.4501]
-ARMA series mean: iid se 0.3386  block se 0.8568
-```
-
-The iid bootstrap ignores the strong autocorrelation of the ARMA series and understates the standard error of its mean; blocks keep the dependence. `method` is `.BCa` (default; iid only), `.Percentile` or `.Basic`; `resample` is `.IID`, `.MovingBlock` or `.Stationary`. A `seed` of 0 uses the context's random generator. `bootstrap_ci` allocates nothing you need to free.
+**Bootstrap.** Bootstrap confidence intervals, also by moving or stationary blocks for dependent data such as a time series, are `stats.bootstrap` ([statistics guide, section 22](stats_guide.md#the-bootstrap)).
 
 **Optimisation.** The ARIMA, SARIMA, ARIMAX, Holt–Winters and regime-switching GARCH fits minimise their objectives with `nelder_mead`, and the GARCH fits with L-BFGS; both live in the `optimize` package, which the [optimize guide](optimize_guide.md) covers, together with root finding, Newton's method and finite-difference Hessians for your own objectives.
 
@@ -1358,7 +1329,6 @@ The fit recovers the simulated parameters reasonably well (persistence 0.976 aga
 | Cointegration | `engle_granger`, `johansen_test`, `mackinnon_pvalue`, `mackinnon_critical_values` |
 | Kalman | `kalman_init`, `kalman_predict`, `kalman_update`, `rts_smooth`, `ekf_predict`, `ekf_update`, `ekf_rts_smooth`, `ukf_predict`, `ukf_update`, `ukf_rts_smooth` (and the `_control` variants) |
 | Regression diagnostics | `durbin_watson`, `breusch_godfrey_test`, `breusch_pagan_test`, `white_test`, `arch_lm_test` |
-| Resampling | `bootstrap_ci`, `bootstrap_interval` |
 | Free | `garch_result_free`, `var_free`, `var_lag_selection_free`, `var_irf_free`, `engle_granger_free`, `johansen_free`, `decompose_free`, `holt_winters_free`, `arimax_free`, `destroy_pca_result`, `destroy_matrix`, `destroy_garch_volatility`, `delete` (slices) |
 
 For more examples, see the tests in [`tests/`](../tests/); [`test_catalog.md`](test_catalog.md) maps them to topics. The reference tests, in particular [`stationarity_reference_test.odin`](../tests/stationarity_reference_test.odin), [`arima_contracts_test.odin`](../tests/arima_contracts_test.odin), [`coint_var_reference_test.odin`](../tests/coint_var_reference_test.odin) and [`step5_reference_test.odin`](../tests/step5_reference_test.odin), compare the procedures with statsmodels, SciPy and pandas.
