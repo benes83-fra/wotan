@@ -1,6 +1,7 @@
 package stats
 
 import w "../core"
+import opt "../optimize"
 import "core:fmt"
 import "core:math"
 import "core:mem"
@@ -718,7 +719,7 @@ _ss_prob :: proc(s: ^_Single_Step, lo, hi: f64) -> (prob: f64, ok: bool) {
 @(private = "file")
 _ss_quantile :: proc(s: ^_Single_Step, alt: Alternative, conf: f64) -> f64 {
 	s.alt, s.conf = alt, conf
-	gap :: proc(data: rawptr, c: f64) -> f64 {
+	gap :: proc(c: f64, data: rawptr) -> f64 {
 		s := (^_Single_Step)(data)
 		lo, hi := -c, c
 		if s.alt == .Less {hi = math.inf_f64(1)}
@@ -739,19 +740,20 @@ _ss_quantile :: proc(s: ^_Single_Step, alt: Alternative, conf: f64) -> f64 {
 	}
 	a, b := quant(s.df, tail), quant(s.df, tail / f64(s.q))
 	b = max(b, a + 1e-3)
-	fa, fb := gap(s, a), gap(s, b)
+	fa, fb := gap(a, s), gap(b, s)
 	for fa > 0 && a > 1e-3 {
 		b, fb = a, fa
 		a *= 0.5
-		fa = gap(s, a)
+		fa = gap(a, s)
 	}
 	for fb < 0 && b < 1e3 {
 		a, fa = b, fb
 		b *= 2
-		fb = gap(s, b)
+		fb = gap(b, s)
 	}
 	if math.is_nan(fa) || math.is_nan(fb) || fa > 0 || fb < 0 {return math.nan_f64()}
 	if fa == 0 {return a}
 	if fb == 0 {return b}
-	return _bracket_root_from(gap, s, a, b, fa, fb, 1e-6)
+	r, _ := opt.find_root_from(gap, a, b, fa, fb, s, 1e-6)
+	return r
 }

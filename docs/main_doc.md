@@ -33,7 +33,7 @@ The packages build on each other in layers. Lower layers do not depend on higher
 | `tensor` | `t "wotan/tensor"` | reverse-mode autograd, graph scopes, convolutions, recurrent cells, attention |
 | `nn` | `nn "wotan/nn"` | layers, sequential models, losses, optimizers, GPT, BERT, GAN, VAE, checkpoints; `nn/tokenizers` for BPE and WordPiece |
 | `stats` | `st "wotan/stats"` | probability distributions (densities, tails, quantiles, random draws), the special functions behind them, and hypothesis tests (t, proportions, chi-squared, Fisher, rank, Kolmogorov-Smirnov, normality, variance and correlation tests; multiple-testing corrections), analysis of variance (one-way, Welch, factorial Type I/II/III, Tukey's HSD), generalized linear models (binomial, Poisson, gamma, negative binomial, ...), survival analysis (Kaplan-Meier, log-rank, Cox), linear mixed models and power analysis |
-| `optimize` | `optim "wotan/optimize"` | SGD, Adam, RMSProp, L-BFGS, least squares, learning-rate schedules |
+| `optimize` | `optim "wotan/optimize"` | root finding, scalar minimisation, Newton's method, finite-difference Hessians, Nelder–Mead, L-BFGS, least squares, calibration; SGD, Adam, RMSProp and learning-rate schedules |
 | `analytics` | `ts "wotan/analytics"` | rolling and EW statistics, tests, ARIMA, GARCH, VAR, cointegration, Kalman filters |
 | `analytics/ML` | `ml "wotan/analytics/ML"` | regression, classification, SVMs, trees and ensembles, k-means, scalers, metrics, cross-validation, pipelines |
 | `finance` | `fin "wotan/finance"` | option pricing and simulation, volatility models, curves and bonds, swaps and credit, portfolios, risk, backtests |
@@ -73,6 +73,7 @@ Every example in the guides was compiled and run against the current code, and t
 | [analytics](analytics_guide.md) | rolling and exponentially weighted statistics, covariance and PCA, autocorrelation and stationarity tests, decomposition and smoothing, ARIMA, SARIMA and ARIMAX, GARCH, VAR and Granger causality, cointegration, Kalman filters, regression diagnostics |
 | [machine learning](ml_guide.md) (`analytics/ML`) | from DataFrames to model inputs, linear and regularised regression, Fama–MacBeth, classification, sample weights, SVMs, trees and ensembles, the MLP, k-means, preprocessing, metrics, cross-validation, hyper-parameter search, pipelines, saving models |
 | [neural networks](nn_guide.md) | layers, MLPs, sequential models, losses, optimizers and training loops, GPT, BERT, GAN and VAE, saving and loading, transfer learning, tokenizers |
+| [optimize](optimize_guide.md) | choosing a solver; Newton's method with analytic derivatives; Hessians from a gradient; roots and minima of functions of one variable; Nelder–Mead; pointers to L-BFGS, least squares, calibration and the training optimisers |
 
 ### Finance
 
@@ -165,7 +166,6 @@ A few small packages support the others and have no guide of their own:
 
 | Package | Contents | Documented in |
 |---|---|---|
-| `optimize` | optimizers and learning-rate schedules | [neural networks, section 6](nn_guide.md#6-optimisers-and-training-loops); L-BFGS and least squares in the [ML](ml_guide.md) and [portfolio](finance_portfolio_guide.md) guides |
 | `data` | the MNIST loader | the CNN tests; `scripts/` downloads the data |
 | `util` | the worker pool for parallel loops, quicksort | used internally |
 | `zip_min` | a minimal ZIP reader for the Excel importer | used internally |

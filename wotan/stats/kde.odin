@@ -2,6 +2,7 @@ package stats
 
 import w "../core"
 import la "../linalg"
+import opt "../optimize"
 import "core:math"
 import "core:math/rand"
 import "core:slice"
@@ -389,7 +390,7 @@ kde_bandwidth :: proc(
 				}
 			}
 			if math.is_nan(flo * fhi) {return 0, false}
-			bw = _kde_zeroin(_kde_fsd_fn, &b, lo, hi, flo, fhi)
+			bw, _ = opt.find_root_from(_kde_fsd_fn, lo, hi, flo, fhi, &b)
 		}
 	case .Ucv, .Bcv:
 		b := _kde_bins(x, bins) or_return
@@ -941,7 +942,7 @@ _kde_fsd :: proc(b: ^_Kde_Bins, h: f64) -> f64 {
 }
 
 @(private)
-_kde_fsd_fn :: proc(data: rawptr, h: f64) -> f64 {return _kde_fsd((^_Kde_Bins)(data), h)}
+_kde_fsd_fn :: proc(h: f64, data: rawptr) -> f64 {return _kde_fsd((^_Kde_Bins)(data), h)}
 
 // cross-validation criterion: R's bw_ucv or bw_bcv
 @(private)
@@ -992,7 +993,7 @@ _kde_cv_slope :: proc(b: ^_Kde_Bins, h: f64) -> f64 {
 }
 
 @(private)
-_kde_cv_slope_fn :: proc(data: rawptr, h: f64) -> f64 {return _kde_cv_slope((^_Kde_Bins)(data), h)}
+_kde_cv_slope_fn :: proc(h: f64, data: rawptr) -> f64 {return _kde_cv_slope((^_Kde_Bins)(data), h)}
 
 // smallest value of the criterion on [lo, hi]: a scan of 100 log-spaced
 // bandwidths, then the root of the derivative next to the best one
@@ -1016,84 +1017,14 @@ _kde_cv_min :: proc(b: ^_Kde_Bins, lo, hi: f64) -> f64 {
 	if a < 0 || c >= G {return hs[best]} 	// minimum at an end of the interval
 	ga, gc := _kde_cv_slope(b, hs[a]), _kde_cv_slope(b, hs[c])
 	if ga < 0 && gc > 0 {
-		return _kde_zeroin(_kde_cv_slope_fn, b, hs[a], hs[c], ga, gc)
+		r, _ := opt.find_root_from(_kde_cv_slope_fn, hs[a], hs[c], ga, gc, b)
+		return r
 	}
-	// no sign change: golden-section search on the criterion
+	// no sign change: Brent's minimization of the criterion
+	cv :: proc(h: f64, data: rawptr) -> f64 {return _kde_cv((^_Kde_Bins)(data), h)}
 	l, r := hs[max(best - 1, 0)], hs[min(best + 1, G - 1)]
-	gr := (math.sqrt(5.0) - 1) / 2
-	x1, x2 := r - gr * (r - l), l + gr * (r - l)
-	f1, f2 := _kde_cv(b, x1), _kde_cv(b, x2)
-	for _ in 0 ..< 200 {
-		if r - l <= 1e-15 * r {break}
-		if f1 < f2 {
-			r, x2, f2 = x2, x1, f1
-			x1 = r - gr * (r - l)
-			f1 = _kde_cv(b, x1)
-		} else {
-			l, x1, f1 = x1, x2, f2
-			x2 = l + gr * (r - l)
-			f2 = _kde_cv(b, x2)
-		}
-	}
-	m := 0.5 * (l + r)
-	return m if _kde_cv(b, m) <= fs[best] else hs[best]
-}
-
-// Brent's root finder on [a, b] with f(a) = fa, f(b) = fb of opposite signs
-@(private)
-_kde_zeroin :: proc(
-	f: proc(data: rawptr, x: f64) -> f64,
-	data: rawptr,
-	a_in, b_in, fa_in, fb_in: f64,
-) -> f64 {
-	a, b, fa, fb := a_in, b_in, fa_in, fb_in
-	if fa == 0 {return a}
-	if fb == 0 {return b}
-	c, fc := a, fa
-	d := b - a
-	e := d
-	for _ in 0 ..< 200 {
-		if (fb > 0) == (fc > 0) {
-			c, fc = a, fa
-			d = b - a
-			e = d
-		}
-		if abs(fc) < abs(fb) {
-			a, b, c = b, c, b
-			fa, fb, fc = fb, fc, fb
-		}
-		tol := 2 * 2.220446049250313e-16 * abs(b) + 1e-300
-		m := 0.5 * (c - b)
-		if abs(m) <= tol || fb == 0 {return b}
-		if abs(e) < tol || abs(fa) <= abs(fb) {
-			d = m
-			e = m
-		} else {
-			s := fb / fa
-			p, q: f64
-			if a == c {
-				p = 2 * m * s
-				q = 1 - s
-			} else {
-				qq := fa / fc
-				r := fb / fc
-				p = s * (2 * m * qq * (qq - r) - (b - a) * (r - 1))
-				q = (qq - 1) * (r - 1) * (s - 1)
-			}
-			if p > 0 {q = -q} else {p = -p}
-			if 2 * p < min(3 * m * q - abs(tol * q), abs(e * q)) {
-				e = d
-				d = p / q
-			} else {
-				d = m
-				e = m
-			}
-		}
-		a, fa = b, fb
-		b += d if abs(d) > tol else (tol if m > 0 else -tol)
-		fb = f(data, b)
-	}
-	return b
+	m, fm := opt.minimize_scalar(cv, l, r, b, 1e-15 * r)
+	return m if fm <= fs[best] else hs[best]
 }
 
 // interquartile range, quantiles of R's type 7; both quantiles are taken

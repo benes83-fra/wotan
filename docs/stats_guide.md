@@ -3076,7 +3076,7 @@ These models cover responses that the GLMs of section 24 handle poorly:
 
 They take the response and predictor columns as the GLMs do, and each has a `_from_df` version that turns String predictors into indicators `name[T.label]` and drops rows with a null. The results own their slices; free them with the model's `_destroy`.
 
-Except for GEE, the models are fitted by maximum likelihood, using Newton's method with the exact derivatives. They stop at the maximum itself rather than at an optimizer's tolerance, so their estimates are the limits that R's packages approach; the standard errors are the inverse observed information unless stated otherwise. When the likelihood keeps rising toward infinite coefficients, `converged` is false. This happens with separation, with a scale that collapses to 0, or with a negative binomial that has no overdispersion.
+Except for GEE, the models are fitted by maximum likelihood, using Newton's method with the exact derivatives (`optimize.newton_maximize`, see the [optimize guide](optimize_guide.md#3-newtons-method)). They stop at the maximum itself rather than at an optimizer's tolerance, so their estimates are the limits that R's packages approach; the standard errors are the inverse observed information unless stated otherwise. When the likelihood keeps rising toward infinite coefficients, `converged` is false. This happens with separation, with a scale that collapses to 0, or with a negative binomial that has no overdispersion.
 
 ### Zero-inflated and hurdle count models
 

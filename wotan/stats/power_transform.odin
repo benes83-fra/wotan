@@ -2,6 +2,7 @@ package stats
 
 import w "../core"
 import la "../linalg"
+import opt "../optimize"
 import "core:math"
 
 // Power transformations towards normality (scipy.stats.boxcox and
@@ -124,35 +125,35 @@ power_fit :: proc(
 	if !_valid_confidence(conf) {return}
 	w.TEMP_GUARD()
 	pm := _power_model(x, family, options.design, options.no_intercept) or_return
-	neg :: proc(data: rawptr, l: f64) -> f64 {
+	neg :: proc(l: f64, data: rawptr) -> f64 {
 		v := -_power_llf((^_Power_Model)(data), l)
 		return v if !math.is_nan(v) else math.inf_f64(1)
 	}
 	// bracket the minimum of -llf: downhill from (-2, 2) with golden steps
 	GOLD :: 1.618033988749895
 	a, b := -2.0, 2.0
-	fa, fb := neg(&pm, a), neg(&pm, b)
+	fa, fb := neg(a, &pm), neg(b, &pm)
 	if fa < fb {a, b, fa, fb = b, a, fb, fa}
 	c := b + GOLD * (b - a)
-	fc := neg(&pm, c)
+	fc := neg(c, &pm)
 	for fc < fb {
 		if abs(c) > 1e3 {return}
 		a, fa, b, fb = b, fb, c, fc
 		c = b + GOLD * (b - a)
-		fc = neg(&pm, c)
+		fc = neg(c, &pm)
 	}
 	if math.is_inf(fb) {return}
-	lam := _brent_min(neg, &pm, min(a, c), max(a, c), 1e-14)
+	lam, _ := opt.minimize_scalar(neg, min(a, c), max(a, c), &pm, 1e-14)
 	// polish: the root of the analytic derivative (the likelihood is too
 	// flat at its maximum to locate it closer than about √eps)
 	{
-		dneg :: proc(data: rawptr, l: f64) -> f64 {return -_power_dllf((^_Power_Model)(data), l)}
+		dneg :: proc(l: f64, data: rawptr) -> f64 {return -_power_dllf((^_Power_Model)(data), l)}
 		d := 1e-6 * max(1, abs(lam))
 		for _ in 0 ..< 30 {
 			lo, hi := lam - d, lam + d
-			flo, fhi := dneg(&pm, lo), dneg(&pm, hi)
+			flo, fhi := dneg(lo, &pm), dneg(hi, &pm)
 			if flo < 0 && fhi > 0 {
-				lam = _bracket_root_from(dneg, &pm, lo, hi, flo, fhi, 0)
+				lam, _ = opt.find_root_from(dneg, lo, hi, flo, fhi, &pm)
 				break
 			}
 			if math.is_nan(flo) || math.is_nan(fhi) {break}
@@ -165,7 +166,7 @@ power_fit :: proc(
 
 	// profile interval: llf(λ) = max - χ²₁ / 2 on either side
 	pm.target = res.log_likelihood - 0.5 * chi_squared_isf(Chi_Squared{1}, 1 - conf)
-	gap :: proc(data: rawptr, l: f64) -> f64 {
+	gap :: proc(l: f64, data: rawptr) -> f64 {
 		p := (^_Power_Model)(data)
 		v := _power_llf(p, l)
 		if math.is_nan(v) {v = math.inf_f64(-1)}
@@ -192,7 +193,7 @@ power_fit :: proc(
 			// gap rises from the outer point to the inner one on the left,
 			// falls on the right
 			pm.side = 1 if side < 0 else -1
-			lim = _bracket_root(gap, &pm, min(inner, outer), max(inner, outer))
+			lim, _ = opt.find_root(gap, min(inner, outer), max(inner, outer), &pm)
 		}
 		if side < 0 {res.ci_low = lim} else {res.ci_high = lim}
 	}
@@ -412,70 +413,4 @@ _power_dllf :: proc(pm: ^_Power_Model, l: f64) -> f64 {
 _any :: proc(b: []bool) -> bool {
 	for v in b {if v {return true}}
 	return false
-}
-
-// Brent's minimization on [ax, bx] (R's Brent_fmin): golden sections and
-// parabolic steps, to tol + sqrt(eps) |x|
-@(private)
-_brent_min :: proc(fn: proc(data: rawptr, x: f64) -> f64, data: rawptr, ax, bx, tol: f64) -> f64 {
-	C :: 0.3819660112501051 // (3 - √5) / 2
-	eps := math.sqrt(math.F64_EPSILON)
-	a, b := ax, bx
-	v := a + C * (b - a)
-	wv, x := v, v
-	d, e := 0.0, 0.0
-	fx := fn(data, x)
-	fv, fw := fx, fx
-	tol3 := tol / 3
-	for _ in 0 ..< 500 {
-		xm := (a + b) * 0.5
-		tol1 := eps * abs(x) + tol3
-		t2 := tol1 * 2
-		if abs(x - xm) <= t2 - (b - a) * 0.5 {break}
-		p, q, r := 0.0, 0.0, 0.0
-		if abs(e) > tol1 {
-			r = (x - wv) * (fx - fv)
-			q = (x - v) * (fx - fw)
-			p = (x - v) * q - (x - wv) * r
-			q = (q - r) * 2
-			if q > 0 {p = -p} else {q = -q}
-			r = e
-			e = d
-		}
-		u: f64
-		if abs(p) >= abs(q * 0.5 * r) || p <= q * (a - x) || p >= q * (b - x) {
-			e = b - x if x < xm else a - x
-			d = C * e
-		} else {
-			d = p / q
-			u = x + d
-			if u - a < t2 || b - u < t2 {
-				d = tol1
-				if x >= xm {d = -d}
-			}
-		}
-		if abs(d) >= tol1 {
-			u = x + d
-		} else if d > 0 {
-			u = x + tol1
-		} else {
-			u = x - tol1
-		}
-		fu := fn(data, u)
-		if fu <= fx {
-			if u < x {b = x} else {a = x}
-			v, fv = wv, fw
-			wv, fw = x, fx
-			x, fx = u, fu
-		} else {
-			if u < x {a = u} else {b = u}
-			if fu <= fw || wv == x {
-				v, fv = wv, fw
-				wv, fw = u, fu
-			} else if fu <= fv || v == x || v == wv {
-				v, fv = u, fu
-			}
-		}
-	}
-	return x
 }

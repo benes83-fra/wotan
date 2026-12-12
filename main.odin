@@ -753,6 +753,8 @@ main :: proc() {
 	free_all(context.temp_allocator)
 	test.run_optimizer_tests(context.temp_allocator)
 	free_all(context.temp_allocator)
+	test.optimize_toolkit_test(context.temp_allocator)
+	free_all(context.temp_allocator)
 	test.logistic_test(context.temp_allocator)
 	free_all(context.temp_allocator)
 	test.real_world_logistic_test(context.temp_allocator)

@@ -1,6 +1,7 @@
 package tests
 
 import ts "../wotan/analytics"
+import opt "../wotan/optimize"
 import "core:fmt"
 import "core:math"
 import "core:math/rand"
@@ -68,13 +69,13 @@ arima_contracts_test :: proc(allocator: mem.Allocator) {
 	}
 	x_true, x_ok := ts.arima_unconstrain_params([]f64{0.6}, []f64{0.3}, 1e-4, allocator)
 	defer delete(x_true)
-	x_ref, f_ref, _ := ts.nelder_mead(
+	x_ref, f_ref, _ := opt.nelder_mead(
 		ts.arima_neg_loglik_obj,
-		&ctx,
 		x_true,
+		&ctx,
 		5000,
 		1e-12,
-		allocator,
+		allocator = allocator,
 	)
 	defer delete(x_ref)
 	gap := -f_ref - fit_small.loglik
@@ -106,7 +107,7 @@ arima_contracts_test :: proc(allocator: mem.Allocator) {
 			(x[0] - 3) * (x[0] - 3) +
 			10 * (x[1] + 1) * (x[1] + 1) \
 		)}
-	x_nm, f_nm, conv_nm := ts.nelder_mead(bowl, nil, []f64{0, 0}, 7, 1e-12, allocator)
+	x_nm, f_nm, conv_nm := opt.nelder_mead(bowl, []f64{0, 0}, nil, 7, 1e-12, allocator = allocator)
 	defer delete(x_nm)
 	expect(
 		&passed,

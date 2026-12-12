@@ -2,6 +2,7 @@ package analytics
 
 import w "../core"
 import l "../linalg"
+import opt "../optimize"
 import ml "./ML"
 import "core:math"
 import "core:mem"
@@ -157,13 +158,13 @@ holt_winters_fit :: proc(
 			// the value spread is relative to the SSE: an absolute one below the
 			// SSE's rounding (≈ 2e-16 SSE) is never met
 			ftol := max(1e-13 * cur_f, 1e-300)
-			xs, fs, _ := nelder_mead(
+			xs, fs, _ := opt.nelder_mead(
 				_hw_objective,
-				&ctx,
 				cur,
+				&ctx,
 				2000 * np,
 				ftol,
-				context.temp_allocator,
+				allocator = context.temp_allocator,
 			)
 			gain := cur_f - fs
 			if fs < cur_f {cur_f = fs; copy(cur, xs)}

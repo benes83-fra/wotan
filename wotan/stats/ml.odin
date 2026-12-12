@@ -6,92 +6,9 @@ import "core:math"
 import "core:slice"
 import "core:strings"
 
-// Damped Newton maximisation of a log-likelihood, shared by the regression
-// models fitted by maximum likelihood (zero_count, tobit, betareg).
-
-// log-likelihood at theta with its gradient and Hessian (both nil: the
-// value only); ok = false where the likelihood is not defined
-@(private)
-_Ml_Eval :: #type proc(data: rawptr, theta, grad, hess: []f64) -> (llf: f64, ok: bool)
-
-// called after each step: true stops the iteration as not converged (a
-// maximum at infinity)
-@(private)
-_Ml_Stop :: #type proc(data: rawptr, theta: []f64) -> bool
-
-// Newton steps (-H + lambda I) step = grad with lambda = 0 unless -H is not
-// positive definite (far from the maximum), backtracking until the
-// likelihood does not fall. Converged when the relative step falls below
-// 1e-15, or stays below 1e-12 for three steps (the rounding floor).
-@(private)
-_ml_newton :: proc(
-	data: rawptr,
-	eval: _Ml_Eval,
-	theta: []f64,
-	max_iter: int,
-	stop: _Ml_Stop = nil,
-) -> (
-	llf: f64,
-	iters: int,
-	converged: bool,
-	ok: bool,
-) {
-	d := len(theta)
-	ta := context.temp_allocator
-	grad := make([]f64, d, ta)
-	hess := make([]f64, d * d, ta)
-	grad2 := make([]f64, d, ta)
-	hess2 := make([]f64, d * d, ta)
-	a := make([]f64, d * d, ta)
-	step := make([]f64, d, ta)
-	trial := make([]f64, d, ta)
-	llf = eval(data, theta, grad, hess) or_return
-	small := 0
-	for iters < max_iter {
-		iters += 1
-		// derivatives that overflowed (an extreme trial point): stop
-		finite := true
-		for v in grad {finite = finite && !math.is_nan(v) && !math.is_inf(v)}
-		for v in hess {finite = finite && !math.is_nan(v) && !math.is_inf(v)}
-		if !finite {return llf, iters, false, true}
-		lambda := 0.0
-		diag := 0.0
-		for j in 0 ..< d {diag = max(diag, abs(hess[j * d + j]))}
-		for {
-			for i in 0 ..< d * d {a[i] = -hess[i]}
-			for j in 0 ..< d {a[j * d + j] += lambda; step[j] = grad[j]}
-			if _chol_solve_in_place(a, step, d) {break}
-			lambda = max(2 * lambda, 1e-8 * max(diag, 1))
-			if lambda > 1e12 * max(diag, 1) {return llf, iters, false, true}
-		}
-		size := 0.0
-		for j in 0 ..< d {size = max(size, abs(step[j]) / max(1, abs(theta[j])))}
-		// the full step is evaluated with its derivatives, which are kept
-		// when it is accepted (the usual case)
-		t := 1.0
-		accepted := false
-		new_llf: f64
-		for k in 0 ..< 60 {
-			for j in 0 ..< d {trial[j] = theta[j] + t * step[j]}
-			v, vok := eval(data, trial, grad2 if k == 0 else nil, hess2 if k == 0 else nil)
-			if vok && v >= llf - 1e-12 * abs(llf) {accepted = true; new_llf = v; break}
-			t /= 2
-		}
-		if !accepted {return llf, iters, size < 1e-10, true}
-		copy(theta, trial)
-		if t == 1 {
-			llf = new_llf
-			grad, grad2 = grad2, grad
-			hess, hess2 = hess2, hess
-		} else {
-			llf = eval(data, theta, grad, hess) or_return
-		}
-		if stop != nil && stop(data, theta) {return llf, iters, false, true}
-		if size * t < 1e-15 {converged = true; break}
-		if size * t < 1e-12 {small += 1; if small >= 3 {converged = true; break}}
-	}
-	return llf, iters, converged, true
-}
+// Helpers shared by the regression models fitted by maximum likelihood
+// (zero_count, tobit, betareg, survreg, extremes) with
+// optimize.newton_maximize.
 
 // Parameters and covariance in the original coordinates from those of
 // centred designs (_centred_design): the block of coefficients starting at

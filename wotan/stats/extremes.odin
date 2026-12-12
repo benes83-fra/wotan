@@ -1,6 +1,7 @@
 package stats
 
 import w "../core"
+import opt "../optimize"
 import "core:fmt"
 import "core:math"
 import "core:strings"
@@ -108,16 +109,16 @@ gev_return_level :: proc(
 		// bracket [0, s] with deviance - crit < 0 at 0 and > 0 at s
 		a, fa := 0.0, -p.crit
 		b := step
-		fb := _gev_profile_gap(&p, b)
+		fb := _gev_profile_gap(b, &p)
 		for k := 0; !(fb > 0) && k < 60; k += 1 {
 			if math.is_nan(fb) {break}
 			a, fa = b, fb
 			b *= 2
-			fb = _gev_profile_gap(&p, b)
+			fb = _gev_profile_gap(b, &p)
 		}
 		bound: f64
 		if fb > 0 {
-			s := _bracket_root_from(_gev_profile_gap, &p, a, b, fa, fb, 1e-14 * b)
+			s, _ := opt.find_root_from(_gev_profile_gap, a, b, fa, fb, &p, 1e-14 * b)
 			bound = res.level + dir * s
 		} else {
 			bound = math.inf_f64(1) * dir
@@ -142,7 +143,7 @@ _Gev_Profile :: struct {
 
 // deviance - crit at the level z_hat + dir * s (increasing in s >= 0)
 @(private)
-_gev_profile_gap :: proc(data: rawptr, s: f64) -> f64 {
+_gev_profile_gap :: proc(s: f64, data: rawptr) -> f64 {
 	p := (^_Gev_Profile)(data)
 	p.z = p.z_hat + p.dir * s
 	ll, ok := _gev_profile_ll(p)
@@ -154,16 +155,16 @@ _gev_profile_gap :: proc(data: rawptr, s: f64) -> f64 {
 // maximum, the fit, or the Gumbel shape 0 (whose support is the whole line)
 @(private)
 _gev_profile_ll :: proc(p: ^_Gev_Profile) -> (llf: f64, ok: bool) {
-	eval :: proc(data: rawptr, theta, grad, hess: []f64) -> (f64, bool) {
+	eval :: proc(theta, grad, hess: []f64, data: rawptr) -> (f64, bool) {
 		return _gev_profile_eval((^_Gev_Profile)(data), theta, grad, hess)
 	}
 	starts := [3][2]f64{p.start, p.mle, {0, p.mle[1]}}
 	for st in starts {
 		theta := []f64{st[0], st[1]}
-		ll, _, _, nok := _ml_newton(p, eval, theta, 200)
-		if nok {
+		r := opt.newton_maximize(eval, theta, p, {max_iter = 200})
+		if r.ok {
 			p.start = {theta[0], theta[1]}
-			return ll, true
+			return r.f, true
 		}
 	}
 	return 0, false
@@ -199,24 +200,14 @@ _gev_profile_eval :: proc(p: ^_Gev_Profile, theta, grad, hess: []f64) -> (f64, b
 	if !ok || math.is_nan(llf) || math.is_inf(llf) {return 0, false}
 	if grad != nil {grad[0], grad[1] = g[0], g[1]}
 	if hess != nil {
-		for j in 0 ..< 2 {
-			h := 1e-4
-			dd: [2][2]f64
-			for r in 0 ..< 2 {
-				hr := h if r == 0 else 0.5 * h
-				tp := [2]f64{theta[0], theta[1]}
-				tm := tp
-				tp[j] += hr
-				tm[j] -= hr
-				gp, gm: [2]f64
-				if _, okp := grad_at(p, tp[0], tp[1], &gp); !okp {return 0, false}
-				if _, okm := grad_at(p, tm[0], tm[1], &gm); !okm {return 0, false}
-				for i in 0 ..< 2 {dd[r][i] = (gp[i] - gm[i]) / (2 * hr)}
-			}
-			for i in 0 ..< 2 {hess[i * 2 + j] = (4 * dd[1][i] - dd[0][i]) / 3}
+		gfun :: proc(x, g: []f64, data: rawptr) -> (f64, bool) {
+			gg: [2]f64
+			v, ok := grad_at((^_Gev_Profile)(data), x[0], x[1], &gg)
+			g[0], g[1] = gg[0], gg[1]
+			return v, ok
 		}
-		s := 0.5 * (hess[1] + hess[2])
-		hess[1], hess[2] = s, s
+		steps := [2]f64{1e-4, 1e-4}
+		if !opt.hessian_from_gradient(gfun, theta[:2], steps[:], hess[:4], p) {return 0, false}
 	}
 	return llf, true
 }
@@ -347,11 +338,13 @@ gev_regression :: proc(
 	for j in 0 ..< p {m.h[j] = 1e-4 * st.dist.scale / (1 if j == 0 else sd(m.xc[j]))}
 	for j in 0 ..< q {m.h[p + j] = 1e-4 / (1 if j == 0 else sd(m.zc[j]))}
 	m.h[d - 1] = 1e-4
-	eval :: proc(data: rawptr, theta, grad, hess: []f64) -> (f64, bool) {
+	eval :: proc(theta, grad, hess: []f64, data: rawptr) -> (f64, bool) {
 		return _gev_reg_eval((^_Gev_Reg)(data), theta, grad, hess)
 	}
 	max_iter := options.max_iter if options.max_iter > 0 else 200
-	llf, iters, conv := _ml_newton(&m, eval, theta, max_iter) or_return
+	nr := opt.newton_maximize(eval, theta, &m, {max_iter = max_iter})
+	if !nr.ok {return}
+	llf, iters, conv := nr.f, nr.iterations, nr.converged
 	grad := make([]f64, d, ta)
 	hess := make([]f64, d * d, ta)
 	_ = _gev_reg_eval(&m, theta, grad, hess) or_return
@@ -438,28 +431,10 @@ _gev_reg_eval :: proc(m: ^_Gev_Reg, theta, grad, hess: []f64) -> (f64, bool) {
 	if !ok || math.is_nan(llf) || math.is_inf(llf) {return 0, false}
 	if grad != nil {copy(grad, g)}
 	if hess != nil {
-		tp := make([]f64, d, ta)
-		gp := make([]f64, d, ta)
-		gm := make([]f64, d, ta)
-		dd := make([]f64, 2 * d, ta)
-		for j in 0 ..< d {
-			for r in 0 ..< 2 {
-				hr := m.h[j] if r == 0 else 0.5 * m.h[j]
-				copy(tp, theta)
-				tp[j] += hr
-				if _, okp := grad_at(m, tp, gp); !okp {return 0, false}
-				tp[j] -= 2 * hr
-				if _, okm := grad_at(m, tp, gm); !okm {return 0, false}
-				for i in 0 ..< d {dd[r * d + i] = (gp[i] - gm[i]) / (2 * hr)}
-			}
-			for i in 0 ..< d {hess[i * d + j] = (4 * dd[d + i] - dd[i]) / 3}
+		gfun :: proc(x, g: []f64, data: rawptr) -> (f64, bool) {
+			return grad_at((^_Gev_Reg)(data), x, g)
 		}
-		for i in 0 ..< d {
-			for j in i + 1 ..< d {
-				s := 0.5 * (hess[i * d + j] + hess[j * d + i])
-				hess[i * d + j], hess[j * d + i] = s, s
-			}
-		}
+		if !opt.hessian_from_gradient(gfun, theta, m.h, hess, m) {return 0, false}
 	}
 	return llf, true
 }

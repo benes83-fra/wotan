@@ -1,5 +1,6 @@
 package analytics
 
+import opt "../optimize"
 import "core:math"
 import "core:mem"
 import "core:slice"
@@ -264,7 +265,7 @@ rs_garch_fit :: proc(
 	converged := false
 	// Restart from the best point until a restart stops improving the likelihood
 	for _ in 0 ..< 10 {
-		x_nm, f_nm, conv := nelder_mead(nm_obj, &rets, x, 4000, 1e-10, allocator)
+		x_nm, f_nm, conv := opt.nelder_mead(nm_obj, x, &rets, 4000, 1e-10, allocator = allocator)
 		improvement := best_nll - f_nm
 		if f_nm < best_nll {
 			best_nll = f_nm

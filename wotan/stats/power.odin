@@ -1,5 +1,6 @@
 package stats
 
+import opt "../optimize"
 import "core:math"
 
 // Power analysis, as statsmodels.stats.power: the power of a test (the
@@ -609,8 +610,9 @@ _power_solve :: proc(s: _Power_Spec, es, n, alpha, pw: f64) -> (value: f64, ok: 
 		lo, hi = math.ln(1e-300), math.log1p(-1e-16)
 		if !(_power_gap(&p, lo) < 0) || !(_power_gap(&p, hi) > 0) {return}
 	}
-	x := _brent(&p, lo, hi)
-	if math.is_nan(x) {return}
+	gap :: proc(x: f64, data: rawptr) -> f64 {return _power_gap((^_Power_Problem)(data), x)}
+	x, rok := opt.find_root(gap, lo, hi, &p)
+	if !rok {return}
 	switch p.unknown {
 	case .Effect:
 		return p.sign * x, true
@@ -620,60 +622,4 @@ _power_solve :: proc(s: _Power_Spec, es, n, alpha, pw: f64) -> (value: f64, ok: 
 		return math.exp(x), true
 	}
 	return
-}
-
-// Brent's method for the root of the increasing _power_gap in [a, b],
-// gap(a) < 0 < gap(b), to a relative width of 4e-16
-@(private)
-_brent :: proc(p: ^_Power_Problem, a_in, b_in: f64) -> f64 {
-	a, b := a_in, b_in
-	fa, fb := _power_gap(p, a), _power_gap(p, b)
-	if math.is_nan(fa) || math.is_nan(fb) {return math.nan_f64()}
-	c, fc := a, fa
-	d := b - a
-	e := d
-	for _ in 0 ..< 300 {
-		if (fb > 0) == (fc > 0) {
-			c, fc = a, fa
-			d = b - a
-			e = d
-		}
-		if abs(fc) < abs(fb) {
-			a, b, c = b, c, b
-			fa, fb, fc = fb, fc, fb
-		}
-		tol := 2e-16 * abs(b) + 1e-300
-		m := 0.5 * (c - b)
-		if abs(m) <= tol || fb == 0 {return b}
-		if abs(e) >= tol && abs(fa) > abs(fb) {
-			// inverse quadratic interpolation, or secant
-			s := fb / fa
-			pp, q: f64
-			if a == c {
-				pp = 2 * m * s
-				q = 1 - s
-			} else {
-				q = fa / fc
-				r := fb / fc
-				pp = s * (2 * m * q * (q - r) - (b - a) * (r - 1))
-				q = (q - 1) * (r - 1) * (s - 1)
-			}
-			if pp > 0 {q = -q} else {pp = -pp}
-			if 2 * pp < min(3 * m * q - abs(tol * q), abs(e * q)) {
-				e = d
-				d = pp / q
-			} else {
-				d = m
-				e = m
-			}
-		} else {
-			d = m
-			e = m
-		}
-		a, fa = b, fb
-		b += d if abs(d) > tol else (tol if m > 0 else -tol)
-		fb = _power_gap(p, b)
-		if math.is_nan(fb) {return math.nan_f64()}
-	}
-	return b
 }

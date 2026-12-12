@@ -1,6 +1,7 @@
 package stats
 
 import w "../core"
+import opt "../optimize"
 import "core:math"
 
 // Effect sizes with confidence intervals: standardized mean differences
@@ -477,7 +478,7 @@ _nhyper_lse :: proc(h: ^_Nhyper, theta: f64, i0, i1: int) -> f64 {
 
 // mean of X - lo minus the observed x - lo, increasing in θ = log ψ
 @(private)
-_nhyper_mean_gap :: proc(data: rawptr, theta: f64) -> f64 {
+_nhyper_mean_gap :: proc(theta: f64, data: rawptr) -> f64 {
 	h := (^_Nhyper)(data)
 	m := math.inf_f64(-1)
 	for v, i in h.logdc {m = max(m, v + theta * f64(i))}
@@ -492,7 +493,7 @@ _nhyper_mean_gap :: proc(data: rawptr, theta: f64) -> f64 {
 
 // log tail minus the target, made increasing in θ
 @(private)
-_nhyper_tail_gap :: proc(data: rawptr, theta: f64) -> f64 {
+_nhyper_tail_gap :: proc(theta: f64, data: rawptr) -> f64 {
 	h := (^_Nhyper)(data)
 	n := len(h.logdc)
 	ix := int(h.x - h.lo)
@@ -535,19 +536,22 @@ _cond_or :: proc(h: ^_Nhyper, alternative: Alternative, confidence: f64) -> (res
 	case h.hi:
 		res.estimate = math.inf_f64(1)
 	case:
-		res.estimate = math.exp(_mono_root(_nhyper_mean_gap, h, 0, 1))
+		r, _ := opt.find_root_monotone(_nhyper_mean_gap, 0, 1, h)
+		res.estimate = math.exp(r)
 	}
 	lower_end :: proc(h: ^_Nhyper, alpha: f64) -> f64 {
 		if h.x == h.lo {return 0}
 		h.upper = true
 		h.target = math.ln(alpha)
-		return math.exp(_mono_root(_nhyper_tail_gap, h, 0, 1))
+		r, _ := opt.find_root_monotone(_nhyper_tail_gap, 0, 1, h)
+		return math.exp(r)
 	}
 	upper_end :: proc(h: ^_Nhyper, alpha: f64) -> f64 {
 		if h.x == h.hi {return math.inf_f64(1)}
 		h.upper = false
 		h.target = math.ln(alpha)
-		return math.exp(_mono_root(_nhyper_tail_gap, h, 0, 1))
+		r, _ := opt.find_root_monotone(_nhyper_tail_gap, 0, 1, h)
+		return math.exp(r)
 	}
 	switch alternative {
 	case .Two_Sided:
@@ -590,7 +594,7 @@ _Ncp_Data :: struct {
 // = alpha (upper end)
 @(private)
 _nct_ncp :: proc(t, df, alpha: f64, lower: bool) -> f64 {
-	gap :: proc(data: rawptr, nc: f64) -> f64 {
+	gap :: proc(nc: f64, data: rawptr) -> f64 {
 		p := (^_Ncp_Data)(data)
 		d := Noncentral_T{p.df, nc}
 		if p.lower {return math.ln(noncentral_t_sf(d, p.x)) - p.target}
@@ -599,7 +603,8 @@ _nct_ncp :: proc(t, df, alpha: f64, lower: bool) -> f64 {
 	data := _Ncp_Data{t, df, 0, math.ln(alpha), lower}
 	s := math.sqrt(1 + t * t / (2 * df))
 	z := normal_isf(STANDARD_NORMAL, alpha)
-	return _mono_root(gap, &data, t - z * s if lower else t + z * s, s)
+	r, _ := opt.find_root_monotone(gap, t - z * s if lower else t + z * s, s, &data)
+	return r
 }
 
 // the noncentrality λ >= 0 of a noncentral F with P(F >= f; λ) = alpha
@@ -611,14 +616,15 @@ _ncf_ncp :: proc(f, d1, d2, alpha: f64, lower: bool) -> f64 {
 	central := Fisher_F{d1, d2}
 	if lower && fisher_f_sf(central, f) >= alpha {return 0}
 	if !lower && fisher_f_cdf(central, f) <= alpha {return 0}
-	gap :: proc(data: rawptr, u: f64) -> f64 {
+	gap :: proc(u: f64, data: rawptr) -> f64 {
 		p := (^_Ncp_Data)(data)
 		d := Noncentral_F{p.df, p.df2, math.exp(u)}
 		if p.lower {return math.ln(noncentral_f_sf(d, p.x)) - p.target}
 		return p.target - math.ln(noncentral_f_cdf(d, p.x))
 	}
 	data := _Ncp_Data{f, d1, d2, math.ln(alpha), lower}
-	return math.exp(_mono_root(gap, &data, math.ln(max(1, f * d1)), 1))
+	r, _ := opt.find_root_monotone(gap, math.ln(max(1, f * d1)), 1, &data)
+	return math.exp(r)
 }
 
 // the same for a noncentral χ² statistic
@@ -628,92 +634,15 @@ _ncx2_ncp :: proc(x, df, alpha: f64, lower: bool) -> f64 {
 	central := Chi_Squared{df}
 	if lower && chi_squared_sf(central, x) >= alpha {return 0}
 	if !lower && chi_squared_cdf(central, x) <= alpha {return 0}
-	gap :: proc(data: rawptr, u: f64) -> f64 {
+	gap :: proc(u: f64, data: rawptr) -> f64 {
 		p := (^_Ncp_Data)(data)
 		d := Noncentral_Chi_Squared{p.df, math.exp(u)}
 		if p.lower {return math.ln(noncentral_chi_squared_sf(d, p.x)) - p.target}
 		return p.target - math.ln(noncentral_chi_squared_cdf(d, p.x))
 	}
 	data := _Ncp_Data{x, df, 0, math.ln(alpha), lower}
-	return math.exp(_mono_root(gap, &data, math.ln(max(1, x)), 1))
-}
-
-// The root of an increasing function on the whole real line: a bracket found
-// by doubling steps from x0, then Illinois steps with bisection whenever the
-// bracket shrinks too slowly. Non-finite values only steer the bracket.
-@(private)
-_mono_root :: proc(fn: proc(data: rawptr, x: f64) -> f64, data: rawptr, x0, step0: f64) -> f64 {
-	x := x0
-	fx := fn(data, x)
-	if fx == 0 {return x}
-	if math.is_nan(fx) {return fx}
-	a, b, fa, fb: f64
-	step := step0
-	found := false
-	for _ in 0 ..< 1100 {
-		nx := x - step if fx > 0 else x + step
-		fn_x := fn(data, nx)
-		if math.is_nan(fn_x) {return fn_x}
-		if fn_x == 0 {return nx}
-		if (fn_x > 0) != (fx > 0) {
-			if nx < x {a, fa, b, fb = nx, fn_x, x, fx} else {a, fa, b, fb = x, fx, nx, fn_x}
-			found = true
-			break
-		}
-		x, fx = nx, fn_x
-		step *= 2
-		if math.is_inf(x) {return x}
-	}
-	if !found {return math.nan_f64()}
-	return _bracket_root_from(fn, data, a, b, fa, fb, 1e-17 * step0)
-}
-
-// The root of an increasing function inside [a, b], where it changes sign.
-@(private)
-_bracket_root :: proc(fn: proc(data: rawptr, x: f64) -> f64, data: rawptr, a, b: f64) -> f64 {
-	fa, fb := fn(data, a), fn(data, b)
-	if fa == 0 {return a}
-	if fb == 0 {return b}
-	return _bracket_root_from(fn, data, a, b, fa, fb, 1e-17 * (b - a))
-}
-
-// Illinois steps on the bracket [a, b] with fa < 0 < fb, with bisection
-// whenever the bracket shrinks too slowly; non-finite values only steer
-// the bracket
-@(private)
-_bracket_root_from :: proc(
-	fn: proc(data: rawptr, x: f64) -> f64,
-	data: rawptr,
-	a_in, b_in, fa_in, fb_in, abs_tol: f64,
-) -> f64 {
-	a, b, fa, fb := a_in, b_in, fa_in, fb_in
-	side := 0
-	width := b - a // the bracket three steps ago
-	for it in 0 ..< 400 {
-		if b - a <= 4e-16 * max(abs(a), abs(b)) || b - a <= abs_tol {break}
-		m := 0.5 * (a + b)
-		nx := m
-		if !math.is_inf(fa) && !math.is_inf(fb) {
-			nx = a - fa * (b - a) / (fb - fa)
-			if !(nx > a && nx < b) {nx = m}
-		}
-		if it % 3 == 2 {
-			if b - a > 0.5 * width {nx = m}
-			width = b - a
-		}
-		f := fn(data, nx)
-		if f == 0 || math.is_nan(f) {return nx}
-		if f < 0 {
-			a, fa = nx, f
-			if side == -1 {fb *= 0.5}
-			side = -1
-		} else {
-			b, fb = nx, f
-			if side == 1 {fa *= 0.5}
-			side = 1
-		}
-	}
-	return 0.5 * (a + b)
+	r, _ := opt.find_root_monotone(gap, math.ln(max(1, x)), 1, &data)
+	return math.exp(r)
 }
 
 @(private)

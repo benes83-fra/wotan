@@ -1,6 +1,7 @@
 package analytics
 
 import w "../core"
+import opt "../optimize"
 import st "../stats"
 import "core:math"
 import "core:math/rand"
@@ -409,7 +410,7 @@ ArimaFitResult :: struct {
 // counts[g] and are MA blocks if is_ma[g]; each start gives the constrained first-lag
 // value of every group (higher lags start at 0). Returns the best optimiser point.
 _arima_nm_fit :: proc(
-	obj: ObjectiveWithCtx,
+	obj: opt.ObjectiveFunc,
 	ctx: rawptr,
 	counts: []int,
 	is_ma: []bool,
@@ -447,7 +448,15 @@ _arima_nm_fit :: proc(
 		}
 		x0[n_params - 1] = log_sig2_0
 
-		x_s, f_s, conv := nelder_mead(obj, ctx, x0, max_iter, tol, context.temp_allocator, xtol)
+		x_s, f_s, conv := opt.nelder_mead(
+			obj,
+			x0,
+			ctx,
+			max_iter,
+			tol,
+			xtol,
+			context.temp_allocator,
+		)
 		if f_s < best_f {
 			best_f = f_s
 			copy(best_params, x_s)
@@ -458,14 +467,14 @@ _arima_nm_fit :: proc(
 
 	// Polish: restart from the best vertex with a fresh simplex until no gain
 	for _ in 0 ..< 10 {
-		x_s, f_s, conv := nelder_mead(
+		x_s, f_s, conv := opt.nelder_mead(
 			obj,
-			ctx,
 			best_params,
+			ctx,
 			max_iter,
 			tol,
-			context.temp_allocator,
 			xtol,
+			context.temp_allocator,
 		)
 		gain := best_f - f_s
 		if f_s <= best_f {

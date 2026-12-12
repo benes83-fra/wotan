@@ -1201,32 +1201,13 @@ ARMA series mean: iid se 0.3386  block se 0.8568
 
 The iid bootstrap ignores the strong autocorrelation of the ARMA series and understates the standard error of its mean; blocks keep the dependence. `method` is `.BCa` (default; iid only), `.Percentile` or `.Basic`; `resample` is `.IID`, `.MovingBlock` or `.Stationary`. A `seed` of 0 uses the context's random generator. `bootstrap_ci` allocates nothing you need to free.
 
-**Nelder–Mead.** `nelder_mead(f, ctx, x0, max_iter, tol, allocator, xtol)` minimises a function of several variables without derivatives; the ARIMA and Holt–Winters fits use it. The objective receives a `rawptr` for your own data. It returns the best point (allocated in `allocator`), the minimum and whether it converged. It has converged when the values at the simplex's vertices differ by less than `tol`, and, with `xtol > 0`, the simplex is smaller than `xtol` in every coordinate. `tol` is absolute: scale it to the size of f, because a spread below f's rounding error (about 2e-16 · |f|) is never reached and the run then uses all `max_iter` iterations.
-
-```odin
-rosenbrock :: proc(x: []f64, ctx: rawptr) -> f64 {
-    a := (cast(^f64)ctx)^ // ctx carries user data
-    return (a - x[0]) * (a - x[0]) + 100 * (x[1] - x[0] * x[0]) * (x[1] - x[0] * x[0])
-}
-```
-
-```odin
-a := 1.0
-x0 := []f64{-1.2, 1.0}
-best, fmin, ok := ts.nelder_mead(rosenbrock, &a, x0, max_iter = 5000, tol = 1e-12, allocator = context.allocator, xtol = 1e-8)
-defer delete(best)
-fmt.printf("minimum at [%.6f, %.6f], f = %.3g, converged %v\n", best[0], best[1], fmin, ok)
-```
-
-```
-minimum at [1.000000, 1.000000], f = 6.27e-18, converged true
-```
+**Optimisation.** The ARIMA, SARIMA, ARIMAX, Holt–Winters and regime-switching GARCH fits minimise their objectives with `nelder_mead`, and the GARCH fits with L-BFGS; both live in the `optimize` package, which the [optimize guide](optimize_guide.md) covers, together with root finding, Newton's method and finite-difference Hessians for your own objectives.
 
 ## 16. Memory management
 
 The usual Odin rule holds: whoever creates something frees it. For this package that comes down to a few rules.
 
-1. **Slices are freed with `delete`.** This covers `acf`, `difference`, `extract_residuals`, `holt_winters_forecast`, `garch_var_series`, `granger_causality_test`, `rts_smooth`, `nelder_mead`'s point, and so on.
+1. **Slices are freed with `delete`.** This covers `acf`, `difference`, `extract_residuals`, `holt_winters_forecast`, `garch_var_series`, `granger_causality_test`, `rts_smooth`, and so on.
 2. **Result structs with a free procedure:**
 
    | Result | Free with |
@@ -1377,7 +1358,7 @@ The fit recovers the simulated parameters reasonably well (persistence 0.976 aga
 | Cointegration | `engle_granger`, `johansen_test`, `mackinnon_pvalue`, `mackinnon_critical_values` |
 | Kalman | `kalman_init`, `kalman_predict`, `kalman_update`, `rts_smooth`, `ekf_predict`, `ekf_update`, `ekf_rts_smooth`, `ukf_predict`, `ukf_update`, `ukf_rts_smooth` (and the `_control` variants) |
 | Regression diagnostics | `durbin_watson`, `breusch_godfrey_test`, `breusch_pagan_test`, `white_test`, `arch_lm_test` |
-| Resampling and optimisation | `bootstrap_ci`, `bootstrap_interval`, `nelder_mead` |
+| Resampling | `bootstrap_ci`, `bootstrap_interval` |
 | Free | `garch_result_free`, `var_free`, `var_lag_selection_free`, `var_irf_free`, `engle_granger_free`, `johansen_free`, `decompose_free`, `holt_winters_free`, `arimax_free`, `destroy_pca_result`, `destroy_matrix`, `destroy_garch_volatility`, `delete` (slices) |
 
 For more examples, see the tests in [`tests/`](../tests/); [`test_catalog.md`](test_catalog.md) maps them to topics. The reference tests, in particular [`stationarity_reference_test.odin`](../tests/stationarity_reference_test.odin), [`arima_contracts_test.odin`](../tests/arima_contracts_test.odin), [`coint_var_reference_test.odin`](../tests/coint_var_reference_test.odin) and [`step5_reference_test.odin`](../tests/step5_reference_test.odin), compare the procedures with statsmodels, SciPy and pandas.

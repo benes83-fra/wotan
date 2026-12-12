@@ -1,5 +1,6 @@
 package stats
 
+import opt "../optimize"
 import "core:math"
 
 // Meta-analysis: pooling the estimates of k studies, yi with sampling
@@ -343,7 +344,7 @@ _Meta_Root :: struct {
 
 // target - Q(τ²), increasing in τ²
 @(private)
-_meta_q_gap :: proc(data: rawptr, t: f64) -> f64 {
+_meta_q_gap :: proc(t: f64, data: rawptr) -> f64 {
 	d := (^_Meta_Root)(data)
 	return d.target - _meta_fit(d.yi, d.vi, t).q
 }
@@ -353,22 +354,23 @@ _meta_q_gap :: proc(data: rawptr, t: f64) -> f64 {
 @(private)
 _meta_q_root :: proc(yi, vi: []f64, target: f64) -> f64 {
 	d := _Meta_Root{yi, vi, target, false}
-	f0 := _meta_q_gap(&d, 0)
+	f0 := _meta_q_gap(0, &d)
 	if f0 >= 0 {return 0}
 	hi := 0.0
 	for v in vi {hi += v}
 	hi /= f64(len(vi))
 	for _ in 0 ..< 2000 {
-		if _meta_q_gap(&d, hi) > 0 {break}
+		if _meta_q_gap(hi, &d) > 0 {break}
 		hi *= 2
 	}
-	return _bracket_root(_meta_q_gap, &d, 0, hi)
+	r, _ := opt.find_root(_meta_q_gap, 0, hi, &d)
+	return r
 }
 
 // minus the score of the (restricted) likelihood in τ²: increasing through
 // a maximum. ML: Σ w² r² - Σ w; REML: Σ w² r² - tr P.
 @(private)
-_meta_neg_score :: proc(data: rawptr, t: f64) -> f64 {
+_meta_neg_score :: proc(t: f64, data: rawptr) -> f64 {
 	d := (^_Meta_Root)(data)
 	f := _meta_fit(d.yi, d.vi, t)
 	if d.reml {return (f.s - f.s2 / f.s) - f.qw}
@@ -412,16 +414,16 @@ _meta_likelihood_root :: proc(yi, vi: []f64, reml: bool) -> f64 {
 		if abs(adj) <= 1e-10 * (t + vbar) {break}
 	}
 	d := _Meta_Root{yi, vi, 0, reml}
-	if _meta_neg_score(&d, 0) >= 0 && t <= 1e-6 * vbar {
+	if _meta_neg_score(0, &d) >= 0 && t <= 1e-6 * vbar {
 		t = 0
 	} else {
 		// polish: a bracket around t on which the score changes sign
 		h := 1e-6 * (t + vbar)
 		for _ in 0 ..< 60 {
 			a, b := max(0, t - h), t + h
-			fa, fb := _meta_neg_score(&d, a), _meta_neg_score(&d, b)
+			fa, fb := _meta_neg_score(a, &d), _meta_neg_score(b, &d)
 			if fa < 0 && fb > 0 {
-				t = _bracket_root_from(_meta_neg_score, &d, a, b, fa, fb, 0)
+				t, _ = opt.find_root_from(_meta_neg_score, a, b, fa, fb, &d)
 				break
 			}
 			if a == 0 && fa >= 0 && fb > 0 {t = 0; break}

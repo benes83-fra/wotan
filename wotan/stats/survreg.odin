@@ -1,6 +1,7 @@
 package stats
 
 import w "../core"
+import opt "../optimize"
 import "core:fmt"
 import "core:math"
 import "core:strings"
@@ -462,7 +463,7 @@ _sr_fit :: proc(
 		for i in 0 ..< n {mz += wq[i] * z[i]; sw += wq[i]}
 		s2[0] = mz / sw
 	}
-	eval :: proc(data: rawptr, theta, grad, hess: []f64) -> (f64, bool) {
+	eval :: proc(theta, grad, hess: []f64, data: rawptr) -> (f64, bool) {
 		return _sr_eval((^_Sr)(data), theta, grad, hess)
 	}
 	for st in ([2][]f64{s1, s2}) {
@@ -477,7 +478,8 @@ _sr_fit :: proc(
 			t0 := 0.5 * math.ln(ss / sw) if ss > 0 else 0
 			for k in 0 ..< m.ns {st[p + k] = t0}
 		}
-		v, it, c, sok := _ml_newton(m, eval, st, max_iter)
+		r := opt.newton_maximize(eval, st, m, {max_iter = max_iter})
+		v, it, c, sok := r.f, r.iterations, r.converged, r.ok
 		if sok && (theta == nil || v > llf) {theta, llf, iters, conv = st, v, it, c}
 	}
 	return theta, llf, iters, conv, theta != nil

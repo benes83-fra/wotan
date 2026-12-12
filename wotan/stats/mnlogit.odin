@@ -1,6 +1,7 @@
 package stats
 
 import w "../core"
+import opt "../optimize"
 import "core:fmt"
 import "core:math"
 import "core:strings"
@@ -226,52 +227,6 @@ _mnl_eval :: proc(m: ^_Mnl, theta, grad, hess: []f64) -> f64 {
 }
 
 @(private)
-_mnl_newton :: proc(
-	m: ^_Mnl,
-	theta: []f64,
-	max_iter: int,
-) -> (
-	llf: f64,
-	iters: int,
-	converged: bool,
-) {
-	d := (m.K - 1) * m.p
-	ta := context.temp_allocator
-	grad := make([]f64, d, ta)
-	hess := make([]f64, d * d, ta)
-	a := make([]f64, d * d, ta)
-	step := make([]f64, d, ta)
-	trial := make([]f64, d, ta)
-	llf = _mnl_eval(m, theta, grad, hess)
-	small := 0
-	for iters < max_iter {
-		iters += 1
-		for i in 0 ..< d * d {a[i] = -hess[i]}
-		copy(step, grad)
-		if !_chol_solve_in_place(a, step, d) {
-			// the information is singular only in the limit of separation
-			return llf, iters, false
-		}
-		size := 0.0
-		for j in 0 ..< d {size = max(size, abs(step[j]) / max(1, abs(theta[j])))}
-		t := 1.0
-		accepted := false
-		for _ in 0 ..< 60 {
-			for j in 0 ..< d {trial[j] = theta[j] + t * step[j]}
-			v := _mnl_eval(m, trial, nil, nil)
-			if v >= llf - 1e-12 * abs(llf) {accepted = true; break}
-			t /= 2
-		}
-		if !accepted {return llf, iters, size < 1e-10}
-		copy(theta, trial)
-		llf = _mnl_eval(m, theta, grad, hess)
-		if size * t < 1e-15 {converged = true; break}
-		if size * t < 1e-12 {small += 1; if small >= 3 {converged = true; break}}
-	}
-	return llf, iters, converged
-}
-
-@(private)
 _mnlogit :: proc(
 	y: []int,
 	x: [][]f64,
@@ -324,7 +279,11 @@ _mnlogit :: proc(
 	theta := make([]f64, d, ta)
 	if icpt {for k in 1 ..< K {theta[(k - 1) * p] = math.ln(counts[k] / counts[0])}}
 	max_iter := o.max_iter if o.max_iter > 0 else 200
-	llf, iters, conv := _mnl_newton(&m, theta, max_iter)
+	eval :: proc(theta, grad, hess: []f64, data: rawptr) -> (f64, bool) {
+		return _mnl_eval((^_Mnl)(data), theta, grad, hess), true
+	}
+	nr := opt.newton_maximize(eval, theta, &m, {max_iter = max_iter})
+	llf, iters, conv := nr.f, nr.iterations, nr.converged
 
 	// covariance: inverse information, each p x p block mapped back from
 	// the centred design

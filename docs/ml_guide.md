@@ -511,7 +511,7 @@ The objective is scikit-learn's: an L2 penalty ½‖w‖² plus C times the log 
 
 ### Minimising your own function with L-BFGS
 
-The L-BFGS behind `.LBFGS` is also available for any smooth function. `optim.lbfgs_minimize(fg, x, user_data)` (package `optimize`) needs one procedure that returns the function value and writes the gradient. It starts from `x`, overwrites it with the minimiser, and stops when no component of the gradient exceeds `gtol`. Rosenbrock's function, whose minimum is at (1, 1, 1, 1):
+The L-BFGS behind `.LBFGS` is also available for any smooth function (the [optimize guide](optimize_guide.md) covers the package's other solvers: Newton's method, roots, Nelder–Mead). `optim.lbfgs_minimize(fg, x, user_data)` (package `optimize`) needs one procedure that returns the function value and writes the gradient. It starts from `x`, overwrites it with the minimiser, and stops when no component of the gradient exceeds `gtol`. Rosenbrock's function, whose minimum is at (1, 1, 1, 1):
 
 ```odin
 import optim "wotan/optimize"

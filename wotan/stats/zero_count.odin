@@ -1,6 +1,7 @@
 package stats
 
 import w "../core"
+import opt "../optimize"
 import "core:fmt"
 import "core:math"
 import "core:slice"
@@ -508,13 +509,14 @@ _zc_newton :: proc(
 	converged: bool,
 	ok: bool,
 ) {
-	eval :: proc(data: rawptr, theta, grad, hess: []f64) -> (f64, bool) {
+	eval :: proc(theta, grad, hess: []f64, data: rawptr) -> (f64, bool) {
 		return _zc_eval((^_Zc)(data), theta, grad, hess)
 	}
-	stop :: proc(data: rawptr, theta: []f64) -> bool {
+	stop :: proc(theta: []f64, data: rawptr) -> bool {
 		return _zc_theta_infinite((^_Zc)(data), theta)
 	}
-	return _ml_newton(m, eval, theta, max_iter, stop)
+	r := opt.newton_maximize(eval, theta, m, {max_iter = max_iter, stop = stop})
+	return r.f, r.iterations, r.converged, r.ok
 }
 
 @(private)

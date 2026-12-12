@@ -1,5 +1,6 @@
 package stats
 
+import opt "../optimize"
 import "core:math"
 
 // Equivalence tests by two one-sided tests (TOST): is the effect inside the
@@ -272,16 +273,18 @@ _prop_diff_bound :: proc(pd: ^_Prop_Diff, target, est, end: f64) -> f64 {
 		pd:     ^_Prop_Diff,
 		target: f64,
 	}
-	gap :: proc(data: rawptr, delta: f64) -> f64 {
+	gap :: proc(delta: f64, data: rawptr) -> f64 {
 		d := (^Data)(data)
 		return d.target - _prop_diff_z(d.pd, delta)
 	}
 	data := Data{pd, target}
 	e := end * (1 - 1e-15)
 	if (end < 0 && !(e < est)) || (end > 0 && !(e > est)) {return end}
-	g := gap(&data, e)
+	g := gap(e, &data)
 	// no sign change between the estimate and the end
 	if (end < 0 && !(g < 0)) || (end > 0 && !(g > 0)) {return end}
-	if end < 0 {return _bracket_root(gap, &data, e, est)}
-	return _bracket_root(gap, &data, est, e)
+	lo, hi := est, e
+	if end < 0 {lo, hi = e, est}
+	r, _ := opt.find_root(gap, lo, hi, &data)
+	return r
 }

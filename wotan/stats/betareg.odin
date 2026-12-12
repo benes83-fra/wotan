@@ -1,6 +1,7 @@
 package stats
 
 import w "../core"
+import opt "../optimize"
 import "core:fmt"
 import "core:math"
 import "core:slice"
@@ -476,12 +477,13 @@ _breg_fit :: proc(
 		}
 		s2[0] = _ord_quantile(m.link, my / sw) - mo / sw
 	}
-	eval :: proc(data: rawptr, theta, grad, hess: []f64) -> (f64, bool) {
+	eval :: proc(theta, grad, hess: []f64, data: rawptr) -> (f64, bool) {
 		return _breg_eval((^_Breg)(data), theta, grad, hess)
 	}
 	for st in ([2][]f64{s1, s2}) {
 		_breg_phi_start(m, st, wq)
-		v, it, c, sok := _ml_newton(m, eval, st, max_iter)
+		r := opt.newton_maximize(eval, st, m, {max_iter = max_iter})
+		v, it, c, sok := r.f, r.iterations, r.converged, r.ok
 		if sok && (theta == nil || v > llf) {theta, llf, iters, conv = st, v, it, c}
 	}
 	return theta, llf, iters, conv, theta != nil

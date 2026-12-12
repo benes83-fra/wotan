@@ -352,34 +352,34 @@ _ml_valid :: proc(m: ^_Ml, th: [3]f64) -> bool {
 // gradient at steps h and h/2, Richardson-extrapolated (error O(h^4))
 @(private)
 _ml_hessian :: proc(m: ^_Ml, th: [3]f64) -> (H: [3][3]f64, ok: bool) {
-	for j in 0 ..< m.np {
+	Data :: struct {
+		m:  ^_Ml,
+		th: [3]f64, // the parameters beyond m.np stay as they are
+	}
+	gfun :: proc(x, g: []f64, data: rawptr) -> (f64, bool) {
+		d := (^Data)(data)
+		t := d.th
+		gg: [3]f64
+		copy(t[:], x)
+		v := d.m.ll(d.m, t, &gg)
+		copy(g, gg[:len(g)])
+		return v, true
+	}
+	np := m.np
+	steps: [3]f64
+	for j in 0 ..< np {
 		// a free parameter (location, shape) steps by its typical size, so a
 		// location far from 0 does not get a step beyond the data's spread
 		h := 1e-3 * m.typ[j]
 		if m.kind[j] == .Positive {h = 1e-3 * th[j]}
 		if m.kind[j] == .Unit {h = min(h, 0.25 * th[j], 0.25 * (1 - th[j]))}
-		d: [2][3]f64
-		for r in 0 ..< 2 {
-			hr := h if r == 0 else 0.5 * h
-			tp, tm := th, th
-			tp[j] += hr
-			tm[j] -= hr
-			gp, gm: [3]f64
-			lp := m.ll(m, tp, &gp)
-			lm := m.ll(m, tm, &gm)
-			if math.is_inf(lp) || math.is_nan(lp) || math.is_inf(lm) || math.is_nan(lm) {
-				return {}, false
-			}
-			for i in 0 ..< m.np {d[r][i] = (gp[i] - gm[i]) / (2 * hr)}
-		}
-		for i in 0 ..< m.np {H[i][j] = (4 * d[1][i] - d[0][i]) / 3}
+		steps[j] = h
 	}
-	for i in 0 ..< m.np {
-		for j in i + 1 ..< m.np {
-			s := 0.5 * (H[i][j] + H[j][i])
-			H[i][j], H[j][i] = s, s
-		}
-	}
+	data := Data{m, th}
+	x := th
+	hs: [9]f64
+	if !opt.hessian_from_gradient(gfun, x[:np], steps[:np], hs[:np * np], &data) {return {}, false}
+	for i in 0 ..< np {for j in 0 ..< np {H[i][j] = hs[i * np + j]}}
 	return H, true
 }
 

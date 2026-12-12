@@ -1,6 +1,7 @@
 package stats
 
 import w "../core"
+import opt "../optimize"
 import "core:fmt"
 import "core:math"
 import "core:slice"
@@ -313,67 +314,6 @@ _polr_eval :: proc(m: ^_Polr, theta: []f64, grad, hess: []f64) -> (llf: f64, ok:
 	return _sum(ll), true
 }
 
-// Newton's method with backtracking; returns the maximum (centred
-// coordinates)
-@(private)
-_polr_newton :: proc(
-	m: ^_Polr,
-	theta: []f64,
-	max_iter: int,
-) -> (
-	llf: f64,
-	iters: int,
-	converged: bool,
-	ok: bool,
-) {
-	d := m.p + m.K - 1
-	ta := context.temp_allocator
-	grad := make([]f64, d, ta)
-	hess := make([]f64, d * d, ta)
-	a := make([]f64, d * d, ta)
-	step := make([]f64, d, ta)
-	trial := make([]f64, d, ta)
-	llf = _polr_eval(m, theta, grad, hess) or_return
-	small := 0
-	for iters < max_iter {
-		iters += 1
-		// solve (-H + lambda I) step = grad, lambda = 0 unless -H is not
-		// positive definite (a non-log-concave link far from the maximum)
-		lambda := 0.0
-		diag := 0.0
-		for j in 0 ..< d {diag = max(diag, abs(hess[j * d + j]))}
-		// a Hessian that overflowed would never become positive definite
-		if math.is_nan(diag) || math.is_inf(diag) {return llf, iters, false, true}
-		for {
-			for i in 0 ..< d * d {a[i] = -hess[i]}
-			for j in 0 ..< d {a[j * d + j] += lambda; step[j] = grad[j]}
-			if _chol_solve_in_place(a, step, d) {break}
-			lambda = max(2 * lambda, 1e-8 * max(diag, 1))
-			if lambda > 1e12 * max(diag, 1) {return llf, iters, false, true}
-		}
-		size := 0.0
-		for j in 0 ..< d {size = max(size, abs(step[j]) / max(1, abs(theta[j])))}
-		// backtrack until the likelihood does not fall and zeta stays ordered
-		t := 1.0
-		new_llf: f64
-		accepted := false
-		for _ in 0 ..< 60 {
-			for j in 0 ..< d {trial[j] = theta[j] + t * step[j]}
-			v, vok := _polr_eval(m, trial, nil, nil)
-			if vok && v >= llf - 1e-12 * abs(llf) {new_llf = v; accepted = true; break}
-			t /= 2
-		}
-		if !accepted {return llf, iters, size < 1e-10, true}
-		copy(theta, trial)
-		llf, _ = _polr_eval(m, theta, grad, hess)
-		_ = new_llf
-		if size * t < 1e-15 {converged = true; break}
-		// rounding floor: steps below 1e-12 that stop shrinking
-		if size * t < 1e-12 {small += 1; if small >= 3 {converged = true; break}}
-	}
-	return llf, iters, converged, true
-}
-
 // F^-1(u)
 @(private)
 _ord_quantile :: proc(l: Ordinal_Link, u: f64) -> f64 {
@@ -467,10 +407,15 @@ _polr :: proc(
 		offset = o.offset,
 	}
 	theta0 := slice.clone(theta[p:], ta)
-	llf0, _, _, nok := _polr_newton(&null, theta0, max_iter)
-	if !nok {llf0 = math.nan_f64()}
+	eval :: proc(theta, grad, hess: []f64, data: rawptr) -> (f64, bool) {
+		return _polr_eval((^_Polr)(data), theta, grad, hess)
+	}
+	r0 := opt.newton_maximize(eval, theta0, &null, {max_iter = max_iter})
+	llf0 := r0.f if r0.ok else math.nan_f64()
 	if p > 0 {copy(theta[p:], theta0)} 	// start from the thresholds-only fit
-	llf, iters, conv := _polr_newton(&m, theta, max_iter) or_return
+	nr := opt.newton_maximize(eval, theta, &m, {max_iter = max_iter})
+	if !nr.ok {return}
+	llf, iters, conv := nr.f, nr.iterations, nr.converged
 
 	// covariance: inverse of the observed information, mapped back from
 	// the centred thresholds zeta~ = zeta - c beta

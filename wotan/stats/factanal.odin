@@ -2,6 +2,7 @@ package stats
 
 import w "../core"
 import la "../linalg"
+import opt "../optimize"
 import "core:math"
 import "core:mem"
 
@@ -350,7 +351,7 @@ _fa_newton :: proc(
 	p := fa.p
 	g := make([]f64, p, context.temp_allocator)
 	gp := make([]f64, p, context.temp_allocator)
-	gm := make([]f64, p, context.temp_allocator)
+	steps := make([]f64, p, context.temp_allocator)
 	free := make([dynamic]int, 0, p, context.temp_allocator)
 	act := make([]bool, p, context.temp_allocator)
 	h := make([]f64, p * p, context.temp_allocator)
@@ -358,7 +359,7 @@ _fa_newton :: proc(
 	rhs := make([]f64, p, context.temp_allocator)
 	d := make([]f64, p, context.temp_allocator)
 	trial := make([]f64, p, context.temp_allocator)
-	work := make([]f64, p, context.temp_allocator)
+	gfun :: proc(x, g: []f64, data: rawptr) -> (f64, bool) {return _fa_eval((^_Fa)(data), x, g)}
 	f := _fa_eval(fa, psi, g) or_return
 	if math.is_inf(f) {return}
 	pg := math.inf_f64(1)
@@ -375,16 +376,8 @@ _fa_newton :: proc(
 			if !act[i] {append(&free, i)}
 		}
 		// difference Hessian (all coordinates: the diagonal scales the active steps)
-		copy(work, psi)
-		for a in 0 ..< p {
-			hs := 1e-5 * psi[a]
-			work[a] = psi[a] + hs
-			_fa_eval(fa, work, gp) or_return
-			work[a] = psi[a] - hs
-			_fa_eval(fa, work, gm) or_return
-			work[a] = psi[a]
-			for b in 0 ..< p {h[b * p + a] = (gp[b] - gm[b]) / (2 * hs)}
-		}
+		for a in 0 ..< p {steps[a] = 1e-5 * psi[a]}
+		if !opt.hessian_from_gradient(gfun, psi, steps, h, fa, richardson = false) {return}
 		for i in 0 ..< p {
 			hd := (h[i * p + i] + h[i * p + i]) / 2
 			d[i] = -g[i] / hd if hd > 0 else -g[i] * psi[i] * psi[i]

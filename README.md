@@ -78,6 +78,7 @@ Wotan is a library for data analysis, statistics and quantitative finance in Odi
 - HP filter, classical and STL decomposition, Holt–Winters
 - Diagnostics: ACF/PACF, Ljung–Box, Jarque–Bera, ADF, KPSS, Phillips–Perron; Durbin–Watson, ARCH-LM, Breusch–Pagan, White, Breusch–Godfrey
 - Kalman filter and RTS smoother, EKF, UKF
+- Numerical solvers (`optimize`): root finding, scalar minimisation, damped Newton, finite-difference Hessians, Nelder–Mead, L-BFGS, Levenberg–Marquardt least squares, calibration ([optimize guide](docs/optimize_guide.md))
 
 **Machine learning** (`analytics/ML`)
 - OLS (with HC0–HC3, Newey–West and clustered standard errors), WLS, GLS, Ridge, Lasso, ElasticNet
@@ -327,7 +328,7 @@ wotan/
 ├── tensor/             autograd engine
 ├── gpu/                optional GPU backend for tensor and nn (WebGPU)
 ├── nn/                 neural network layers and models, tokenizers
-├── optimize/           optimizers and learning-rate schedulers
+├── optimize/           solvers, optimizers and learning-rate schedulers
 ├── finance/            pricing, fixed income, portfolio, risk, backtesting
 ├── ml_finance/         ML methods for finance
 ├── behavioral_finance/ prospect theory, anchoring, behavioural portfolios

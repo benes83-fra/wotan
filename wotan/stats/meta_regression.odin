@@ -2,6 +2,7 @@ package stats
 
 import w "../core"
 import la "../linalg"
+import opt "../optimize"
 import "core:fmt"
 import "core:math"
 import "core:strings"
@@ -663,7 +664,7 @@ _Meta_Reg_Root :: struct {
 }
 
 @(private)
-_meta_reg_q_gap :: proc(data: rawptr, t: f64) -> f64 {
+_meta_reg_q_gap :: proc(t: f64, data: rawptr) -> f64 {
 	r := (^_Meta_Reg_Root)(data)
 	m, _ := _meta_wls(r.d, t)
 	return r.target - m.rss
@@ -674,20 +675,21 @@ _meta_reg_q_gap :: proc(data: rawptr, t: f64) -> f64 {
 _meta_reg_q_root :: proc(d: ^_Meta_Design, target: f64) -> f64 {
 	w.TEMP_GUARD()
 	r := _Meta_Reg_Root{d, target, false}
-	if _meta_reg_q_gap(&r, 0) >= 0 {return 0}
+	if _meta_reg_q_gap(0, &r) >= 0 {return 0}
 	hi := 0.0
 	for v in d.vi {hi += v}
 	hi /= f64(d.k)
 	for _ in 0 ..< 2000 {
-		if _meta_reg_q_gap(&r, hi) > 0 {break}
+		if _meta_reg_q_gap(hi, &r) > 0 {break}
 		hi *= 2
 	}
-	return _bracket_root(_meta_reg_q_gap, &r, 0, hi)
+	t, _ := opt.find_root(_meta_reg_q_gap, 0, hi, &r)
+	return t
 }
 
 // minus the score: ML Σw - ysᵀPPys, REML tr P - ysᵀPPys
 @(private)
-_meta_reg_neg_score :: proc(data: rawptr, t: f64) -> f64 {
+_meta_reg_neg_score :: proc(t: f64, data: rawptr) -> f64 {
 	r := (^_Meta_Reg_Root)(data)
 	m, _ := _meta_wls(r.d, t)
 	return (m.trp if r.reml else m.sw) - m.qw
@@ -771,15 +773,15 @@ _meta_reg_tau2 :: proc(d: ^_Meta_Design, method: Tau2_Method) -> (tau2, se: f64,
 			if abs(adj) <= 1e-10 * (t + vbar) {break}
 		}
 		r := _Meta_Reg_Root{d, 0, reml}
-		if _meta_reg_neg_score(&r, 0) >= 0 && t <= 1e-6 * vbar {
+		if _meta_reg_neg_score(0, &r) >= 0 && t <= 1e-6 * vbar {
 			t = 0
 		} else {
 			h := 1e-6 * (t + vbar)
 			for _ in 0 ..< 60 {
 				a, b := max(0, t - h), t + h
-				fa, fb := _meta_reg_neg_score(&r, a), _meta_reg_neg_score(&r, b)
+				fa, fb := _meta_reg_neg_score(a, &r), _meta_reg_neg_score(b, &r)
 				if fa < 0 && fb > 0 {
-					t = _bracket_root_from(_meta_reg_neg_score, &r, a, b, fa, fb, 0)
+					t, _ = opt.find_root_from(_meta_reg_neg_score, a, b, fa, fb, &r)
 					break
 				}
 				if a == 0 && fa >= 0 && fb > 0 {t = 0; break}

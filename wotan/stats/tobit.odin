@@ -1,6 +1,7 @@
 package stats
 
 import w "../core"
+import opt "../optimize"
 import "core:math"
 import "core:strings"
 
@@ -388,9 +389,11 @@ _tobit_fit :: proc(
 		sw += wq[i]
 	}
 	theta[p] = 0.5 * math.ln(ss / sw) if ss > 0 else 0
-	eval :: proc(data: rawptr, theta, grad, hess: []f64) -> (f64, bool) {
+	eval :: proc(theta, grad, hess: []f64, data: rawptr) -> (f64, bool) {
 		return _tobit_eval((^_Tobit)(data), theta, grad, hess)
 	}
-	llf, iters, conv = _ml_newton(m, eval, theta, max_iter) or_return
+	nr := opt.newton_maximize(eval, theta, m, {max_iter = max_iter})
+	if !nr.ok {return}
+	llf, iters, conv = nr.f, nr.iterations, nr.converged
 	return theta, llf, iters, conv, true
 }

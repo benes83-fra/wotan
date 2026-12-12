@@ -795,32 +795,22 @@ _mixed_newton :: proc(m: ^_Mixed_Model, theta: []f64) -> (g_max, dev: f64) {
 	nt := len(theta)
 	ta := context.temp_allocator
 	g := make([]f64, nt, ta)
-	gp := make([]f64, nt, ta)
-	gm := make([]f64, nt, ta)
+	steps := make([]f64, nt, ta)
 	H := make([]f64, nt * nt, ta)
 	trial := make([]f64, nt, ta)
 	gt := make([]f64, nt, ta)
 	maxabs :: proc(v: []f64) -> f64 {r := 0.0; for x in v {r = max(r, abs(x))}; return r}
+	gfun :: proc(x, g: []f64, data: rawptr) -> (f64, bool) {
+		v := _mixed_eval((^_Mixed_Model)(data), x, g)
+		return v, !math.is_inf(v)
+	}
 	f := _mixed_eval(m, theta, g)
 	if math.is_inf(f) {return math.INF_F64, f}
 	for _ in 0 ..< 20 {
 		gn := maxabs(g)
 		if gn == 0 {break}
-		for k in 0 ..< nt {
-			h := 1e-5 * max(1, abs(theta[k]))
-			copy(trial, theta)
-			trial[k] = theta[k] + h
-			if math.is_inf(_mixed_eval(m, trial, gp)) {return gn, f}
-			trial[k] = theta[k] - h
-			if math.is_inf(_mixed_eval(m, trial, gm)) {return gn, f}
-			for i in 0 ..< nt {H[i * nt + k] = (gp[i] - gm[i]) / (2 * h)}
-		}
-		for i in 0 ..< nt {
-			for k in 0 ..< i {
-				a := (H[i * nt + k] + H[k * nt + i]) / 2
-				H[i * nt + k], H[k * nt + i] = a, a
-			}
-		}
+		for k in 0 ..< nt {steps[k] = 1e-5 * max(1, abs(theta[k]))}
+		if !opt.hessian_from_gradient(gfun, theta, steps, H, m, richardson = false) {return gn, f}
 		if !la.chol_factor(H, nt) {break}
 		step := slice.clone(g, ta)
 		la.lower_solve(H, nt, step)
