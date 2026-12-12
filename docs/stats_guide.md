@@ -1342,7 +1342,7 @@ The tests of the earlier sections each come with a formula for the distribution 
 - A **permutation test** asks whether an observed statistic is unusual among the values it takes when the data are rearranged in every way the null hypothesis allows.
 - The **bootstrap** gives a confidence interval and a standard error for a statistic, from its values on samples drawn with replacement from the data.
 
-Both take the statistic as a procedure of the samples. `user_data` passes any extra data your statistic needs. Resamples come from `context.random_generator`, so a seeded generator (section 6) gives the same result on every run:
+Both take the statistic as a procedure of the samples. `user_data` passes any extra data your statistic needs. Random rearrangements and resamples are drawn in blocks of 256, each from its own generator seeded from `context.random_generator`, so a seeded generator (section 6) gives the same result on every run, with any number of threads:
 
 ```odin
 Statistic_Proc :: #type proc(samples: [][]f64, user_data: rawptr) -> f64
@@ -1425,12 +1425,12 @@ main :: proc() {
 ```
 difference 1.2024, p = 0.01632, exact: true over 1716 splits
 paired: mean change 1.58, p = 0.001953
-trimmed mean 36.850, 95% BCa interval [31.991, 59.090], standard error 8.044
+trimmed mean 36.850, 95% BCa interval [32.039, 58.930], standard error 8.093
 ```
 
 The first two tests are exact. The two-sided p-value of the means is 7/429 = 0.01632, and the paired one is 2/1024, both over every arrangement. The bootstrap interval is far from symmetric around 36.85, because one income of 152 is still in the trimmed mean whenever a resample draws it twice.
 
-**Speed.** The statistic is called once per rearrangement or resample, so the cost is n_resamples times that of the statistic. A permutation test of two samples of 50 with 9999 rearrangements takes about 12 ms. A BCa bootstrap of 9999 resamples of 50 values takes about 6 ms. Scratch memory comes from `context.temp_allocator` and is released before they return; the statistic may use the temp allocator too.
+**Speed and threads.** The statistic is called once per rearrangement or resample, so the cost is n_resamples times that of the statistic. With `parallel = true`, `permutation_test` and `bootstrap` evaluate the random rearrangements and resamples on several threads, with the same result as without it. Your statistic is then called from several threads at once, each with that thread's context (allocator and temp allocator), so it must not change shared state, `user_data` included. The three prebuilt permutation tests always run in parallel; exact enumerations run on one thread. On the test machine (16 threads), a permutation test of two samples of 50 with 9999 rearrangements takes about 9 ms on one thread and 1.4 ms in parallel, and a BCa bootstrap of 9999 resamples of 50 values 4 ms and 0.8 ms. Scratch memory comes from `context.temp_allocator` and is released before they return; the statistic may use the temp allocator too.
 
 ## 23. Kernel density estimation
 
@@ -1546,7 +1546,7 @@ The cross-validations often end at an end of R's default interval: on six normal
 
 `kde_sample(&k, n)` draws from the estimate: an observation picked by weight, plus a draw from the kernel. It uses `context.random_generator`, so a seeded generator repeats the draws.
 
-Speed: each density or distribution value looks only at the observations within reach of the kernel (for the Gaussian, those whose terms are not below 1e-17 of the total). The 512-point grid of a Gaussian estimate takes about 2 ms for 1000 observations, 80 ms for 100,000 and 0.5 s for a million; building the estimate (sorting, bandwidth) takes about as long. Sheather-Jones takes 20 ms for 100,000 observations.
+Speed: each density or distribution value looks only at the observations within reach of the kernel (for the Gaussian, those whose terms are not below 1e-17 of the total). `kde_evaluate`, `kde_grid` and `gaussian_kde_evaluate` compute large sets of points on several threads, with the same result as on one. The 512-point grid of a Gaussian estimate takes about 0.5 ms for 1000 observations, 20 ms for 100,000 and 0.12 s for a million; building the estimate (sorting, bandwidth) takes about as long. Sheather-Jones takes 20 ms for 100,000 observations.
 
 ### Several variables: gaussian_kde
 
@@ -2749,7 +2749,7 @@ lattice: 0.295246, error 5.5e-06, 95232 evaluations
 
 There are two methods, and `Mvn_Options.method = .Auto` (the default) picks one:
 - **Quadrature.** An exact calculation to about 13 significant digits, also far in the tails. It covers two variables, three normal variables, and correlations of one-factor form ρ_ij = λ_i λ_j for any number of variables. The one-factor form includes equal correlations and the comparisons of Dunnett's test with a control.
-- **Lattice.** Genz's randomized lattice rule, the method of R's mvtnorm, for every other correlation matrix. The points are the embedded lattice of Cools, Kuo and Nuyens (up to 1024 dimensions; Richtmyer's lattice beyond), with 12 random shifts per batch and batches of doubling size. `Mvn_Result.error` estimates its error (3.5 standard errors), usually within a factor of 2 of the true error. The batches are combined with weights fixed in advance rather than by their estimated variances. This keeps the estimate and its error honest when the integrand has narrow features, as with nearly singular correlations, where a batch whose shifts all miss such a feature has both a high mean and a small variance. It stops at `abs_tol` (default 1e-5), at `rel_tol` relative to the probability, or after `max_evaluations` (default 1,000,000). The shifts come from `seed`, so the same call gives the same result.
+- **Lattice.** Genz's randomized lattice rule, the method of R's mvtnorm, for every other correlation matrix. The points are the embedded lattice of Cools, Kuo and Nuyens (up to 1024 dimensions; Richtmyer's lattice beyond), with 12 random shifts per batch and batches of doubling size. The shifts of a batch are integrated on separate threads, with the same result as on one: a probability of 10 variables takes about 35 ms, of 20 variables about 0.15 s. `Mvn_Result.error` estimates its error (3.5 standard errors), usually within a factor of 2 of the true error. The batches are combined with weights fixed in advance rather than by their estimated variances. This keeps the estimate and its error honest when the integrand has narrow features, as with nearly singular correlations, where a batch whose shifts all miss such a feature has both a high mean and a small variance. It stops at `abs_tol` (default 1e-5), at `rel_tol` relative to the probability, or after `max_evaluations` (default 1,000,000). The shifts come from `seed`, so the same call gives the same result.
 
 Singular correlation matrices are accepted. Examples are correlations of ±1 and the correlations of all pairwise differences of k means. A matrix that is not positive semidefinite gives ok = false. Forcing `.Quadrature` on a correlation it does not cover also gives ok = false.
 
@@ -4381,7 +4381,7 @@ The number of factors is a choice, and the usual criteria often disagree, so it 
 - `pc_mean`, `pc_quantile`, `fa_mean`, `fa_quantile`: the simulated eigenvalues, position by position.
 - `retain_pc`, `retain_fa`: how many leading observed eigenvalues exceed the simulated quantile.
 
-`Parallel_Options`: `iterations` (default 20, as psych), `quantile` (default 0.95) and `use_mean`, which compares with the simulated mean instead, as in Horn's original. The simulated data come from `context.random_generator`, so a seeded generator gives the same result every run. `parallel_analysis_from_cor(r, n_obs, options)` starts from a correlation matrix.
+`Parallel_Options`: `iterations` (default 20, as psych), `quantile` (default 0.95) and `use_mean`, which compares with the simulated mean instead, as in Horn's original. The simulated data sets are generated on several threads, each from its own generator seeded from `context.random_generator`, so a seeded generator gives the same result every run, with any number of threads. `parallel_analysis_from_cor(r, n_obs, options)` starts from a correlation matrix.
 
 `map_test(x)` is Velicer's minimum average partial test. After removing the first m principal components, it averages the squared partial correlations between the variables. Components that carry common variance lower the average; the m with the smallest average is the number to keep. `squared[m]` and `fourth[m]` (the fourth powers, Velicer, Eaton and Fava 2000) are given for m = 0 .. p − 2, and `retain`, `retain_fourth` are their minima. m = 0 is the average squared correlation itself; psych's `VSS` starts at m = 1. `map_test_from_cor(r)` takes a correlation matrix. Free the result with `map_destroy`.
 
@@ -4409,7 +4409,7 @@ fmt.printf("congruence %.3f\n", cg)
 
 ```
 observed [3.696, 1.073, 1.001, 0.161, 0.041, 0.028]
-random   [2.221, 1.651, 1.259, 0.973, 0.725, 0.474]
+random   [2.261, 1.627, 1.253, 0.959, 0.716, 0.480]
 retain 1 (components), 1 (principal axes)
 MAP [0.3281, 0.2945, 0.5269, 0.3898, 0.4567] retain 1
 congruence [0.223, 0.951, 0.214, 0.948, 0.214, 0.231, 0.254, 0.227, 0.937]
@@ -4480,7 +4480,7 @@ svd [20.0907, 4.6872] proportion [0.9484, 0.0516] class [0, 2]
 
 ### Hierarchical clustering
 
-`distances(x, metric, p)` gives the dissimilarities between the rows of x as R's `dist`, condensed: the n(n-1)/2 values d(i, j), i < j, in the order (0,1), (0,2), .., (1,2), .. (also scipy's `pdist` order). Metrics: `.Euclidean`, `.Maximum`, `.Manhattan`, `.Canberra` (terms 0/0 left out and the sum scaled up for them, as R), `.Binary` and `.Minkowski` with power p.
+`distances(x, metric, p)` gives the dissimilarities between the rows of x as R's `dist`, condensed: the n(n-1)/2 values d(i, j), i < j, in the order (0,1), (0,2), .., (1,2), .. (also scipy's `pdist` order). Metrics: `.Euclidean`, `.Maximum`, `.Manhattan`, `.Canberra` (terms 0/0 left out and the sum scaled up for them, as R), `.Binary` and `.Minkowski` with power p. Large matrices are computed on several threads, with the same result.
 
 `hclust(d, method, members)` clusters from condensed dissimilarities. It is a port of R's own code, so merges, ties and the order are R's. It returns an `Hclust_Result`; free it with `hclust_destroy`.
 
@@ -4886,7 +4886,7 @@ The statistic itself is your own procedure, so its rounding is yours as well. Th
 
 Bootstrap coverage in 1000 simulated samples of 30, at 95%: for the mean of normal data, BCa 0.942, percentile 0.932, basic 0.943. For the mean of exponential data, BCa 0.937, percentile 0.916, basic 0.904. Under the null hypothesis, Monte Carlo p-values fell at or below 0.05 in 4.5% to 5.0% of 1000 runs.
 
-`stats_resampling_test` checks exact p-values on Student's sleep data, decimals with tied splits, a correlation and user statistics of one to three samples. It also checks Monte Carlo p-values against exact ones, bootstrap intervals against exact references, reproducibility from a seed, BCa coverage, and the conventions.
+`stats_resampling_test` checks exact p-values on Student's sleep data, decimals with tied splits, a correlation and user statistics of one to three samples. It also checks Monte Carlo p-values against exact ones, bootstrap intervals against exact references, reproducibility from a seed, BCa coverage, and the conventions. `stats_parallel_test` checks that every multi-threaded loop gives the same bits on one thread and on all: random permutations of each type and bootstrap resamples (also with `parallel` off), `parallel_analysis`, the lattice rule of `mvn_cdf` and `mvt_cdf`, the kernel density evaluations and `distances` (also against a direct double loop).
 
 ### Kernel density estimation
 
@@ -5264,11 +5264,11 @@ Types: `Kappa_Weights`, `Kappa_Result`, `Fleiss_Method`, `Fleiss_Result`, `Alpha
 
 | Procedure | Returns |
 |---|---|
-| `permutation_test(samples, statistic, user_data, type, alternative, n_resamples, keep_null)` | `Permutation_Result{statistic, p_value, exact, n_resamples, null_distribution}`; `type` is `.Independent`, `.Paired` or `.Pairings` |
+| `permutation_test(samples, statistic, user_data, type, alternative, n_resamples, keep_null, parallel)` | `Permutation_Result{statistic, p_value, exact, n_resamples, null_distribution}`; `type` is `.Independent`, `.Paired` or `.Pairings` |
 | `permutation_test_means(x, y, alternative, n_resamples)` | mean(x) - mean(y), independent samples |
 | `permutation_test_paired(x, y, alternative, n_resamples)` | mean of x[i] - y[i], signs exchanged |
 | `permutation_test_correlation(x, y, alternative, n_resamples)` | Pearson's r, pairings exchanged |
-| `bootstrap(samples, statistic, user_data, confidence, method, n_resamples, paired, keep_distribution)` | `Bootstrap_Result{statistic, ci_low, ci_high, standard_error, bootstrap_distribution}`; `method` is `.BCa`, `.Percentile` or `.Basic` |
+| `bootstrap(samples, statistic, user_data, confidence, method, n_resamples, paired, keep_distribution, parallel)` | `Bootstrap_Result{statistic, ci_low, ci_high, standard_error, bootstrap_distribution}`; `method` is `.BCa`, `.Percentile` or `.Basic` |
 | `bootstrap_interval(samples, statistic, distribution, user_data, confidence, method, paired)` | `Bootstrap_Result` from a given bootstrap distribution |
 
 Types: `Statistic_Proc`, `Permutation_Type`, `Permutation_Result`, `Bootstrap_Method`, `Bootstrap_Result`; constant `PERMUTATION_ALL`.

@@ -94,14 +94,14 @@ res.mapt, _ = st.map_test(s.items)
 ```
   eigenvalues of the item correlations against random data (parallel analysis):
     #   observed  random 95%   principal axis  random 95%
-    1     8.069     1.105        7.533          0.108
-    2     4.611     1.094        4.077          0.097
-    3     3.750     1.087        3.148          0.090
-    4     3.549     1.081        2.956          0.084
-    5     2.762     1.075        2.177          0.078
+    1     8.069     1.104        7.533          0.107
+    2     4.611     1.094        4.077          0.096
+    3     3.750     1.089        3.148          0.091
+    4     3.549     1.082        2.956          0.085
+    5     2.762     1.076        2.177          0.079
     6     1.522     1.071        0.919          0.074
-    7     1.304     1.067        0.693          0.070
-    8     1.057     1.063        0.517          0.066
+    7     1.304     1.066        0.693          0.069
+    8     1.057     1.062        0.517          0.065
     9     0.969     1.059        0.366          0.061
   factors to keep: parallel analysis 7 (components), 20 (principal axes); MAP 6 (squared), 7 (4th power)
 ```

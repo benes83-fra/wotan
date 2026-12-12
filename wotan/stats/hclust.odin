@@ -1,6 +1,7 @@
 package stats
 
 import w "../core"
+import "../util"
 import "core:math"
 
 // Hierarchical clustering (R's hclust, cutree and cophenetic; dist for
@@ -64,46 +65,64 @@ distances :: proc(
 	n := len(x)
 	if n < 2 || (metric == .Minkowski && !(p > 0)) || math.is_inf(p) {return}
 	d = make([]f64, n * (n - 1) / 2, allocator)
-	idx := 0
-	for i in 0 ..< n {
-		for j in i + 1 ..< n {
-			a, b := x[i], x[j]
-			v := 0.0
-			switch metric {
-			case .Euclidean:
-				for k in 0 ..< m {v += (a[k] - b[k]) * (a[k] - b[k])}
-				v = math.sqrt(v)
-			case .Maximum:
-				for k in 0 ..< m {v = max(v, abs(a[k] - b[k]))}
-			case .Manhattan:
-				for k in 0 ..< m {v += abs(a[k] - b[k])}
-			case .Canberra:
-				used := 0
-				for k in 0 ..< m {
-					num, den := abs(a[k] - b[k]), abs(a[k] + b[k])
-					if num == 0 && den == 0 {continue}
-					used += 1
-					v += num / den
-				}
-				v = v * f64(m) / f64(used) if used > 0 else math.nan_f64()
-			case .Binary:
-				total, diff := 0, 0
-				for k in 0 ..< m {
-					ia, ib := a[k] != 0, b[k] != 0
-					if ia || ib {
-						total += 1
-						if ia != ib {diff += 1}
+	Job :: struct {
+		x:      [][]f64,
+		d:      []f64,
+		metric: Distance_Metric,
+		p:      f64,
+		m, n:   int,
+	}
+	job := Job{x, d, metric, p, m, n}
+	// row i fills d[i n - i (i + 1) / 2 ..] with its distances to the later
+	// rows. Rows get shorter towards the end, so item q takes rows from both
+	// ends in turn (0, n - 1, 1, n - 2, ...): any range of items then has
+	// about the same work.
+	rows :: proc(data: rawptr, begin, end: int) {
+		jb := (^Job)(data)
+		x, metric, p, m, n := jb.x, jb.metric, jb.p, jb.m, jb.n
+		for q in begin ..< end {
+			i := q / 2 if q % 2 == 0 else n - 1 - q / 2
+			idx := i * n - i * (i + 1) / 2
+			for j in i + 1 ..< n {
+				a, b := x[i], x[j]
+				v := 0.0
+				switch metric {
+				case .Euclidean:
+					for k in 0 ..< m {v += (a[k] - b[k]) * (a[k] - b[k])}
+					v = math.sqrt(v)
+				case .Maximum:
+					for k in 0 ..< m {v = max(v, abs(a[k] - b[k]))}
+				case .Manhattan:
+					for k in 0 ..< m {v += abs(a[k] - b[k])}
+				case .Canberra:
+					used := 0
+					for k in 0 ..< m {
+						num, den := abs(a[k] - b[k]), abs(a[k] + b[k])
+						if num == 0 && den == 0 {continue}
+						used += 1
+						v += num / den
 					}
+					v = v * f64(m) / f64(used) if used > 0 else math.nan_f64()
+				case .Binary:
+					total, diff := 0, 0
+					for k in 0 ..< m {
+						ia, ib := a[k] != 0, b[k] != 0
+						if ia || ib {
+							total += 1
+							if ia != ib {diff += 1}
+						}
+					}
+					v = f64(diff) / f64(total) if total > 0 else 0
+				case .Minkowski:
+					for k in 0 ..< m {v += math.pow(abs(a[k] - b[k]), p)}
+					v = math.pow(v, 1 / p)
 				}
-				v = f64(diff) / f64(total) if total > 0 else 0
-			case .Minkowski:
-				for k in 0 ..< m {v += math.pow(abs(a[k] - b[k]), p)}
-				v = math.pow(v, 1 / p)
+				jb.d[idx] = v
+				idx += 1
 			}
-			d[idx] = v
-			idx += 1
 		}
 	}
+	util.parallel_for(n, &job, rows, _par_tasks(n, f64(n * m) / 2))
 	return d, true
 }
 

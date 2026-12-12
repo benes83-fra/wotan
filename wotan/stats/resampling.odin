@@ -1,6 +1,7 @@
 package stats
 
 import w "../core"
+import "../util"
 import "core:math"
 import "core:math/rand"
 import "core:slice"
@@ -9,10 +10,18 @@ import "core:slice"
 // statistic, after scipy.stats.permutation_test and scipy.stats.bootstrap.
 //
 // The statistic is a procedure of the samples (and an optional pointer to
-// data of the caller's own). Random permutations and resamples come from
+// data of the caller's own). Random permutations and resamples are drawn in
+// blocks of 256, each from its own generator seeded from
 // context.random_generator, so a seeded generator gives the same result on
-// every run. Scratch memory comes from context.temp_allocator and is released
-// before the procedures return; a statistic may use the temp allocator too.
+// every run, with or without `parallel`. Scratch memory comes from
+// context.temp_allocator and is released before the procedures return; a
+// statistic may use the temp allocator too.
+//
+// parallel = true evaluates the blocks on several threads. The statistic is
+// then called from several threads at once, each with that thread's context
+// (allocator, temp allocator): it must not change shared state, user_data
+// included. The prebuilt tests (permutation_test_means, ..._paired,
+// ..._correlation) always run in parallel.
 
 // A statistic of one or more samples. user_data is passed through unchanged.
 Statistic_Proc :: #type proc(samples: [][]f64, user_data: rawptr) -> f64
@@ -60,6 +69,9 @@ PERMUTATION_ALL :: max(int)
 // (n! for one sample). scipy counts (n!)^k for Pairings: the same p-value
 // but fewer exact tests.
 //
+// parallel = true evaluates random permutations on several threads (see
+// the top of the file); exact enumerations run on the calling thread.
+//
 // ok = false: no sample, a sample with fewer than 2 values, a non-finite
 // value, fewer than 2 samples for Independent, unequal lengths for Paired or
 // Pairings, n_resamples < 1, or a nil statistic. A NaN observed statistic
@@ -72,6 +84,7 @@ permutation_test :: proc(
 	alternative := Alternative.Two_Sided,
 	n_resamples := 9999,
 	keep_null := false,
+	parallel := false,
 	allocator := context.allocator,
 ) -> (
 	res: Permutation_Result,
@@ -116,14 +129,7 @@ permutation_test :: proc(
 			_perm_exact_pairings(&st)
 		}
 	} else {
-		switch type {
-		case .Independent:
-			_perm_random_independent(&st, n_resamples)
-		case .Paired:
-			_perm_random_paired(&st, n_resamples)
-		case .Pairings:
-			_perm_random_pairings(&st, n_resamples)
-		}
+		_perm_random(&st, type, n_resamples, parallel)
 	}
 	res.n_resamples = st.n
 
@@ -161,6 +167,7 @@ permutation_test_means :: proc(
 		.Independent,
 		alternative,
 		n_resamples,
+		parallel = true,
 	)
 }
 
@@ -179,7 +186,15 @@ permutation_test_paired :: proc(
 	d := make([]f64, len(x), context.temp_allocator)
 	for i in 0 ..< len(x) {d[i] = x[i] - y[i]}
 	s := [1][]f64{d}
-	return permutation_test(s[:], _stat_mean, nil, .Paired, alternative, n_resamples)
+	return permutation_test(
+		s[:],
+		_stat_mean,
+		nil,
+		.Paired,
+		alternative,
+		n_resamples,
+		parallel = true,
+	)
 }
 
 // Permutation test of Pearson's correlation of x and y: the pairings are
@@ -193,7 +208,15 @@ permutation_test_correlation :: proc(
 	ok: bool,
 ) {
 	s := [2][]f64{x, y}
-	return permutation_test(s[:], _stat_pearson_r, nil, .Pairings, alternative, n_resamples)
+	return permutation_test(
+		s[:],
+		_stat_pearson_r,
+		nil,
+		.Pairings,
+		alternative,
+		n_resamples,
+		parallel = true,
+	)
 }
 
 // ---------------------------------------------------------------------------
@@ -229,6 +252,9 @@ Bootstrap_Result :: struct {
 // BCa interval is NaN when the whole distribution lies on one side of the
 // observed statistic or the jackknife values are all equal (as in scipy).
 //
+// parallel = true draws and evaluates the resamples on several threads (see
+// the top of the file).
+//
 // ok = false: no sample, a sample with fewer than 2 values, a non-finite
 // value, unequal lengths with `paired`, n_resamples < 2, a confidence level
 // outside (0, 1) or a nil statistic.
@@ -241,6 +267,7 @@ bootstrap :: proc(
 	n_resamples := 9999,
 	paired := false,
 	keep_distribution := false,
+	parallel := false,
 	allocator := context.allocator,
 ) -> (
 	res: Bootstrap_Result,
@@ -249,25 +276,57 @@ bootstrap :: proc(
 	if !_bootstrap_valid(samples, statistic, confidence, paired) ||
 	   n_resamples < 2 {return {}, false}
 	w.TEMP_GUARD(ignore = _is_temp(allocator))
-	k := len(samples)
-	work := make([][]f64, k, context.temp_allocator)
-	for s, j in samples {work[j] = make([]f64, len(s), context.temp_allocator)}
-	dist := make([]f64, n_resamples, context.temp_allocator)
-	n := len(samples[0])
-	for b in 0 ..< n_resamples {
-		if paired {
-			for i in 0 ..< n {
-				r := rand.int_max(n)
-				for j in 0 ..< k {work[j][i] = samples[j][r]}
-			}
-		} else {
-			for s, j in samples {
-				m := len(s)
-				for i in 0 ..< m {work[j][i] = s[rand.int_max(m)]}
+	Job :: struct {
+		samples:   [][]f64,
+		statistic: Statistic_Proc,
+		user_data: rawptr,
+		paired:    bool,
+		dist:      []f64,
+		seeds:     []u64,
+	}
+	job := Job {
+		samples   = samples,
+		statistic = statistic,
+		user_data = user_data,
+		paired    = paired,
+		dist      = make([]f64, n_resamples, context.temp_allocator),
+		seeds     = _block_seeds(n_resamples),
+	}
+	body :: proc(data: rawptr, begin, end: int) {
+		jb := (^Job)(data)
+		w.TEMP_GUARD()
+		samples := jb.samples
+		k, n := len(samples), len(samples[0])
+		work := make([][]f64, k, context.temp_allocator)
+		for s, j in samples {work[j] = make([]f64, len(s), context.temp_allocator)}
+		for blk in begin ..< end {
+			w.TEMP_GUARD()
+			state := rand.create(jb.seeds[blk])
+			context.random_generator = rand.default_random_generator(&state)
+			for b in blk * _RNG_BLOCK ..< min(len(jb.dist), (blk + 1) * _RNG_BLOCK) {
+				if jb.paired {
+					for i in 0 ..< n {
+						r := rand.int_max(n)
+						for j in 0 ..< k {work[j][i] = samples[j][r]}
+					}
+				} else {
+					for s, j in samples {
+						m := len(s)
+						for i in 0 ..< m {work[j][i] = s[rand.int_max(m)]}
+					}
+				}
+				jb.dist[b] = jb.statistic(work, jb.user_data)
 			}
 		}
-		dist[b] = statistic(work, user_data)
 	}
+	tasks := 1
+	if parallel {
+		total := 0
+		for s in samples {total += len(s)}
+		tasks = _par_tasks(len(job.seeds), f64(_RNG_BLOCK) * 20 * f64(total))
+	}
+	util.parallel_for(len(job.seeds), &job, body, tasks)
+	dist := job.dist
 	res, _ = bootstrap_interval(samples, statistic, dist, user_data, confidence, method, paired)
 	if keep_distribution {res.bootstrap_distribution = slice.clone(dist, allocator)}
 	return res, true
@@ -334,6 +393,7 @@ _Perm_State :: struct {
 	n, n_less, n_greater: int,
 	keep:                 bool,
 	null:                 [dynamic]f64,
+	slots:                []f64, // random permutations: this block's part of the null distribution
 }
 
 // statistic of the current arrangement in st.work
@@ -343,7 +403,71 @@ _perm_eval :: proc(st: ^_Perm_State) {
 	st.n += 1
 	if v <= st.observed + st.tol {st.n_less += 1}
 	if v >= st.observed - st.tol {st.n_greater += 1}
-	if st.keep {append(&st.null, v)}
+	if st.keep {
+		if st.slots != nil {st.slots[st.n - 1] = v} else {append(&st.null, v)}
+	}
+}
+
+// r random permutations in blocks of _RNG_BLOCK, each block from its own
+// generator (see the top of the file); with keep, the null distribution in
+// st.null
+@(private)
+_perm_random :: proc(st: ^_Perm_State, type: Permutation_Type, r: int, parallel: bool) {
+	Job :: struct {
+		st:     ^_Perm_State,
+		type:   Permutation_Type,
+		seeds:  []u64,
+		counts: [][3]int, // per block: evaluated, at or below, at or above
+		null:   []f64,
+		r:      int,
+	}
+	job := Job {
+		st    = st,
+		type  = type,
+		seeds = _block_seeds(r),
+		r     = r,
+	}
+	job.counts = make([][3]int, len(job.seeds), context.temp_allocator)
+	if st.keep {job.null = make([]f64, r, context.temp_allocator)}
+	body :: proc(data: rawptr, begin, end: int) {
+		jb := (^Job)(data)
+		w.TEMP_GUARD()
+		local := jb.st^
+		local.null = nil
+		local.work = make([][]f64, len(local.samples), context.temp_allocator)
+		for s, j in local.samples {local.work[j] = make([]f64, len(s), context.temp_allocator)}
+		for blk in begin ..< end {
+			w.TEMP_GUARD()
+			lo := blk * _RNG_BLOCK
+			cnt := min(jb.r, lo + _RNG_BLOCK) - lo
+			state := rand.create(jb.seeds[blk])
+			context.random_generator = rand.default_random_generator(&state)
+			local.n, local.n_less, local.n_greater = 0, 0, 0
+			if local.keep {local.slots = jb.null[lo:][:cnt]}
+			switch jb.type {
+			case .Independent:
+				_perm_random_independent(&local, cnt)
+			case .Paired:
+				_perm_random_paired(&local, cnt)
+			case .Pairings:
+				_perm_random_pairings(&local, cnt)
+			}
+			jb.counts[blk] = {local.n, local.n_less, local.n_greater}
+		}
+	}
+	tasks := 1
+	if parallel {
+		total := 0
+		for s in st.samples {total += len(s)}
+		tasks = _par_tasks(len(job.seeds), f64(_RNG_BLOCK) * 20 * f64(total))
+	}
+	util.parallel_for(len(job.seeds), &job, body, tasks)
+	for c in job.counts {
+		st.n += c[0]
+		st.n_less += c[1]
+		st.n_greater += c[2]
+	}
+	if st.keep {for v in job.null {append(&st.null, v)}}
 }
 
 // number of distinct permutations, as f64 (may be huge)

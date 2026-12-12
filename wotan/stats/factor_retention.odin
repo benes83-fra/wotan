@@ -2,6 +2,7 @@ package stats
 
 import w "../core"
 import la "../linalg"
+import "../util"
 import "core:math"
 import "core:math/rand"
 import "core:mem"
@@ -59,8 +60,9 @@ parallel_destroy :: proc(r: ^Parallel_Result, allocator := context.allocator) {
 }
 
 // Parallel analysis of the rows of x (n observations of p variables).
-// The simulated data come from context.random_generator: seed it for the
-// same result every run. ok is false for ragged or non-finite rows, a
+// The simulated data sets are generated on several threads, each from its
+// own generator seeded from context.random_generator: seed it for the same
+// result every run, with any number of threads. ok is false for ragged or non-finite rows, a
 // constant column, n < 3, p < 2, iterations < 0 or a quantile outside
 // (0, 1).
 parallel_analysis :: proc(
@@ -239,32 +241,56 @@ _parallel :: proc(
 	_pc_fa_eigen(r, p, obs_pc, obs_fa) or_return
 
 	// the simulated eigenvalues, iteration by iteration (iters x p each)
-	sim_pc := make([]f64, iters * p, context.temp_allocator)
-	sim_fa := make([]f64, iters * p, context.temp_allocator)
-	for it in 0 ..< iters {
-		w.TEMP_GUARD()
-		z := la.matrix_new(f64, n, p, context.temp_allocator)
-		for &v in z.data {v = rand.norm_float64()}
-		for j in 0 ..< p {
-			m := 0.0
-			for i in 0 ..< n {m += z.data[i * p + j]}
-			m /= f64(n)
-			for i in 0 ..< n {z.data[i * p + j] -= m}
-		}
-		g := la.matrix_new(f64, p, p, context.temp_allocator)
-		la.matmul_tn_acc_simd(&z, &z, &g)
-		c := make([]f64, p * p, context.temp_allocator)
-		for i in 0 ..< p {
-			for j in 0 ..< p {
-				c[i * p + j] =
-					0.5 *
-					(g.data[i * p + j] + g.data[j * p + i]) /
-					math.sqrt(g.data[i * p + i] * g.data[j * p + j])
-			}
-			c[i * p + i] = 1
-		}
-		_pc_fa_eigen(c, p, sim_pc[it * p:][:p], sim_fa[it * p:][:p]) or_return
+	Job :: struct {
+		n, p:           int,
+		sim_pc, sim_fa: []f64,
+		ok:             []bool,
+		seeds:          []u64,
 	}
+	job := Job {
+		n      = n,
+		p      = p,
+		sim_pc = make([]f64, iters * p, context.temp_allocator),
+		sim_fa = make([]f64, iters * p, context.temp_allocator),
+		ok     = make([]bool, iters, context.temp_allocator),
+		seeds  = _block_seeds(iters, 1),
+	}
+	body :: proc(data: rawptr, begin, end: int) {
+		jb := (^Job)(data)
+		n, p := jb.n, jb.p
+		for it in begin ..< end {
+			state := rand.create(jb.seeds[it])
+			context.random_generator = rand.default_random_generator(&state)
+			{
+				w.TEMP_GUARD()
+				z := la.matrix_new(f64, n, p, context.temp_allocator)
+				for &v in z.data {v = rand.norm_float64()}
+				for j in 0 ..< p {
+					m := 0.0
+					for i in 0 ..< n {m += z.data[i * p + j]}
+					m /= f64(n)
+					for i in 0 ..< n {z.data[i * p + j] -= m}
+				}
+				g := la.matrix_new(f64, p, p, context.temp_allocator)
+				la.matmul_tn_acc_simd(&z, &z, &g)
+				c := make([]f64, p * p, context.temp_allocator)
+				for i in 0 ..< p {
+					for j in 0 ..< p {
+						c[i * p + j] =
+							0.5 *
+							(g.data[i * p + j] + g.data[j * p + i]) /
+							math.sqrt(g.data[i * p + i] * g.data[j * p + j])
+					}
+					c[i * p + i] = 1
+				}
+				jb.ok[it] = _pc_fa_eigen(c, p, jb.sim_pc[it * p:][:p], jb.sim_fa[it * p:][:p])
+			}
+		}
+	}
+	// a data set costs about n p (p + 20) operations
+	util.parallel_for(iters, &job, body, _par_tasks(iters, f64(n * p) * f64(p + 20)))
+	for v in job.ok {if !v {return}}
+	sim_pc, sim_fa := job.sim_pc, job.sim_fa
 
 	res.observed_pc = slice.clone(obs_pc, allocator)
 	res.observed_fa = slice.clone(obs_fa, allocator)

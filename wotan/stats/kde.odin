@@ -3,6 +3,7 @@ package stats
 import w "../core"
 import la "../linalg"
 import opt "../optimize"
+import "../util"
 import "core:math"
 import "core:math/rand"
 import "core:slice"
@@ -251,11 +252,23 @@ kde_sf :: proc(k: ^Kde, x: f64) -> f64 {
 	return _kde_tail(k, x, true)
 }
 
-// The density at each of the points (delete the result).
+// The density at each of the points (delete the result). Large problems
+// run on several threads, with the same result.
 kde_evaluate :: proc(k: ^Kde, points: []f64, allocator := context.allocator) -> []f64 {
-	out := make([]f64, len(points), allocator)
-	for p, i in points {out[i] = kde_pdf(k, p)}
-	return out
+	Job :: struct {
+		k:      ^Kde,
+		points: []f64,
+		out:    []f64,
+	}
+	job := Job{k, points, make([]f64, len(points), allocator)}
+	body :: proc(data: rawptr, begin, end: int) {
+		j := (^Job)(data)
+		for i in begin ..< end {j.out[i] = kde_pdf(j.k, j.points[i])}
+	}
+	// a point costs about 20 operations per observation (fewer with the
+	// Gaussian kernel's window)
+	util.parallel_for(len(points), &job, body, _par_tasks(len(points), 20 * f64(len(k.x))))
+	return job.out
 }
 
 // The density on n equally spaced points from min(x) - cut * bandwidth to
@@ -593,15 +606,26 @@ gaussian_kde_logpdf :: proc(k: ^Gaussian_Kde, x: []f64) -> f64 {
 	return lmax + math.ln(_sum(s)) - k._log_norm
 }
 
-// The density at each row of points (delete the result).
+// The density at each row of points (delete the result). Large problems run
+// on several threads, with the same result.
 gaussian_kde_evaluate :: proc(
 	k: ^Gaussian_Kde,
 	points: [][]f64,
 	allocator := context.allocator,
 ) -> []f64 {
-	out := make([]f64, len(points), allocator)
-	for p, i in points {out[i] = gaussian_kde_pdf(k, p)}
-	return out
+	Job :: struct {
+		k:      ^Gaussian_Kde,
+		points: [][]f64,
+		out:    []f64,
+	}
+	job := Job{k, points, make([]f64, len(points), allocator)}
+	body :: proc(data: rawptr, begin, end: int) {
+		j := (^Job)(data)
+		for i in begin ..< end {j.out[i] = gaussian_kde_pdf(j.k, j.points[i])}
+	}
+	cost := f64(k.n) * f64(3 * k.d + 20)
+	util.parallel_for(len(points), &job, body, _par_tasks(len(points), cost))
+	return job.out
 }
 
 // n draws from the estimate, n x d row-major: draw i is out[i*d:(i+1)*d]

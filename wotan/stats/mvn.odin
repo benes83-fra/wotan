@@ -1,5 +1,6 @@
 package stats
 
+import "../util"
 import "core:math"
 
 // Probabilities of rectangles under the multivariate normal and
@@ -867,10 +868,7 @@ _mv_lattice :: proc(
 	// Richtmyer's fractional parts of square roots of primes
 	embedded := nw <= len(_LATTICE_Z)
 	alpha := make([]f64, nw)
-	delta := make([]f64, nw)
-	w := make([]f64, nw)
-	wa := make([]f64, nw)
-	defer {delete(alpha); delete(delta); delete(w); delete(wa)}
+	defer delete(alpha)
 	if !embedded {
 		n, cand := 0, 2
 		for n < nw {
@@ -888,30 +886,70 @@ _mv_lattice :: proc(
 	seed := options.seed ~ 0x2545f4914f6cdd1d
 	est, wsum, wvar := 0.0, 0.0, 0.0
 	npts, batches := 128, 0
-	for {
-		vals: [SHIFTS]f64
-		for sh in 0 ..< SHIFTS {
-			for j in 0 ..< nw {delta[j] = _splitmix(&seed)}
+	// the shifts of a batch run in parallel, each with its own copy of the
+	// integrand's work vector y and its own points; the shifts are drawn in
+	// order beforehand, so the result does not depend on the threads
+	Shifts :: struct {
+		t:        [SHIFTS]_Lattice,
+		delta:    []f64, // SHIFTS x nw
+		w, wa:    []f64, // SHIFTS x nw
+		alpha:    []f64,
+		vals:     [SHIFTS]f64,
+		nw, npts: int,
+		embedded: bool,
+	}
+	job := Shifts {
+		delta    = make([]f64, SHIFTS * nw),
+		w        = make([]f64, SHIFTS * nw),
+		wa       = make([]f64, SHIFTS * nw),
+		alpha    = alpha,
+		nw       = nw,
+		embedded = embedded,
+	}
+	for sh in 0 ..< SHIFTS {
+		job.t[sh] = t
+		job.t[sh].y = make([]f64, k)
+	}
+	defer {
+		delete(job.delta)
+		delete(job.w)
+		delete(job.wa)
+		for sh in 0 ..< SHIFTS {delete(job.t[sh].y)}
+	}
+	shift_sums :: proc(data: rawptr, begin, end: int) {
+		s := (^Shifts)(data)
+		nw, npts := s.nw, s.npts
+		for sh in begin ..< end {
+			delta := s.delta[sh * nw:][:nw]
+			w, wa := s.w[sh * nw:][:nw], s.wa[sh * nw:][:nw]
 			acc: _Sum
 			for i in 1 ..= npts {
 				for j in 0 ..< nw {
 					x: f64
-					if embedded {
+					if s.embedded {
 						// i z / n mod 1 exactly: n = npts is a power of 2
 						x =
 							f64((u64(i - 1) * u64(_LATTICE_Z[j])) & u64(npts - 1)) / f64(npts) +
 							delta[j]
 					} else {
-						x = f64(i) * alpha[j] + delta[j]
+						x = f64(i) * s.alpha[j] + delta[j]
 					}
 					x -= math.floor(x)
 					w[j] = abs(2 * x - 1)
 					wa[j] = 1 - w[j]
 				}
-				_sum_add(&acc, 0.5 * (_lattice_f(&t, w) + _lattice_f(&t, wa)))
+				_sum_add(&acc, 0.5 * (_lattice_f(&s.t[sh], w) + _lattice_f(&s.t[sh], wa)))
 			}
-			vals[sh] = _sum(acc) / f64(npts)
+			s.vals[sh] = _sum(acc) / f64(npts)
 		}
+	}
+	for {
+		for &v in job.delta {v = _splitmix(&seed)}
+		job.npts = npts
+		// about k² + 40 k operations per evaluation, two evaluations per point
+		cost := 2 * f64(npts) * f64(k * k + 40 * k)
+		util.parallel_for(SHIFTS, &job, shift_sums, _par_tasks(SHIFTS, cost))
+		vals := job.vals
 		evals += 2 * SHIFTS * npts
 		mean := 0.0
 		for v in vals {mean += v}
