@@ -148,6 +148,7 @@ duration_test :: proc(allocator: mem.Allocator) {
 			"demo_files/durations.csv: a Duration and a Datetime column",
 		)
 		fmt.printf("Durations: %d/%d passed\n", passed, total)
+		record_failures(total - passed)
 		return
 	}
 	t := w.column(&df, "t")
@@ -464,6 +465,7 @@ duration_test :: proc(allocator: mem.Allocator) {
 	}
 
 	fmt.printf("Durations: %d/%d passed\n", passed, total)
+	record_failures(total - passed)
 }
 
 // FNV-1a over a column's cells as text, each followed by a line break:

@@ -403,4 +403,5 @@ loaders_checked_test :: proc(allocator: mem.Allocator) {
 	}
 
 	fmt.printf("Checked loaders: %d/%d passed\n", passed, total)
+	record_failures(total - passed)
 }

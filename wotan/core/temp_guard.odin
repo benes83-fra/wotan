@@ -25,7 +25,10 @@ import "core:mem/virtual"
 // until free_all(context.temp_allocator). runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD
 // handles only Odin's own global default.
 // ignore = true makes the guard a no-op, e.g. when a result is being allocated on
-// the temporary allocator and must outlive the scope.
+// the temporary allocator and must outlive the scope. A procedure that returns
+// memory from an allocator parameter guards its scratch with
+// TEMP_GUARD(ignore = is_temp_allocator(allocator)); a plain guard would free the
+// result when the caller passes context.temp_allocator.
 
 Temp_Mark :: struct {
 	kind:    enum {
@@ -93,4 +96,9 @@ TEMP_GUARD :: #force_inline proc(
 @(private = "file")
 _temp_guard_end :: proc(m: Temp_Mark, loc: runtime.Source_Code_Location) {
 	temp_end(m, loc)
+}
+
+// is_temp_allocator reports whether a is context.temp_allocator
+is_temp_allocator :: proc(a: mem.Allocator) -> bool {
+	return a.data == context.temp_allocator.data && a.procedure == context.temp_allocator.procedure
 }

@@ -6142,6 +6142,7 @@ stats_tests_more_test :: proc(allocator: mem.Allocator) {
 	}
 
 	fmt.printf("More hypothesis tests: %d/%d passed\n", passed, total)
+	record_failures(total - passed)
 }
 
 @(private = "file")

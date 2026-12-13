@@ -2081,6 +2081,7 @@ stats_meta_test :: proc(allocator: mem.Allocator) {
 	}
 
 	fmt.printf("Meta-analysis: %d/%d passed\n", passed, total)
+	record_failures(total - passed)
 }
 
 @(private = "file")

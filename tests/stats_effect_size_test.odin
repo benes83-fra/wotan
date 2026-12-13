@@ -1920,6 +1920,7 @@ stats_effect_size_test :: proc(allocator: mem.Allocator) {
 	}
 
 	fmt.printf("Effect sizes, equivalence, stratified tables: %d/%d passed\n", passed, total)
+	record_failures(total - passed)
 }
 
 @(private = "file")

@@ -374,6 +374,7 @@ stats_spectrum_test :: proc(allocator: mem.Allocator) {
 	}
 
 	fmt.printf("Spectral analysis: %d/%d passed\n", passed, total)
+	record_failures(total - passed)
 }
 
 // odinfmt: disable

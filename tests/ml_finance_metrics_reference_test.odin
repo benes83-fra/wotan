@@ -584,4 +584,5 @@ ml_finance_metrics_reference_test :: proc(allocator: mem.Allocator) {
 		)
 	}
 	fmt.printf("ML-finance metrics reference checks: %d/%d passed\n", passed, total)
+	record_failures(total - passed)
 }

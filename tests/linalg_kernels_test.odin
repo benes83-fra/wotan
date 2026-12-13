@@ -122,4 +122,5 @@ linalg_kernels_test :: proc(allocator: mem.Allocator) {
 	}
 
 	fmt.printf("Banded Cholesky kernels: %d/%d passed\n", passed, total)
+	record_failures(total - passed)
 }

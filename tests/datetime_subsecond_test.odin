@@ -344,4 +344,5 @@ datetime_subsecond_test :: proc(allocator: mem.Allocator) {
 	}
 
 	fmt.printf("Datetime to the nanosecond: %d/%d passed\n", passed, total)
+	record_failures(total - passed)
 }

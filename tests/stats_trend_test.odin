@@ -531,6 +531,7 @@ stats_trend_test :: proc(allocator: mem.Allocator) {
 	}
 
 	fmt.printf("Trend tests and extreme values: %d/%d passed\n", passed, total)
+	record_failures(total - passed)
 }
 
 // ---------------------------------------------------------------------------

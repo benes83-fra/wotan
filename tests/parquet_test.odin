@@ -1814,4 +1814,5 @@ parquet_test :: proc(allocator: mem.Allocator) {
 	}
 
 	fmt.printf("Parquet: %d/%d passed\n", passed, total)
+	record_failures(total - passed)
 }

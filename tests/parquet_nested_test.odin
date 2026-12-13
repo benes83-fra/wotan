@@ -329,4 +329,5 @@ parquet_nested_test :: proc(allocator: mem.Allocator) {
 	}
 
 	fmt.printf("Parquet nested columns: %d/%d passed\n", passed, total)
+	record_failures(total - passed)
 }

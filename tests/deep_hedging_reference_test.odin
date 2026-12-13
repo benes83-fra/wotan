@@ -219,4 +219,5 @@ deep_hedging_reference_test :: proc(allocator: mem.Allocator) {
 		_ = spots
 	}
 	fmt.printf("Deep hedging reference checks: %d/%d passed\n", passed, total)
+	record_failures(total - passed)
 }

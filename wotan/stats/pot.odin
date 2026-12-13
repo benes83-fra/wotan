@@ -47,7 +47,7 @@ mean_residual_life :: proc(
 	if !_valid_confidence(confidence) ||
 	   !_all_finite(x) ||
 	   !_all_finite(thresholds) {return nil, false}
-	w.TEMP_GUARD()
+	w.TEMP_GUARD(ignore = _is_temp(allocator))
 	c := normal_isf(STANDARD_NORMAL, (1 - confidence) / 2)
 	y := make([dynamic]f64, 0, len(x), context.temp_allocator)
 	rows = make([]Mean_Excess, len(thresholds), allocator)
@@ -106,7 +106,7 @@ gpd_threshold_stability :: proc(
 	if !_valid_confidence(confidence) ||
 	   !_all_finite(x) ||
 	   !_all_finite(thresholds) {return nil, false}
-	w.TEMP_GUARD()
+	w.TEMP_GUARD(ignore = _is_temp(allocator))
 	c := normal_isf(STANDARD_NORMAL, (1 - confidence) / 2)
 	y := make([dynamic]f64, 0, len(x), context.temp_allocator)
 	rows = make([]Threshold_Fit, len(thresholds), allocator)
@@ -277,7 +277,7 @@ pot_fit :: proc(
 ) {
 	bs := options.block_size if options.block_size != 0 else 365.25
 	if !(bs > 0) || math.is_inf(bs) {return {}, false}
-	w.TEMP_GUARD()
+	w.TEMP_GUARD(ignore = _is_temp(allocator))
 	clusters := decluster_runs(x, threshold, options.run_length, context.temp_allocator) or_return
 	if len(clusters) < 3 {return {}, false}
 	peaks := make([]f64, len(clusters), context.temp_allocator)

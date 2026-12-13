@@ -322,6 +322,7 @@ stats_fit_test :: proc(allocator: mem.Allocator) {
 	}
 
 	fmt.printf("Distribution fitting: %d/%d passed\n", passed, total)
+	record_failures(total - passed)
 }
 
 @(private = "file")

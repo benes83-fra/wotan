@@ -85,7 +85,7 @@ spec_pgram :: proc(
 	s: Spectrum,
 	ok: bool,
 ) {
-	w.TEMP_GUARD()
+	w.TEMP_GUARD(ignore = _is_temp(allocator))
 	xs := [][]f64{x}
 	pg := _pgram(xs, options) or_return
 	s.freq = make([]f64, len(pg.freq), allocator)
@@ -154,7 +154,7 @@ cross_spectrum :: proc(
 	ok: bool,
 ) {
 	if len(x) != len(y) {return {}, false}
-	w.TEMP_GUARD()
+	w.TEMP_GUARD(ignore = _is_temp(allocator))
 	xs := [][]f64{x, y}
 	pg := _pgram(xs, options) or_return
 	nf := len(pg.freq)
@@ -430,7 +430,7 @@ ar_yule_walker :: proc(
 	pmax := order_max if order_max > 0 else min(n - 1, int(math.floor(10 * math.log10(f64(n)))))
 	if order >= 0 {pmax = order}
 	if pmax >= n {return {}, false}
-	w.TEMP_GUARD()
+	w.TEMP_GUARD(ignore = _is_temp(allocator))
 	ta := context.temp_allocator
 	mean := _mean_c(x) if demean else 0
 	r := make([]f64, pmax + 1, ta)
@@ -566,7 +566,7 @@ welch :: proc(
 	if nfft < seg {return {}, false}
 	step := seg - ov
 	nseg := (n - ov) / step
-	w.TEMP_GUARD()
+	w.TEMP_GUARD(ignore = _is_temp(allocator))
 	ta := context.temp_allocator
 	win := make([]f64, seg, ta)
 	_window(win, options.window)
@@ -701,7 +701,7 @@ cumulative_periodogram_test :: proc(
 ) {
 	n := len(x)
 	if n < 7 || !_all_finite(x) || !(taper >= 0 && taper <= 0.5) {return {}, nil, false}
-	w.TEMP_GUARD()
+	w.TEMP_GUARD(ignore = _is_temp(allocator))
 	v := _detrended(x, .Mean)
 	_split_cosine_taper(v, taper)
 	I := _fourier_ordinates(v) or_return

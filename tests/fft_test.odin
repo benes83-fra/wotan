@@ -204,4 +204,5 @@ fft_test :: proc(allocator: mem.Allocator) {
 	}
 
 	fmt.printf("FFT: %d/%d passed\n", passed, total)
+	record_failures(total - passed)
 }

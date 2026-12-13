@@ -44,7 +44,7 @@ ifft :: proc(x: []complex128, allocator := context.allocator) -> []complex128 {
 // are their complex conjugates, X_{n-k} = conj(X_k)).
 rfft :: proc(x: []f64, allocator := context.allocator) -> []complex128 {
 	n := len(x)
-	w.TEMP_GUARD()
+	w.TEMP_GUARD(ignore = w.is_temp_allocator(allocator))
 	buf := make([]complex128, n, context.temp_allocator)
 	for v, i in x {buf[i] = complex(v, 0)}
 	fft_inplace(buf)
@@ -58,7 +58,7 @@ rfft :: proc(x: []f64, allocator := context.allocator) -> []complex128 {
 // n, of X_{n/2} are ignored.
 irfft :: proc(x: []complex128, n: int, allocator := context.allocator) -> []f64 {
 	if n <= 0 || len(x) != n / 2 + 1 {return nil}
-	w.TEMP_GUARD()
+	w.TEMP_GUARD(ignore = w.is_temp_allocator(allocator))
 	buf := make([]complex128, n, context.temp_allocator)
 	for k in 0 ..= n / 2 {buf[k] = x[k]}
 	buf[0] = complex(real(x[0]), 0)

@@ -2484,6 +2484,7 @@ stats_robust_test :: proc(allocator: mem.Allocator) {
 	}
 
 	fmt.printf("Robust statistics: %d/%d passed\n", passed, total)
+	record_failures(total - passed)
 }
 
 @(private = "file")

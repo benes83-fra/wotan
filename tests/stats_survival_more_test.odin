@@ -997,6 +997,7 @@ stats_survival_more_test :: proc(allocator: mem.Allocator) {
 		)
 	}
 	fmt.printf("Survival analysis II: %d/%d passed\n", passed, total)
+	record_failures(total - passed)
 }
 
 @(private = "file")

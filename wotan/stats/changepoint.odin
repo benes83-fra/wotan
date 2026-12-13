@@ -109,7 +109,7 @@ changepoints :: proc(
 	case .Mean, .Variance, .Mean_Var:
 	}
 	if o.method == .AMOC && (o.type != .Mean && n < 4) {return {}, false}
-	w.TEMP_GUARD()
+	w.TEMP_GUARD(ignore = _is_temp(allocator))
 	// cumulative sums: x, x², (x - mu)²
 	mu := o.mean if o.known_mean else _mean_c(x)
 	cs := _Cp_Sums {
@@ -485,7 +485,7 @@ breakpoints :: proc(
 	}
 	conf := options.confidence if options.confidence != 0 else 0.95
 	if !_valid_confidence(conf) {return {}, false}
-	w.TEMP_GUARD()
+	w.TEMP_GUARD(ignore = _is_temp(allocator))
 	ta := context.temp_allocator
 	// design row t: 1, x[0][t], ..
 	X := make([]f64, n * k, ta)

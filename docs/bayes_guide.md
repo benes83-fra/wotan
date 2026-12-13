@@ -3,6 +3,7 @@
 The `bayes` package holds Bayesian inference in closed form:
 - **Conjugate models:** the posterior, the predictive distribution of new data and the evidence (marginal likelihood) for binomial, Poisson, exponential, normal, multivariate normal and multinomial data.
 - **Credible intervals:** equal-tailed and highest-density intervals of distributions, and summaries of posterior draws.
+- **MCMC diagnostics:** the rank-normalized R-hat, bulk and tail effective sample sizes and Monte Carlo standard errors of chains of draws, as in R's posterior package and ArviZ.
 
 The distributions it returns are those of the `stats` package. A posterior is an ordinary `st.Beta`, `st.Gamma` or `st.Scaled_T` value, so its density, tails, quantiles and draws are the procedures of the [statistics guide](stats_guide.md).
 
@@ -18,8 +19,9 @@ The distributions it returns are those of the `stats` package. A posterior is an
 8. [Categories: multinomial data](#8-categories-multinomial-data)
 9. [Comparing models with the evidence](#9-comparing-models-with-the-evidence)
 10. [Credible intervals and summaries of draws](#10-credible-intervals-and-summaries-of-draws)
-11. [Accuracy and validation](#11-accuracy-and-validation)
-12. [Quick reference](#12-quick-reference)
+11. [MCMC diagnostics](#11-mcmc-diagnostics)
+12. [Accuracy and validation](#12-accuracy-and-validation)
+13. [Quick reference](#13-quick-reference)
 
 ## 1. Setup
 
@@ -375,7 +377,87 @@ Beta(0.5, 30): HDI 0.00000 .. 0.04445, equal-tailed 0.00007 .. 0.06252
 
 **Skewness.** The skewed `Beta{0.5, 30}` shows the difference between the two kinds of interval. Its equal-tailed interval leaves out the values nearest 0, which are the most probable ones.
 
-## 11. Accuracy and validation
+## 11. MCMC diagnostics
+
+Draws from Markov chain Monte Carlo samplers are correlated, and a sampler can fail to explore the whole posterior. Before using the draws, check two things:
+- **Have the chains converged?** Several chains from different starts should agree with each other.
+- **How many independent draws are they worth?** That number sets the precision of every estimate.
+
+The diagnostics follow Vehtari, Gelman, Simpson, Carpenter and Bürkner (2021), as R's posterior package and ArviZ compute them. They take `chains[c][i]`: chain c, iteration i. All chains must have the same length, at least 4 draws.
+
+| Procedure | Meaning | Rule of thumb |
+|---|---|---|
+| `rhat` | rank-normalized split R-hat: do the chains, and the halves of each chain, agree in their bulk and their tails? | below 1.01 |
+| `ess_bulk` | effective sample size of the rank-normalized draws: the precision of means and medians | at least 100 per chain |
+| `ess_tail` | the smaller effective sample size of the 5% and 95% quantiles: the precision of intervals | at least 100 per chain |
+| `ess_mean`, `ess_sd`, `ess_quantile(prob)` | effective sample sizes of those estimates | |
+| `mcse_mean`, `mcse_sd`, `mcse_quantile(prob)` | Monte Carlo standard errors of the estimates | small against the posterior sd |
+| `rhat_basic(split = true)` | the classical Gelman-Rubin R-hat, without rank normalization | |
+| `autocovariance(x)` | the autocovariances of one chain at every lag | |
+| `summarize_chains(chains, prob)` | `Chain_Summary`: the `Draws_Summary` of all draws, `mcse_mean`, `mcse_sd`, `ess_bulk`, `ess_tail`, `rhat` | |
+
+How they are computed:
+- **Split chains:** every chain is split into halves first, so that a chain that drifts disagrees with itself.
+- **Rank normalization:** the ranks of the draws are replaced by normal quantiles. This makes R-hat and the bulk ESS work for heavy tails and unchanged by monotone transformations.
+- **The tails' R-hat:** the same calculation on the draws' distances from their median, which catches chains with equal centres but different spreads.
+- **Effective sample sizes:** these use Geyer's initial monotone sequence of autocorrelations, computed by FFT.
+
+A single chain gives every effective sample size and standard error, but its `rhat` is NaN.
+
+The sampler below is a plain random-walk Metropolis sampler for the Nile model of section 6. It is run twice: with steps of 25 and with steps of 2, which are too small.
+
+```odin
+// the log posterior of the Nile's mean μ and log standard deviation under
+// the reference prior: -n log σ - Σ (x - μ)² / (2σ²)
+log_post :: proc(x: []f64, mu, log_sigma: f64) -> f64 {
+    s2 := math.exp(2 * log_sigma)
+    l := -f64(len(x)) * log_sigma
+    for v in x {l -= (v - mu) * (v - mu) / (2 * s2)}
+    return l
+}
+
+// random-walk Metropolis: 4 chains of `draws` after `warmup`, from
+// scattered starts; returns the draws of μ, chain by chain
+metropolis :: proc(x: []f64, step: f64, draws, warmup: int) -> [][]f64 {
+    chains := make([][]f64, 4)
+    for &c in chains {
+        c = make([]f64, draws)
+        mu, ls := 900 + 100 * rand.norm_float64(), math.ln(170.0)
+        lp := log_post(x, mu, ls)
+        for i in 0 ..< warmup + draws {
+            mu2, ls2 := mu + step * rand.norm_float64(), ls + step / 250 * rand.norm_float64()
+            lp2 := log_post(x, mu2, ls2)
+            if math.ln(rand.float64()) < lp2 - lp {mu, ls, lp = mu2, ls2, lp2}
+            if i >= warmup {c[i - warmup] = mu}
+        }
+    }
+    return chains
+}
+
+// in main, with the generator seeded by rand.create(7):
+for step in ([]f64{25, 2}) {
+    chains := metropolis(nile, step, 1000, 500)
+    defer {for c in chains {delete(c)}; delete(chains)}
+    s, _ := by.summarize_chains(chains)
+    fmt.printf("step %v: mean %.2f ± %.2f (MCSE), 95%% HDI %.1f .. %.1f\n", step, s.draws.mean, s.mcse_mean, s.draws.hdi_lower, s.draws.hdi_upper)
+    fmt.printf("         R-hat %.3f, ESS bulk %.0f, tail %.0f of %d draws\n", s.rhat, s.ess_bulk, s.ess_tail, 4 * 1000)
+}
+```
+
+```
+step 25: mean 919.18 ± 0.81 (MCSE), 95% HDI 885.4 .. 953.2
+         R-hat 1.010, ESS bulk 434, tail 475 of 4000 draws
+step 2: mean 918.11 ± 4.46 (MCSE), 95% HDI 881.3 .. 950.1
+         R-hat 1.186, ESS bulk 15, tail 38 of 4000 draws
+```
+
+The exact posterior (section 6) has mean 919.35 and the interval 885.8 .. 952.9:
+- **Steps of 25:** the run is usable. Its 4000 draws are worth about 430 independent ones, the mean is within its Monte Carlo error of 0.81, and R-hat is at the edge of 1.01.
+- **Steps of 2:** the chains crawl. Their 4000 draws are worth 15, R-hat is 1.19, and the mean's Monte Carlo error is 4.5. The run says so itself: no estimate from it should be trusted.
+
+The diagnostics of 4 chains of 100,000 draws take 0.8 s.
+
+## 12. Accuracy and validation
 
 Everything was compared with mpmath at 40 digits, using the closed forms of the models (Murphy's "Conjugate Bayesian analysis of the Gaussian distribution", Gelman et al.'s *Bayesian Data Analysis*). The data were the series of this guide.
 
@@ -400,7 +482,29 @@ Identities checked in wotan itself:
 
 `bayes_conjugate_test` checks all of this, with a tolerance of 1e-12 against the references. It also checks the moments of the draws to within 5 standard errors, and `ok = false` for invalid input.
 
-## 12. Quick reference
+The MCMC diagnostics were checked on six sets of chains from Metropolis runs on real posteriors: the Nile model and the Potsdam hot-day rate. The sets cover these situations:
+- well mixed;
+- sticky, on a skewed parameter;
+- not converged, with one chain started far off;
+- many rejected steps, which give tied draws, with an odd length;
+- a single chain;
+- antithetic draws, whose effective sample size exceeds their number.
+
+The reference is a 40-digit port of ArviZ 0.14's algorithms with directly summed autocovariances. wotan agrees with it within 5.8e-14 on 138 values: every R-hat, effective sample size, Monte Carlo standard error and autocovariance. ArviZ itself, run on the same draws, agrees with the port within 4.7e-12. Its FFT autocovariances and its formula for the Monte Carlo error of the standard deviation lose a few digits, which wotan avoids with `expm1` and `log1p`.
+
+Two conventions are R's posterior package's rather than ArviZ's:
+- **The tails' R-hat** folds around the median of all draws. ArviZ's `rhat` uses the median of the split chains, which differs only for odd lengths. ArviZ's `summary` agrees with posterior here.
+- **`ess_sd`** uses (x - mean)². ArviZ squares x without centring, which for a parameter far from 0 merely repeats `ess_mean`. On the antithetic draws ArviZ reports 2322 for the standard deviation; the centred version gives 351.
+
+`bayes_diagnostics_test` checks these values with a tolerance of 1e-12. It also checks these identities:
+- `summarize_chains` agrees with the single procedures;
+- the bulk and tail effective sample sizes are unchanged by a monotone transformation;
+- the autocovariances equal their direct sums;
+- constant chains are handled;
+- independent draws give an effective sample size near their number;
+- an AR(1) chain gives one near n (1 - ρ) / (1 + ρ).
+
+## 13. Quick reference
 
 ### Conjugate models
 
@@ -444,3 +548,17 @@ Identities checked in wotan itself:
 | `hdi(d, prob = 0.95)` | `(lower, upper, ok)` for `Beta`, `Gamma`, `Inverse_Gamma`, `Chi_Squared`, `Log_Normal`, `Normal`, `Student_T`, `Scaled_T` |
 | `hdi_draws(draws, prob = 0.95)` | `(lower, upper, ok)` |
 | `summarize_draws(draws, prob = 0.95)` | `(Draws_Summary, ok)`: `n`, `mean`, `sd`, `median`, `lower`, `upper`, `hdi_lower`, `hdi_upper`, `prob` |
+
+### MCMC diagnostics
+
+`chains: [][]f64`, one slice per chain, equal lengths of at least 4. Invalid chains give NaN.
+
+| Procedure | Returns |
+|---|---|
+| `rhat(chains)` | rank-normalized split R-hat (NaN for one chain) |
+| `rhat_basic(chains, split = true)` | the classical R-hat |
+| `ess_bulk(chains)`, `ess_tail(chains, prob = 0.05)` | effective sample sizes |
+| `ess_mean(chains)`, `ess_sd(chains)`, `ess_quantile(chains, prob)` | effective sample sizes |
+| `mcse_mean(chains)`, `mcse_sd(chains)`, `mcse_quantile(chains, prob)` | Monte Carlo standard errors |
+| `autocovariance(x, allocator)` | the autocovariances at lags 0 .. n-1; `delete` it |
+| `summarize_chains(chains, prob = 0.95)` | `(Chain_Summary, ok)`: `draws` (a `Draws_Summary`), `mcse_mean`, `mcse_sd`, `ess_bulk`, `ess_tail`, `rhat` |

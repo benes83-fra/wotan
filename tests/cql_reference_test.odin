@@ -323,4 +323,5 @@ cql_reference_test :: proc(allocator: mem.Allocator) {
 		)
 	}
 	fmt.printf("CQL reference checks: %d/%d passed\n", passed, total)
+	record_failures(total - passed)
 }

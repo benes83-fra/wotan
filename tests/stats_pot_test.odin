@@ -336,6 +336,7 @@ stats_pot_test :: proc(allocator: mem.Allocator) {
 	}
 
 	fmt.printf("Peaks over threshold: %d/%d passed\n", passed, total)
+	record_failures(total - passed)
 }
 
 // odinfmt: disable

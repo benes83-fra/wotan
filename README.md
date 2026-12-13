@@ -74,6 +74,7 @@ Wotan is a library for data analysis, statistics and quantitative finance in Odi
 **Bayesian statistics** (`bayes`)
 - Conjugate models with posteriors, predictive distributions and evidences (Bayes factors): binomial, Poisson (with exposures), exponential, normal (known variance, or unknown mean and variance with the reference prior), multivariate normal (normal-inverse-Wishart) and multinomial (Dirichlet)
 - Equal-tailed and highest-density credible intervals of distributions, summaries of posterior draws
+- MCMC diagnostics: rank-normalized R-hat, bulk and tail effective sample sizes, Monte Carlo standard errors (as R's posterior and ArviZ)
 
 **Time series and linear algebra** (`analytics`, `linalg`)
 - Linear algebra: LU, QR, Cholesky (also banded), SVD and symmetric eigen decompositions, eigenvalues of general matrices, with SIMD kernels
@@ -330,7 +331,7 @@ wotan/
 ├── linalg/             matrices and decompositions (LU, QR, SVD, eigen, Cholesky)
 ├── fft/                discrete Fourier transforms of any length
 ├── stats/              distributions and fitting, hypothesis tests, effect sizes, robust statistics, meta-analysis, ANOVA, repeated measures, agreement, resampling, KDE, GLMs, quantile, robust, ordinal and multinomial regression, count, censored, bounded and clustered regression, survival, mixed models, power, multivariate (PCA, factor analysis, LDA, clustering, reliability), smoothing and GAMs, descriptive statistics, regression diagnostics, nls and model selection, prediction intervals, robust covariances, contrasts, marginal means, power transforms
-├── bayes/              conjugate Bayesian models, credible intervals
+├── bayes/              conjugate Bayesian models, credible intervals, MCMC diagnostics
 ├── analytics/          time series, statistical tests, Kalman filters, GARCH
 │   └── ML/             classical machine learning
 ├── tensor/             autograd engine

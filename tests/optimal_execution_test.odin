@@ -168,6 +168,7 @@ optimal_execution_reference_checks :: proc(allocator: mem.Allocator) {
 		expect(&passed, &total, ok, "AS gamma -> 0 and gamma = 0")
 	}
 	fmt.printf("Optimal execution reference checks: %d/%d passed\n", passed, total)
+	record_failures(total - passed)
 }
 
 optimal_execution_test :: proc(allocator: mem.Allocator) {

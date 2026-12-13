@@ -159,6 +159,7 @@ timezone_test :: proc(allocator: mem.Allocator) {
 			"demo_files/timezones.csv: a plain and a zoned Datetime column",
 		)
 		fmt.printf("Time zones: %d/%d passed\n", passed, total)
+		record_failures(total - passed)
 		return
 	}
 	local := w.column(&df, "local")
@@ -515,6 +516,7 @@ timezone_test :: proc(allocator: mem.Allocator) {
 	}
 
 	fmt.printf("Time zones: %d/%d passed\n", passed, total)
+	record_failures(total - passed)
 }
 
 // FNV-1a of every cell's text as pandas prints it ("NA" for a missing
