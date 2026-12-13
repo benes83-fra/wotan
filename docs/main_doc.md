@@ -20,7 +20,7 @@ The packages build on each other in layers. Lower layers do not depend on higher
                      │             │
  models         analytics (+ analytics/ML)  ·  nn (+ tokenizers)  ·  optimize
                      │                         │
- numerics       linalg  ─────────────────────  tensor (autograd)  ·  stats
+ numerics       linalg  ·  fft  ──────────────  tensor (autograd)  ·  stats
                      │
  data           core (DataFrame)  ·  importer  ·  exporter  ·  net  ·  plot
 ```
@@ -30,9 +30,10 @@ The packages build on each other in layers. Lower layers do not depend on higher
 | `core` | `w "wotan/core"` | typed columns and the `DataFrame`: selection, masks, computed columns, sorting, indexes, groupby, joins, dates |
 | `importer` / `exporter` | `io "wotan/importer"` | CSV, JSON, JSONL, HTML, Excel and Parquet in and out |
 | `linalg` | `l "wotan/linalg"` | the `Matrix` type, products, LU, Cholesky, QR, least squares, eigenvalues, SVD, SIMD kernels |
+| `fft` | `ft "wotan/fft"` | discrete Fourier transforms of any length (mixed radix, Bluestein), real transforms, `next_fast_len`; described in the [stats guide, section 42](stats_guide.md#42-spectral-analysis) |
 | `tensor` | `t "wotan/tensor"` | reverse-mode autograd, graph scopes, convolutions, recurrent cells, attention |
 | `nn` | `nn "wotan/nn"` | layers, sequential models, losses, optimizers, GPT, BERT, GAN, VAE, checkpoints; `nn/tokenizers` for BPE and WordPiece |
-| `stats` | `st "wotan/stats"` | probability distributions (densities, tails, quantiles, random draws), the special functions behind them, and hypothesis tests (t, proportions, chi-squared, Fisher, rank, Kolmogorov-Smirnov, normality, variance and correlation tests; multiple-testing corrections), analysis of variance (one-way, Welch, factorial Type I/II/III, Tukey's HSD), generalized linear models (binomial, Poisson, gamma, negative binomial, ...), survival analysis (Kaplan-Meier, log-rank, Cox), linear and generalized linear mixed models and power analysis |
+| `stats` | `st "wotan/stats"` | probability distributions (densities, tails, quantiles, random draws), the special functions behind them, and hypothesis tests (t, proportions, chi-squared, Fisher, rank, Kolmogorov-Smirnov, normality, variance and correlation tests; multiple-testing corrections), analysis of variance (one-way, Welch, factorial Type I/II/III, Tukey's HSD), generalized linear models (binomial, Poisson, gamma, negative binomial, ...), survival analysis (Kaplan-Meier, log-rank, Cox), linear and generalized linear mixed models, power analysis, extreme values and spectral analysis |
 | `optimize` | `optim "wotan/optimize"` | root finding, scalar minimisation, Newton's method, finite-difference Hessians, Nelder–Mead, L-BFGS, least squares, calibration; SGD, Adam, RMSProp and learning-rate schedules |
 | `analytics` | `ts "wotan/analytics"` | rolling and EW statistics, tests, ARIMA, GARCH, VAR, cointegration, Kalman filters |
 | `analytics/ML` | `ml "wotan/analytics/ML"` | regression, classification, SVMs, trees and ensembles, k-means, scalers, metrics, cross-validation, pipelines |

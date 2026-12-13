@@ -358,7 +358,7 @@ The new procedures behind sections 3, 4, 6 and 7 (`mann_kendall`, `seasonal_mann
 - against 40-digit mpmath references for the GEV
 - against the published Port Pirie fit of Coles (2001)
 
-See the [stats guide, section 42](stats_guide.md#42-accuracy-and-validation).
+See the [stats guide, section 43](stats_guide.md#43-accuracy-and-validation).
 
 ## 12. The packages used
 

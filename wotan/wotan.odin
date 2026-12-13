@@ -15,6 +15,7 @@
 //     net                  HTTP, Yahoo Finance prices and option chains
 //     plot                 PNG charts
 //     linalg               matrices, factorizations, eigenvalues, SVD
+//     fft                  discrete Fourier transforms of any length
 //     tensor               reverse-mode autograd
 //     nn                   layers, models, losses, optimizers, checkpoints
 //     gpu                  WebGPU backend for tensor and nn (opt-in)

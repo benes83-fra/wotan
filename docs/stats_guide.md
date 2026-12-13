@@ -23,6 +23,7 @@ The `stats` package holds classical statistics:
 - **Diagnostics, nonlinear regression and model selection:** influence measures and variance inflation factors for GLMs, nonlinear least squares with profile confidence intervals, single-term deletions and additions, stepwise selection by AIC or BIC, and information criteria for any model.
 - **Inference on fitted models:** standard errors and intervals for predictions, robust (sandwich) covariances, Wald tests of linear hypotheses, contrasts with multiplicity adjustment, estimated marginal means, and Box-Cox and Yeo-Johnson transformations.
 - **Trends and extremes:** the Mann-Kendall test (also seasonal, and with the Hamed-Rao correction for autocorrelation), Sen's slope with its interval, Pettitt's change-point test, GEV return levels with delta-method and profile-likelihood intervals, GEV regression with covariates in the location and scale, and peaks over threshold (threshold diagnostics, declustering, the extremal index, GPD return levels).
+- **Spectral analysis:** raw and smoothed periodograms (R's `spec.pgram`), autoregressive spectra (`spec.ar`), Welch's method, cross spectra with coherency and phase, Fisher's g and the cumulative periodogram test, on an FFT of any length (`wotan/fft`).
 
 All of it matches scipy.stats, statsmodels and R, at their accuracy or better.
 
@@ -69,8 +70,9 @@ All of it matches scipy.stats, statsmodels and R, at their accuracy or better.
 39. [Inference on fitted models: predictions, robust covariances, hypotheses, power transformations](#39-inference-on-fitted-models-predictions-robust-covariances-hypotheses-power-transformations)
 40. [Multivariate statistics II: components, factors, discriminants, clusters and reliability](#40-multivariate-statistics-ii-components-factors-discriminants-clusters-and-reliability)
 41. [Trends, change points and extremes](#41-trends-change-points-and-extremes)
-42. [Accuracy and validation](#42-accuracy-and-validation)
-43. [Quick reference](#43-quick-reference)
+42. [Spectral analysis](#42-spectral-analysis)
+43. [Accuracy and validation](#43-accuracy-and-validation)
+44. [Quick reference](#44-quick-reference)
 
 ## 1. Setup
 
@@ -4938,7 +4940,129 @@ The 501 hot days form 199 heat waves, about 2.5 days each. The fit of all 501 da
 
 `ok` is false for a non-finite value or threshold, a negative run length, fewer than 3 peaks, or a failed fit. The threshold diagnostics return NaN rows (`converged = false` in `Threshold_Fit`) where too few values exceed u. As for `fit_gen_pareto`, the maximum likelihood estimate is regular for shape > -1/2.
 
-## 42. Accuracy and validation
+## 42. Spectral analysis
+
+A spectrum shows how the variance of a series is spread over frequencies; a peak at frequency f is a cycle of period 1 / f. Frequencies are in cycles per unit of time. With `frequency` observations per unit (12 for monthly data and years as the unit), the spectrum runs from 0 to `frequency` / 2. Its scale is R's: the spectrum integrates over (-frequency/2, frequency/2) to the variance.
+
+### The FFT
+
+The spectra are built on `wotan/fft`, a discrete Fourier transform of any length:
+- **`fft(x)`, `ifft(x)`:** complex slices. `fft` is unnormalized and `ifft` divides by n, so `ifft(fft(x)) = x`; this is numpy's convention, and R's inverse does not divide.
+- **`rfft(x)`, `irfft(X, n)`:** real series, keeping the n/2 + 1 values X_0 .. X_{n/2}.
+- **`fft_inplace(x, inverse)`:** overwrites its argument, with the inverse unnormalized.
+- **`next_fast_len(n)`:** the next length with prime factors 2, 3 and 5 (R's `nextn`), for zero padding.
+
+Lengths whose prime factors are at most 100 use a mixed-radix Cooley-Tukey transform; other lengths use Bluestein's algorithm. Both take O(n log n) operations, and the results agree with numpy's pocketfft within 1e-15.
+
+```odin
+import ft "wotan/fft"
+
+X := ft.fft(z)           // []complex128
+defer delete(X)
+```
+
+### The periodogram
+
+`spec_pgram(x, options)` is R's `spec.pgram` for one series. It works in five steps:
+1. It removes the least-squares line (`detrend = .Linear`, R's default) or the mean.
+2. It tapers 10% of each end with a split cosine bell (`taper`; negative for none).
+3. It pads with zeros to a length with factors 2, 3 and 5 (`exact_length = true` keeps n; `pad` appends pad × n zeros).
+4. It returns |FFT|² / (n frequency) at the frequencies k frequency / N.
+5. With `spans`, it smooths with modified Daniell kernels; for example `{3, 3}` is R's `spans = c(3, 3)`.
+
+`df` and `bandwidth` follow R, including its corrections for the taper and the padding.
+
+The raw periodogram is not a consistent estimate: each ordinate has 2 degrees of freedom however long the series. Smoothing trades resolution for stability. `spectrum_ci(&s, confidence)` gives the factors by which to multiply the spectrum for its interval. They come from spec × df / f ~ χ²(df), with R's split of the tails. The interval is the same on a log scale at every frequency.
+
+The yearly sunspot numbers, 1700 to 2025 (SILSO, Royal Observatory of Belgium):
+
+```odin
+raw, _ := st.spec_pgram(sunspots)
+sm, _ := st.spec_pgram(sunspots, {spans = {3, 3}})
+defer {st.spectrum_destroy(&raw); st.spectrum_destroy(&sm)}
+lo, hi, _ := st.spectrum_ci(&sm)
+```
+
+```
+raw: 180 frequencies (series padded from 326 to 360), df 1.62
+smoothed: df 5.93, bandwidth 0.0029; peak at 0.0917 cycles per year = 10.9 years, 86556 (34743 to 401320)
+```
+
+The 11-year solar cycle stands out. With 6 degrees of freedom, the interval still spans a factor of 12.
+
+| Field of `Spectrum` | Meaning |
+|---|---|
+| `freq`, `spec` | the estimate |
+| `df`, `bandwidth` | equivalent degrees of freedom and R's bandwidth (0 when unknown: AR, Welch) |
+| `n_used`, `n_orig` | the length after padding, and before |
+| `taper`, `kernel` | the proportion tapered, and the smoother's weights k[0 .. m] |
+| `method` | `.Periodogram`, `.Smoothed_Periodogram`, `.AR` or `.Welch` |
+| `ar` | `spec_ar`'s autoregression |
+
+Free with `spectrum_destroy`. `ok` is false in these cases:
+- fewer than 2 values, or a non-finite value;
+- a taper above 0.5, or a negative pad or span;
+- a kernel wider than the series.
+
+### The autoregressive spectrum
+
+`spec_ar(x, order, n_freq, frequency)` is R's `spec.ar`. It fits an autoregression by `ar_yule_walker`, then evaluates its spectrum var / (frequency |1 - Σ φ_j e^(-2πi f j)|²) on `n_freq` frequencies (500) from 0 to frequency / 2. The result is smooth, and its resolution does not depend on a bandwidth.
+
+`ar_yule_walker(x, order, order_max, demean)` is R's `ar.yw`:
+- **The fit:** the Yule-Walker equations on the autocovariances (divisor n), solved by the Durbin-Levinson recursion.
+- **The order:** with `order = -1`, chosen by AIC, n log v_k + 2k + 2, among 0 .. `order_max`. The default `order_max` is min(n - 1, 10 log10 n).
+- **`Ar_Result`:** `coef`, `var_pred` (the innovations variance, times n / (n - p - 1) as in R), `aic` (relative to the minimum), `partial_acf`, `x_mean`; free with `ar_destroy`.
+
+```odin
+ar, _ := st.spec_ar(sunspots)
+defer st.spectrum_destroy(&ar)
+```
+
+```
+AR(9), innovations variance 584.8: peak at 0.0942 = 10.6 years
+```
+
+R's `ar(sunspot.year)` also chooses order 9.
+
+### Welch's method
+
+`welch(x, options)` is `scipy.signal.welch`. It cuts the series into segments of `segment_length` values (256 by default) overlapping by half a segment. It removes each segment's mean, multiplies by a periodic window (`.Hann`, `.Hamming`, `.Blackman`, `.Rectangular`) and averages the periodograms. The result is one-sided: frequencies 0 .. frequency / 2, with all but the end points doubled. `.Density` scaling (the default) gives power per unit frequency; `.Spectrum` gives the power of each frequency, the mean square of a sinusoid. Averaging K segments gives about 2K degrees of freedom per ordinate, for a resolution of about frequency / segment_length.
+
+### Cross spectra: coherency and phase
+
+`cross_spectrum(x, y, options)` estimates two spectra and how the series move together at each frequency (R's `spec.pgram` of two columns):
+- **`coherency`:** the squared coherency |f_xy|² / (f_x f_y), from 0 (unrelated at that frequency) to 1. It is informative only when smoothed; the raw coherency is 1 everywhere.
+- **`phase`:** arg f_xy in (-π, π]; positive when x leads y. A phase φ at frequency f is a lead of φ / (2π f) time units.
+- **`coherency_ci(&c, k, confidence)`, `phase_ci(&c, k, confidence)`:** the intervals at index k (Bloomfield 1976, p. 225; R's `plot.spec.coherency` and `plot.spec.phase`).
+
+Monthly mean temperature and precipitation at Potsdam, 1893 to 2025:
+
+```odin
+c, _ := st.cross_spectrum(tmean, precip, {spans = {11, 11}, frequency = 12})
+defer st.cross_spectrum_destroy(&c)
+```
+
+```
+at 0.9975 cycles per year: coherency 0.863 (0.731 to 0.933), phase 0.110 ± 0.136 rad = 0.21 months
+```
+
+Both series follow the annual cycle, with summer rain in step with summer warmth: the phase interval includes 0.
+
+### Testing for periodicity
+
+`fisher_g_test(x, frequency)` tests for a periodic component of unknown frequency (Fisher 1929). Its statistic is g = max I_k / Σ I_k over the periodogram of the mean-removed series at the Fourier frequencies k / n, k = 1 .. m = (n - 1) / 2. The p-value is Fisher's exact distribution under Gaussian white noise. `frequency` in the result is where the maximum is.
+
+`cumulative_periodogram_test(x, taper)` tests white noise against any departure (Bartlett's test, Brockwell and Davis 1991, section 10.2; the test behind R's `cpgram` plot). Under white noise, the cumulative periodogram is a uniform empirical distribution function. The statistic is its Kolmogorov-Smirnov distance, with the exact p-value. The cumulative curve is returned for plotting. R's `cpgram` tapers 10% (`taper = 0.1`), which makes the p-value approximate.
+
+```
+Fisher's g 0.1882 at 0.0920 (10.9 years), p 4.25e-13
+cumulative periodogram: D 0.678, p 7.75e-74
+precipitation: Fisher's g 0.0824 at 1.000 per year, p 1.49e-27
+```
+
+Fisher's test looks for one strong cycle; the cumulative periodogram test notices any colour in the spectrum, such as a smooth rise towards low frequencies. `Periodicity_Test` holds `statistic`, `p_value`, `frequency` and `m`.
+
+## 43. Accuracy and validation
 
 ### Distributions
 
@@ -5415,7 +5539,17 @@ lowess on 100,000 points takes 0.15 s, and loess 0.06 s with 1 predictor or 0.28
 
 `stats_trend_test` checks the trend tests and the GEV against the same references, with tolerances from 1e-6 (the SciPy fit) to 1e-14; `stats_pot_test` checks peaks over threshold, with tolerances from 5e-9 (standard errors) to 1e-13.
 
-## 43. Quick reference
+### Spectral analysis
+
+- **The FFT:** `wotan/fft` agrees within 1.1e-15 (relative to the largest coefficient) with the DFT summed directly from exact integer angles, for 23 lengths that use every path (radix 4 and 2, odd primes up to 97, Bluestein for 101, 1009, 2018, 7919). It also agrees within 8e-16 with numpy's pocketfft, for lengths up to 65,536.
+- **Periodograms and cross spectra:** six periodograms and a cross spectrum on R's `nottem`, SILSO's yearly sunspot numbers and Potsdam's monthly temperature and precipitation. They were compared with a Python port of R's `spec.pgram`, `kernel` and `kernapply` (smoothing by FFT, as R does) and `plot.spec`, read from R's sources. The options covered are the raw periodogram, modified Daniell spans, taper, padding, exact length and detrending. Spectra, degrees of freedom, bandwidths, kernels, intervals, squared coherency and its interval are within 5e-13, and the phase within 1e-13.
+- **Autoregression:** coefficients, innovations variance, AIC and spectra within 1e-12 of statsmodels' `yule_walker`, with R's AIC choosing orders 9 (sunspots, as R's `ar(sunspot.year)`), 2 and 25.
+- **Welch:** five configurations (windows, overlaps, odd and zero-padded FFT lengths, both scalings, detrending) within 1.3e-14 of `scipy.signal.welch`.
+- **Periodicity tests:** Fisher's g p-values within 2e-13 of the exact distribution at 40 digits, down to 7e-124; the cumulative periodogram test within 2e-13 of `scipy.stats.kstest`.
+
+`fft_test` and `stats_spectrum_test` check these with tolerances from 1e-14 to 2e-11.
+
+## 44. Quick reference
 
 ### Distributions
 
@@ -5844,3 +5978,21 @@ Types: `Pca_Options`, `Pca_Result`, `Rotation_Method`, `Rotation_Options`, `Rota
 | `pot_return_period(&r, level)` | the return period in years |
 
 Types: `Mann_Kendall_Options`, `Mann_Kendall_Result`, `Seasonal_Mann_Kendall_Result`, `Sens_Slope_Result`, `Pettitt_Result`, `Return_Level_Method`, `Return_Level`, `Gev_Regression_Options`, `Gev_Regression_Result`, `Mean_Excess`, `Threshold_Fit`, `Cluster`, `Extremal_Index`, `Pot_Options`, `Pot_Result`.
+
+### Spectral analysis
+
+| Procedure | Returns |
+|---|---|
+| `fft.fft(x)`, `fft.ifft(x)`, `fft.rfft(x)`, `fft.irfft(X, n)` | new slices (`wotan/fft`) |
+| `fft.fft_inplace(x, inverse)`, `fft.next_fast_len(n)` | |
+| `spec_pgram(x, options)` | `Spectrum`; free with `spectrum_destroy` |
+| `spectrum_ci(&s, confidence)` | the multiplicative interval (lower, upper) |
+| `cross_spectrum(x, y, options)` | `Cross_Spectrum`; free with `cross_spectrum_destroy` |
+| `coherency_ci(&c, k, confidence)`, `phase_ci(&c, k, confidence)` | intervals at index k |
+| `ar_yule_walker(x, order, order_max, demean)` | `Ar_Result`; free with `ar_destroy` |
+| `spec_ar(x, order, n_freq, frequency)` | `Spectrum` |
+| `welch(x, options)` | `Spectrum` |
+| `fisher_g_test(x, frequency)` | `Periodicity_Test` |
+| `cumulative_periodogram_test(x, taper)` | `Periodicity_Test` and the cumulative curve |
+
+Types: `Detrend`, `Spectrum_Options`, `Spectrum_Method`, `Spectrum`, `Cross_Spectrum`, `Ar_Result`, `Window`, `Welch_Scaling`, `Welch_Detrend`, `Welch_Options`, `Periodicity_Test`.

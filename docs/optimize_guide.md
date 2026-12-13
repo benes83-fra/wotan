@@ -233,7 +233,7 @@ The test [`optimize_toolkit_test.odin`](../tests/optimize_toolkit_test.odin) che
 - **Newton:** Rosenbrock's function from (−1.2, 1) to (1, 1) exactly; logistic and Poisson regressions on a binary covariate against their closed forms (to 2e-16); a step out of the domain; damping where the Hessian is indefinite; the stop procedure; maximising −f gives the same steps as minimising f.
 - **Hessians:** exp(x) sin y + x² y³ against the exact Hessian, 9e-14 with Richardson extrapolation and 1e-11 without.
 
-The examples above match statsmodels' `Logit` (estimates, standard errors, log-likelihood) and a separate SciPy computation of the profile-likelihood interval. The solvers are also tested through the models built on them: the statistics package's maximum-likelihood regressions, noncentral confidence intervals and meta-analysis estimators (see the [statistics guide](stats_guide.md#42-accuracy-and-validation)), and the ARIMA and Holt–Winters fits ([analytics guide](analytics_guide.md)).
+The examples above match statsmodels' `Logit` (estimates, standard errors, log-likelihood) and a separate SciPy computation of the profile-likelihood interval. The solvers are also tested through the models built on them: the statistics package's maximum-likelihood regressions, noncentral confidence intervals and meta-analysis estimators (see the [statistics guide](stats_guide.md#43-accuracy-and-validation)), and the ARIMA and Holt–Winters fits ([analytics guide](analytics_guide.md)).
 
 ## 9. Quick reference
 

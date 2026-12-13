@@ -61,6 +61,7 @@ Wotan is a library for data analysis, statistics and quantitative finance in Odi
 - Survival analysis: Kaplan–Meier and Nelson–Aalen, log-rank tests (with weights and strata), Cox proportional hazards with (start, stop] data, time-varying covariates, case weights and robust variances, Cox residuals and the proportional-hazards test (`cox.zph`); competing risks: cumulative incidence, Gray's test, Fine–Gray regression
 - Linear mixed models (REML or ML) with random intercepts and slopes; generalized linear mixed models (binomial, Poisson) by the Laplace approximation or adaptive Gauss-Hermite quadrature, as `lme4::glmer`
 - Trends and extremes: Mann–Kendall (seasonal, Hamed–Rao), Sen's slope, Pettitt's change point, GEV return levels with profile-likelihood intervals, GEV regression, and peaks over threshold (threshold diagnostics, declustering, the extremal index, GPD return levels)
+- Spectral analysis: raw and smoothed periodograms, autoregressive spectra, Welch's method, coherency and phase, Fisher's g and the cumulative periodogram test, on an FFT of any length (`wotan/fft`)
 - Smoothing: lowess, loess (1 to 4 predictors, robust fits, standard errors, anova), B-spline and natural spline bases (`bs`, `ns`, `splineDesign`), smoothing splines (`smooth.spline` with GCV, CV or df), generalized additive models (backfitting with smoothing-spline terms, any GLM family)
 - Effect sizes with confidence intervals (d, g, η², ω², Cramér's V, odds and risk ratios), equivalence tests (TOST), Cochran–Mantel–Haenszel and Breslow–Day tests
 - Robust statistics: trimmed means and Yuen's tests, MAD, Qn and Sn, Huber and Tukey M-estimators
@@ -323,6 +324,7 @@ wotan/
 ├── parquet/            Parquet format: Thrift metadata, encodings, Snappy
 ├── zstd/               Zstandard compression and decompression
 ├── linalg/             matrices and decompositions (LU, QR, SVD, eigen, Cholesky)
+├── fft/                discrete Fourier transforms of any length
 ├── stats/              distributions and fitting, hypothesis tests, effect sizes, robust statistics, meta-analysis, ANOVA, repeated measures, agreement, resampling, KDE, GLMs, quantile, robust, ordinal and multinomial regression, count, censored, bounded and clustered regression, survival, mixed models, power, multivariate (PCA, factor analysis, LDA, clustering, reliability), smoothing and GAMs, descriptive statistics, regression diagnostics, nls and model selection, prediction intervals, robust covariances, contrasts, marginal means, power transforms
 ├── analytics/          time series, statistical tests, Kalman filters, GARCH
 │   └── ML/             classical machine learning
