@@ -22,7 +22,7 @@ The `stats` package holds classical statistics:
 - **Smoothing:** lowess, local regression (loess) with standard errors and tests, B-spline and natural spline bases for regressions, smoothing splines with the smoothness chosen by cross-validation, and generalized additive models.
 - **Diagnostics, nonlinear regression and model selection:** influence measures and variance inflation factors for GLMs, nonlinear least squares with profile confidence intervals, single-term deletions and additions, stepwise selection by AIC or BIC, and information criteria for any model.
 - **Inference on fitted models:** standard errors and intervals for predictions, robust (sandwich) covariances, Wald tests of linear hypotheses, contrasts with multiplicity adjustment, estimated marginal means, and Box-Cox and Yeo-Johnson transformations.
-- **Trends and extremes:** the Mann-Kendall test (also seasonal, and with the Hamed-Rao correction for autocorrelation), Sen's slope with its interval, Pettitt's change-point test, GEV return levels with delta-method and profile-likelihood intervals, GEV regression with covariates in the location and scale, and peaks over threshold (threshold diagnostics, declustering, the extremal index, GPD return levels).
+- **Trends and extremes:** the Mann-Kendall test (also seasonal, and with the Hamed-Rao correction for autocorrelation), Sen's slope with its interval, Pettitt's change-point test, multiple change points (PELT, binary segmentation; R's changepoint) and structural breaks in regression (R's strucchange), GEV return levels with delta-method and profile-likelihood intervals, GEV regression with covariates in the location and scale, and peaks over threshold (threshold diagnostics, declustering, the extremal index, GPD return levels).
 - **Spectral analysis:** raw and smoothed periodograms (R's `spec.pgram`), autoregressive spectra (`spec.ar`), Welch's method, cross spectra with coherency and phase, Fisher's g and the cumulative periodogram test, on an FFT of any length (`wotan/fft`).
 
 All of it matches scipy.stats, statsmodels and R, at their accuracy or better.
@@ -4730,7 +4730,7 @@ The six items share 98% of the variance of their sum with three factors. One fac
 
 ## 41. Trends, change points and extremes
 
-Rank-based tests for trends and shifts in a series observed over time, and the extreme value tools beyond the fit of section 8: return levels with their intervals, a GEV whose parameters move with covariates, and the peaks-over-threshold analysis of every value above a high threshold. The [climate example](e2e_climate_guide.md) uses all of them on 133 years of daily weather at Potsdam.
+Rank-based tests for trends and shifts in a series observed over time, segmentations into any number of change points (also of regression coefficients), and the extreme value tools beyond the fit of section 8: return levels with their intervals, a GEV whose parameters move with covariates, and the peaks-over-threshold analysis of every value above a high threshold. The [climate example](e2e_climate_guide.md) uses all of them on 133 years of daily weather at Potsdam.
 
 ### Mann-Kendall and Sen's slope
 
@@ -4796,6 +4796,110 @@ Pettitt: K 1617, p 3.59e-07; the shift comes after 28 values: 1899 is the first 
 ```
 
 The drop in the Nile's flow around 1898 is the classic example of change-point analysis (Cobb 1978). The test says that the two parts differ; it does not say that the change was abrupt. A steady trend also gives a small p-value, with the "change" somewhere in the middle.
+
+### Multiple change points
+
+Pettitt's test finds one shift. `changepoints(x, options)` finds any number, in the mean, the variance, or the rate of counts or waiting times (R's changepoint package: `cpt.mean`, `cpt.var`, `cpt.meanvar`). A change point τ starts a new segment, x[:τ] and x[τ:]. R's `cpts` gives the same numbers, as the last index of the earlier segment counted from 1.
+
+`type` is what changes:
+- **`.Mean`:** the mean of normal data whose variance is 1 (R's `cpt.mean`). Divide the data by its noise standard deviation first, for example sd(diff(x)) / √2 when the series moves slowly.
+- **`.Variance`:** the variance, around the overall mean (or around `mean` with `known_mean`).
+- **`.Mean_Var`:** both.
+- **`.Poisson`:** the rate of counts (non-negative integers).
+- **`.Exponential`:** the rate of waiting times.
+
+Each segment's cost is twice its negative log-likelihood, and each change pays a penalty. `penalty` sets it:
+- **`.MBIC`:** R's default (Zhang and Siegmund 2007), (p + 2) log n plus log(length) per segment.
+- **`.BIC`:** (p + 1) log n.
+- **`.AIC`:** 2 (p + 1).
+- **`.Hannan_Quinn`:** 2 (p + 1) log log n.
+- **`.Manual`:** `penalty_value`.
+- **`.None`:** 0.
+
+Here p is the number of parameters that change: 1, or 2 for `.Mean_Var`.
+
+`method` is how the segmentation is found:
+- **`.PELT`** (the default; Killick, Fearnhead and Eckley 2012) finds the segmentation with the smallest total cost plus penalties, exactly, by dynamic programming. It prunes candidates that can no longer win, so it usually takes time linear in n.
+- **`.Binary_Segmentation`** splits the best segment `max_changes` times (5) and keeps the splits whose doubled gain reaches the penalty. It is greedy, and fast for long series.
+- **`.AMOC`** tests for at most one change.
+
+`min_segment` is the shortest segment: 1 for `.Mean` and 2 otherwise, as in R.
+
+The Nile again, and the number of days of 30 °C or more at Potsdam each year:
+
+```odin
+desc, _ := st.describe(nile)                 // R: cpt.mean(Nile / sd(Nile))
+scaled := make([]f64, len(nile))
+for v, i in nile {scaled[i] = v / desc.sd}
+a, _ := st.changepoints(scaled)
+b, _ := st.changepoints(nile, {type = .Mean_Var, min_segment = 5})
+c, _ := st.changepoints(hot_days, {type = .Poisson})
+d, _ := st.changepoints(hot_days, {type = .Poisson, method = .Binary_Segmentation})
+```
+
+```
+Nile, mean: changes at [28] (year 1899); means 1098 and 850
+Nile, mean and variance, segments of 5 or more: changes at [28]: mean 1098 sd 133; mean 850 sd 124;
+hot days: changes at [101, 125]: 1893-1993 7.7 per year; 1994-2017 12.8 per year; 2018-2025 20.5 per year;
+binary segmentation: splits in order [101, 125, 26, 128, 29], 2 x gain 110.6 20.7 12.7 9.0 2.6, penalty 14.67 -> [101, 125]
+```
+
+The number of hot days rose in two steps: from 7.7 a year to 12.8 in 1994, and to 20.5 in 2018. Binary segmentation finds the same two changes; its third split gains 12.7, less than the penalty of 14.67.
+
+With the default `min_segment` of 2, the Nile's mean and variance gain two changes, 1875 and 1877: the flows of 1875 and 1876 are equal, and a segment of zero variance has an unbounded likelihood. R does the same. A longer `min_segment` keeps the variance estimable.
+
+| Field of `Changepoint_Result` | Meaning |
+|---|---|
+| `changepoints` | the starts of the segments after the first |
+| `segments` | `start`, `end`, `mean` and `variance` (divisor n) of each segment |
+| `penalty` | the penalty per change |
+| `cost` | PELT: the total cost plus penalties; AMOC: its statistic |
+| `order`, `statistic` | binary segmentation: the splits in the order found and twice their gains (R's `cps`); AMOC: null minus alternative cost |
+
+Free with `changepoint_destroy`. `ok` is false in these cases:
+- a non-finite value;
+- fewer than 2 `min_segment` values;
+- negative or (for `.Poisson`) non-integer data where counts or times are needed;
+- a negative penalty;
+- `max_changes` above n / `min_segment` + 1.
+
+R's `cpt.meanvar` with `method = "AMOC"` uses p = 1 in the penalty, and so does `changepoints`.
+
+### Structural breaks in regression
+
+`breakpoints(y, x, options)` is R's `strucchange::breakpoints(y ~ x)` (Bai and Perron 2003). It finds breaks in the coefficients of a linear regression of y on an intercept and the columns of `x`; `x = nil` gives breaks in the mean.
+
+For every number of breaks up to `max_breaks`, it finds the partition with the smallest residual sum of squares. It does this by dynamic programming over all segments of at least h observations: `h` is 15% of n by default, a fraction below 1 or a count. The number of breaks is the one with the smallest BIC, unless `breaks` fixes it.
+
+Each break date gets Bai's (1997) interval, as `confint` computes it in strucchange, with `het.reg` and `het.err`. The interval allows the regressors and the error variance to differ between segments. The segments' sums of squares come from Givens rotations that add one observation at a time. They take O(n² k²) time and n² / 2 values of memory, as in strucchange.
+
+```odin
+bp, _ := st.breakpoints(tmean, nil)          // annual mean temperature
+defer st.breakpoints_destroy(&bp)
+bt, _ := st.breakpoints(tmean, {years})      // a trend that may break
+defer st.breakpoints_destroy(&bt)
+```
+
+```
+temperature, mean: h 19, BIC 382.8 319.2 318.2 323.9 331.1 339.7 -> 2 breaks: 1988 (1982 to 1995) 2007 (1998 to 2013); means 8.59 9.51 10.44
+temperature, trend: 1 breaks: 1984 (1979 to 1985); slopes per decade 0.059 0.595
+```
+
+As a sequence of steps, the annual mean temperature at Potsdam rose from 8.6 °C to 9.5 °C in 1988 and to 10.4 °C in 2007; the years are those that start a new segment. As a trend that may break, it warmed by 0.06 °C per decade until 1983 and by 0.6 °C per decade from 1984. Both describe the same warming; BIC chooses within each model, not between the two. For the Nile, `breakpoints(nile, nil)` gives the break after 28 years with the interval 25 to 32: R's documented example, 1898 with 1895 to 1902 in R's dates.
+
+| Field of `Breakpoints_Result` | Meaning |
+|---|---|
+| `breakpoints` | the starts of the segments after the first |
+| `ci_low`, `ci_high` | Bai's interval of each break (-1 when R cannot compute it either) |
+| `coef` | the coefficients of each segment, intercept first |
+| `rss`, `bic` | for 0 .. `max_breaks` breaks |
+| `n_breaks`, `h`, `n`, `k` | |
+
+Free with `breakpoints_destroy`. `ok` is false in these cases:
+- a non-finite value, or columns of another length;
+- h <= k or h > n / 2;
+- more fixed breaks than fit;
+- a singular segment.
 
 ### Return levels
 
@@ -5535,9 +5639,11 @@ lowess on 100,000 points takes 0.15 s, and loess 0.06 s with 1 predictor or 0.28
 - **Return levels:** on Port Pirie, the level within 1e-14 of 40-digit mpmath, the delta-method standard error within 3e-12 (the fit's numerical Hessian), the profile-likelihood limits within 2e-15 of mpmath (10 years) and of an independent SciPy profile (100 years, and Potsdam's heavy-tailed precipitation maxima). The fit gives Coles' (2001) printed estimates and standard errors.
 - **GEV regression:** with a linear trend in the location of Potsdam's annual maxima, coefficients, log-likelihood and the 100-year levels of 1900 and 2025 within 6e-16 of 40-digit mpmath maxima, the observed-information standard errors within 7e-13; with a trend in the log scale as well, within SciPy's optimizer's 6e-7. Without covariates it reproduces `fit_gen_extreme`.
 
+- **Multiple change points:** 23 segmentations of five real series (the Nile, Potsdam's annual temperature and hot days, gaps between heavy-rain days, sunspot differences), covering every change type, method and penalty. Change points and split orders are identical to a Python port of R's changepoint package (its C and R sources). Penalties, costs, statistics and segment estimates agree within 3.3e-13. Every PELT segmentation also equals exhaustive optimal partitioning.
+- **Structural breaks:** five fits of means and trends, chosen by BIC or fixed, with h as a fraction and a count. Break dates and Bai's intervals are identical to a Python port of R's `strucchange::breakpoints` and `confint`, with every segment fitted by numpy's `lstsq` and the interval roots by `brentq`. RSS, BIC and coefficients agree within 7.2e-14. The Nile's break and interval are R's documented example.
 - **Peaks over threshold:** on Potsdam's daily precipitation and maximum temperature (48,577 days), against an independent implementation of ismev's and extRemes' conventions (read from their sources) with 30-digit mpmath maximum likelihood: mean excesses and intervals at 33 thresholds within 1e-15; the shape and modified scale at 19 thresholds within 1e-14, their standard errors within 8e-10 (the reference's numerical Hessian); the extremal index, run length and clusters exactly; four fits (with and without declustering) and their 2-, 10- and 100-year levels within 6e-15, the delta-method standard errors within 4e-11 and the profile-likelihood limits within 2e-14.
 
-`stats_trend_test` checks the trend tests and the GEV against the same references, with tolerances from 1e-6 (the SciPy fit) to 1e-14; `stats_pot_test` checks peaks over threshold, with tolerances from 5e-9 (standard errors) to 1e-13.
+`stats_trend_test` checks the trend tests and the GEV against the same references, with tolerances from 1e-6 (the SciPy fit) to 1e-14; `stats_changepoint_test` checks change points and breaks, with tolerances 1e-12 and exact break dates; `stats_pot_test` checks peaks over threshold, with tolerances from 5e-9 (standard errors) to 1e-13.
 
 ### Spectral analysis
 
@@ -5969,6 +6075,8 @@ Types: `Pca_Options`, `Pca_Result`, `Rotation_Method`, `Rotation_Options`, `Rota
 | `gev_regression(y, x, names, z, scale_names, options)` | `Gev_Regression_Result`; free with `gev_regression_destroy` |
 | `gev_regression_distribution(&r, x_row, z_row)` | the `Gen_Extreme` at those covariates |
 | `gev_regression_return_level(&r, period, x_row, z_row, confidence)` | `Return_Level` (delta method) |
+| `changepoints(x, options)` | `Changepoint_Result`; free with `changepoint_destroy` |
+| `breakpoints(y, x, options)` | `Breakpoints_Result`; free with `breakpoints_destroy` |
 | `mean_residual_life(x, thresholds, confidence)` | `[]Mean_Excess` |
 | `gpd_threshold_stability(x, thresholds, confidence)` | `[]Threshold_Fit` |
 | `decluster_runs(x, threshold, run_length)` | `[]Cluster` |
@@ -5977,7 +6085,7 @@ Types: `Pca_Options`, `Pca_Result`, `Rotation_Method`, `Rotation_Options`, `Rota
 | `pot_return_level(&r, period, confidence, method)` | `Return_Level` |
 | `pot_return_period(&r, level)` | the return period in years |
 
-Types: `Mann_Kendall_Options`, `Mann_Kendall_Result`, `Seasonal_Mann_Kendall_Result`, `Sens_Slope_Result`, `Pettitt_Result`, `Return_Level_Method`, `Return_Level`, `Gev_Regression_Options`, `Gev_Regression_Result`, `Mean_Excess`, `Threshold_Fit`, `Cluster`, `Extremal_Index`, `Pot_Options`, `Pot_Result`.
+Types: `Mann_Kendall_Options`, `Mann_Kendall_Result`, `Seasonal_Mann_Kendall_Result`, `Sens_Slope_Result`, `Pettitt_Result`, `Return_Level_Method`, `Return_Level`, `Gev_Regression_Options`, `Gev_Regression_Result`, `Change_Type`, `Changepoint_Method`, `Changepoint_Penalty`, `Changepoint_Options`, `Segment`, `Changepoint_Result`, `Breakpoints_Options`, `Breakpoints_Result`, `Mean_Excess`, `Threshold_Fit`, `Cluster`, `Extremal_Index`, `Pot_Options`, `Pot_Result`.
 
 ### Spectral analysis
 

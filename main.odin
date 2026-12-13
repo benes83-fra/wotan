@@ -651,6 +651,8 @@ main :: proc() {
 	free_all(context.temp_allocator)
 	test.stats_pot_test(context.temp_allocator)
 	free_all(context.temp_allocator)
+	test.stats_changepoint_test(context.temp_allocator)
+	free_all(context.temp_allocator)
 	test.stats_spectrum_test(context.temp_allocator)
 	free_all(context.temp_allocator)
 	test.stats_parallel_test(context.temp_allocator)
