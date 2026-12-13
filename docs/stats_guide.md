@@ -22,7 +22,7 @@ The `stats` package holds classical statistics:
 - **Smoothing:** lowess, local regression (loess) with standard errors and tests, B-spline and natural spline bases for regressions, smoothing splines with the smoothness chosen by cross-validation, and generalized additive models.
 - **Diagnostics, nonlinear regression and model selection:** influence measures and variance inflation factors for GLMs, nonlinear least squares with profile confidence intervals, single-term deletions and additions, stepwise selection by AIC or BIC, and information criteria for any model.
 - **Inference on fitted models:** standard errors and intervals for predictions, robust (sandwich) covariances, Wald tests of linear hypotheses, contrasts with multiplicity adjustment, estimated marginal means, and Box-Cox and Yeo-Johnson transformations.
-- **Trends and extremes:** the Mann-Kendall test (also seasonal, and with the Hamed-Rao correction for autocorrelation), Sen's slope with its interval, Pettitt's change-point test, GEV return levels with delta-method and profile-likelihood intervals, and GEV regression with covariates in the location and scale.
+- **Trends and extremes:** the Mann-Kendall test (also seasonal, and with the Hamed-Rao correction for autocorrelation), Sen's slope with its interval, Pettitt's change-point test, GEV return levels with delta-method and profile-likelihood intervals, GEV regression with covariates in the location and scale, and peaks over threshold (threshold diagnostics, declustering, the extremal index, GPD return levels).
 
 All of it matches scipy.stats, statsmodels and R, at their accuracy or better.
 
@@ -4728,7 +4728,7 @@ The six items share 98% of the variance of their sum with three factors. One fac
 
 ## 41. Trends, change points and extremes
 
-Rank-based tests for trends and shifts in a series observed over time, and the extreme value tools beyond the fit of section 8: return levels with their intervals, and a GEV whose parameters move with covariates. The [climate example](e2e_climate_guide.md) uses all of them on 133 years of daily weather at Potsdam.
+Rank-based tests for trends and shifts in a series observed over time, and the extreme value tools beyond the fit of section 8: return levels with their intervals, a GEV whose parameters move with covariates, and the peaks-over-threshold analysis of every value above a high threshold. The [climate example](e2e_climate_guide.md) uses all of them on 133 years of daily weather at Potsdam.
 
 ### Mann-Kendall and Sen's slope
 
@@ -4853,6 +4853,90 @@ The year's coefficient is a fraction of its standard error, and the likelihood r
 | `iterations`, `converged` | |
 
 `ok` is false when the lengths differ, a value is not finite, columns are collinear, there are not more than parameters + 2 observations, or the stationary fit fails. As for `fit_gen_extreme`, the maximum likelihood estimate is regular only for shape > -1/2.
+
+### Peaks over threshold
+
+Block maxima use one value per year and throw the rest away: a year with three storms counts once, and a dry year counts as much as a wet one. The peaks-over-threshold approach uses every value above a high threshold u. Above a high enough u, the excesses x - u follow a generalized Pareto distribution (GPD, `Gen_Pareto` of section 3) with shape ξ and scale σ. The shape is the same ξ as that of the GEV of the block maxima (Coles 2001, chapter 4). The workflow has three steps: choose u, deal with the clusters, and fit.
+
+**Choosing the threshold.** Too low a threshold lets in values that do not follow the GPD; too high a threshold leaves too few to fit. Two diagnostics help, both computed over a list of candidate thresholds:
+- `mean_residual_life(x, thresholds, confidence)` gives the mean excess over each u, with a normal interval (R's ismev `mrl.plot`). Where the GPD holds, the mean excess is a straight line in u with slope ξ / (1 - ξ). Choose the lowest u from which the curve is straight, within its intervals.
+- `gpd_threshold_stability(x, thresholds, confidence)` fits the GPD at each u and gives the shape and the modified scale σ - ξ u, with their standard errors and intervals (ismev's `gpd.fitrange`). Both stay constant above a valid threshold.
+
+**Clusters.** Extremes of daily data come in runs: a heat wave is several hot days, and a wet spell several rainy ones. The GPD fit assumes independent values. Fitting every day of a heat wave counts one event several times and makes the standard errors too small.
+- `decluster_runs(x, threshold, run_length)` groups the exceedances into clusters by the runs method (extRemes' `decluster`). Two exceedances i < j belong to the same cluster when j - i ≤ run_length, so clusters are separated by at least `run_length` values at or below the threshold. Each `Cluster` holds its `first`, `last` and `peak` index, the peak `value` and its `size`. With `run_length = 0` every exceedance is its own cluster.
+- `extremal_index(x, threshold)` estimates the extremal index θ, the reciprocal of the mean cluster size in the limit (θ = 1: no clustering). It uses Ferro and Segers' (2003) intervals estimator, which needs no run length: it is computed from the gaps between successive exceedances. It then picks a run length from the data: the K-th largest gap, K = ⌈θ N⌉, leaving about θ N clusters (extRemes' `extremalindex` and `decluster(method = "intervals")`, whose rounding and ties it follows). `Extremal_Index` holds `theta`, `n_exceed`, `run_length`, `n_clusters` (those of `decluster_runs` with that run length) and `tilde` (true when the bias-corrected form θ̃ was used, because some gap exceeds 2).
+
+**The fit.** `pot_fit(x, threshold, options)` fits the GPD to the exceedances, or with `options.run_length > 0` to the cluster peaks (Coles section 5.3.2). It uses `fit_gen_pareto` with the location fixed at u: maximum likelihood, with standard errors from the observed information. The rate ζ at which peaks occur, peaks per observation, turns the fit into return levels. With m = T × `block_size` observations in T years, the level exceeded once in T years on average is x_T = u + σ ((m ζ)^ξ - 1) / ξ (Coles equation 4.13). `block_size` is the number of observations per year: 365.25 for daily data by default. ismev uses 365.
+
+`pot_return_level(&r, period, confidence, method)` gives that level with an interval, as a `Return_Level` (the type of `gev_return_level`):
+- **`.Profile`** (the default) is ismev's `gpd.prof`. It gives the levels whose profile log-likelihood is within χ²₁(confidence) / 2 of the maximum. The scale is tied to the level, the shape refitted, and the rate held at its estimate.
+- **`.Delta`** is ismev's `gpd.rl`: level ± z(1 - a/2) se. The delta-method variance includes the rate's, ζ (1 - ζ) / n.
+
+The level needs m ζ > 1, a period longer than the mean time between peaks. `pot_return_period(&r, level)` goes the other way: 1 / (block_size ζ P(X > level | X > u)), +Inf beyond the upper end of a bounded tail.
+
+Daily precipitation at Potsdam, 1893 to 2025 (48,577 days; the [climate example](e2e_climate_guide.md) loads it as `rain`):
+
+```odin
+us := []f64{10, 15, 20, 25, 30, 35}
+mrl, _ := st.mean_residual_life(rain, us)
+stab, _ := st.gpd_threshold_stability(rain, us)
+defer {delete(mrl); delete(stab)}
+
+ei, _ := st.extremal_index(rain, 25)
+pot, _ := st.pot_fit(rain, 25, {run_length = ei.run_length})
+defer st.pot_destroy(&pot)
+for T in ([]f64{10, 50, 100}) {
+	d, _ := st.pot_return_level(&pot, T, method = .Delta)
+	p, _ := st.pot_return_level(&pot, T)
+}
+```
+
+```
+u 10: 1654 days, mean excess  6.93 ( 6.50 to  7.36), shape  0.215 (0.029), modified scale  3.30 (0.45)
+u 15:  691 days, mean excess  8.52 ( 7.73 to  9.32), shape  0.228 (0.049), modified scale  3.20 (1.05)
+u 20:  344 days, mean excess  9.99 ( 8.73 to 11.25), shape  0.206 (0.072), modified scale  3.87 (2.00)
+u 25:  180 days, mean excess 12.09 (10.21 to 13.96), shape  0.055 (0.079), modified scale 10.05 (2.96)
+u 30:  117 days, mean excess 12.34 ( 9.96 to 14.72), shape  0.060 (0.099), modified scale  9.81 (4.22)
+u 35:   74 days, mean excess 12.82 ( 9.68 to 15.97), shape  0.086 (0.142), modified scale  8.73 (6.68)
+rain > 25 mm: 180 days, extremal index 0.908, run length 7, 164 clusters
+GPD of 164 peaks: shape 0.0482 (0.0831), scale 11.951 (1.362), 1.23 peaks per year
+ 10 years:  56.9 mm, se  2.9; delta  51.1 to  62.7; profile  52.2 to  63.6
+ 50 years:  79.5 mm, se  7.0; delta  65.7 to  93.3; profile  69.5 to 100.5
+100 years:  89.8 mm, se  9.9; delta  70.3 to 109.2; profile  76.4 to 121.4
+the wettest day, 104.8 mm: return period 265 years
+```
+
+Below 25 mm the shape is about 0.21 and the modified scale about 3.3. From 25 mm on, the shape is about 0.06 and the modified scale about 10, and the mean excess stops rising. Moderate and heavy rain behave differently (showers against summer thunderstorms), and 25 mm is where the GPD of the heavy ones takes over. Heavy rain clusters little: θ = 0.91, and 180 days form 164 storms.
+
+The GEV of the 133 annual maxima (`fit_gen_extreme`, `gev_return_level`) gives a 100-year level of 101.6 mm, with a profile interval from 80.0 to 151.7 mm and a shape of 0.19 (0.09). The 164 storm peaks carry more information than the 133 maxima: the interval of the peaks-over-threshold fit, 76.4 to 121.4 mm, reaches 32 mm above its estimate, against 50 mm for the GEV.
+
+Heat clusters strongly. Days above 32 °C come in heat waves, and treating them as independent overstates what the data know:
+
+```odin
+eh, _ := st.extremal_index(tmax, 32)
+h, _ := st.pot_fit(tmax, 32, {run_length = eh.run_length})
+defer st.pot_destroy(&h)
+```
+
+```
+tmax > 32 °C: 501 days, extremal index 0.410, run length 10, 199 clusters
+GPD shape -0.291 (0.069), upper end 40.9 °C; 100 years 38.82 °C (profile 38.19 to 40.23)
+every hot day as independent: shape -0.162 (0.043), 100 years 39.11 °C (profile 38.37 to 40.38)
+```
+
+The 501 hot days form 199 heat waves, about 2.5 days each. The fit of all 501 days has a standard error of the shape 40% smaller than the fit of the 199 peaks, a precision it does not have. The negative shape means a bounded tail, with an estimated upper end of 40.9 °C.
+
+| Field of `Pot_Result` | Meaning |
+|---|---|
+| `threshold`, `fit` | u and the GPD fit of the peaks (a `Fit_Result(Gen_Pareto)` with loc = u; `se[0]` the shape's, `se[2]` the scale's) |
+| `peaks`, `peak_index` | the values fitted and their positions in x |
+| `n`, `n_exceed`, `n_peaks` | observations, values above u, values fitted |
+| `run_length` | the declustering run length (0: none) |
+| `rate`, `rate_se` | n_peaks / n and its binomial standard error |
+| `extremal_index` | the runs estimate n_peaks / n_exceed (1 without declustering) |
+| `block_size` | observations per year |
+
+`ok` is false for a non-finite value or threshold, a negative run length, fewer than 3 peaks, or a failed fit. The threshold diagnostics return NaN rows (`converged = false` in `Threshold_Fit`) where too few values exceed u. As for `fit_gen_pareto`, the maximum likelihood estimate is regular for shape > -1/2.
 
 ## 42. Accuracy and validation
 
@@ -5327,7 +5411,9 @@ lowess on 100,000 points takes 0.15 s, and loess 0.06 s with 1 predictor or 0.28
 - **Return levels:** on Port Pirie, the level within 1e-14 of 40-digit mpmath, the delta-method standard error within 3e-12 (the fit's numerical Hessian), the profile-likelihood limits within 2e-15 of mpmath (10 years) and of an independent SciPy profile (100 years, and Potsdam's heavy-tailed precipitation maxima). The fit gives Coles' (2001) printed estimates and standard errors.
 - **GEV regression:** with a linear trend in the location of Potsdam's annual maxima, coefficients, log-likelihood and the 100-year levels of 1900 and 2025 within 6e-16 of 40-digit mpmath maxima, the observed-information standard errors within 7e-13; with a trend in the log scale as well, within SciPy's optimizer's 6e-7. Without covariates it reproduces `fit_gen_extreme`.
 
-`stats_trend_test` checks these against the same references, with tolerances from 1e-6 (the SciPy fit) to 1e-14.
+- **Peaks over threshold:** on Potsdam's daily precipitation and maximum temperature (48,577 days), against an independent implementation of ismev's and extRemes' conventions (read from their sources) with 30-digit mpmath maximum likelihood: mean excesses and intervals at 33 thresholds within 1e-15; the shape and modified scale at 19 thresholds within 1e-14, their standard errors within 8e-10 (the reference's numerical Hessian); the extremal index, run length and clusters exactly; four fits (with and without declustering) and their 2-, 10- and 100-year levels within 6e-15, the delta-method standard errors within 4e-11 and the profile-likelihood limits within 2e-14.
+
+`stats_trend_test` checks the trend tests and the GEV against the same references, with tolerances from 1e-6 (the SciPy fit) to 1e-14; `stats_pot_test` checks peaks over threshold, with tolerances from 5e-9 (standard errors) to 1e-13.
 
 ## 43. Quick reference
 
@@ -5749,5 +5835,12 @@ Types: `Pca_Options`, `Pca_Result`, `Rotation_Method`, `Rotation_Options`, `Rota
 | `gev_regression(y, x, names, z, scale_names, options)` | `Gev_Regression_Result`; free with `gev_regression_destroy` |
 | `gev_regression_distribution(&r, x_row, z_row)` | the `Gen_Extreme` at those covariates |
 | `gev_regression_return_level(&r, period, x_row, z_row, confidence)` | `Return_Level` (delta method) |
+| `mean_residual_life(x, thresholds, confidence)` | `[]Mean_Excess` |
+| `gpd_threshold_stability(x, thresholds, confidence)` | `[]Threshold_Fit` |
+| `decluster_runs(x, threshold, run_length)` | `[]Cluster` |
+| `extremal_index(x, threshold)` | `Extremal_Index` |
+| `pot_fit(x, threshold, options)` | `Pot_Result`; free with `pot_destroy` |
+| `pot_return_level(&r, period, confidence, method)` | `Return_Level` |
+| `pot_return_period(&r, level)` | the return period in years |
 
-Types: `Mann_Kendall_Options`, `Mann_Kendall_Result`, `Seasonal_Mann_Kendall_Result`, `Sens_Slope_Result`, `Pettitt_Result`, `Return_Level_Method`, `Return_Level`, `Gev_Regression_Options`, `Gev_Regression_Result`.
+Types: `Mann_Kendall_Options`, `Mann_Kendall_Result`, `Seasonal_Mann_Kendall_Result`, `Sens_Slope_Result`, `Pettitt_Result`, `Return_Level_Method`, `Return_Level`, `Gev_Regression_Options`, `Gev_Regression_Result`, `Mean_Excess`, `Threshold_Fit`, `Cluster`, `Extremal_Index`, `Pot_Options`, `Pot_Result`.

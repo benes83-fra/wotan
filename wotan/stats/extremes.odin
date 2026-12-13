@@ -106,26 +106,30 @@ gev_return_level :: proc(
 	for dir in ([2]f64{-1, 1}) {
 		p.dir = dir
 		p.start = p.mle
-		// bracket [0, s] with deviance - crit < 0 at 0 and > 0 at s
-		a, fa := 0.0, -p.crit
-		b := step
-		fb := _gev_profile_gap(b, &p)
-		for k := 0; !(fb > 0) && k < 60; k += 1 {
-			if math.is_nan(fb) {break}
-			a, fa = b, fb
-			b *= 2
-			fb = _gev_profile_gap(b, &p)
-		}
-		bound: f64
-		if fb > 0 {
-			s, _ := opt.find_root_from(_gev_profile_gap, a, b, fa, fb, &p, 1e-14 * b)
-			bound = res.level + dir * s
-		} else {
-			bound = math.inf_f64(1) * dir
-		}
+		bound := res.level + dir * _profile_distance(_gev_profile_gap, &p, p.crit, step)
 		if dir < 0 {res.ci_low = bound} else {res.ci_high = bound}
 	}
 	return res, true
+}
+
+// The distance s >= 0 from the estimate to one end of a profile-likelihood
+// interval: the root of gap(s) = deviance - crit, which is -crit at s = 0
+// and increasing, bracketed by doubling from `step`. +Inf when the deviance
+// never reaches crit (or gap turns NaN first).
+@(private)
+_profile_distance :: proc(gap: opt.Scalar_Func, data: rawptr, crit, step: f64) -> f64 {
+	a, fa := 0.0, -crit
+	b := step
+	fb := gap(b, data)
+	for k := 0; !(fb > 0) && k < 60; k += 1 {
+		if math.is_nan(fb) {break}
+		a, fa = b, fb
+		b *= 2
+		fb = gap(b, data)
+	}
+	if !(fb > 0) {return math.inf_f64(1)}
+	s, _ := opt.find_root_from(gap, a, b, fa, fb, data, 1e-14 * b)
+	return s
 }
 
 @(private)

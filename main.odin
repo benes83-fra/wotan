@@ -649,6 +649,8 @@ main :: proc() {
 	free_all(context.temp_allocator)
 	test.stats_trend_test(context.temp_allocator)
 	free_all(context.temp_allocator)
+	test.stats_pot_test(context.temp_allocator)
+	free_all(context.temp_allocator)
 	test.stats_parallel_test(context.temp_allocator)
 	free_all(context.temp_allocator)
 	test.matrix_test(context.temp_allocator)
