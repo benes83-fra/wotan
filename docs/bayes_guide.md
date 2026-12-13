@@ -5,6 +5,7 @@ The `bayes` package holds Bayesian inference in closed form:
 - **Credible intervals:** equal-tailed and highest-density intervals of distributions, and summaries of posterior draws.
 - **MCMC diagnostics:** the rank-normalized R-hat, bulk and tail effective sample sizes and Monte Carlo standard errors of chains of draws, as in R's posterior package and ArviZ.
 - **MCMC sampling** from any posterior given by its log density: the no-U-turn sampler (NUTS) with Stan's adaptation, adaptive random-walk Metropolis and slice sampling, with chains in parallel.
+- **Approximation and model comparison:** the Laplace approximation, Pareto-smoothed importance sampling (PSIS), leave-one-out cross-validation (PSIS-LOO) and WAIC, as in R's loo package.
 
 The distributions it returns are those of the `stats` package. A posterior is an ordinary `st.Beta`, `st.Gamma` or `st.Scaled_T` value, so its density, tails, quantiles and draws are the procedures of the [statistics guide](stats_guide.md).
 
@@ -22,8 +23,10 @@ The distributions it returns are those of the `stats` package. A posterior is an
 10. [Credible intervals and summaries of draws](#10-credible-intervals-and-summaries-of-draws)
 11. [MCMC diagnostics](#11-mcmc-diagnostics)
 12. [MCMC sampling](#12-mcmc-sampling)
-13. [Accuracy and validation](#13-accuracy-and-validation)
-14. [Quick reference](#14-quick-reference)
+13. [The Laplace approximation and importance sampling](#13-the-laplace-approximation-and-importance-sampling)
+14. [Comparing models by prediction: LOO and WAIC](#14-comparing-models-by-prediction-loo-and-waic)
+15. [Accuracy and validation](#15-accuracy-and-validation)
+16. [Quick reference](#16-quick-reference)
 
 ## 1. Setup
 
@@ -593,7 +596,165 @@ theta1  mean   6.22  sd  5.54  95% HDI  -3.80 ..  18.30  R-hat 1.002  ESS bulk 3
 
 **The centred form fails.** Sampling θ_j directly, with θ_j ~ N(μ, τ), creates a funnel: when τ is small, the θ_j must be very close to μ. In that form NUTS reports divergences (29 and 142 in two runs of 4000 draws) and far smaller effective sample sizes. Divergences mean that the draws miss part of the posterior; the remedy is a reparametrization like the one above.
 
-## 13. Accuracy and validation
+## 13. The Laplace approximation and importance sampling
+
+`laplace(f, data, dim, init, has_gradient)` approximates the posterior by a normal distribution:
+- **Centre:** the mode, found by L-BFGS on the negative log density and polished by Newton steps.
+- **Covariance:** the inverse of the negative Hessian there. The Hessian comes from differences of the gradient, with Richardson extrapolation, on steps of a tenth of each posterior standard deviation.
+- **Evidence:** when the log density includes every constant, `log_evidence` = log p(mode) + d/2 log 2π + 1/2 log|Σ| approximates the log marginal likelihood.
+- **Accuracy:** it is exact for normal posteriors, and the error shrinks as the posterior becomes more normal.
+
+The result is a `Laplace_Result`, freed with `laplace_destroy`. `laplace_normal(res)` views it as an `st.Mv_Normal`.
+
+`psis(log_ratios)` corrects such an approximation, or any proposal distribution, by importance sampling:
+- **Input:** the log ratios log p(x_s) - log q(x_s) of draws x_s from the proposal q.
+- **Smoothing:** the largest ratios are replaced by quantiles of a generalized Pareto distribution fitted to them (Zhang and Stephens's estimate with loo's prior).
+- **Result:** the normalized log weights, their effective sample size, and the fitted shape k̂.
+
+What k̂ says:
+- **Below the threshold min(1 - 1/log10 S, 0.7)** (0.7 for 4000 draws), the weighted estimates are reliable.
+- **Above 0.7,** the proposal is too narrow for the target, and no number of draws will fix it.
+
+The hot-day rate on the log scale:
+
+```odin
+Rate :: struct {
+    y:           []int,
+    shape, rate: f64, // the gamma prior
+}
+
+// η = log λ: Poisson likelihood, gamma prior density of λ, Jacobian λ
+log_rate :: proc(x: []f64, grad: []f64, data: rawptr) -> f64 {
+    d := (^Rate)(data)
+    eta := x[0]
+    lam := math.exp(eta)
+    lp := d.shape * math.ln(d.rate) - st.log_gamma(d.shape) + d.shape * eta - d.rate * lam
+    g := d.shape - d.rate * lam
+    for y in d.y {
+        lp += f64(y) * eta - lam - st.log_gamma(f64(y) + 1)
+        g += f64(y) - lam
+    }
+    if grad != nil {grad[0] = g}
+    return lp
+}
+
+// in main (rand.create(2) seeds the generator; hot as in section 4):
+d := Rate{hot, 2, 0.2}
+lap, _ := by.laplace(log_rate, &d, 1, has_gradient = true)
+defer by.laplace_destroy(&lap)
+sd := math.sqrt(lap.cov[0])
+exact := by.poisson_log_evidence(st.Gamma{2, 5}, hot)
+fmt.printf("mode of log λ %.5f, sd %.5f; log evidence %.5f (exact %.5f)\n", lap.mode[0], sd, lap.log_evidence, exact)
+// importance sampling from the approximation, smoothed
+S :: 4000
+draws := st.sample(st.Normal{lap.mode[0], sd}, S)
+defer delete(draws)
+lr := make([]f64, S)
+defer delete(lr)
+for x, s in draws {lr[s] = log_rate([]f64{x}, nil, &d) - st.logpdf(st.Normal{lap.mode[0], sd}, x)}
+ps, _ := by.psis(lr)
+defer delete(ps.log_weights)
+mean := 0.0
+for v, s in ps.log_weights {mean += math.exp(v) * math.exp(draws[s])}
+post, _ := by.poisson_posterior(st.Gamma{2, 5}, hot)
+fmt.printf("k̂ %.3f, ESS %.0f of %d; E[λ]: Laplace %.4f, importance sampling %.4f, exact %.4f\n", ps.k_hat, ps.ess, S,
+    math.exp(lap.mode[0] + lap.cov[0] / 2), mean, st.mean(post))
+```
+
+```
+mode of log λ 2.68713, sd 0.04598; log evidence -122.59229 (exact -122.59212)
+k̂ 0.160, ESS 3996 of 4000; E[λ]: Laplace 14.7050, importance sampling 14.6974, exact 14.6894
+```
+
+With 471 counts the posterior of log λ is almost normal:
+- **The Laplace evidence** is off by 0.0002. That is exactly the first term of Stirling's series for log Γ(473), 1/(12 · 473).
+- **k̂ = 0.16** confirms that the approximation is a good proposal.
+- **The importance-sampling estimate of E[λ]** is within its Monte Carlo error (about 0.01) of the exact value.
+
+## 14. Comparing models by prediction: LOO and WAIC
+
+How well would a model predict data it has not seen? Leave-one-out cross-validation answers this with the expected log predictive density elpd_loo = Σ_i log p(y_i | y_-i): each observation is predicted from a fit to all the others.
+
+PSIS-LOO estimates it from a single posterior sample:
+- **The weights:** importance weights 1 / p(y_i | θ_s) turn posterior draws into draws from the posterior without observation i.
+- **Smoothing:** these weights are smoothed with PSIS, and k̂ shows for which observations the estimate can be trusted.
+- **WAIC** is an older, asymptotically equivalent estimate. Its warning sign is a variance of the log likelihood above 0.4 for an observation.
+
+Both take the log likelihood as a matrix of draws by observations, `log_lik[s * n_obs + i] = log p(y_i | θ_s)`. They return a `Loo_Result`:
+
+| Field | Meaning |
+|---|---|
+| `elpd`, `se` | the estimate and its standard error, sqrt(n var(elpd_i)) |
+| `p` | the effective number of parameters: lpd - elpd. A p much larger than the model's parameters signals misspecification |
+| `ic` | -2 elpd (LOOIC, WAIC) |
+| `pointwise` | elpd_i |
+| `k_hat`, `k_threshold`, `n_flagged` | for loo: each observation's k̂ and how many exceed the threshold; for waic: `n_flagged` counts variances above 0.4 |
+
+How to use them:
+- **Comparing two models:** `loo_compare(a, b)` gives the difference of two models' elpd with its standard error, from the pointwise values.
+- **MCMC draws:** pass `loo_relative_eff(log_lik, n_obs, chains)` as `r_eff`. It gives the relative efficiency of each observation's draws (ESS / S), which sets the length of the tail PSIS smooths.
+
+Do the hot days of 2010-2025 have a new rate? This compares the models of section 9, with draws from their exact posteriors:
+
+```odin
+// the log likelihood of each year's hot days at draws of the rate(s):
+// rate_early for 1994-2009, rate_late for 2010-2025
+hot_log_lik :: proc(hot: []int, rate_early, rate_late: []f64) -> []f64 {
+    S, n := len(rate_early), len(hot)
+    ll := make([]f64, S * n)
+    for s in 0 ..< S {
+        for y, i in hot {
+            lam := rate_early[s] if i < 16 else rate_late[s]
+            ll[s * n + i] = st.logpmf(st.Poisson{lam}, f64(y))
+        }
+    }
+    return ll
+}
+
+// in main:
+prior := st.Gamma{shape = 2, scale = 5}
+one, _ := by.poisson_posterior(prior, hot)
+early, _ := by.poisson_posterior(prior, hot[:16])
+late, _ := by.poisson_posterior(prior, hot[16:])
+lam := st.sample(one, 4000)
+lam1 := st.sample(early, 4000)
+lam2 := st.sample(late, 4000)
+defer {delete(lam); delete(lam1); delete(lam2)}
+ll1 := hot_log_lik(hot, lam, lam)
+ll2 := hot_log_lik(hot, lam1, lam2)
+defer {delete(ll1); delete(ll2)}
+
+m1, _ := by.loo(ll1, len(hot))
+m2, _ := by.loo(ll2, len(hot))
+defer {by.loo_destroy(&m1); by.loo_destroy(&m2)}
+for m, k in ([2]by.Loo_Result{m1, m2}) {
+    fmt.printf("%s: elpd_loo %.2f ± %.2f, p_loo %.2f, max k %.2f (%d above %.2f)\n", "one rate " if k == 0 else "two rates",
+        m.elpd, m.se, m.p, slice.max(m.k_hat), m.n_flagged, m.k_threshold)
+}
+diff, se, _ := by.loo_compare(m2, m1)
+fmt.printf("two rates - one rate: %.2f ± %.2f\n", diff, se)
+w1, _ := by.waic(ll1, len(hot))
+w2, _ := by.waic(ll2, len(hot))
+defer {by.loo_destroy(&w1); by.loo_destroy(&w2)}
+fmt.printf("WAIC: %.2f and %.2f (p_waic %.2f and %.2f)\n", w1.ic, w2.ic, w1.p, w2.p)
+```
+
+```
+one rate : elpd_loo -121.84 ± 10.75, p_loo 3.25, max k 0.34 (0 above 0.70)
+two rates: elpd_loo -118.30 ± 9.85, p_loo 5.64, max k 0.29 (0 above 0.70)
+two rates - one rate: 3.54 ± 5.66
+WAIC: 243.68 and 236.53 (p_waic 3.25 and 5.60)
+```
+
+The two-rate model predicts better, by 3.5, but with a standard error of 5.7 the difference is within noise. The Bayes factor of section 9 favoured it by 22, and the two answers do not contradict each other:
+- **The Bayes factor** weighs the two priors' predictions of the whole data set.
+- **LOO** asks how well each fitted model predicts a new year.
+
+A single year's count varies so much that knowing the rate better helps little.
+
+There is a second finding: p_loo is 3.2 for a model with one parameter, and 5.6 for one with two. The years vary more than a Poisson model allows (overdispersion); a negative binomial model would fit them better.
+
+## 15. Accuracy and validation
 
 Everything was compared with mpmath at 40 digits, using the closed forms of the models (Murphy's "Conjugate Bayesian analysis of the Gaussian distribution", Gelman et al.'s *Bayesian Data Analysis*). The data were the series of this guide.
 
@@ -667,7 +828,18 @@ Metropolis is the least well calibrated. Its effective sample sizes of about 300
 - the stored log densities;
 - `ok = false` for invalid input.
 
-## 14. Quick reference
+**Approximation and model comparison.** These were checked on the hot-day and Nile models with one and with two rates or means. Each posterior gave 1000 draws at a deterministic lattice of probabilities, so the references use the same draws:
+- **PSIS:** k̂, effective sample size and weighted mean agree with ArviZ 0.14's `_psislw` within 1.3e-13, for normal, t and two too narrow proposals. Only the narrowest exceeds the threshold. On identical log ratios the two implementations give the same k̂ to 8e-14. Building the reference uncovered that scipy 1.10's t quantile is off by 2.5e-9; its draws were recomputed with mpmath.
+- **LOO and WAIC:** the totals, standard errors, effective numbers of parameters and all 264 pointwise values and k̂s agree within 1.8e-13 with loo's formulas applied to ArviZ's weights. ArviZ's own `loo` and `waic` agree too, with their variance divisor n where loo uses n - 1.
+- **PSIS-LOO against exact LOO:** for these conjugate models the exact leave-one-out predictive densities are known (negative binomial and t). PSIS-LOO is within 0.0096 of them in all four models.
+- **Laplace:**
+  - It reproduces the exact posterior and evidence of a normal mean with known σ (to 1e-9; 1e-6 with gradients by differences).
+  - For a gamma posterior on the log scale it reproduces the closed form of its own error, log Γ(a) - ((a - 1/2) log a - a + log √(2π)), to 1e-10.
+  - For the Nile model with a normal-inverse-gamma prior, it gives the mode, covariance and evidence of a 40-digit mpmath computation.
+
+`bayes_loo_test` checks these with tolerances from 1e-9 to 1e-6. It also checks `loo_compare`, `loo_relative_eff` on NUTS chains, and invalid input.
+
+## 16. Quick reference
 
 ### Conjugate models
 
@@ -736,6 +908,21 @@ Metropolis is the least well calibrated. Its effective sample sizes of about 300
 | `log_density`, `accept_stat`, `divergent`, `tree_depth`, `n_leapfrog`, `energy` | per draw, `[c * draws + i]` (`n_leapfrog` counts log density evaluations for the slice sampler) |
 | `step_size`, `inv_metric` | per chain: NUTS step size and diagonal inverse metric, Metropolis scale and proposal variances, slice widths |
 | `divergences` | over all chains |
+
+### Laplace approximation, PSIS, LOO and WAIC
+
+| Procedure | Returns |
+|---|---|
+| `laplace(f, data, dim, init = nil, has_gradient = false, allocator)` | `(Laplace_Result, ok)`: `mode`, `cov` (dim x dim), `log_density`, `log_evidence`; free with `laplace_destroy` |
+| `laplace_normal(res)` | the approximation as `st.Mv_Normal` (a view) |
+| `psis(log_ratios, r_eff = 1, allocator)` | `(Psis_Result, ok)`: normalized `log_weights` (`delete` them), `k_hat`, `ess`, `tail_length` |
+| `pareto_k_threshold(S)` | min(1 - 1/log10 S, 0.7) |
+| `loo(log_lik, n_obs, r_eff = nil, allocator)` | `(Loo_Result, ok)`; free with `loo_destroy` |
+| `waic(log_lik, n_obs, allocator)` | `(Loo_Result, ok)` (no `k_hat`) |
+| `loo_compare(a, b)` | `(diff, se, ok)`: elpd(a) - elpd(b) and its standard error |
+| `loo_relative_eff(log_lik, n_obs, chains, allocator)` | ESS / S per observation from chains of draws; `delete` it |
+
+`log_lik[s * n_obs + i] = log p(y_i | θ_s)`.
 
 ### MCMC diagnostics
 

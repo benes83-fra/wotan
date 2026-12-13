@@ -192,7 +192,7 @@ sample_summary :: proc(
 // ---------------------------------------------------------------------------
 // The chain driver
 
-@(private = "file")
+@(private)
 _Target :: struct {
 	f:        Log_Density,
 	data:     rawptr,
@@ -202,7 +202,7 @@ _Target :: struct {
 
 // the log density, and the gradient into grad (not nil): from f or by
 // central differences with steps of ∛ε max(|x_j|, 1)
-@(private = "file")
+@(private)
 _logp :: proc(t: ^_Target, x: []f64, grad: []f64) -> f64 {
 	if grad == nil {return t.f(x, nil, t.data)}
 	if t.has_grad {return t.f(x, grad, t.data)}

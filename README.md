@@ -76,6 +76,7 @@ Wotan is a library for data analysis, statistics and quantitative finance in Odi
 - Equal-tailed and highest-density credible intervals of distributions, summaries of posterior draws
 - MCMC sampling from any log density: the no-U-turn sampler with Stan's step-size and metric adaptation, adaptive random-walk Metropolis, slice sampling; chains in parallel, reproducible with any number of threads
 - MCMC diagnostics: rank-normalized R-hat, bulk and tail effective sample sizes, Monte Carlo standard errors (as R's posterior and ArviZ)
+- The Laplace approximation; Pareto-smoothed importance sampling, PSIS leave-one-out cross-validation and WAIC (as R's loo)
 
 **Time series and linear algebra** (`analytics`, `linalg`)
 - Linear algebra: LU, QR, Cholesky (also banded), SVD and symmetric eigen decompositions, eigenvalues of general matrices, with SIMD kernels
@@ -332,7 +333,7 @@ wotan/
 ├── linalg/             matrices and decompositions (LU, QR, SVD, eigen, Cholesky)
 ├── fft/                discrete Fourier transforms of any length
 ├── stats/              distributions and fitting, hypothesis tests, effect sizes, robust statistics, meta-analysis, ANOVA, repeated measures, agreement, resampling, KDE, GLMs, quantile, robust, ordinal and multinomial regression, count, censored, bounded and clustered regression, survival, mixed models, power, multivariate (PCA, factor analysis, LDA, clustering, reliability), smoothing and GAMs, descriptive statistics, regression diagnostics, nls and model selection, prediction intervals, robust covariances, contrasts, marginal means, power transforms
-├── bayes/              conjugate Bayesian models, credible intervals, MCMC sampling and diagnostics
+├── bayes/              conjugate models, credible intervals, MCMC sampling and diagnostics, Laplace, PSIS-LOO, WAIC
 ├── analytics/          time series, statistical tests, Kalman filters, GARCH
 │   └── ML/             classical machine learning
 ├── tensor/             autograd engine
