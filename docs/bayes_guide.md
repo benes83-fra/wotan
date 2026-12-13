@@ -4,6 +4,7 @@ The `bayes` package holds Bayesian inference in closed form:
 - **Conjugate models:** the posterior, the predictive distribution of new data and the evidence (marginal likelihood) for binomial, Poisson, exponential, normal, multivariate normal and multinomial data.
 - **Credible intervals:** equal-tailed and highest-density intervals of distributions, and summaries of posterior draws.
 - **MCMC diagnostics:** the rank-normalized R-hat, bulk and tail effective sample sizes and Monte Carlo standard errors of chains of draws, as in R's posterior package and ArviZ.
+- **MCMC sampling** from any posterior given by its log density: the no-U-turn sampler (NUTS) with Stan's adaptation, adaptive random-walk Metropolis and slice sampling, with chains in parallel.
 
 The distributions it returns are those of the `stats` package. A posterior is an ordinary `st.Beta`, `st.Gamma` or `st.Scaled_T` value, so its density, tails, quantiles and draws are the procedures of the [statistics guide](stats_guide.md).
 
@@ -20,8 +21,9 @@ The distributions it returns are those of the `stats` package. A posterior is an
 9. [Comparing models with the evidence](#9-comparing-models-with-the-evidence)
 10. [Credible intervals and summaries of draws](#10-credible-intervals-and-summaries-of-draws)
 11. [MCMC diagnostics](#11-mcmc-diagnostics)
-12. [Accuracy and validation](#12-accuracy-and-validation)
-13. [Quick reference](#13-quick-reference)
+12. [MCMC sampling](#12-mcmc-sampling)
+13. [Accuracy and validation](#13-accuracy-and-validation)
+14. [Quick reference](#14-quick-reference)
 
 ## 1. Setup
 
@@ -457,7 +459,141 @@ The exact posterior (section 6) has mean 919.35 and the interval 885.8 .. 952.9:
 
 The diagnostics of 4 chains of 100,000 draws take 0.8 s.
 
-## 12. Accuracy and validation
+## 12. MCMC sampling
+
+When the posterior has no closed form, `sample` draws from it. All it needs is the log density.
+
+```odin
+Log_Density :: #type proc(x: []f64, grad: []f64, data: rawptr) -> f64
+```
+
+How to write the log density:
+- **Inputs:** it takes the parameter vector `x` and your `data`.
+- **Constants:** they can be left out.
+- **Outside the support:** return `-Inf` there.
+- **The gradient:** when `grad` is not nil and the options say `has_gradient`, also write the gradient into `grad`. Without it, NUTS uses central differences, which costs 2 × dim extra evaluations per step.
+
+Three samplers are available:
+
+| `sampler` | Method | Use it for |
+|---|---|---|
+| `.NUTS` (default) | the no-U-turn sampler of Stan, explained below | almost everything: it scales to hundreds of parameters |
+| `.Metropolis` | random-walk Metropolis: Gaussian proposals with a covariance estimated during warmup, scaled to an acceptance rate of 0.234 (0.44 in one dimension) | log densities without gradients, a few parameters |
+| `.Slice` | Neal's slice sampler, one coordinate at a time, with stepping out and shrinkage; widths from the warmup draws | a few parameters, no tuning, no gradients |
+
+How NUTS works:
+- **Trajectories:** Hamiltonian trajectories are doubled until they turn back on themselves.
+- **The draw:** it is chosen among the trajectory's points with probabilities proportional to their densities (multinomial sampling).
+- **Divergences:** a trajectory whose energy error exceeds 1000 is stopped and flagged.
+- **Warmup, as in Stan:**
+  - the step size is tuned by dual averaging to an average acceptance of 0.8;
+  - a diagonal metric (the posterior variances) is estimated in windows of 25, 50, 100, ... iterations, between a buffer of 75 iterations at the start and 50 at the end.
+
+**Constraints.** Sample on an unconstrained scale and add the log Jacobian of the transformation:
+- **Positive parameters:** a scale or rate σ becomes `x = log σ`, and `x` is added to the log density.
+- **Probabilities:** p becomes `logit p`, and log p + log(1 - p) is added.
+
+**Options** (`Sample_Options`, zero values in brackets):
+- `chains` (4), `warmup` (1000) and `draws` (1000);
+- `init` (each coordinate uniform in (-2, 2), as Stan);
+- `has_gradient`;
+- `target_accept` (0.8 for NUTS);
+- `max_depth` (10 doublings);
+- `step_size` (1, the first guess);
+- `serial`, to run the chains one after another.
+
+**Chains run in parallel.** Each chain has its own generator, seeded from `context.random_generator`. So a seeded generator reproduces the draws exactly, with any number of threads.
+
+**The result.** `Sample_Result` holds:
+- the draws, `samples[(c * draws + i) * dim + j]` for chain c, draw i and coordinate j;
+- the log density at each draw;
+- for NUTS, per draw: the acceptance statistic, tree depth, leapfrog steps, energy and divergence flag;
+- per chain: the adapted step size and metric;
+- the total number of divergences.
+
+Free it with `sample_result_destroy`.
+
+The helpers:
+- **`sample_chains(res, j)`** gives coordinate j as chains, ready for the diagnostics of section 11. Free it with `chains_destroy`.
+- **`sample_summary(res)`** gives a `Chain_Summary` for every coordinate.
+
+The eight-schools example (Rubin 1981) is the classic hierarchical model. Eight schools estimated the effect of coaching on test scores, y_j with standard errors σ_j:
+- **The model:** the true effects θ_j are normal around a common mean μ with spread τ.
+- **Priors:** μ ~ N(0, 5) and τ ~ half-Cauchy(0, 5).
+- **Parametrization:** written as θ_j = μ + τ θ̃_j with θ̃_j ~ N(0, 1) (non-centred). This keeps the posterior easy to explore when τ is small.
+
+```odin
+Schools :: struct {
+    y, sigma: [8]f64,
+}
+
+// x = (μ, log τ, θ̃_1 .. θ̃_8) with θ_j = μ + τ θ̃_j
+eight_schools :: proc(x: []f64, grad: []f64, data: rawptr) -> f64 {
+    d := (^Schools)(data)
+    mu, log_tau := x[0], x[1]
+    tau := math.exp(log_tau)
+    // μ ~ N(0, 5), τ ~ half-Cauchy(0, 5), and log τ's Jacobian τ
+    lp := -mu * mu / 50 - math.ln(1 + tau * tau / 25) + log_tau
+    if grad != nil {
+        grad[0] = -mu / 25
+        grad[1] = 1 - 2 * tau * tau / 25 / (1 + tau * tau / 25)
+    }
+    for j in 0 ..< 8 {
+        t := x[2 + j] // θ̃_j ~ N(0, 1)
+        theta := mu + tau * t
+        r := (d.y[j] - theta) / (d.sigma[j] * d.sigma[j])
+        lp += -0.5 * t * t - 0.5 * r * (d.y[j] - theta)
+        if grad != nil {
+            grad[0] += r
+            grad[1] += r * tau * t
+            grad[2 + j] = r * tau - t
+        }
+    }
+    return lp
+}
+
+// in main, with the generator seeded by rand.create(1):
+schools := Schools {
+    y     = {28, 8, -3, 7, -1, 1, 18, 12},
+    sigma = {15, 10, 16, 11, 9, 11, 10, 18},
+}
+res, _ := by.sample(eight_schools, &schools, 10, {has_gradient = true})
+defer by.sample_result_destroy(&res)
+fmt.printf("%d chains x %d draws, %d divergences, step sizes %.3f\n", res.chains, res.draws, res.divergences, res.step_size)
+
+// μ directly; τ = e^(log τ) and θ_1 = μ + τ θ̃_1 transformed draw by draw
+mu := by.sample_chains(res, 0)
+tau := by.sample_chains(res, 1)
+theta1 := by.sample_chains(res, 2)
+defer {by.chains_destroy(mu); by.chains_destroy(tau); by.chains_destroy(theta1)}
+for c in 0 ..< res.chains {
+    for i in 0 ..< res.draws {
+        tau[c][i] = math.exp(tau[c][i])
+        theta1[c][i] = mu[c][i] + tau[c][i] * theta1[c][i]
+    }
+}
+names := [3]string{"mu", "tau", "theta1"}
+for ch, k in ([3][][]f64{mu, tau, theta1}) {
+    s, _ := by.summarize_chains(ch)
+    fmt.printf("%-7s mean %6.2f  sd %5.2f  95%% HDI %6.2f .. %6.2f  R-hat %.3f  ESS bulk %4.0f tail %4.0f\n",
+        names[k], s.draws.mean, s.draws.sd, s.draws.hdi_lower, s.draws.hdi_upper, s.rhat, s.ess_bulk, s.ess_tail)
+}
+```
+
+```
+4 chains x 1000 draws, 0 divergences, step sizes [0.315, 0.442, 0.467, 0.399]
+mu      mean   4.39  sd  3.42  95% HDI  -1.95 ..  11.32  R-hat 1.002  ESS bulk 3441 tail 2337
+tau     mean   3.69  sd  3.26  95% HDI   0.00 ..  10.12  R-hat 1.001  ESS bulk 2583 tail 2039
+theta1  mean   6.22  sd  5.54  95% HDI  -3.80 ..  18.30  R-hat 1.002  ESS bulk 3896 tail 3217
+```
+
+**The results.** The exact posterior means, by quadrature, are μ 4.40, τ 3.60 and θ₁ 6.21. All three are within the draws' Monte Carlo error. The run takes 7 ms.
+
+**Shrinkage.** School 1's observed effect of 28 is pulled towards the common mean, to 6.2: with these standard errors, the schools barely differ.
+
+**The centred form fails.** Sampling θ_j directly, with θ_j ~ N(μ, τ), creates a funnel: when τ is small, the θ_j must be very close to μ. In that form NUTS reports divergences (29 and 142 in two runs of 4000 draws) and far smaller effective sample sizes. Divergences mean that the draws miss part of the posterior; the remedy is a reparametrization like the one above.
+
+## 13. Accuracy and validation
 
 Everything was compared with mpmath at 40 digits, using the closed forms of the models (Murphy's "Conjugate Bayesian analysis of the Gaussian distribution", Gelman et al.'s *Bayesian Data Analysis*). The data were the series of this guide.
 
@@ -504,7 +640,34 @@ Two conventions are R's posterior package's rather than ArviZ's:
 - independent draws give an effective sample size near their number;
 - an AR(1) chain gives one near n (1 - ρ) / (1 + ρ).
 
-## 13. Quick reference
+The samplers cannot be compared draw for draw with Stan; they were validated against exact posteriors instead. An estimate counts as correct when it is within a few Monte Carlo standard errors of the exact value. Calibration requires that, over many runs, (estimate - exact) / MCSE behaves like a standard normal. That checks the samplers and their error estimates together.
+
+**The Nile model.** μ and log σ under the reference prior, over 30 runs of 4 x 1000 draws. The mean of z² should be about 1, give or take 0.26:
+
+| Sampler | mean of μ | sd of μ | 5% quantile | 95% quantile | mean of σ |
+|---|---|---|---|---|---|
+| NUTS | 1.19 | 0.78 | 1.19 | 0.92 | 0.81 |
+| NUTS, central differences | 1.05 | 0.99 | 0.99 | 0.83 | 1.00 |
+| Metropolis | 0.67 | 0.90 | 1.54 | 1.14 | 1.65 |
+| slice | 1.40 | 1.06 | 1.10 | 1.07 | 1.11 |
+
+Metropolis is the least well calibrated. Its effective sample sizes of about 300 make its Monte Carlo errors themselves uncertain; one of its 150 values reached |z| = 4.4.
+
+**Other targets:**
+- **Eight schools:** NUTS's means of μ, τ and θ₁ agree with quadrature at 40 digits, with μ integrated out analytically given τ.
+- **Correlated normal:** the posterior of Potsdam's three annual means gives correct means for NUTS and Metropolis, and correct correlations for NUTS.
+- **Log-scale gamma:** Potsdam's hot-day rate, sampled on the log scale with its Jacobian, matches the gamma posterior with NUTS and the slice sampler.
+- **Metric adaptation:** on 100 independent normals with scales from 1 to 100, the adapted metric reaches 1.08 · 10⁴ for the widest (exact 10⁴). The step size is about 0.45 and the mean acceptance 0.85 to 0.87, close to Stan's behaviour on such targets.
+- **Neal's funnel:** in 10 dimensions, NUTS reports divergences and an R-hat of 1.12, as it should for a posterior it cannot explore.
+
+`bayes_samplers_test` checks every estimate above to within 4.5 Monte Carlo standard errors. It also checks:
+- divergences in the centred but not the non-centred eight-schools model;
+- the adapted metric;
+- identical draws for a seed with 1, 3 and all threads, for every sampler;
+- the stored log densities;
+- `ok = false` for invalid input.
+
+## 14. Quick reference
 
 ### Conjugate models
 
@@ -548,6 +711,31 @@ Two conventions are R's posterior package's rather than ArviZ's:
 | `hdi(d, prob = 0.95)` | `(lower, upper, ok)` for `Beta`, `Gamma`, `Inverse_Gamma`, `Chi_Squared`, `Log_Normal`, `Normal`, `Student_T`, `Scaled_T` |
 | `hdi_draws(draws, prob = 0.95)` | `(lower, upper, ok)` |
 | `summarize_draws(draws, prob = 0.95)` | `(Draws_Summary, ok)`: `n`, `mean`, `sd`, `median`, `lower`, `upper`, `hdi_lower`, `hdi_upper`, `prob` |
+
+### MCMC sampling
+
+| Procedure | Returns |
+|---|---|
+| `sample(f: Log_Density, data, dim, options = {}, allocator)` | `(Sample_Result, ok)`; free with `sample_result_destroy` |
+| `sample_chains(res, j, allocator)` | coordinate j as `[][]f64` chains; free with `chains_destroy` |
+| `sample_summary(res, prob = 0.95, allocator)` | `[]Chain_Summary`, one per coordinate; `delete` it |
+
+| `Sample_Options` field | Meaning (zero value) |
+|---|---|
+| `sampler` | `.NUTS`, `.Metropolis`, `.Slice` (NUTS) |
+| `chains`, `warmup`, `draws` | 4, 1000, 1000; `warmup = -1` for none |
+| `init` | the start of every chain (uniform(-2, 2) per coordinate) |
+| `has_gradient` | the log density fills `grad` (central differences) |
+| `target_accept` | 0.8 for NUTS, 0.234 for Metropolis (0.44 in one dimension) |
+| `max_depth`, `step_size` | NUTS: 10 doublings, first step 1 |
+| `serial` | run the chains on the calling thread (in parallel) |
+
+| `Sample_Result` field | Meaning |
+|---|---|
+| `samples` | `[(c * draws + i) * dim + j]` |
+| `log_density`, `accept_stat`, `divergent`, `tree_depth`, `n_leapfrog`, `energy` | per draw, `[c * draws + i]` (`n_leapfrog` counts log density evaluations for the slice sampler) |
+| `step_size`, `inv_metric` | per chain: NUTS step size and diagonal inverse metric, Metropolis scale and proposal variances, slice widths |
+| `divergences` | over all chains |
 
 ### MCMC diagnostics
 
