@@ -399,10 +399,10 @@ _mvq_log :: proc(q: ^_Mvq, a, b: []f64) -> f64 {
 			return s
 		}
 		if !(zlo < zhi) {return math.inf_f64(-1)}
-		return _log_integral(_factor_log_integrand, &data, zlo, zhi, clamp(0, zlo, zhi), 0.5 * h)
+		return log_integrate(_factor_log_integrand, &data, zlo, zhi, clamp(0, zlo, zhi), 0.5 * h)
 	case .Nested:
 		data := _Nested_Data{q, a, b}
-		return _log_integral(
+		return log_integrate(
 			_nested_log_integrand,
 			&data,
 			a[0],
@@ -421,7 +421,7 @@ _mvq_log_t :: proc(q: ^_Mvq, a, b: []f64) -> f64 {
 	if math.is_inf(q.nu) {return _mvq_log(q, a, b)}
 	if q.k == 1 {return _log_t_interval(a[0], b[0], q.nu)}
 	data := _T_Data{q, a, b}
-	return _log_integral(_t_log_integrand, &data, math.inf_f64(-1), math.inf_f64(1), 0, q.h_t)
+	return log_integrate(_t_log_integrand, &data, math.inf_f64(-1), math.inf_f64(1), 0, q.h_t)
 }
 
 // ln (Φ(b) - Φ(a)) for a < b
@@ -502,12 +502,12 @@ _t_log_integrand :: proc(data: rawptr, u: f64) -> f64 {
 	return q.lc + 0.5 * q.nu * v + _mvq_log(q, q.sa, q.sb)
 }
 
-@(private = "file")
-_Log_Fn :: #type proc(data: rawptr, x: f64) -> f64
+// the log of an integrand for log_integrate, with a pointer to its data
+Log_Integrand :: #type proc(data: rawptr, x: f64) -> f64
 
 @(private = "file")
 _Exp_Data :: struct {
-	g:    _Log_Fn,
+	g:    Log_Integrand,
 	data: rawptr,
 	gm:   f64,
 }
@@ -518,13 +518,16 @@ _exp_shifted :: proc(data: rawptr, x: f64) -> f64 {
 	return math.exp(e.g(e.data, x) - e.gm)
 }
 
-// ln ∫ e^g(x) dx over [lo, hi] for a unimodal g that changes on the scale h
-// or faster: the mode is bracketed by doubling steps from the guess and
-// located by golden sections; the panels then grow geometrically away from
-// it, from the distance at which g has dropped by 1, until g has dropped by
-// 45, so that a narrow peak is never missed
-@(private = "file")
-_log_integral :: proc(g: _Log_Fn, data: rawptr, lo, hi, guess, h: f64) -> f64 {
+// ln ∫ e^g(x) dx over [lo, hi] (either may be infinite) for a unimodal
+// g that changes on the scale h or faster, to about 1e-13 relative error:
+// the mode is bracketed by doubling steps from the guess and located by
+// golden sections; the panels then grow geometrically away from it, from
+// the distance at which g has dropped by 1, until g has dropped by 45, so
+// that a narrow peak is never missed. Adaptive Gauss-Kronrod on the panels.
+// Working on the log scale keeps integrands far below or above the double
+// range (likelihoods of large samples) exact. A second mode is only
+// integrated if it lies within the 45-unit fall from the first.
+log_integrate :: proc(g: Log_Integrand, data: rawptr, lo, hi, guess, h: f64) -> f64 {
 	x := clamp(guess, lo, hi)
 	gx := g(data, x)
 	blo, bhi := max(x - h, lo), min(x + h, hi)

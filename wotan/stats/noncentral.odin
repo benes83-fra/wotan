@@ -378,8 +378,8 @@ _nct_ok :: #force_inline proc(d: Noncentral_T) -> bool {
 
 @(private)
 _Nct_Data :: struct {
-	t, nc, df, lc, shift: f64,
-	kind:                 _Mix_Kind,
+	t, nc, df, lc: f64,
+	kind:          _Mix_Kind,
 }
 
 // log of the integrand over u = ln s: the density of u (from the chi
@@ -404,9 +404,8 @@ _nct_log_integrand :: proc(d: ^_Nct_Data, u: f64) -> f64 {
 }
 
 @(private)
-_nct_integrand :: proc(data: rawptr, u: f64) -> f64 {
-	d := (^_Nct_Data)(data)
-	return math.exp(_nct_log_integrand(d, u) - d.shift)
+_nct_log_fn :: proc(data: rawptr, u: f64) -> f64 {
+	return _nct_log_integrand((^_Nct_Data)(data), u)
 }
 
 // log of the pdf, cdf or sf at a finite t, for finite df
@@ -420,43 +419,23 @@ _nct_log :: proc(d: Noncentral_T, t: f64, kind: _Mix_Kind) -> f64 {
 		lc   = math.LN2 + 0.5 * math.ln(0.5 * nu) - LOG_SQRT_2PI - _stirlerr(0.5 * nu),
 		kind = kind,
 	}
-	// climb to the peak with doubling steps of about the chi width, then walk
-	// out until the integrand has fallen by e^-40 on each side
-	h := 1 / math.sqrt(2 * nu)
+	// start from the best of the chi peak s = 1, s = 1/|t| (where t s does
+	// not overflow for a far t) and the centre s = nc/t of the normal factor
 	u0 := 0.0
 	f0 := _nct_log_integrand(&data, u0)
-	if abs(t) > 1 {
-		// a far t needs s near 1 / |t|, where t s does not overflow
-		u1 := -math.ln(abs(t))
+	cand: [2]f64 = {math.nan_f64(), math.nan_f64()}
+	if abs(t) > 1 {cand[0] = -math.ln(abs(t))}
+	if t != 0 && d.nc / t > 0 {cand[1] = math.ln(d.nc / t)}
+	for u1 in cand {
+		if math.is_nan(u1) {continue}
 		if f1 := _nct_log_integrand(&data, u1); f1 > f0 || math.is_inf(f0) {u0, f0 = u1, f1}
 	}
-	for dir in ([2]f64{1, -1}) {
-		step := h
-		for _ in 0 ..< 2000 {
-			f1 := _nct_log_integrand(&data, u0 + dir * step)
-			if f1 > f0 {
-				u0, f0 = u0 + dir * step, f1
-				step *= 2
-			} else if step > h {
-				step = max(h, 0.25 * step)
-			} else {
-				break
-			}
-		}
-	}
-	if math.is_inf(f0) {return f0}
-	lo, hi := u0, u0
-	for _ in 0 ..< 4000 {
-		lo -= h
-		if _nct_log_integrand(&data, lo) < f0 - 40 {break}
-	}
-	for _ in 0 ..< 4000 {
-		hi += h
-		if _nct_log_integrand(&data, hi) < f0 - 40 {break}
-	}
-	data.shift = f0
-	v := _gk_adapt(_nct_integrand, &data, lo, hi, int(math.ceil((hi - lo) / (2 * h))))
-	return f0 + math.ln(v)
+	// the integrand's width in u: 1/√(2ν) from the chi factor, 1/(|t| s)
+	// from the normal factor, which is narrow when the noncentrality is
+	// large
+	s0 := math.exp(u0)
+	h := 1 / math.sqrt(2 * nu + t * t * s0 * s0)
+	return log_integrate(_nct_log_fn, &data, math.inf_f64(-1), math.inf_f64(1), u0, h)
 }
 
 // the normal limit: df = +Inf (or beyond 1e15, where the chi width vanishes)
@@ -483,7 +462,7 @@ noncentral_t_cdf :: proc(d: Noncentral_T, x: f64) -> f64 {
 	if _nct_normal(d) {return normal_cdf(Normal{d.nc, 1}, x)}
 	if math.is_inf(x) {return 1 if x > 0 else 0}
 	if x == 0 {return normal_cdf(STANDARD_NORMAL, -d.nc)}
-	return math.exp(_nct_log(d, x, .Cdf))
+	return min(1, math.exp(_nct_log(d, x, .Cdf)))
 }
 
 noncentral_t_sf :: proc(d: Noncentral_T, x: f64) -> f64 {
@@ -492,7 +471,7 @@ noncentral_t_sf :: proc(d: Noncentral_T, x: f64) -> f64 {
 	if _nct_normal(d) {return normal_sf(Normal{d.nc, 1}, x)}
 	if math.is_inf(x) {return 0 if x > 0 else 1}
 	if x == 0 {return normal_sf(STANDARD_NORMAL, -d.nc)}
-	return math.exp(_nct_log(d, x, .Sf))
+	return min(1, math.exp(_nct_log(d, x, .Sf)))
 }
 
 noncentral_t_ppf :: proc(d: Noncentral_T, p: f64) -> f64 {

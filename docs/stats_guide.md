@@ -342,6 +342,8 @@ The incomplete gamma function uses its series below x = a + 1 and a continued fr
 
 The normal quantile is Acklam's approximation with one Halley step, accurate to the last bits.
 
+The integrals behind several distributions (the noncentral t, the multivariate normal and t probabilities) go through one public integrator, `log_integrate(g, data, lo, hi, guess, h)`. It returns ln ∫ e^g(x) dx over [lo, hi], either end possibly infinite, for the log of a unimodal integrand: `g: Log_Integrand` is `proc(data: rawptr, x: f64) -> f64`, `guess` is a point near the mode and `h` the scale on which g changes (a smaller value is safe; it is doubled while climbing to the mode). It locates the mode, lays panels that widen geometrically away from it until g has fallen by 45, and integrates them by adaptive Gauss-Kronrod to about 1e-13 relative error. Working with the log keeps integrands far outside the double range, such as the likelihood of a large sample, exact. A second mode is integrated only if it lies within that fall of 45 from the first. The Bayes factors of the `bayes` package are such integrals.
+
 ## 8. Fitting distributions and probability plots
 
 `fit(x, D)` fits distribution type `D` to a sample by maximum likelihood. It returns a `Fit_Result(D)` and `ok`. The example fits the generalized extreme value distribution to the 65 annual maximum sea levels at Port Pirie, South Australia (1923–1987, in metres). This is the example of Coles' *An Introduction to Statistical Modeling of Extreme Values* (2001):
@@ -5505,12 +5507,12 @@ When the groups are also a fixed effect, θ goes to 0 (4e-44) and the estimates,
 1,785 values of the noncentral t, chi-squared and F distributions were compared with 50- to 700-digit references computed with mpmath:
 - **What was compared:** pdf, cdf, sf, ppf, isf, mean and variance.
 - **Where:** in the centre and in the tails down to 1e-200, and for the t out to |t| = 10^6 and quantiles near ±10^285.
-- **Parameters:** t with 0.7 to 10^5 degrees of freedom and noncentrality from −20 to 38; chi-squared and F with noncentrality up to 10^4.
+- **Parameters:** t with 0.7 to 10^5 degrees of freedom and noncentrality from −20 to 38, and t densities with the noncentrality far above t (1000 at t = 40 and 200, 40 at t = 2), where the integrand is a narrow peak; chi-squared and F with noncentrality up to 10^4.
 - **References:** the t from Lenth's series and the closed form of its density with Kummer's function, a computation independent of the library's integral; chi-squared and F from Poisson mixtures of mpmath's incomplete gamma and beta functions, and the chi-squared density from its Bessel form. The quantiles were checked by substituting them into the high-precision tails.
 
 | | wotan | scipy 1.10 |
 |---|---|---|
-| noncentral t | 8.9e-14 | 5.3e-8 for a cdf of 1e-9; NaN densities at df = 1000; tails below 1e-15 wrong or 0 (3.9e-45 for 6.4e-118) |
+| noncentral t | 8.9e-14 | 5.3e-8 for a cdf of 1e-9; NaN densities at df = 1000 and where the noncentrality far exceeds t; tails below 1e-15 wrong or 0 (3.9e-45 for 6.4e-118) |
 | noncentral chi-squared | 8.1e-14 | 4.1e-13; 0 for lower tails near 1e-220 |
 | noncentral F | 7.3e-14 | 3.6e-11 (density); 0 for lower tails near 1e-207 |
 
@@ -5767,7 +5769,7 @@ lowess on 100,000 points takes 0.15 s, and loess 0.06 s with 1 predictor or 0.28
 | `cdf`, `sf`, `ppf`, `isf`, `mean`, `variance` | the univariate distributions |
 | `random`, `sample` | all |
 
-Special functions: `log_multigamma`, `gamma_p`, `gamma_q`, `gamma_pq`, `gamma_p_inv`, `gamma_q_inv`, `beta_inc`, `beta_inc_c`, `beta_inc_pair`, `beta_inc_inv`, `beta_inc_inv_pair`, `log_beta`, `log_gamma`, `expm1`, `log1pmx`, `erf_inv`, `erfc_inv`, `digamma`, `trigamma`.
+Special functions: `log_multigamma`, `gamma_p`, `gamma_q`, `gamma_pq`, `gamma_p_inv`, `gamma_q_inv`, `beta_inc`, `beta_inc_c`, `beta_inc_pair`, `beta_inc_inv`, `beta_inc_inv_pair`, `log_beta`, `log_gamma`, `expm1`, `log1pmx`, `erf_inv`, `erfc_inv`, `digamma`, `trigamma`; the integrator `log_integrate`.
 
 ### Fitting and probability plots
 

@@ -168,7 +168,7 @@ exponential_log_evidence :: proc(prior: st.Gamma, x: []f64) -> f64 {
 
 // mean and sum of squared deviations, two passes; false for an empty or
 // non-finite x
-@(private = "file")
+@(private)
 _mean_ss :: proc(x: []f64) -> (mean, ss: f64, ok: bool) {
 	if len(x) == 0 {return 0, 0, false}
 	for v in x {

@@ -234,7 +234,7 @@ _var_n1 :: proc(x: []f64) -> f64 {
 	return s / f64(len(x) - 1)
 }
 
-@(private = "file")
+@(private)
 _lse :: proc(x: []f64) -> f64 {
 	mx := slice.max(x)
 	if math.is_inf(mx, -1) {return mx}

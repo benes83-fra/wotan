@@ -6,6 +6,7 @@ The `bayes` package holds Bayesian inference in closed form:
 - **MCMC diagnostics:** the rank-normalized R-hat, bulk and tail effective sample sizes and Monte Carlo standard errors of chains of draws, as in R's posterior package and ArviZ.
 - **MCMC sampling** from any posterior given by its log density: the no-U-turn sampler (NUTS) with Stan's adaptation, adaptive random-walk Metropolis and slice sampling, with chains in parallel.
 - **Approximation and model comparison:** the Laplace approximation, Pareto-smoothed importance sampling (PSIS), leave-one-out cross-validation (PSIS-LOO) and WAIC, as in R's loo package.
+- **Bayes factors:** the default Bayes factors of the t-test, correlation, proportion, contingency tables and linear regression, as in R's BayesFactor package, and bridge sampling of the evidence of any model from its posterior draws.
 
 The distributions it returns are those of the `stats` package. A posterior is an ordinary `st.Beta`, `st.Gamma` or `st.Scaled_T` value, so its density, tails, quantiles and draws are the procedures of the [statistics guide](stats_guide.md).
 
@@ -25,8 +26,9 @@ The distributions it returns are those of the `stats` package. A posterior is an
 12. [MCMC sampling](#12-mcmc-sampling)
 13. [The Laplace approximation and importance sampling](#13-the-laplace-approximation-and-importance-sampling)
 14. [Comparing models by prediction: LOO and WAIC](#14-comparing-models-by-prediction-loo-and-waic)
-15. [Accuracy and validation](#15-accuracy-and-validation)
-16. [Quick reference](#16-quick-reference)
+15. [Bayes factors for common tests](#15-bayes-factors-for-common-tests)
+16. [Accuracy and validation](#16-accuracy-and-validation)
+17. [Quick reference](#17-quick-reference)
 
 ## 1. Setup
 
@@ -754,7 +756,201 @@ A single year's count varies so much that knowing the rate better helps little.
 
 There is a second finding: p_loo is 3.2 for a model with one parameter, and 5.6 for one with two. The years vary more than a Poisson model allows (overdispersion); a negative binomial model would fit them better.
 
-## 15. Accuracy and validation
+## 15. Bayes factors for common tests
+
+Section 9 compared models through their evidence. For the standard tests there are default Bayes factors, whose priors were designed for the test itself (Jeffreys; Rouder, Morey and Wagenmakers). They are the Bayes factors of R's BayesFactor package and of JASP:
+
+| Procedure | Null | Alternative's prior |
+|---|---|---|
+| `ttest_bf`, `ttest_bf_t` | the standardized effect δ = 0 (the mean difference over the standard deviation) | δ ~ Cauchy(0, r), the JZS prior |
+| `correlation_bf`, `correlation_bf_r` | ρ = 0 | a stretched beta, (ρ + 1)/2 ~ Beta(1/κ, 1/κ) |
+| `proportion_bf` | p = p0 | logit p ~ Logistic(logit p0, r) |
+| `contingency_bf` | rows and columns independent | Dirichlet(a, ..., a) on the cell probabilities (Gunel and Dickey) |
+| `regression_bf`, `regression_bf_r2` | only an intercept | a g-prior on the coefficients: Zellner-Siow, hyper-g, hyper-g/n or a fixed g |
+
+Every procedure returns `(log_bf, ok)`, the natural log of BF₁₀, the Bayes factor of the alternative over the null:
+- **Positive** favours the effect; **negative** favours the null. BF₀₁ = 1/BF₁₀ = `exp(-log_bf)`.
+- **Two alternatives** compare by the difference of their log Bayes factors, since the null cancels.
+- **The defaults** are BayesFactor's "medium" priors: `TTEST_SCALE` = √2/2, `CORRELATION_KAPPA` = 1/3, `PROPORTION_SCALE` = 1/2, `REGRESSION_SCALE` = √2/4. JASP's default for correlations is κ = 1, the uniform prior.
+
+The values are exact, not simulated: each is a one-dimensional integral, computed on the log scale to about 1e-13 by `st.log_integrate`.
+
+### t-tests
+
+```odin
+sleep1 := []f64{0.7, -1.6, -0.2, -1.2, -0.1, 3.4, 3.7, 0.8, 0.0, 2.0} // extra hours of sleep, drug 1
+sleep2 := []f64{1.9, 0.8, 1.1, 0.1, -0.1, 4.4, 5.5, 1.6, 4.6, 3.4}    // the same ten patients, drug 2
+two, _ := by.ttest_bf(sleep2, sleep1, paired = true)
+more, _ := by.ttest_bf(sleep2, sleep1, paired = true, lo = 0)
+t, _ := st.t_test_paired(sleep2, sleep1)
+fmt.printf("sleep: t = %.2f, p = %.4f; BF10 %.2f, for more sleep %.2f\n", t.statistic, t.p_value, math.exp(two), math.exp(more))
+
+// Darwin's Zea mays: crossed minus self-fertilized plants, eighths of an inch
+darwin := []f64{49, -67, 8, 16, 6, 23, 28, 41, 14, 29, 56, 24, 75, 60, -48}
+bf, _ := by.ttest_bf(darwin)
+td, _ := st.t_test_one_sample(darwin)
+fmt.printf("Darwin: t = %.2f, p = %.4f; BF10 %.2f\n", td.statistic, td.p_value, math.exp(bf))
+```
+
+```
+sleep: t = 4.06, p = 0.0028; BF10 17.26, for more sleep 34.42
+Darwin: t = 2.15, p = 0.0497; BF10 1.54
+```
+
+The two data sets give opposite pictures:
+- **Student's sleep data** (Cushny and Peebles): the second drug gives more sleep, with a Bayes factor of 17. BayesFactor's `ttestBF` prints the same 17.25888. The one-sided alternative (`lo = 0`: δ > 0) doubles it, as a directional hypothesis that the data agree with should.
+- **Darwin's plants** are significant at 5%, yet the Bayes factor is 1.5: the data barely move the odds. A p-value just below 0.05 is weak evidence. With the wider priors r = 1 and √2 the factor drops to 1.31 and 1.05.
+
+The options:
+- **One or two samples:** `ttest_bf(x)` tests the mean of x against `mu` (0). With `y` it is the two-sample test with pooled variance, δ = (mean of x - mean of y - mu)/σ, and with `paired = true` the one-sample test of x - y.
+- **From a t statistic:** `ttest_bf_t(t, n1, n2 = 0)` takes a published t statistic and the sample size(s).
+- **Intervals:** `lo` and `hi` restrict the alternative to δ in [lo, hi], with the Cauchy prior truncated there. `lo = 0` is "a positive effect", `hi = 0` "a negative one". For an interval such as [0.2, 1.5], the Bayes factor against a different interval hypothesis is the difference of the two log Bayes factors.
+
+The interval tests integrate the noncentral t density over δ. The whole line uses Rouder's integral over g, where δ | g ~ N(0, g r²) and g has an inverse gamma(1/2, 1/2) distribution.
+
+### Correlations and proportions
+
+```odin
+years: [100]f64
+for &y, i in years {y = f64(1871 + i)}
+two, _ := by.correlation_bf(years[:], nile)
+neg, _ := by.correlation_bf(years[:], nile, hi = 0)
+fmt.printf("Nile against year: BF10 %.0f, for a decline %.0f\n", math.exp(two), math.exp(neg))
+
+// Mendel: 5474 round and 1850 wrinkled peas; his theory says 3/4 round
+peas, _ := by.proportion_bf(5474, 7324, p0 = 0.75)
+fmt.printf("Mendel: %.4f round; BF01 %.1f for 3:1\n", 5474.0 / 7324, math.exp(-peas))
+```
+
+```
+Nile against year: BF10 18135, for a decline 36270
+Mendel: 0.7474 round; BF01 26.0 for 3:1
+```
+
+The Nile's flow fell over the century (r = -0.47), decisively. Mendel's peas support his 3:1 ratio by a factor of 26. A point null can gain support, which a p-value cannot give.
+
+How they work:
+- **The correlation test** uses the exact sampling density of r for bivariate normal data. Over the whole range it uses Ly, Verhagen and Wagenmakers' closed form with a hypergeometric function. For intervals (`lo`, `hi` in [-1, 1]) it integrates over ρ; BayesFactor uses Jeffreys' approximation of the likelihood there, which differs in the third or fourth digit.
+- **The proportion test**'s interval is on p (`lo = p0`: p > p0). Its prior is centred on the null, so `p0` and `r` define both hypotheses.
+
+### Contingency tables
+
+Whether rows and columns of a table are associated depends on how the counts arose. The sampling plan decides which totals are random under the null:
+
+| `Contingency_Sampling` | Fixed by design |
+|---|---|
+| `.Poisson` | nothing: counts collected over a period |
+| `.Joint_Multinomial` | the grand total |
+| `.Rows_Fixed`, `.Cols_Fixed` | the row (column) totals: one multinomial per row (column), as in a trial with fixed group sizes |
+| `.Hypergeometric` | both margins, as in Fisher's tea tasting; 2 x 2 tables only |
+
+The table is row-major, `cols` columns, as for `st.chi_square_contingency`. `a` (1, at least 1) is the Dirichlet parameter of every cell under the alternative.
+
+Berkeley's graduate admissions of 1973 are the classic case of Simpson's paradox:
+
+```odin
+// admitted and rejected men, then women, for departments A to F
+depts := [6][4]f64{
+    {512, 313, 89, 19}, {353, 207, 17, 8}, {120, 205, 202, 391},
+    {138, 279, 131, 244}, {53, 138, 94, 299}, {22, 351, 24, 317},
+}
+total: [4]f64
+for d in depts {for v, k in d {total[k] += v}}
+all, _ := by.contingency_bf(total[:], 2, .Joint_Multinomial)
+fmt.printf("all departments: log10 BF10 %.1f\n", all / math.LN10)
+for &d, k in depts {
+    bf, _ := by.contingency_bf(d[:], 2, .Joint_Multinomial)
+    fmt.printf("  %c: men %.0f%%, women %.0f%% admitted: BF10 %.3g\n", 'A' + rune(k),
+        100 * d[0] / (d[0] + d[1]), 100 * d[2] / (d[2] + d[3]), math.exp(bf))
+}
+```
+
+```
+all departments: log10 BF10 19.0
+  A: men 62%, women 82% admitted: BF10 835
+  B: men 63%, women 68% admitted: BF10 0.0672
+  C: men 37%, women 34% admitted: BF10 0.165
+  D: men 33%, women 35% admitted: BF10 0.146
+  E: men 28%, women 24% admitted: BF10 0.21
+  F: men 6%, women 7% admitted: BF10 0.0836
+```
+
+Pooled, the evidence that admission depended on sex is overwhelming (BF₁₀ = 10¹⁹): 44.5% of men and 30.4% of women were admitted. Within departments it vanishes:
+- **Department A** admitted women more often, decisively (BF₁₀ = 835).
+- **The other five** favour independence, by factors of 5 to 15.
+
+Women applied mostly to the departments that admitted few applicants of either sex. The sampling plan matters, but not to the conclusion: for department A the four plans give 1112 (Poisson), 835 (joint), 1352 (rows fixed) and 607 (columns fixed).
+
+### Regression
+
+`regression_bf(x, y, p)` compares a linear model with `p` predictors and an intercept against the intercept-only model. `x` is n x p, row-major, without the intercept column; the procedure also returns R². `regression_bf_r2(r2, n, p)` does the same from a published R². Two models compare by the difference of their log Bayes factors.
+
+The prior on the coefficients is β | g, σ ~ N(0, g σ² n (XᵀX)⁻¹) for the centred predictors. The `G_Prior` sets the distribution of g:
+
+| `G_Prior` | g | |
+|---|---|---|
+| `ZELLNER_SIOW` (default) | inverse gamma(1/2, r² n/2), r = `REGRESSION_SCALE` = √2/4 | multivariate Cauchy coefficients with scale r; BayesFactor's `regressionBF` |
+| `HYPER_G`, `HYPER_G_N` | g/(1 + g), or g/n over 1 + g/n, ~ Beta(1, a/2 - 1), a = 3 | Liang et al. 2008 |
+| `{kind = .Fixed_g, g = ...}` | fixed: g = n is the unit information prior | closed form |
+
+Which predictors explain fertility in the 47 French-speaking provinces of Switzerland in 1888?
+
+```odin
+// swiss: R's swiss data, 47 rows of fertility, agriculture, examination,
+// education, Catholic and infant mortality; fertility: its first column
+n := len(swiss)
+models := [][]int{{1, 2, 3, 4, 5}, {1, 3, 4, 5}, {3, 4, 5}, {3}} // columns of the predictors
+for cols in models {
+    p := len(cols)
+    x := make([]f64, n * p)
+    defer delete(x)
+    for row, i in swiss {for c, j in cols {x[i * p + j] = row[c]}}
+    bf, r2, _ := by.regression_bf(x, fertility, p)
+    fmt.printf("%v: R² %.3f, log BF10 %.2f\n", cols, r2, bf)
+}
+```
+
+```
+[1, 2, 3, 4, 5]: R² 0.707, log BF10 17.00
+[1, 3, 4, 5]: R² 0.699, log BF10 18.05
+[3, 4, 5]: R² 0.663, log BF10 17.39
+[3]: R² 0.441, log BF10 10.38
+```
+
+The columns are agriculture, examination, education, Catholic and infant mortality. Dropping examination raises the Bayes factor by e^1.05 = 2.9: it adds too little to R² to pay for its parameter. Dropping agriculture as well lowers it by e^0.66 = 1.9, so agriculture stays. Education alone is far behind, by e^7.67 ≈ 2100 against the best model.
+
+### Bridge sampling: the evidence of any model
+
+The tests above have their Bayes factors in closed form. For any other model, `bridge_sampling` estimates the log evidence from posterior draws, as R's bridgesampling package does. The Bayes factor of two models is then the exponential of the difference of their log evidences.
+
+```odin
+res, _ := by.sample(log_density, &data, dim)
+defer by.sample_result_destroy(&res)
+b, ok := by.bridge_sampling(log_density, &data, res.samples, dim, res.chains)
+// b.log_evidence, b.rel_error
+```
+
+How it works:
+- **The proposal:** the first half of each chain fits a normal distribution, by its mean and covariance.
+- **The estimate:** the second half, with as many draws from the proposal, enters Meng and Wong's iterative bridge estimate. The posterior draws count by their effective sample size.
+- **Its error:** `rel_error` is the approximate relative error of the evidence (Frühwirth-Schnatter's formula). A relative error of 0.01 in the evidence is an error of about 0.01 in the log evidence.
+
+The log density must be complete, unlike for sampling, because the evidence depends on every constant:
+- the prior's normalizing constants;
+- the likelihood's 2π terms;
+- the log Jacobian, for parameters sampled on a transformed scale.
+
+The Nile's model of section 9, with the normal-inverse-gamma prior written out in full and sampled on (μ, log σ²):
+
+```
+one mean: -658.650 (± 2.1e-03), exact -658.652
+two means: -633.035 (± 3.6e-03, 2.7e-03), exact -633.043
+Bayes factor 1.33e+11 (exact 1.32e+11)
+```
+
+The bridge estimates are within their estimated errors of the exact evidences, and the Bayes factor for a new mean from 1899 is section 9's. The normal proposal suits posteriors that are roughly normal on the sampling scale. For heavy tails, many modes or hundreds of parameters, check the estimate with a second run or another seed.
+
+## 16. Accuracy and validation
 
 Everything was compared with mpmath at 40 digits, using the closed forms of the models (Murphy's "Conjugate Bayesian analysis of the Gaussian distribution", Gelman et al.'s *Bayesian Data Analysis*). The data were the series of this guide.
 
@@ -839,7 +1035,20 @@ Metropolis is the least well calibrated. Its effective sample sizes of about 300
 
 `bayes_loo_test` checks these with tolerances from 1e-9 to 1e-6. It also checks `loo_compare`, `loo_relative_eff` on NUTS chains, and invalid input.
 
-## 16. Quick reference
+**Bayes factors.** These were checked against mpmath at 40 digits, with formulas other than wotan's wherever one exists:
+- **t-tests:** 26 cases from the sleep data (paired and two-sample), Darwin's plants, the Nile before and after 1899 and t statistics up to n = 10000, over the whole line and three kinds of interval. The reference integrates over g itself (wotan: over log g) and, for intervals, over δ with the noncentral t density in its closed form with Kummer's function (wotan: an integral over the chi variable). The largest difference is 1.8e-15. BayesFactor's printed 17.25888 for the sleep data is reproduced.
+- **Correlations:** 17 cases, r up to 0.999 and n from 3 to 1000. The reference is the closed form with mpmath's hypergeometric function and, for intervals, Ly et al.'s other form of the likelihood (wotan: Hotelling's). Within 2.2e-14.
+- **Proportions:** 10 cases, among them Mendel's peas and Berkeley's admission rate. Within 1.9e-13.
+- **Contingency tables:** 28 values from Berkeley's admissions, hair against eye colour of 592 students and Fisher's tea tasting, every sampling plan, a = 1 and 2. The reference derives each marginal likelihood afresh (products of Dirichlet-multinomials, the Poisson total by quadrature, the hypergeometric by enumeration) rather than using BayesFactor's rearranged formulas. Within 2.3e-13.
+- **Regression:** Swiss fertility on four sets of predictors with five priors, from the data and from R². R² is within 2.8e-16 of a 40-digit computation. The hyper-g reference is its closed form with a hypergeometric function; the others are quadrature over g. Within 1.8e-15.
+- **Identities:** the halves of one-sided tests, weighted by their prior probabilities, give the two-sided Bayes factor. The interval integrals over the whole range equal the closed forms and the integral over g, for t up to 10⁴. Columns fixed is rows fixed of the transpose.
+- **Bridge sampling** on NUTS draws reproduces the exact evidence of the Nile's normal model (2 parameters) and of a conjugate regression of Swiss fertility (7 parameters, a multivariate t marginal), each within its estimated error of about 0.002 to 0.005. The Laplace approximation is 0.22 off for the regression.
+
+The interval integrals evaluate the noncentral t density far in its tails, where the noncentrality is many times t. There it agrees with a 1500-digit reference to the last digit; scipy 1.10 returns NaN at such points.
+
+`bayes_factors_test` checks all of this with a tolerance of 1e-11, the bridge estimates to within 4 estimated errors, and `ok = false` for invalid input.
+
+## 17. Quick reference
 
 ### Conjugate models
 
@@ -923,6 +1132,30 @@ Metropolis is the least well calibrated. Its effective sample sizes of about 300
 | `loo_relative_eff(log_lik, n_obs, chains, allocator)` | ESS / S per observation from chains of draws; `delete` it |
 
 `log_lik[s * n_obs + i] = log p(y_i | θ_s)`.
+
+### Bayes factors
+
+Each returns `(log_bf, ok)`: the natural log of BF₁₀, the alternative over the null. `lo` and `hi` restrict the alternative to an interval.
+
+| Procedure | Test |
+|---|---|
+| `ttest_bf(x, y = nil, paired = false, mu = 0, r = TTEST_SCALE, lo = -Inf, hi = +Inf)` | JZS t-test, one-sample, paired or two-sample (pooled); δ ~ Cauchy(0, r) |
+| `ttest_bf_t(t, n1, n2 = 0, r, lo, hi)` | the same from a t statistic |
+| `correlation_bf(x, y, kappa = CORRELATION_KAPPA, lo = -1, hi = 1)` | Pearson's ρ; (ρ + 1)/2 ~ Beta(1/κ, 1/κ) |
+| `correlation_bf_r(r, n, kappa, lo, hi)` | the same from r |
+| `proportion_bf(successes, trials, p0 = 0.5, r = PROPORTION_SCALE, lo = 0, hi = 1)` | p against p0; logit p ~ Logistic(logit p0, r) |
+| `contingency_bf(table, cols, sampling: Contingency_Sampling, a = 1)` | independence; `.Poisson`, `.Joint_Multinomial`, `.Rows_Fixed`, `.Cols_Fixed`, `.Hypergeometric` (2 x 2) |
+| `regression_bf(x, y, p, prior = ZELLNER_SIOW)` | `(log_bf, r2, ok)`: p predictors against the intercept only; x is n x p row-major |
+| `regression_bf_r2(r2, n, p, prior)` | the same from R² |
+| `bridge_sampling(f, data, draws, dim, chains = 1)` | `(Bridge_Result, ok)`: `log_evidence`, `rel_error`, `iterations`; draws as `Sample_Result.samples` |
+
+| Constant | Value |
+|---|---|
+| `TTEST_SCALE` | √2/2 (BayesFactor "medium"; "wide" 1, "ultrawide" √2) |
+| `CORRELATION_KAPPA` | 1/3 (BayesFactor "medium"; JASP uses 1) |
+| `PROPORTION_SCALE` | 1/2 |
+| `REGRESSION_SCALE` | √2/4 |
+| `ZELLNER_SIOW`, `HYPER_G`, `HYPER_G_N` | `G_Prior{kind, r, a, g}` values: r = √2/4; a = 3; `{kind = .Fixed_g, g = ...}` for a fixed g |
 
 ### MCMC diagnostics
 
