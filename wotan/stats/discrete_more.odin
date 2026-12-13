@@ -2,9 +2,9 @@ package stats
 
 import "core:math"
 
-// More discrete distributions: Geometric and Hypergeometric, with the
-// procedures of the other discrete ones (<name>_pmf, _logpmf, _cdf, _sf,
-// _ppf, _isf, _mean, _variance, _random, _sample, and the groups in
+// More discrete distributions: Geometric, Hypergeometric and Beta_Binomial,
+// with the procedures of the other discrete ones (<name>_pmf, _logpmf, _cdf,
+// _sf, _ppf, _isf, _mean, _variance, _random, _sample, and the groups in
 // stats.odin). As there, cdf and sf take any real k (rounded down), ppf(p)
 // is the smallest k with cdf(k) >= p and isf(q) the smallest k with
 // sf(k) <= q; ppf(0) is one below the smallest value.
@@ -218,4 +218,109 @@ hypergeometric_random :: proc(d: Hypergeometric) -> int {
 
 hypergeometric_sample :: proc(d: Hypergeometric, n: int, allocator := context.allocator) -> []int {
 	return _sample_i(n, d, hypergeometric_random, allocator)
+}
+
+// ---------------------------------------------------------------------------
+// Beta-binomial
+
+// The number of successes in `n` trials whose success probability is itself
+// drawn from Beta{a, b} (a, b > 0): the posterior predictive of a binomial
+// count under a beta prior (scipy's betabinom(n, a, b)). Probabilities
+// from log B terms as scipy, each tail summed directly from its own end.
+Beta_Binomial :: struct {
+	n:    int,
+	a, b: f64,
+}
+
+@(private)
+_betabinom_ok :: #force_inline proc(d: Beta_Binomial) -> bool {
+	return d.n >= 0 && d.a > 0 && d.b > 0 && !math.is_inf(d.a) && !math.is_inf(d.b)
+}
+
+beta_binomial_pmf :: proc(d: Beta_Binomial, k: f64) -> f64 {
+	return math.exp(beta_binomial_logpmf(d, k))
+}
+
+// log C(n, k) + log B(k + a, n - k + b) - log B(a, b), with
+// log C(n, k) = -log(n + 1) - log B(n - k + 1, k + 1)
+beta_binomial_logpmf :: proc(d: Beta_Binomial, k: f64) -> f64 {
+	if !_betabinom_ok(d) || math.is_nan(k) {return math.nan_f64()}
+	n := f64(d.n)
+	if k != math.floor(k) || k < 0 || k > n {return math.inf_f64(-1)}
+	return(
+		-math.ln(n + 1) -
+		log_beta(n - k + 1, k + 1) +
+		log_beta(k + d.a, n - k + d.b) -
+		log_beta(d.a, d.b) \
+	)
+}
+
+beta_binomial_cdf :: proc(d: Beta_Binomial, k: f64) -> f64 {
+	if !_betabinom_ok(d) || math.is_nan(k) {return math.nan_f64()}
+	k := math.floor(k)
+	if k < 0 {return 0}
+	if k >= f64(d.n) {return 1}
+	s := 0.0
+	for j in 0 ..= int(k) {s += beta_binomial_pmf(d, f64(j))}
+	return min(s, 1)
+}
+
+beta_binomial_sf :: proc(d: Beta_Binomial, k: f64) -> f64 {
+	if !_betabinom_ok(d) || math.is_nan(k) {return math.nan_f64()}
+	k := math.floor(k)
+	if k < 0 {return 1}
+	if k >= f64(d.n) {return 0}
+	s := 0.0
+	for j := d.n; j > int(k); j -= 1 {s += beta_binomial_pmf(d, f64(j))}
+	return min(s, 1)
+}
+
+beta_binomial_ppf :: proc(d: Beta_Binomial, p: f64) -> f64 {
+	if !_betabinom_ok(d) || _p_bad(p) {return math.nan_f64()}
+	if p == 0 {return -1}
+	if p == 1 {return f64(d.n)}
+	dd := d
+	t := Disc_Target{&dd, p}
+	fn :: proc(data: rawptr, k: f64) -> bool {
+		t := (^Disc_Target)(data)
+		return beta_binomial_cdf((^Beta_Binomial)(t.d)^, k) >= t.target
+	}
+	g := clamp(_cf_guess(beta_binomial_mean(d), beta_binomial_variance(d), p), 0, f64(d.n))
+	return _discrete_search(fn, &t, g, 0, f64(d.n))
+}
+
+beta_binomial_isf :: proc(d: Beta_Binomial, q: f64) -> f64 {
+	if !_betabinom_ok(d) || _p_bad(q) {return math.nan_f64()}
+	if q == 1 {return -1}
+	if q == 0 {return f64(d.n)}
+	dd := d
+	t := Disc_Target{&dd, q}
+	fn :: proc(data: rawptr, k: f64) -> bool {
+		t := (^Disc_Target)(data)
+		return beta_binomial_sf((^Beta_Binomial)(t.d)^, k) <= t.target
+	}
+	g := clamp(_cf_guess(beta_binomial_mean(d), beta_binomial_variance(d), 1 - q), 0, f64(d.n))
+	return _discrete_search(fn, &t, g, 0, f64(d.n))
+}
+
+beta_binomial_mean :: proc(d: Beta_Binomial) -> f64 {
+	return f64(d.n) * d.a / (d.a + d.b) if _betabinom_ok(d) else math.nan_f64()
+}
+
+// n a b (a + b + n) / ((a + b)² (a + b + 1))
+beta_binomial_variance :: proc(d: Beta_Binomial) -> f64 {
+	if !_betabinom_ok(d) {return math.nan_f64()}
+	s := d.a + d.b
+	n := f64(d.n)
+	return n * d.a * d.b * (s + n) / (s * s * (s + 1))
+}
+
+// a binomial count with a beta-distributed success probability
+beta_binomial_random :: proc(d: Beta_Binomial) -> int {
+	if !_betabinom_ok(d) {return -1}
+	return binomial_random(Binomial{d.n, beta_random(Beta{d.a, d.b})})
+}
+
+beta_binomial_sample :: proc(d: Beta_Binomial, n: int, allocator := context.allocator) -> []int {
+	return _sample_i(n, d, beta_binomial_random, allocator)
 }

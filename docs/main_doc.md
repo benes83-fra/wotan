@@ -18,7 +18,7 @@ The packages build on each other in layers. Lower layers do not depend on higher
 ```
  applications   finance  ·  ml_finance  ·  behavioral_finance
                      │             │
- models         analytics (+ analytics/ML)  ·  nn (+ tokenizers)  ·  optimize
+ models         analytics (+ analytics/ML)  ·  bayes  ·  nn (+ tokenizers)  ·  optimize
                      │                         │
  numerics       linalg  ·  fft  ──────────────  tensor (autograd)  ·  stats
                      │
@@ -34,6 +34,7 @@ The packages build on each other in layers. Lower layers do not depend on higher
 | `tensor` | `t "wotan/tensor"` | reverse-mode autograd, graph scopes, convolutions, recurrent cells, attention |
 | `nn` | `nn "wotan/nn"` | layers, sequential models, losses, optimizers, GPT, BERT, GAN, VAE, checkpoints; `nn/tokenizers` for BPE and WordPiece |
 | `stats` | `st "wotan/stats"` | probability distributions (densities, tails, quantiles, random draws), the special functions behind them, and hypothesis tests (t, proportions, chi-squared, Fisher, rank, Kolmogorov-Smirnov, normality, variance and correlation tests; multiple-testing corrections), analysis of variance (one-way, Welch, factorial Type I/II/III, Tukey's HSD), generalized linear models (binomial, Poisson, gamma, negative binomial, ...), survival analysis (Kaplan-Meier, log-rank, Cox), linear and generalized linear mixed models, power analysis, extreme values and spectral analysis |
+| `bayes` | `by "wotan/bayes"` | conjugate Bayesian models (binomial, Poisson, exponential, normal, multivariate normal, multinomial): posteriors, predictive distributions, evidences and Bayes factors; credible and highest-density intervals, summaries of posterior draws |
 | `optimize` | `optim "wotan/optimize"` | root finding, scalar minimisation, Newton's method, finite-difference Hessians, Nelder–Mead, L-BFGS, least squares, calibration; SGD, Adam, RMSProp and learning-rate schedules |
 | `analytics` | `ts "wotan/analytics"` | rolling and EW statistics, tests, ARIMA, GARCH, VAR, cointegration, Kalman filters |
 | `analytics/ML` | `ml "wotan/analytics/ML"` | regression, classification, SVMs, trees and ensembles, k-means, scalers, metrics, cross-validation, pipelines |
@@ -71,6 +72,7 @@ Every example in the guides was compiled and run against the current code, and t
 | Guide | Covers |
 |---|---|
 | [statistics](stats_guide.md) (`stats`) | probability distributions: normal, log-normal, t, chi-squared, F, gamma, beta, exponential, binomial, Poisson, negative binomial, noncentral t, chi-squared and F; tails and quantiles to 1e-300; random draws; incomplete gamma and beta functions; hypothesis tests on slices and DataFrame columns, with p-value adjustment; ANOVA and Tukey's HSD; GLMs; survival analysis; linear and generalized linear mixed models; power analysis |
+| [Bayesian statistics](bayes_guide.md) (`bayes`) | priors, posteriors and evidence; conjugate models for proportions, counts, waiting times, normal and multivariate normal data and categories; Bayes factors; equal-tailed and highest-density intervals, summaries of draws |
 | [analytics](analytics_guide.md) | rolling and exponentially weighted statistics, covariance and PCA, autocorrelation and stationarity tests, decomposition and smoothing, ARIMA, SARIMA and ARIMAX, GARCH, VAR and Granger causality, cointegration, Kalman filters, regression diagnostics |
 | [machine learning](ml_guide.md) (`analytics/ML`) | from DataFrames to model inputs, linear and regularised regression, Fama–MacBeth, classification, sample weights, SVMs, trees and ensembles, the MLP, k-means, preprocessing, metrics, cross-validation, hyper-parameter search, pipelines, saving models |
 | [neural networks](nn_guide.md) | layers, MLPs, sequential models, losses, optimizers and training loops, GPT, BERT, GAN and VAE, saving and loading, transfer learning, tokenizers |
@@ -122,7 +124,7 @@ The [test catalog](test_catalog.md) lists every test file and what it checks.
 
 Every path starts with the [core guide](core_guide.md), since most of Wotan reads and writes DataFrames. To load your own files or market data, read the [data in and out guide](data_io_guide.md) next. After that:
 
-- **Data analysis and statistics:** [statistics](stats_guide.md) for distributions, hypothesis tests, ANOVA, GLMs, survival analysis, mixed models and power analysis, [analytics](analytics_guide.md), then [machine learning](ml_guide.md); [plot](plot_guide.md) for charts.
+- **Data analysis and statistics:** [statistics](stats_guide.md) for distributions, hypothesis tests, ANOVA, GLMs, survival analysis, mixed models and power analysis, [Bayesian statistics](bayes_guide.md), [analytics](analytics_guide.md), then [machine learning](ml_guide.md); [plot](plot_guide.md) for charts.
 - **Deep learning:** [tensor](tensor_guide.md) for autograd and graph scopes, then [neural networks](nn_guide.md).
 - **Derivatives pricing:** finance parts [1](finance_options_guide.md) and [2](finance_volatility_guide.md); for rates and credit, parts [3](finance_fixed_income_guide.md) and [4](finance_rates_credit_guide.md).
 - **Portfolios and risk:** finance parts [5](finance_portfolio_guide.md) and [6](finance_risk_guide.md), then [ml_finance part 1](ml_finance_methods_guide.md) for the statistics that keep backtests honest.

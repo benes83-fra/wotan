@@ -4,8 +4,11 @@
 // Continuous: Normal, Log_Normal, Student_T, Chi_Squared, Fisher_F, Gamma,
 // Beta, Exponential, Uniform, Cauchy, Laplace, Logistic, Gumbel, Weibull,
 // Gen_Extreme (GEV), Pareto, Gen_Pareto, and the noncentral Noncentral_T,
-// Noncentral_Chi_Squared, Noncentral_F. Discrete: Binomial, Poisson,
-// Negative_Binomial, Geometric, Hypergeometric.
+// Noncentral_Chi_Squared, Noncentral_F, Inverse_Gamma, Scaled_T (t with a
+// location and scale). Discrete: Binomial, Poisson, Negative_Binomial,
+// Geometric, Hypergeometric, Beta_Binomial. Multivariate (vectors and
+// matrices, see multivariate_distributions.odin): Dirichlet, Mv_Normal,
+// Mv_T, Wishart, Inverse_Wishart.
 // Each distribution is a struct of its parameters, for example
 // stats.Student_T{df = 5}, with procedures named after it
 // (student_t_cdf(d, x), ...) and the groups below, which take any of them:
@@ -39,6 +42,13 @@ pdf :: proc {
 	gen_extreme_pdf,
 	pareto_pdf,
 	gen_pareto_pdf,
+	inverse_gamma_pdf,
+	scaled_t_pdf,
+	dirichlet_pdf,
+	mv_normal_pdf,
+	mv_t_pdf,
+	wishart_pdf,
+	inverse_wishart_pdf,
 }
 
 logpdf :: proc {
@@ -62,6 +72,13 @@ logpdf :: proc {
 	gen_extreme_logpdf,
 	pareto_logpdf,
 	gen_pareto_logpdf,
+	inverse_gamma_logpdf,
+	scaled_t_logpdf,
+	dirichlet_logpdf,
+	mv_normal_logpdf,
+	mv_t_logpdf,
+	wishart_logpdf,
+	inverse_wishart_logpdf,
 }
 
 pmf :: proc {
@@ -70,6 +87,7 @@ pmf :: proc {
 	negative_binomial_pmf,
 	geometric_pmf,
 	hypergeometric_pmf,
+	beta_binomial_pmf,
 }
 
 logpmf :: proc {
@@ -78,6 +96,7 @@ logpmf :: proc {
 	negative_binomial_logpmf,
 	geometric_logpmf,
 	hypergeometric_logpmf,
+	beta_binomial_logpmf,
 }
 
 cdf :: proc {
@@ -107,6 +126,9 @@ cdf :: proc {
 	negative_binomial_cdf,
 	geometric_cdf,
 	hypergeometric_cdf,
+	inverse_gamma_cdf,
+	scaled_t_cdf,
+	beta_binomial_cdf,
 }
 
 sf :: proc {
@@ -136,6 +158,9 @@ sf :: proc {
 	negative_binomial_sf,
 	geometric_sf,
 	hypergeometric_sf,
+	inverse_gamma_sf,
+	scaled_t_sf,
+	beta_binomial_sf,
 }
 
 ppf :: proc {
@@ -165,6 +190,9 @@ ppf :: proc {
 	negative_binomial_ppf,
 	geometric_ppf,
 	hypergeometric_ppf,
+	inverse_gamma_ppf,
+	scaled_t_ppf,
+	beta_binomial_ppf,
 }
 
 isf :: proc {
@@ -194,6 +222,9 @@ isf :: proc {
 	negative_binomial_isf,
 	geometric_isf,
 	hypergeometric_isf,
+	inverse_gamma_isf,
+	scaled_t_isf,
+	beta_binomial_isf,
 }
 
 mean :: proc {
@@ -222,6 +253,9 @@ mean :: proc {
 	negative_binomial_mean,
 	geometric_mean,
 	hypergeometric_mean,
+	inverse_gamma_mean,
+	scaled_t_mean,
+	beta_binomial_mean,
 }
 
 variance :: proc {
@@ -250,6 +284,9 @@ variance :: proc {
 	negative_binomial_variance,
 	geometric_variance,
 	hypergeometric_variance,
+	inverse_gamma_variance,
+	scaled_t_variance,
+	beta_binomial_variance,
 }
 
 random :: proc {
@@ -278,6 +315,14 @@ random :: proc {
 	negative_binomial_random,
 	geometric_random,
 	hypergeometric_random,
+	inverse_gamma_random,
+	scaled_t_random,
+	beta_binomial_random,
+	dirichlet_random,
+	mv_normal_random,
+	mv_t_random,
+	wishart_random,
+	inverse_wishart_random,
 }
 
 sample :: proc {
@@ -306,4 +351,12 @@ sample :: proc {
 	negative_binomial_sample,
 	geometric_sample,
 	hypergeometric_sample,
+	inverse_gamma_sample,
+	scaled_t_sample,
+	beta_binomial_sample,
+	dirichlet_sample,
+	mv_normal_sample,
+	mv_t_sample,
+	wishart_sample,
+	inverse_wishart_sample,
 }

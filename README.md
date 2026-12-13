@@ -45,7 +45,7 @@ Wotan is a library for data analysis, statistics and quantitative finance in Odi
 - Date, time and datetime arithmetic to the nanosecond; durations; time zones
 
 **Statistics** (`stats`)
-- Distributions: normal, log-normal, t, chi-squared, F, gamma, beta, exponential, uniform, Cauchy, Laplace, logistic, Gumbel, Weibull, generalized extreme value, Pareto, generalized Pareto, binomial, Poisson, negative binomial, geometric, hypergeometric, and noncentral t, chi-squared and F. Each has densities, tails and quantiles accurate far into the tails, moments and random draws
+- Distributions: normal, log-normal, t, chi-squared, F, gamma, beta, exponential, uniform, Cauchy, Laplace, logistic, Gumbel, Weibull, generalized extreme value, Pareto, generalized Pareto, binomial, Poisson, negative binomial, geometric, hypergeometric, beta-binomial, inverse gamma, scaled t, and noncentral t, chi-squared and F. Each has densities, tails and quantiles accurate far into the tails, moments and random draws. Dirichlet, multivariate normal and t, Wishart and inverse Wishart densities and draws
 - Descriptive statistics: quantiles of R's nine types, skewness and kurtosis (three estimators, standard errors), ECDF, weighted means and variances, `describe` for samples and DataFrame columns
 - Fitting distributions: maximum likelihood fits with standard errors and AIC for 18 distributions; probability (Q-Q) plots
 - Special functions: incomplete gamma and beta functions and their inverses, digamma, trigamma
@@ -70,6 +70,10 @@ Wotan is a library for data analysis, statistics and quantitative finance in Odi
 - Multivariate: normal and t probabilities, Hotelling's T² (also with unequal covariances), MANOVA, Box's M, Mardia, Henze–Zirkler and Royston normality tests, Bartlett's sphericity test
 - Components, factors and clusters: PCA, varimax / quartimax / equamax / promax rotations, maximum-likelihood factor analysis, canonical correlation, linear discriminant analysis, hierarchical clustering (R's eight methods), Cronbach's alpha, intraclass correlations
 - Works on slices and directly on DataFrame columns
+
+**Bayesian statistics** (`bayes`)
+- Conjugate models with posteriors, predictive distributions and evidences (Bayes factors): binomial, Poisson (with exposures), exponential, normal (known variance, or unknown mean and variance with the reference prior), multivariate normal (normal-inverse-Wishart) and multinomial (Dirichlet)
+- Equal-tailed and highest-density credible intervals of distributions, summaries of posterior draws
 
 **Time series and linear algebra** (`analytics`, `linalg`)
 - Linear algebra: LU, QR, Cholesky (also banded), SVD and symmetric eigen decompositions, eigenvalues of general matrices, with SIMD kernels
@@ -326,6 +330,7 @@ wotan/
 ├── linalg/             matrices and decompositions (LU, QR, SVD, eigen, Cholesky)
 ├── fft/                discrete Fourier transforms of any length
 ├── stats/              distributions and fitting, hypothesis tests, effect sizes, robust statistics, meta-analysis, ANOVA, repeated measures, agreement, resampling, KDE, GLMs, quantile, robust, ordinal and multinomial regression, count, censored, bounded and clustered regression, survival, mixed models, power, multivariate (PCA, factor analysis, LDA, clustering, reliability), smoothing and GAMs, descriptive statistics, regression diagnostics, nls and model selection, prediction intervals, robust covariances, contrasts, marginal means, power transforms
+├── bayes/              conjugate Bayesian models, credible intervals
 ├── analytics/          time series, statistical tests, Kalman filters, GARCH
 │   └── ML/             classical machine learning
 ├── tensor/             autograd engine

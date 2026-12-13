@@ -1,7 +1,7 @@
 # Statistics guide (`stats`)
 
 The `stats` package holds classical statistics:
-- **Probability distributions** and the special functions behind them: densities, cumulative probabilities and their tails, quantiles, moments and random draws for 25 distributions, among them the noncentral t, chi-squared and F, the Weibull, the extreme value distributions and the hypergeometric.
+- **Probability distributions** and the special functions behind them: densities, cumulative probabilities and their tails, quantiles, moments and random draws for 28 distributions, among them the noncentral t, chi-squared and F, the Weibull, the extreme value distributions, the hypergeometric and the beta-binomial; densities, moments and draws of the Dirichlet, multivariate normal and t, Wishart and inverse Wishart distributions.
 - **Descriptive statistics:** quantiles of all nine types, skewness and kurtosis with their standard errors, the empirical distribution function, weighted means and variances, and one-call summaries of samples and DataFrame columns.
 - **Fitting distributions:** maximum likelihood estimates with standard errors for 18 distributions, and probability (Q-Q) plots.
 - **Hypothesis tests:** t- and z-tests, tests and intervals for proportions, chi-squared and Fisher's exact test, rank tests, Kolmogorov-Smirnov and normality tests, tests for equal variances, correlation tests, and corrections for multiple testing.
@@ -81,7 +81,7 @@ import st "wotan/stats"
 import "core:fmt"
 ```
 
-The distributions and special functions allocate nothing except `sample`, which returns a slice to `delete`. The tests take slices and return their results by value; their scratch memory comes from `context.temp_allocator` and is released before they return. The fits of section 8 return their results by value, while its probability plots return memory to free. Otherwise only `p_adjust`, the DataFrame helpers of section 17, the ANOVA tables, Tukey's HSD, Games-Howell and Dunnett results (section 18), `paired_table` (section 19), the repeated-measures ANOVA results (section 20), Dunn's test (section 21), the permutation and bootstrap results when they keep their distributions (section 22), the density estimates and the slices from `kde_evaluate`, `kde_grid`, `kde_sample` and `gaussian_kde_sample` (section 23), the GLM results (section 24) and the regressions of sections 34 and 35, the survival results (sections 25 and 36), the mixed model results (section 26) and, in section 31, the effect sizes, meta-regressions, predictions, subgroups, trim-and-fill and leave-one-out results return memory to free. The power calculations of section 32 allocate nothing. Of section 9, `quantiles`, `ecdf` and `describe_from_df` return memory to free; of section 38, the residuals, influence measures, VIF results, `nls` fits and profile limits, term tables and step results; of section 39, the predictions, robust covariances, term tables, contrast results, marginal means and transformed values; of section 41, the seasonal Mann-Kendall and GEV regression results.
+The distributions and special functions allocate nothing except `sample` and the means and covariances of the multivariate distributions, which return slices to `delete`. The tests take slices and return their results by value; their scratch memory comes from `context.temp_allocator` and is released before they return. The fits of section 8 return their results by value, while its probability plots return memory to free. Otherwise only `p_adjust`, the DataFrame helpers of section 17, the ANOVA tables, Tukey's HSD, Games-Howell and Dunnett results (section 18), `paired_table` (section 19), the repeated-measures ANOVA results (section 20), Dunn's test (section 21), the permutation and bootstrap results when they keep their distributions (section 22), the density estimates and the slices from `kde_evaluate`, `kde_grid`, `kde_sample` and `gaussian_kde_sample` (section 23), the GLM results (section 24) and the regressions of sections 34 and 35, the survival results (sections 25 and 36), the mixed model results (section 26) and, in section 31, the effect sizes, meta-regressions, predictions, subgroups, trim-and-fill and leave-one-out results return memory to free. The power calculations of section 32 allocate nothing. Of section 9, `quantiles`, `ecdf` and `describe_from_df` return memory to free; of section 38, the residuals, influence measures, VIF results, `nls` fits and profile limits, term tables and step results; of section 39, the predictions, robust covariances, term tables, contrast results, marginal means and transformed values; of section 41, the seasonal Mann-Kendall and GEV regression results.
 
 ## 2. Distributions as values
 
@@ -157,6 +157,8 @@ Invalid parameters, such as a standard deviation of 0, and probabilities outside
 | `Gen_Extreme` | `shape` ξ, `loc`, `scale` > 0: cdf e^(-(1 + ξz)^(-1/ξ)), z = (x - loc) / scale | 1 + ξz > 0 | `genextreme(-shape, loc, scale)` |
 | `Pareto` | `shape` > 0, `scale` > 0: sf (scale / x)^shape | x ≥ scale | `pareto(shape, scale = scale)` |
 | `Gen_Pareto` | `shape` ξ, `loc`, `scale` > 0: sf (1 + ξz)^(-1/ξ) | z ≥ 0 (and z ≤ -1/ξ for ξ < 0) | `genpareto(shape, loc, scale)` |
+| `Inverse_Gamma` | `shape` a > 0, `scale` b > 0: 1/X for X ~ Gamma{a, 1/b} | x > 0 | `invgamma(a, scale = b)` |
+| `Scaled_T` | `df` > 0 (`+Inf` gives the normal), `loc`, `scale` > 0: loc + scale T | all reals | `t(df, loc, scale)` |
 | `Studentized_Range` | `k` > 1 groups, `df` > 0 (`+Inf` allowed) | x ≥ 0 | `studentized_range(k, df)`; `cdf`, `sf`, `ppf` and `isf` only |
 | `Noncentral_T` | `df` > 0 (`+Inf` gives the normal with mean nc), noncentrality `nc` (any real) | all reals | `nct(df, nc)` |
 | `Noncentral_Chi_Squared` | `df` > 0, `nc` ≥ 0 | x ≥ 0 | `ncx2(df, nc)` |
@@ -194,6 +196,8 @@ Where a moment does not exist, `mean` and `variance` follow scipy:
   - the GEV and generalized Pareto mean for shape ≥ 1 and variance for shape ≥ 1/2.
 - **NaN where it is undefined:** the variance of t with df ≤ 1, and both moments of the Cauchy distribution.
 
+`Inverse_Gamma` and `Scaled_T` are the posteriors of a normal variance and mean in the [Bayesian guide](bayes_guide.md). The inverse gamma's mean is `+Inf` for shape ≤ 1 and its variance for shape ≤ 2; `Scaled_T`'s moments are those of t, scaled.
+
 The noncentral distributions are those of the t, chi-squared and F statistics when the null hypothesis is false, and the power calculations of section 32 are built on them. With `nc = 0` each is the central distribution. Their mean and variance are NaN where they do not exist (the mean of the noncentral t for df ≤ 1, its variance for df ≤ 2, the noncentral F's mean for d2 ≤ 2 and variance for d2 ≤ 4), as in scipy. A cdf or sf takes 1 to 100 µs, a quantile up to a few milliseconds.
 
 ## 4. Discrete distributions
@@ -205,12 +209,13 @@ The noncentral distributions are those of the t, chi-squared and F statistics wh
 | `Negative_Binomial` | `n` > 0 successes (any real), success probability `p` | the failures before the n-th success | `nbinom(n, p)` |
 | `Geometric` | success probability 0 < `p` ≤ 1 | the trials up to and including the first success: 1, 2, ... | `geom(p)` |
 | `Hypergeometric` | `population`, `successes`, `draws` (ints) | the successes among `draws` items drawn without replacement: max(0, draws - population + successes) .. min(draws, successes) | `hypergeom(population, successes, draws)` |
+| `Beta_Binomial` | `n` ≥ 0 trials (int), shapes `a`, `b` > 0 | the successes in n trials whose success probability is drawn from Beta(a, b): 0 .. n | `betabinom(n, a, b)` |
 
 The value is passed as an `f64`. `pmf` of a non-integer is 0, and `cdf` and `sf` round the value down, so `cdf(d, 2.5)` is `cdf(d, 2)`. The probabilities use Loader's saddle-point form, as R does. It keeps full precision where the factorials of the textbook formula overflow or cancel, for example for a binomial with ten million trials.
 
 `ppf(d, p)` is the smallest k with `cdf(k) ≥ p`, and `isf(d, q)` the smallest k with `sf(k) ≤ q`, both as in scipy. So `ppf(d, 0)` is one below the smallest value: -1 for most, 0 for the geometric. `ppf(d, 1)` is the largest value: n for the binomial, min(draws, successes) for the hypergeometric, and `+Inf` for the unbounded distributions. Quantiles are returned as `f64` for that reason.
 
-For the number of failures before the first success, use `Negative_Binomial{1, p}` instead of `Geometric`. The hypergeometric probabilities are R's: the pmf from Loader's binomial terms, and each tail summed from its own end.
+For the number of failures before the first success, use `Negative_Binomial{1, p}` instead of `Geometric`. The hypergeometric probabilities are R's: the pmf from Loader's binomial terms, and each tail summed from its own end. The beta-binomial's pmf is scipy's combination of log beta functions, and each of its tails is also summed from its own end; it is the predictive distribution of a binomial count under a beta prior.
 
 ```odin
 h := st.Hypergeometric{population = 52, successes = 4, draws = 5}
@@ -223,6 +228,59 @@ fmt.printf("rolls until a six: mean %v, P(more than 10) = %.6f\n", st.mean(geo),
 aces in a poker hand: P(none) = 0.658842, P(at least 2) = 0.041684
 rolls until a six: mean 6, P(more than 10) = 0.161506
 ```
+
+### Multivariate distributions
+
+Five distributions of vectors and matrices, the priors and posteriors of the multivariate models in the [Bayesian guide](bayes_guide.md):
+
+| Struct | Parameters | Values | scipy.stats equivalent |
+|---|---|---|---|
+| `Dirichlet` | `alpha`: k ≥ 2 concentrations > 0 | probabilities x_1 .. x_k ≥ 0 that sum to 1 | `dirichlet(alpha)` |
+| `Mv_Normal` | `mean` (d values), `cov` (d x d) | d-vectors | `multivariate_normal(mean, cov)` |
+| `Mv_T` | `df` > 0 (`+Inf` gives the normal), `loc`, `scale` (d x d) | d-vectors | `multivariate_t(loc, scale, df)` |
+| `Wishart` | `df` > p - 1, `scale` (p x p) | p x p positive definite matrices | `wishart(df, scale)` |
+| `Inverse_Wishart` | `df` > p - 1, `scale` (p x p) | p x p positive definite matrices | `invwishart(df, scale)` |
+
+Matrices are row-major slices and must be symmetric and positive definite. The structs hold slices they do not own: they view your data, and there is nothing to free.
+
+| Procedure | Result |
+|---|---|
+| `pdf(d, x)`, `logpdf(d, x)` | the density at a vector or matrix x: NaN for invalid parameters, -Inf outside the support (off the simplex, or a matrix that is not positive definite) |
+| `random(d, out)` | fills `out` with one draw; false for invalid parameters |
+| `sample(d, n)` | n draws in one row-major block (n x d values, or n x p x p), and ok |
+| `dirichlet_mean`, `dirichlet_covariance`, `wishart_mean`, `inverse_wishart_mean` | allocated slices |
+| `log_multigamma(a, p)` | log Γ_p(a), the multivariate gamma function of the Wishart densities (scipy's `multigammaln`) |
+
+```odin
+dir := st.Dirichlet{alpha = []f64{2, 3, 5}}
+m := st.dirichlet_mean(dir)
+defer delete(m)
+fmt.printf("Dirichlet(2, 3, 5): mean %v, density at (0.2, 0.3, 0.5) %.6f\n", m, st.pdf(dir, []f64{0.2, 0.3, 0.5}))
+
+cov := []f64{4, 1.2, 1.2, 1} // 2 x 2, row-major
+mvn := st.Mv_Normal{mean = []f64{0, 0}, cov = cov}
+fmt.printf("normal: log density at (1, 1) %.6f\n", st.logpdf(mvn, []f64{1, 1}))
+mvt := st.Mv_T{df = 5, loc = []f64{0, 0}, scale = cov}
+fmt.printf("t(5): log density at (1, 1) %.6f\n", st.logpdf(mvt, []f64{1, 1}))
+
+w := st.Wishart{df = 10, scale = cov}
+draws, _ := st.sample(w, 20_000) // 20 000 matrices, each 2 x 2 row-major
+defer delete(draws)
+avg: [4]f64
+for i in 0 ..< 20_000 {for j in 0 ..< 4 {avg[j] += draws[i * 4 + j] / 20_000}}
+wm := st.wishart_mean(w)
+defer delete(wm)
+fmt.printf("Wishart(10): mean %v, average of draws %.2f\n", wm, avg)
+```
+
+```
+Dirichlet(2, 3, 5): mean [0.2, 0.3, 0.5], density at (0.2, 0.3, 0.5) 8.505000
+normal: log density at (1, 1) -2.815693
+t(5): log density at (1, 1) -2.955109
+Wishart(10): mean [40, 12, 12, 10], average of draws [40.20, 12.11, 12.11, 10.08]
+```
+
+Probabilities of rectangles under the multivariate normal and t are `mvn_probability` and `mvt_probability` (section 33).
 
 ## 5. Tails and quantiles
 
@@ -254,6 +312,11 @@ A quantile beyond the range of `f64` is `±Inf`. An example is the 1e-300 quanti
 | binomial | inversion for n·min(p, 1 - p) below 10, Hörmann's BTRS above |
 | negative binomial | a Poisson draw with a gamma-distributed mean |
 | noncentral t, chi-squared, F | from normals, gammas and a Poisson draw of the mixture index |
+| inverse gamma, scaled t | 1 / gamma; loc + scale t |
+| beta-binomial | a binomial draw with a beta-distributed success probability |
+| Dirichlet | gamma draws, normalized on the log scale (concentrations far below 1 do not underflow) |
+| multivariate normal and t | L z with L the Cholesky factor, divided by sqrt(W / df) with W chi-squared for t |
+| Wishart, inverse Wishart | Bartlett's decomposition; the inverse Wishart inverts a Wishart draw with the inverse scale |
 
 A draw takes 12 to 130 ns.
 
@@ -5206,6 +5269,8 @@ The uniform, Cauchy, Laplace, logistic, Gumbel, Weibull, GEV, Pareto, generalize
 
 All but eight are within 1e-13. The eight are GEV lower-tail probabilities below 1e-296, within 3.7e-13. There the cdf is e^(-t) with t near 690, so one rounding of t already costs 1.5e-13.
 
+The inverse gamma, scaled t and beta-binomial (560 values of every procedure, probabilities from 1e-12 to 1 - 1e-9, inverse gamma shapes from 0.5 to 1000, beta-binomials with up to 1000 trials) and the five multivariate distributions with `log_multigamma` (120 values) agree with 40-digit mpmath within 1.2e-13: closed forms, regularized incomplete gamma and beta functions, quantiles by bisection, exact beta-binomial sums, and determinants and inverses at 40 digits; scipy agrees as well. Their draws match the means and variances within 5 standard errors. `bayes_conjugate_test` checks them with a tolerance of 1e-12.
+
 Two things keep these distributions accurate in the far tails:
 - **The rounding of the standardized value.** (x - loc) / scale is carried with its rounding error, by a two-sum and an fma residual. Without that, a Weibull with shape 1000 would lose 7e-11 at sf = 1e-300.
 - **The upper end of the support.** Next to the finite end of a GEV or generalized Pareto distribution, sf keeps its precision.
@@ -5686,14 +5751,23 @@ lowess on 100,000 points takes 0.15 s, and loess 0.06 s with 1 predictor or 0.28
 | generalized Pareto | `Gen_Pareto{shape, loc, scale}` | `gen_pareto_` |
 | geometric | `Geometric{p}` | `geometric_` |
 | hypergeometric | `Hypergeometric{population, successes, draws}` | `hypergeometric_` |
+| inverse gamma | `Inverse_Gamma{shape, scale}` | `inverse_gamma_` |
+| scaled t | `Scaled_T{df, loc, scale}` | `scaled_t_` |
+| beta-binomial | `Beta_Binomial{n, a, b}` | `beta_binomial_` |
+| Dirichlet | `Dirichlet{alpha}` | `dirichlet_` (`pdf`, `logpdf`, `mean`, `covariance`, `random`, `sample`) |
+| multivariate normal | `Mv_Normal{mean, cov}` | `mv_normal_` (`pdf`, `logpdf`, `random`, `sample`) |
+| multivariate t | `Mv_T{df, loc, scale}` | `mv_t_` (`pdf`, `logpdf`, `random`, `sample`) |
+| Wishart | `Wishart{df, scale}` | `wishart_` (`pdf`, `logpdf`, `mean`, `random`, `sample`) |
+| inverse Wishart | `Inverse_Wishart{df, scale}` | `inverse_wishart_` (`pdf`, `logpdf`, `mean`, `random`, `sample`) |
 
 | Group | Takes |
 |---|---|
-| `pdf`, `logpdf` | the continuous distributions |
+| `pdf`, `logpdf` | the continuous and multivariate distributions |
 | `pmf`, `logpmf` | the discrete distributions |
-| `cdf`, `sf`, `ppf`, `isf`, `mean`, `variance`, `random`, `sample` | all |
+| `cdf`, `sf`, `ppf`, `isf`, `mean`, `variance` | the univariate distributions |
+| `random`, `sample` | all |
 
-Special functions: `gamma_p`, `gamma_q`, `gamma_pq`, `gamma_p_inv`, `gamma_q_inv`, `beta_inc`, `beta_inc_c`, `beta_inc_pair`, `beta_inc_inv`, `beta_inc_inv_pair`, `log_beta`, `log_gamma`, `expm1`, `log1pmx`, `erf_inv`, `erfc_inv`, `digamma`, `trigamma`.
+Special functions: `log_multigamma`, `gamma_p`, `gamma_q`, `gamma_pq`, `gamma_p_inv`, `gamma_q_inv`, `beta_inc`, `beta_inc_c`, `beta_inc_pair`, `beta_inc_inv`, `beta_inc_inv_pair`, `log_beta`, `log_gamma`, `expm1`, `log1pmx`, `erf_inv`, `erfc_inv`, `digamma`, `trigamma`.
 
 ### Fitting and probability plots
 
