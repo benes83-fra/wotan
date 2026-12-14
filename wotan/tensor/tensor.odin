@@ -10,8 +10,12 @@ import "core:math"
 import "core:math/rand"
 import "core:mem"
 
-global_tensors_created: int = 0
-global_tensors_freed: int = 0
+// Debugging counts of the tensors created and freed, per thread (graphs may be
+// built on several threads at once, as by bayes.tensor_log_density's chains)
+@(thread_local)
+global_tensors_created: int
+@(thread_local)
+global_tensors_freed: int
 // ============================================================================
 // 1. The Tensor Struct & Graph Nodes
 // ============================================================================
@@ -4015,14 +4019,8 @@ tensor_softplus :: proc(a: ^Tensor) -> ^Tensor {
 	out_data := l.matrix_new(f64, a.data.rows, a.data.cols, _op_alloc(a))
 	for i in 0 ..< len(a.data.data) {
 		x := a.data.data[i]
-		// ✅ FIX: Correct numerically stable softplus
-		if x > 20.0 {
-			out_data.data[i] = x
-		} else if x < -20.0 {
-			out_data.data[i] = math.exp(x)
-		} else {
-			out_data.data[i] = math.ln_f64(1.0 + math.exp(x))
-		}
+		// log(1 + e^x) = max(x, 0) + log(1 + e^-|x|), exact for every x
+		out_data.data[i] = max(x, 0) + math.log1p(math.exp(-abs(x)))
 	}
 	out := _tensor_new_op(out_data, a.shape, a.requires_grad, _op_alloc(a))
 	if out.requires_grad {

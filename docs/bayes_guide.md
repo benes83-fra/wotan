@@ -12,6 +12,7 @@ The `bayes` package holds Bayesian inference in closed form:
   - Gaussian, Student t, binomial, Poisson, negative binomial, gamma and ordinal families;
   - varying intercepts and slopes with LKJ-correlated effects, for crossed and nested groupings;
   - the regularized horseshoe for many predictors.
+- **Your own models:** constrained parameters (positive, bounded, simplexes, ordered vectors, Cholesky factors of correlation and covariance matrices), and log densities written with the tensor package's operations, whose gradients come from its automatic differentiation, for `sample`, `laplace` and `bridge_sampling`.
 - **Model checking and decisions:** posterior and prior predictive checks, LOO-PIT, the sampler's warnings (divergences, E-BFMI), simulation-based calibration, K-fold cross-validation, stacking and pseudo-BMA+ model weights, regions of practical equivalence, exact A/B comparisons of proportions and rates, and the Bayesian bootstrap.
 
 For the package at work on real data, from download to conclusions, see the [football example](e2e_football_guide.md): twenty Bundesliga seasons with a random-effects meta-analysis, Bayes factors, a hierarchical model sampled by NUTS, PSIS-LOO and posterior predictive simulation.
@@ -38,8 +39,9 @@ The distributions it returns are those of the `stats` package. A posterior is an
 16. [Linear regression and model averaging](#16-linear-regression-and-model-averaging)
 17. [Meta-analysis and Bayesian GLMs](#17-meta-analysis-and-bayesian-glms)
 18. [Checking models and making decisions](#18-checking-models-and-making-decisions)
-19. [Accuracy and validation](#19-accuracy-and-validation)
-20. [Quick reference](#20-quick-reference)
+19. [Your own models: constraints and automatic differentiation](#19-your-own-models-constraints-and-automatic-differentiation)
+20. [Accuracy and validation](#20-accuracy-and-validation)
+21. [Quick reference](#21-quick-reference)
 
 ## 1. Setup
 
@@ -1603,7 +1605,136 @@ after := by.bayesian_bootstrap_mean(nile[28:], 20000)
 
 The mean dropped by 247.8 (sd 28.8; 95% HDI 189.7 to 302.3), with p_direction 1.0000. None of the draws lies in a ROPE of ±50.
 
-## 19. Accuracy and validation
+## 19. Your own models: constraints and automatic differentiation
+
+`sample` (section 12) takes any log density over the whole real line, ideally with its gradient. Two tools take the tedious parts off your hands:
+- **Constrained parameters:** standard deviations, probabilities, shares that sum to 1, ordered cutpoints and correlation matrices. They are sampled on an unconstrained scale and transformed, with the log Jacobian added, as in Stan.
+- **Gradients by the tensor package's automatic differentiation:** write the log density once with tensor operations, and `tensor_backward` gives its exact gradient. This is the same engine that trains the neural networks of the `nn` package.
+
+### Constrained parameters
+
+A `Param_Layout` lists the parameters, each a `Param` with a name, a `Constraint` and a size:
+
+| `Constraint` | Values | Unconstrained values |
+|---|---|---|
+| `.Real` | y | size |
+| `.Positive` | e^y | size |
+| `.Lower`, `.Upper` | lower + e^y, upper - e^y | size |
+| `.Interval` | lower + (upper - lower) logistic(y) | size |
+| `.Simplex` | size shares ≥ 0 summing to 1 (stick-breaking) | size - 1 |
+| `.Ordered` | y_0 < y_0 + e^y_1 < ... | size |
+| `.Positive_Ordered` | 0 < e^y_0 < e^y_0 + e^y_1 < ... | size |
+| `.Cholesky_Corr` | the Cholesky factor L of a size x size correlation matrix (size² values, row-major) | size(size - 1)/2 |
+| `.Cholesky_Cov` | a lower-triangular factor with positive diagonal: the Cholesky factor of a covariance matrix | size(size + 1)/2 |
+
+The procedures:
+- **`params_constrain(layout, x, values)`:** the values at the sampler's x, returning the log Jacobian that belongs in the log density.
+- **`params_gradient(layout, x, dvalues, grad)`:** turns the gradient of your log density by the values into the gradient by x, the Jacobian's own included.
+- **`params_unconstrain(layout, values, x)`:** maps values back, for initial values.
+- **`params_draws(layout, res)`:** turns the sampler's draws into draws of the values, for `sample_summary`.
+
+With a hand-written density and gradient:
+
+```odin
+lj := by.params_constrain(layout, x, values)
+lp := my_log_density(values, dvalues)   // fills dvalues = ∂lp/∂values
+if grad != nil {by.params_gradient(layout, x, dvalues, grad)}
+return lp + lj
+```
+
+`lkj_cholesky_log_density(L, d, eta)` is the LKJ prior of a `.Cholesky_Corr` factor, with its normalizing constant.
+
+### Log densities as tensor graphs
+
+A `Tensor_Model` receives the parameters as one row tensor (1 x n) and returns its log density as a 1 x 1 tensor. A `Tensor_Problem` pairs it with the data and, optionally, a layout. Then:
+- the model receives the constrained values, from `tensor_constrain`, the same transformations written as tensor operations;
+- the log Jacobian is added for it;
+- `tensor_log_density` serves as the `Log_Density` of `sample`, `laplace` and `bridge_sampling`.
+
+The graph is built in `context.temp_allocator` for each evaluation, so the chains can run in parallel.
+
+The building blocks:
+- **Parameters and data:**
+  - `tensor_param(layout, p, name)` picks a parameter's values out of the row.
+  - `const_row`, `const_fill` and `const_matrix` make constants, such as data and design matrices.
+  - `broadcast(a, n)` repeats a 1 x 1 tensor along a row.
+  - `gather(values, index)` looks up entries by index, such as each observation's group effect. It is `tensor_embedding`, a lookup whose gradient is a scatter-add.
+- **Arithmetic:** the tensor package's `tensor_add`, `_sub`, `_mul`, `_div`, `_matmul`, `_exp`, `_log`, `_lgamma`, `_softplus` and the rest (the [tensor guide](tensor_guide.md)).
+- **Log densities with every constant**, as the `stats` package's, summed over a row of observations with 1 x 1 arguments broadcast:
+  - **Continuous:** `lp_normal`, `lp_lognormal`, `lp_student_t`, `lp_cauchy`, `lp_exponential`, `lp_gamma`, `lp_beta`.
+  - **Counts:** `lp_poisson_log`, `lp_binomial_logit`, `lp_neg_binomial_2_log`.
+  - **Multivariate:** `lp_multi_normal_cholesky`, vectorized over the rows of a data matrix, and `lp_lkj_cholesky`.
+
+Write the likelihood over whole rows of data: a linear predictor is one `tensor_matmul` of the coefficients with the transposed design matrix, not one operation per observation. A model then has a few dozen graph nodes, whatever the number of observations.
+
+**Enzyme kinetics.** In R's Puromycin data, the reaction rate of an enzyme treated with puromycin was measured twice at each of 6 substrate concentrations, from 0.02 to 1.1 ppm; the rates range from 47 to 207 counts/min². The Michaelis-Menten model, rate = Vm c / (K + c) + N(0, σ²), is nonlinear, and all three parameters are positive:
+
+```odin
+model :: proc(p: ^tn.Tensor, data: rawptr) -> ^tn.Tensor {
+    d := (^Data)(data)
+    k :: by.const_fill
+    vm := by.tensor_param(d.layout^, p, "Vm")
+    km := by.tensor_param(d.layout^, p, "K")
+    sigma := by.tensor_param(d.layout^, p, "sigma")
+    conc := by.const_row(p, d.conc)
+    mu := tn.tensor_div(tn.tensor_matmul(vm, conc), tn.tensor_add(by.broadcast(km, len(d.conc)), conc))
+    lp := tn.tensor_add(by.lp_normal(vm, k(p, 0), k(p, 500)), by.lp_normal(km, k(p, 0), k(p, 1)))  // half-normal priors
+    lp = tn.tensor_add(lp, by.lp_exponential(sigma, k(p, 0.02)))
+    return tn.tensor_add(lp, by.lp_normal(by.const_row(p, d.rate), mu, sigma))
+}
+
+layout, _ := by.param_layout([]by.Param{{name = "Vm", constraint = .Positive}, {name = "K", constraint = .Positive}, {name = "sigma", constraint = .Positive}})
+data := Data{layout = &layout, conc = conc, rate = rate}
+prob := by.Tensor_Problem{model = model, data = &data, layout = &layout}
+res, _ := by.sample(by.tensor_log_density, &prob, layout.dim, {has_gradient = true})   // 0.17 s
+values := by.params_draws(layout, res)
+```
+
+| | posterior mean [95%] | `nls` (estimate ± se) |
+|---|---|---|
+| Vm | 213.9 [197.7, 232.2] | 212.7 ± 6.9 |
+| K | 0.067 [0.048, 0.091] | 0.064 ± 0.008 |
+| σ | 12.4 [7.9, 20.3] | 10.9 |
+
+What the posterior adds:
+- **The curve:** the mean rate is 50.0 [40.9, 59.6] at 0.02 ppm and 201.6 [188.5, 215.3] at 1.1 ppm, straight from the draws.
+- **σ:** with 12 points its posterior is skewed, and the mean lies above the least-squares value.
+- **The Laplace approximation:** `laplace(by.tensor_log_density, &prob, layout.dim, init, true)` finds the mode on the unconstrained scale, and `params_constrain` maps it back. That mode, σ = 10.3, is the mode of log σ's density, not of σ's.
+
+**Correlations.** Fertility, education and the Catholic share of the 47 Swiss provinces of section 16. The model is a multivariate normal with means μ, scales τ and correlations with an LKJ(2) prior:
+
+```odin
+layout, _ := by.param_layout([]by.Param{{name = "mu", size = 3}, {name = "tau", constraint = .Positive, size = 3},
+                                        {name = "L", constraint = .Cholesky_Corr, size = 3}})
+// in the model: by.lp_lkj_cholesky(L, 3, 2), and the covariance's Cholesky factor
+// diag(τ) L as tn.tensor_mul(L, τ repeated along the rows) for
+// by.lp_multi_normal_cholesky(y, 3, mu, Lc)
+```
+
+| | posterior mean [95%] | sample correlation |
+|---|---|---|
+| fertility, education | -0.62 [-0.77, -0.42] | -0.66 |
+| fertility, Catholic share | 0.42 [0.18, 0.63] | 0.46 |
+| education, Catholic share | -0.11 [-0.38, 0.16] | -0.15 |
+
+The LKJ(2) prior pulls the correlations a little toward 0. NUTS needs 0.5 s for the 9 parameters.
+
+### How fast
+
+Per gradient evaluation, and for NUTS with 4 x 1000 draws. The tensor models are written over whole rows:
+
+| | hand-written gradient | tensor graph | central differences |
+|---|---|---|---|
+| negative binomial GLM of quine (8 parameters, 146 rows), one gradient | 15 µs | 24 µs | 231 µs |
+| Pastes, crossed intercepts (44 parameters, 60 rows), one gradient | 2.3 µs | 15 µs | 128 µs |
+| NUTS fit of quine | 0.31 s | 0.46 s | 4.4 s |
+| NUTS fit of Pastes (target acceptance 0.99) | 1.1 s | 6.7 s | 63 s |
+
+How to choose:
+- **A tensor graph** costs a fixed overhead per node and for the backward pass. This dominates for small models, about 1.5 to 6 times a hand-written gradient here. It is still about 9 to 10 times faster than central differences, which need 2 dim evaluations per gradient and give NUTS a less exact one.
+- **Hand-written gradients** pay off for models fitted often, such as `bayes_glm`.
+
+## 20. Accuracy and validation
 
 Everything was compared with mpmath at 40 digits, using the closed forms of the models (Murphy's "Conjugate Bayesian analysis of the Gaussian distribution", Gelman et al.'s *Bayesian Data Analysis*). The data were the series of this guide.
 
@@ -1739,6 +1870,28 @@ The interval integrals evaluate the noncentral t density far in its tails, where
 
 `bayes_glm2_test` checks these, the horseshoe and Pastes without sampler warnings at target acceptance 0.99, and `ok = false` for invalid input.
 
+**Log densities as tensor graphs and constrained parameters:**
+- **The `lp_*` log densities:** their values match the `stats` package's within 1e-15, with broadcast scalars and over rows. Their gradients from `tensor_backward` match central differences within 1.4e-9. Log odds of ±25 are included, where softplus is now exact.
+- **Against hand-written code:** a Student t regression (stackloss) and Pastes' crossed intercepts, written as tensor models with `gather` and with a one-hot product, reproduce `bayes_glm_log_density` and its hand-written gradient at B10's reference points within 2e-15. A multivariate normal model of three Swiss variables with LKJ correlations matches the `stats` densities within 4e-16.
+- **Every constraint:**
+  - values → x → values round trips within 1e-15;
+  - the log Jacobian against a numerical log determinant of the Jacobian within 6e-10;
+  - `params_gradient` against central differences within 3e-9;
+  - `tensor_constrain` equals `params_constrain` within 1e-15, and its gradient through `tensor_backward` equals `params_gradient` within 4e-16.
+- **Sampling:** NUTS through `tensor_log_density` on a product of distributions with known moments gets every mean and standard deviation within 3.1 Monte Carlo errors, with no divergences at target acceptance 0.9. The distributions:
+  - a Dirichlet from Mendel's peas;
+  - the order statistics of 5 standard normals (moments by mpmath quadrature);
+  - a beta;
+  - ordered exponentials;
+  - LKJ(2) correlations in 3 dimensions;
+  - shifted exponentials above and below a bound.
+
+  The standard deviations' Monte Carlo errors come from the squared deviations' own effective sample size: `mcse_sd` underestimates them for an exponential's tail.
+- **The hand-written path:** a Wishart(6, I) matrix sampled through its Bartlett factor with `.Cholesky_Cov` and `params_gradient` has the Wishart's moments.
+- **Bridge sampling** through `tensor_log_density` reproduces the exact Dirichlet-multinomial evidence of Mendel's peas within its estimated error.
+
+`bayes_autodiff_test` checks these, and `ok = false` for invalid input.
+
 **Predictive checks, model weights and decisions:**
 - **A/B comparisons:** P(B > A) and both expected losses for six pairs of beta posteriors (cbpp's periods, the BCG and Salk vaccine trials) and three of gamma posteriors (the British doctors). The reference is 30-digit quadrature of P(B > x) against A's density, and of the losses as ∫ f_B(x) ∫₀ˣ F_A(u) du dx (wotan uses the identity E[B 1(B > A)] = E[B] P(B' > A)). For the Salk trial's large counts it is Evan Miller's closed-form sum. All agree within 7e-13, including probabilities of 1e-10 and their complements.
 - **K-fold and LOO:** `kfold` with the exact Student t predictive densities of four linear models of Swiss fertility, for leave-one-out and five folds. These were compared with 30-digit references that solve each training set's normal equations: all 376 pointwise values, the totals and the standard errors are within 1.6e-15.
@@ -1754,7 +1907,7 @@ The interval integrals evaluate the noncentral t density far in its tails, where
 
 `bayes_predictive_test` checks these, the sampler warnings on the centred and non-centred eight schools, the plots, and `ok = false` for invalid input.
 
-## 20. Quick reference
+## 21. Quick reference
 
 ### Conjugate models
 
@@ -1942,6 +2095,32 @@ Each returns `(log_bf, ok)`: the natural log of BF₁₀, the alternative over t
 | `Kfold_Fit` | `proc(train, test: []int, data: rawptr, allocator) -> (log_lik S x len(test), ok)` |
 
 The `plot` package draws them: `trace_png` and `rank_png` (one coordinate of a `Sample_Result`'s draws by chain), `ppc_density_png(y, y_rep)` (kernel densities of the data and of 50 replications) and `ppc_stat_png(replicated, observed)` (a statistic's histogram with the data's value).
+
+### Constrained parameters and tensor log densities
+
+| Procedure | Returns |
+|---|---|
+| `param_layout(params: []Param, allocator)` | `(Param_Layout, ok)`: `slots`, `dim` (unconstrained), `n_values`; free with `param_layout_destroy` |
+| `params_constrain(layout, x, values)` | the log Jacobian; fills the values |
+| `params_gradient(layout, x, dvalues, grad)` | grad = Jᵀ dvalues + ∇ log Jacobian |
+| `params_unconstrain(layout, values, x)` | `ok`: false for values outside their constraint |
+| `params_draws(layout, res, allocator)` | a `Sample_Result` of the values; free with `sample_result_destroy` |
+| `param_value_index(layout, name)` | the first value of a parameter, or -1 |
+| `lkj_cholesky_log_density(L, d, eta, dL = nil)` | the LKJ density of a correlation matrix's Cholesky factor |
+| `tensor_log_density` | the `Log_Density` of a `Tensor_Problem{model, data, layout}` |
+| `tensor_constrain(layout, x)` | `(values, log_jacobian)` as tensors |
+| `tensor_param(layout, p, name)` | a parameter's values, 1 x n |
+| `const_row(like, values)`, `const_fill(like, v, n = 1)`, `const_matrix(like, values, rows, cols)` | constant tensors |
+| `broadcast(a, n)`, `gather(values, index)` | a 1 x 1 tensor repeated, entries looked up by index |
+| `lp_normal`, `lp_lognormal`, `lp_student_t`, `lp_cauchy`, `lp_exponential`, `lp_gamma`, `lp_beta` | log densities summed over a row (y, then the parameters) |
+| `lp_poisson_log(k, eta)`, `lp_binomial_logit(k, trials, eta)`, `lp_neg_binomial_2_log(k, eta, phi)` | log probabilities of counts |
+| `lp_multi_normal_cholesky(y, d, mu, L)`, `lp_lkj_cholesky(L, d, eta)` | multivariate normal rows, LKJ prior |
+
+| Type | Fields |
+|---|---|
+| `Param` | `name`, `constraint`, `size`, `lower`, `upper` |
+| `Constraint` | `.Real`, `.Positive`, `.Lower`, `.Upper`, `.Interval`, `.Simplex`, `.Ordered`, `.Positive_Ordered`, `.Cholesky_Corr`, `.Cholesky_Cov` |
+| `Tensor_Model` | `proc(p: ^tn.Tensor, data: rawptr) -> ^tn.Tensor` |
 
 ### MCMC diagnostics
 

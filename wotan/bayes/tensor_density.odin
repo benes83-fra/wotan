@@ -1,0 +1,465 @@
+package bayes
+
+import w "../core"
+import l "../linalg"
+import st "../stats"
+import tn "../tensor"
+import "core:math"
+
+// Log densities of your own with gradients by the tensor package's
+// automatic differentiation: write the log density with tensor operations,
+// and tensor_log_density gives sample, laplace and bridge_sampling its
+// exact gradient.
+//
+// The parameters arrive as one row tensor (1 x n); tensor_param picks a
+// named parameter's values out of it. Data enter as constant rows
+// (const_row). The lp_* procedures are the common log densities, with
+// every constant, summed over a row of observations; a 1 x 1 argument is
+// broadcast over the row:
+//
+//     // y_i ~ N(α + β x_i, σ²), σ > 0
+//     model :: proc(p: ^tn.Tensor, data: rawptr) -> ^tn.Tensor {
+//         d := (^Data)(data)
+//         alpha := by.tensor_param(d.layout, p, "alpha")
+//         beta := by.tensor_param(d.layout, p, "beta")
+//         sigma := by.tensor_param(d.layout, p, "sigma")
+//         mu := tn.tensor_add(by.broadcast(alpha, d.n), tn.tensor_matmul(beta, by.const_row(p, d.x)))  // beta 1 x 1, x 1 x n
+//         return by.lp_normal(by.const_row(p, d.y), mu, sigma)
+//     }
+//
+// A Tensor_Problem pairs the model with a Param_Layout (transforms.odin):
+// the model sees the constrained values, and the log Jacobian is added for
+// it. The graph lives in context.temp_allocator for the duration of one
+// evaluation.
+
+// A log density of the parameters p (a 1 x n row: the constrained values
+// with a layout, else the sampler's x), returning a 1 x 1 tensor
+Tensor_Model :: #type proc(p: ^tn.Tensor, data: rawptr) -> ^tn.Tensor
+
+Tensor_Problem :: struct {
+	model:  Tensor_Model,
+	data:   rawptr,
+	layout: ^Param_Layout, // nil: the model sees x itself
+}
+
+// The Log_Density of a Tensor_Problem (data: ^Tensor_Problem) for sample,
+// laplace and bridge_sampling, with the gradient from tensor_backward:
+//
+//     prob := by.Tensor_Problem{model = model, data = &data, layout = &layout}
+//     res, ok := by.sample(by.tensor_log_density, &prob, layout.dim, {has_gradient = true})
+tensor_log_density :: proc(x: []f64, grad: []f64, data: rawptr) -> f64 {
+	pr := (^Tensor_Problem)(data)
+	w.TEMP_GUARD()
+	ta := context.temp_allocator
+	m := l.matrix_new(f64, 1, len(x), ta)
+	copy(m.data, x)
+	X := tn.tensor_new(m, grad != nil, ta)
+	out: ^tn.Tensor
+	if pr.layout != nil {
+		vals, lj := tensor_constrain(pr.layout^, X)
+		out = tn.tensor_add(pr.model(vals, pr.data), lj)
+	} else {
+		out = pr.model(X, pr.data)
+	}
+	lp := out.data.data[0]
+	if grad != nil {
+		for &g in grad {g = 0}
+		if !math.is_nan(lp) && !math.is_inf(lp) && out.requires_grad {
+			tn.tensor_backward(out, ta)
+			if X.grad.data != nil {copy(grad, X.grad.data)}
+		}
+	}
+	return lp
+}
+
+// ---------------------------------------------------------------------------
+// building blocks
+
+// A constant row (no gradient) with the values, in like's allocator
+const_row :: proc(like: ^tn.Tensor, values: []f64) -> ^tn.Tensor {
+	m := l.matrix_new(f64, 1, len(values), like.allocator)
+	copy(m.data, values)
+	return tn.tensor_new(m, false, like.allocator)
+}
+
+// A constant rows x cols matrix (row-major values), for designs: a
+// product with a parameter row, beta (1 x p) times xᵀ (p x n), gives the
+// linear predictors of n observations; a one-hot G x n matrix gathers group
+// effects (1 x G) into a row of n
+const_matrix :: proc(like: ^tn.Tensor, values: []f64, rows, cols: int) -> ^tn.Tensor {
+	assert(len(values) == rows * cols, "const_matrix: sizes")
+	m := l.matrix_new(f64, rows, cols, like.allocator)
+	copy(m.data, values)
+	return tn.tensor_new(m, false, like.allocator)
+}
+
+// A constant row of n copies of v
+const_fill :: proc(like: ^tn.Tensor, v: f64, n := 1) -> ^tn.Tensor {
+	m := l.matrix_new(f64, 1, n, like.allocator)
+	for &x in m.data {x = v}
+	return tn.tensor_new(m, false, like.allocator)
+}
+
+// a (1 x 1) repeated n times as a row; a row of n values unchanged
+broadcast :: proc(a: ^tn.Tensor, n: int) -> ^tn.Tensor {
+	if a.data.cols == n {return a}
+	assert(a.data.rows == 1 && a.data.cols == 1, "broadcast: a 1 x 1 tensor or a row of n values")
+	return tn.tensor_matmul(a, const_fill(a, 1, n))
+}
+
+// values[index[i]] for every i: a row (1 x len(index)) of the entries of a
+// row of G values, such as the group effects of the observations
+// (tensor_embedding, a lookup with a scatter-add gradient)
+gather :: proc(values: ^tn.Tensor, index: []int) -> ^tn.Tensor {
+	G := values.data.cols
+	assert(values.data.rows == 1, "gather: a row of values")
+	n := len(index)
+	m := l.matrix_new(f64, 1, n, values.allocator)
+	for g, i in index {
+		assert(g >= 0 && g < G, "gather: index out of range")
+		m.data[i] = f64(g)
+	}
+	idx := tn.tensor_new(m, false, values.allocator)
+	idx.shape = {1, n, 1, 1}
+	table := tn.tensor_reshape(values, {G, 1, 1, 1})
+	return tn.tensor_reshape(tn.tensor_embedding(idx, table), {1, n, 1, 1})
+}
+
+// The values of the parameter named name: a 1 x n row of p
+tensor_param :: proc(layout: Param_Layout, p: ^tn.Tensor, name: string) -> ^tn.Tensor {
+	for s in layout.slots {
+		if s.name == name {return tn.tensor_slice_cols(p, s.value_first, s.n_values)}
+	}
+	panic("tensor_param: no parameter of that name")
+}
+
+@(private = "file")
+_add_c :: proc(a: ^tn.Tensor, c: f64) -> ^tn.Tensor {return tn.tensor_add(
+		a,
+		const_fill(a, c, a.data.cols),
+	)}
+
+@(private = "file")
+_sq :: proc(a: ^tn.Tensor) -> ^tn.Tensor {return tn.tensor_mul(a, a)}
+
+@(private = "file")
+_cols :: proc(args: ..^tn.Tensor) -> int {
+	n := 1
+	for a in args {n = max(n, a.data.cols)}
+	return n
+}
+
+// ---------------------------------------------------------------------------
+// constraints
+
+// The constrained values (1 x layout.n_values) of the sampler's x (1 x
+// layout.dim) and the log Jacobian (1 x 1), as tensor operations
+tensor_constrain :: proc(
+	layout: Param_Layout,
+	x: ^tn.Tensor,
+) -> (
+	values, log_jacobian: ^tn.Tensor,
+) {
+	pieces := make([dynamic]^tn.Tensor, 0, 4 * len(layout.slots), context.temp_allocator)
+	ljs := make([dynamic]^tn.Tensor, 0, 4 * len(layout.slots), context.temp_allocator)
+	for s in layout.slots {
+		n := s.size
+		y := tn.tensor_slice_cols(x, s.first, s.n_free)
+		switch s.constraint {
+		case .Real:
+			append(&pieces, y)
+		case .Positive, .Lower, .Upper:
+			e := tn.tensor_exp(y)
+			if s.constraint == .Lower {
+				e = _add_c(e, s.lower)
+			} else if s.constraint == .Upper {
+				e = tn.tensor_sub(const_fill(x, s.upper, n), e)
+			}
+			append(&pieces, e)
+			append(&ljs, tn.tensor_sum(y))
+		case .Interval:
+			wd := s.upper - s.lower
+			append(&pieces, _add_c(tn.tensor_scale(tn.tensor_sigmoid(y), wd), s.lower))
+			// log(wd z (1 - z)) = log wd - softplus(-y) - softplus(y)
+			sp := tn.tensor_add(tn.tensor_softplus(tn.tensor_neg(y)), tn.tensor_softplus(y))
+			append(&ljs, _add_c(tn.tensor_neg(tn.tensor_sum(sp)), f64(n) * math.ln(wd)))
+		case .Ordered, .Positive_Ordered:
+			// cumulative sums of y_0 (or e^y_0) and e^y_k: a product with triangular ones
+			inc: ^tn.Tensor
+			if s.constraint == .Ordered && n > 1 {
+				inc = tn.tensor_concat(
+					[]^tn.Tensor {
+						tn.tensor_slice_cols(y, 0, 1),
+						tn.tensor_exp(tn.tensor_slice_cols(y, 1, n - 1)),
+					},
+					1,
+				)
+				append(&ljs, tn.tensor_sum(tn.tensor_slice_cols(y, 1, n - 1)))
+			} else if s.constraint == .Ordered {
+				inc = y
+			} else {
+				inc = tn.tensor_exp(y)
+				append(&ljs, tn.tensor_sum(y))
+			}
+			append(&pieces, tn.tensor_matmul(inc, _ones_upper(x, n, n, true)))
+		case .Simplex:
+			K := n
+			off := make([]f64, K - 1, context.temp_allocator)
+			for k in 0 ..< K - 1 {off[k] = -math.ln(f64(K - k - 1))}
+			u := tn.tensor_add(y, const_row(x, off))
+			log_z := tn.tensor_neg(tn.tensor_softplus(tn.tensor_neg(u)))
+			log_1mz := tn.tensor_neg(tn.tensor_softplus(u))
+			// log stick_k = Σ_{j<k} log(1 - z_j), for k = 0 .. K-1
+			log_stick := tn.tensor_matmul(log_1mz, _ones_upper(x, K - 1, K, false))
+			stick := tn.tensor_exp(log_stick)
+			first := tn.tensor_mul(tn.tensor_slice_cols(stick, 0, K - 1), tn.tensor_exp(log_z))
+			append(
+				&pieces,
+				tn.tensor_concat([]^tn.Tensor{first, tn.tensor_slice_cols(stick, K - 1, 1)}, 1),
+			)
+			append(
+				&ljs,
+				tn.tensor_sum(tn.tensor_slice_cols(log_stick, 0, K - 1)),
+				tn.tensor_sum(log_z),
+				tn.tensor_sum(log_1mz),
+			)
+		case .Cholesky_Corr:
+			if n == 1 {
+				append(&pieces, const_fill(x, 1))
+				continue
+			}
+			z := tn.tensor_tanh(y)
+			// log(1 - tanh² y) = -2 log cosh y = -2 (softplus(2y) - y - log 2)
+			lc := tn.tensor_sub(tn.tensor_softplus(tn.tensor_scale(y, 2)), y)
+			append(
+				&ljs,
+				_add_c(tn.tensor_scale(tn.tensor_sum(lc), -2), 2 * f64(s.n_free) * math.LN2),
+			)
+			entries := make([]^tn.Tensor, n * n, context.temp_allocator)
+			zero := const_fill(x, 0)
+			for &e in entries {e = zero}
+			entries[0] = const_fill(x, 1)
+			kk := 0
+			for i in 1 ..< n {
+				S: ^tn.Tensor
+				for j in 0 ..< i {
+					zk := tn.tensor_slice_cols(z, kk, 1)
+					v: ^tn.Tensor
+					if j == 0 {
+						v = zk
+					} else {
+						r2 := tn.tensor_sub(const_fill(x, 1), S)
+						append(&ljs, tn.tensor_scale(tn.tensor_log(r2), 0.5))
+						v = tn.tensor_mul(zk, tn.tensor_sqrt(r2))
+					}
+					entries[i * n + j] = v
+					S = _sq(v) if S == nil else tn.tensor_add(S, _sq(v))
+					kk += 1
+				}
+				entries[i * n + i] = tn.tensor_sqrt(tn.tensor_sub(const_fill(x, 1), S))
+			}
+			append(&pieces, tn.tensor_concat(entries, 1))
+		case .Cholesky_Cov:
+			entries := make([]^tn.Tensor, n * n, context.temp_allocator)
+			zero := const_fill(x, 0)
+			for &e in entries {e = zero}
+			kk := 0
+			for i in 0 ..< n {
+				for j in 0 ..= i {
+					yk := tn.tensor_slice_cols(y, kk, 1)
+					if i == j {
+						entries[i * n + j] = tn.tensor_exp(yk)
+						append(&ljs, yk)
+					} else {
+						entries[i * n + j] = yk
+					}
+					kk += 1
+				}
+			}
+			append(&pieces, tn.tensor_concat(entries, 1))
+		}
+	}
+	values = pieces[0] if len(pieces) == 1 else tn.tensor_concat(pieces[:], 1)
+	log_jacobian = const_fill(x, 0)
+	for t in ljs {log_jacobian = tn.tensor_add(log_jacobian, t)}
+	return
+}
+
+// a constant rows x cols matrix with ones where j < k (strict) or j ≤ k
+@(private = "file")
+_ones_upper :: proc(like: ^tn.Tensor, rows, cols: int, inclusive: bool) -> ^tn.Tensor {
+	m := l.matrix_new(f64, rows, cols, like.allocator)
+	for j in 0 ..< rows {
+		for k in 0 ..< cols {if j < k || (inclusive && j == k) {m.data[j * cols + k] = 1}}
+	}
+	return tn.tensor_new(m, false, like.allocator)
+}
+
+// ---------------------------------------------------------------------------
+// log densities, summed over a row; 1 x 1 arguments are broadcast
+
+LOG_SQRT_2PI :: 0.91893853320467274178
+
+lp_normal :: proc(y, mu, sigma: ^tn.Tensor) -> ^tn.Tensor {
+	n := _cols(y, mu, sigma)
+	s := broadcast(sigma, n)
+	z := tn.tensor_div(tn.tensor_sub(broadcast(y, n), broadcast(mu, n)), s)
+	lp := tn.tensor_add(
+		tn.tensor_sum(tn.tensor_log(s)),
+		tn.tensor_scale(tn.tensor_sum(_sq(z)), 0.5),
+	)
+	return _add_c(tn.tensor_neg(lp), -f64(n) * LOG_SQRT_2PI)
+}
+
+lp_lognormal :: proc(y, mu, sigma: ^tn.Tensor) -> ^tn.Tensor {
+	n := _cols(y, mu, sigma)
+	ly := tn.tensor_log(broadcast(y, n))
+	return tn.tensor_sub(lp_normal(ly, mu, sigma), tn.tensor_sum(ly))
+}
+
+lp_student_t :: proc(y, nu, mu, sigma: ^tn.Tensor) -> ^tn.Tensor {
+	n := _cols(y, nu, mu, sigma)
+	v, s := broadcast(nu, n), broadcast(sigma, n)
+	z := tn.tensor_div(tn.tensor_sub(broadcast(y, n), broadcast(mu, n)), s)
+	q := _add_c(tn.tensor_div(_sq(z), v), 1)
+	t := tn.tensor_sub(
+		tn.tensor_lgamma(tn.tensor_scale(_add_c(v, 1), 0.5)),
+		tn.tensor_lgamma(tn.tensor_scale(v, 0.5)),
+	)
+	t = tn.tensor_sub(t, tn.tensor_scale(tn.tensor_log(tn.tensor_scale(v, math.PI)), 0.5))
+	t = tn.tensor_sub(t, tn.tensor_log(s))
+	t = tn.tensor_sub(t, tn.tensor_mul(tn.tensor_scale(_add_c(v, 1), 0.5), tn.tensor_log(q)))
+	return tn.tensor_sum(t)
+}
+
+lp_cauchy :: proc(y, mu, sigma: ^tn.Tensor) -> ^tn.Tensor {
+	n := _cols(y, mu, sigma)
+	s := broadcast(sigma, n)
+	z := tn.tensor_div(tn.tensor_sub(broadcast(y, n), broadcast(mu, n)), s)
+	t := tn.tensor_add(
+		tn.tensor_log(tn.tensor_scale(s, math.PI)),
+		tn.tensor_log(_add_c(_sq(z), 1)),
+	)
+	return tn.tensor_neg(tn.tensor_sum(t))
+}
+
+// rate λ: λ e^(-λ y)
+lp_exponential :: proc(y, rate: ^tn.Tensor) -> ^tn.Tensor {
+	n := _cols(y, rate)
+	r := broadcast(rate, n)
+	return tn.tensor_sum(tn.tensor_sub(tn.tensor_log(r), tn.tensor_mul(r, broadcast(y, n))))
+}
+
+// shape a, rate b
+lp_gamma :: proc(y, shape, rate: ^tn.Tensor) -> ^tn.Tensor {
+	n := _cols(y, shape, rate)
+	a, b, x := broadcast(shape, n), broadcast(rate, n), broadcast(y, n)
+	t := tn.tensor_sub(tn.tensor_mul(a, tn.tensor_log(b)), tn.tensor_lgamma(a))
+	t = tn.tensor_add(t, tn.tensor_mul(_add_c(a, -1), tn.tensor_log(x)))
+	return tn.tensor_sum(tn.tensor_sub(t, tn.tensor_mul(b, x)))
+}
+
+lp_beta :: proc(y, a, b: ^tn.Tensor) -> ^tn.Tensor {
+	n := _cols(y, a, b)
+	p, q, x := broadcast(a, n), broadcast(b, n), broadcast(y, n)
+	t := tn.tensor_mul(_add_c(p, -1), tn.tensor_log(x))
+	t = tn.tensor_add(
+		t,
+		tn.tensor_mul(_add_c(q, -1), tn.tensor_log(tn.tensor_sub(const_fill(x, 1, n), x))),
+	)
+	t = tn.tensor_add(t, tn.tensor_lgamma(tn.tensor_add(p, q)))
+	return tn.tensor_sum(tn.tensor_sub(t, tn.tensor_add(tn.tensor_lgamma(p), tn.tensor_lgamma(q))))
+}
+
+// Poisson counts k at log rates eta
+lp_poisson_log :: proc(k: []f64, eta: ^tn.Tensor) -> ^tn.Tensor {
+	n := len(k)
+	e := broadcast(eta, n)
+	c := 0.0
+	for v in k {c -= st.log_gamma(v + 1)}
+	t := tn.tensor_sub(tn.tensor_mul(const_row(e, k), e), tn.tensor_exp(e))
+	return _add_c(tn.tensor_sum(t), c)
+}
+
+// k successes in trials at log odds eta
+lp_binomial_logit :: proc(k, trials: []f64, eta: ^tn.Tensor) -> ^tn.Tensor {
+	n := len(k)
+	e := broadcast(eta, n)
+	c := 0.0
+	for v, i in k {c += st.log_gamma(trials[i] + 1) - st.log_gamma(v + 1) - st.log_gamma(trials[i] - v + 1)}
+	t := tn.tensor_sub(
+		tn.tensor_mul(const_row(e, k), e),
+		tn.tensor_mul(const_row(e, trials), tn.tensor_softplus(e)),
+	)
+	return _add_c(tn.tensor_sum(t), c)
+}
+
+// negative binomial counts k with log means eta and dispersion phi (NB2:
+// variance μ + μ²/φ)
+lp_neg_binomial_2_log :: proc(k: []f64, eta, phi: ^tn.Tensor) -> ^tn.Tensor {
+	n := len(k)
+	e, f := broadcast(eta, n), broadcast(phi, n)
+	kk := const_row(e, k)
+	c := 0.0
+	for v in k {c -= st.log_gamma(v + 1)}
+	t := tn.tensor_sub(tn.tensor_lgamma(tn.tensor_add(kk, f)), tn.tensor_lgamma(f))
+	t = tn.tensor_add(t, tn.tensor_mul(f, tn.tensor_log(f)))
+	t = tn.tensor_sub(
+		t,
+		tn.tensor_mul(tn.tensor_add(f, kk), tn.tensor_log(tn.tensor_add(f, tn.tensor_exp(e)))),
+	)
+	t = tn.tensor_add(t, tn.tensor_mul(kk, e))
+	return _add_c(tn.tensor_sum(t), c)
+}
+
+// The multivariate normal density of the rows of y (n x d, row-major) with
+// mean mu (1 x d) and covariance L Lᵀ, L (1 x d², row-major) lower
+// triangular; vectorized over the n rows
+lp_multi_normal_cholesky :: proc(y: []f64, d: int, mu, L: ^tn.Tensor) -> ^tn.Tensor {
+	n := len(y) / d
+	assert(
+		n * d == len(y) && mu.data.cols == d && L.data.cols == d * d,
+		"lp_multi_normal_cholesky: sizes",
+	)
+	zs := make([]^tn.Tensor, d, context.temp_allocator)
+	col := make([]f64, n, context.temp_allocator)
+	lp := const_fill(mu, -f64(n * d) * LOG_SQRT_2PI)
+	for i in 0 ..< d {
+		for r in 0 ..< n {col[r] = y[r * d + i]}
+		res := tn.tensor_sub(const_row(mu, col), broadcast(tn.tensor_slice_cols(mu, i, 1), n))
+		for j in 0 ..< i {
+			res = tn.tensor_sub(
+				res,
+				tn.tensor_matmul(tn.tensor_slice_cols(L, i * d + j, 1), zs[j]),
+			)
+		}
+		lii := tn.tensor_slice_cols(L, i * d + i, 1)
+		zs[i] = tn.tensor_div(res, broadcast(lii, n))
+		lp = tn.tensor_sub(
+			lp,
+			tn.tensor_add(
+				tn.tensor_scale(tn.tensor_sum(_sq(zs[i])), 0.5),
+				tn.tensor_scale(tn.tensor_log(lii), f64(n)),
+			),
+		)
+	}
+	return lp
+}
+
+// The LKJ(eta) density of the Cholesky factor L (1 x d², row-major) of a
+// correlation matrix, as lkj_cholesky_log_density
+lp_lkj_cholesky :: proc(L: ^tn.Tensor, d: int, eta: f64) -> ^tn.Tensor {
+	c := 0.0
+	for k in 1 ..< d {
+		dk := f64(d - k)
+		b := eta + (dk - 1) / 2
+		c -= (2 * eta - 2 + dk) * dk * math.LN2 + dk * st.log_beta(b, b)
+	}
+	lp := const_fill(L, c)
+	for i in 1 ..< d {
+		coef := f64(d - i - 1) + 2 * eta - 2
+		if coef !=
+		   0 {lp = tn.tensor_add(lp, tn.tensor_scale(tn.tensor_log(tn.tensor_slice_cols(L, i * d + i, 1)), coef))}
+	}
+	return lp
+}

@@ -713,7 +713,7 @@ no_grad: requires_grad false, op None, inputs 0
 
 ### Counters
 
-`global_tensors_created` and `global_tensors_freed` count tensors. `graph_end` counts the nodes it releases as freed, so in a program that frees everything the two numbers are equal. All the examples in this guide together create and free 3409 tensors.
+`global_tensors_created` and `global_tensors_freed` count tensors, per thread: graphs may be built on several threads at once, as the chains of `bayes.tensor_log_density` do, and each thread keeps its own counts. `graph_end` counts the nodes it releases as freed, so in a program that frees everything on one thread the two numbers are equal. All the examples in this guide together create and free 3409 tensors.
 
 ## 12. A complete example
 

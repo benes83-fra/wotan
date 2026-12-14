@@ -425,8 +425,7 @@ _coef_prior_log :: proc(c: Coef_Prior, scale: f64, b: f64) -> (lp, d: f64) {
 // The Cholesky factor L (d x d, row-major) of a correlation matrix from its
 // d(d-1)/2 unconstrained parameters y, as Stan: canonical partial
 // correlations tanh(y) filled in row by row. Returns the log LKJ(eta)
-// density of L, with its normalizing constant (Lewandowski, Kurowicka and
-// Joe 2009), plus the log Jacobian of y → L; with dL and dlp (not nil),
+// density of L plus the log Jacobian of y → L; with dL and dlp (not nil),
 // their derivatives by y (dL: K blocks of d x d).
 @(private)
 _chol_corr :: proc(
@@ -438,20 +437,62 @@ _chol_corr :: proc(
 	dlp: []f64 = nil,
 ) -> f64 {
 	K := d * (d - 1) / 2
-	for &v in L {v = 0}
+	lp := _cholesky_corr_constrain(y, d, L, dL, dlp)
+	w.TEMP_GUARD()
+	dl := make([]f64, d * d, context.temp_allocator) if dlp != nil && dL != nil else nil
+	lp += lkj_cholesky_log_density(L, d, eta, dl)
+	if dl != nil {
+		for q in 0 ..< K {
+			for i in 1 ..< d {dlp[q] += dl[i * d + i] * dL[q * d * d + i * d + i]}
+		}
+	}
+	return lp
+}
+
+// The log LKJ(eta) density of the Cholesky factor L (d x d, row-major) of
+// a correlation matrix, with its normalizing constant (Lewandowski,
+// Kurowicka and Joe 2009), as Stan's lkj_corr_cholesky: the density of the
+// correlation matrix L Lᵀ, proportional to det(L Lᵀ)^(eta - 1), times the
+// Jacobian of L → L Lᵀ. With dL (d x d, not nil) its derivatives by the
+// entries of L (only the diagonal is nonzero).
+lkj_cholesky_log_density :: proc(L: []f64, d: int, eta: f64, dL: []f64 = nil) -> f64 {
 	if dL != nil {for &v in dL {v = 0}}
-	if dlp != nil {for &v in dlp {v = 0}}
-	L[0] = 1
 	lp := 0.0
-	// the normalizing constant of LKJ on correlation matrices
 	for k in 1 ..< d {
 		dk := f64(d - k)
 		b := eta + (dk - 1) / 2
 		lp -= (2 * eta - 2 + dk) * dk * math.LN2 + dk * st.log_beta(b, b)
 	}
-	grad := dL != nil
+	for i in 1 ..< d {
+		coef := f64(d - i - 1) + 2 * eta - 2
+		lii := L[i * d + i]
+		lp += coef * math.ln(lii)
+		if dL != nil {dL[i * d + i] = coef / lii}
+	}
+	return lp
+}
+
+// Stan's transformation of y (d(d-1)/2 values) to the Cholesky factor L of
+// a correlation matrix: returns the log Jacobian of y → the free entries of
+// L; dL (K blocks of d x d) and dlogj (K) get the derivatives when not nil
+@(private)
+_cholesky_corr_constrain :: proc(
+	y: []f64,
+	d: int,
+	L: []f64,
+	dL: []f64 = nil,
+	dlogj: []f64 = nil,
+) -> f64 {
+	K := d * (d - 1) / 2
+	for &v in L {v = 0}
+	if dL != nil {for &v in dL {v = 0}}
+	if dlogj != nil {for &v in dlogj {v = 0}}
+	L[0] = 1
+	lj := 0.0
+	track := dL != nil || dlogj != nil
 	w.TEMP_GUARD()
 	dS := make([]f64, K, context.temp_allocator)
+	dv := make([]f64, K, context.temp_allocator)
 	kk := 0
 	for i in 1 ..< d {
 		S := 0.0
@@ -461,40 +502,32 @@ _chol_corr :: proc(
 			z := math.tanh(yk)
 			// the Jacobian of tanh: log(1 - z²) = -2 log cosh y
 			ay := abs(yk)
-			lp += -2 * (ay + math.log1p(math.exp(-2 * ay)) - math.LN2)
-			if dlp != nil {dlp[kk] += -2 * z}
+			lj += -2 * (ay + math.log1p(math.exp(-2 * ay)) - math.LN2)
+			if dlogj != nil {dlogj[kk] += -2 * z}
 			r := math.sqrt(1 - S)
 			if j > 0 {
-				lp += 0.5 * math.ln(1 - S)
-				if dlp != nil {for q in 0 ..< K {dlp[q] -= 0.5 * dS[q] / (1 - S)}}
+				lj += 0.5 * math.ln(1 - S)
+				if dlogj != nil {for q in 0 ..< K {dlogj[q] -= 0.5 * dS[q] / (1 - S)}}
 			}
 			v := z * r
 			L[i * d + j] = v
-			if grad {
+			if track {
 				// dL = dz r + z dr, dr = -dS / (2 r)
 				for q in 0 ..< K {
-					dv := -z * dS[q] / (2 * r)
-					if q == kk {dv += (1 - z * z) * r}
-					dL[q * d * d + i * d + j] = dv
+					dv[q] = -z * dS[q] / (2 * r)
+					if q == kk {dv[q] += (1 - z * z) * r}
+					if dL != nil {dL[q * d * d + i * d + j] = dv[q]}
 				}
-				for q in 0 ..< K {dS[q] += 2 * v * dL[q * d * d + i * d + j]}
+				for q in 0 ..< K {dS[q] += 2 * v * dv[q]}
 			}
 			S += v * v
 			kk += 1
 		}
 		lii := math.sqrt(1 - S)
 		L[i * d + i] = lii
-		coef := f64(d - i - 1) + 2 * eta - 2
-		lp += coef * math.ln(lii)
-		if grad {
-			for q in 0 ..< K {
-				dl := -dS[q] / (2 * lii)
-				dL[q * d * d + i * d + i] = dl
-				if dlp != nil {dlp[q] += coef * dl / lii}
-			}
-		}
+		if dL != nil {for q in 0 ..< K {dL[q * d * d + i * d + i] = -dS[q] / (2 * lii)}}
 	}
-	return lp
+	return lj
 }
 
 // The model's parameters at x, ready for the likelihood

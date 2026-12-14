@@ -265,7 +265,7 @@ fn main(@builtin(global_invocation_id) g: vec3<u32>, @builtin(num_workgroups) nw
 		case 9u: { r = sqrt(v); }
 		case 10u: { r = v; if (r < p.f0) { r = p.f0; } if (r > p.f1) { r = p.f1; } }
 		case 11u: {
-			if (v > 20.0) { r = v; } else if (v < -20.0) { r = exp(v); } else { r = log(1.0 + exp(v)); }
+			r = max(v, 0.0) + log(1.0 + exp(-abs(v)));
 		}
 		case 12u: { r = 0.5 * v * (1.0 + tanh_s(GELU_C * (v + 0.044715 * v * v * v))); }
 		case 13u: { r = 0.5 * erfc_s(-v * 0.70710678118654752); }
