@@ -23,6 +23,7 @@ Scale_Prior_Kind :: enum {
 	Half_T, // |t_df(0, scale)|
 	Exponential, // mean scale
 	Uniform, // on (0, scale)
+	Gamma, // shape df, scale scale (mean df scale); Chung et al. (2013) use shape 2 for τ
 	Improper_Uniform, // flat on (0, ∞): needs enough data for a proper posterior
 	Jeffreys, // bayes_meta only: Jeffreys' prior for τ, √Σ (τ/(σ_i² + τ²))², improper
 }
@@ -30,7 +31,7 @@ Scale_Prior_Kind :: enum {
 Scale_Prior :: struct {
 	kind:  Scale_Prior_Kind,
 	scale: f64,
-	df:    f64, // Half_T
+	df:    f64, // Half_T; Gamma: the shape
 }
 
 // The prior of μ: N(mean, sd²), or flat when sd = 0 (the zero value)
@@ -249,7 +250,7 @@ _scale_prior_ok :: proc(p: Scale_Prior, allow_jeffreys: bool) -> bool {
 	switch p.kind {
 	case .Half_Normal, .Half_Cauchy, .Exponential, .Uniform:
 		return p.scale > 0 && !math.is_inf(p.scale)
-	case .Half_T:
+	case .Half_T, .Gamma:
 		return p.scale > 0 && !math.is_inf(p.scale) && p.df > 0 && !math.is_inf(p.df)
 	case .Improper_Uniform:
 		return true
@@ -283,6 +284,10 @@ _scale_prior_log :: proc(p: Scale_Prior, x: f64) -> (lp, dlp: f64) {
 			-(nu + 1) * z / (s * nu * (1 + z * z / nu))
 	case .Exponential:
 		return -math.ln(s) - x / s, -1 / s
+	case .Gamma:
+		k := p.df
+		return -st.log_gamma(k) - k * math.ln(s) + (k - 1) * math.ln(x) - x / s,
+			(k - 1) / x - 1 / s
 	case .Uniform:
 		if x > s {return math.NEG_INF_F64, 0}
 		return -math.ln(s), 0

@@ -299,7 +299,7 @@ bayes_glm_test :: proc(allocator: mem.Allocator) {
 
 		bad := 0
 		check :: proc(bad: ^int, ok: bool) {if ok {bad^ += 1}}
-		glm_ok :: proc(x, y: []f64, p: int, fam: st.Family, o: by.Bayes_Glm_Options) -> bool {
+		glm_ok :: proc(x, y: []f64, p: int, fam: by.Glm_Family, o: by.Bayes_Glm_Options) -> bool {
 			m, ok := by.bayes_glm_model(x, y, p, fam, o)
 			by.bayes_glm_model_destroy(&m)
 			return ok
@@ -370,7 +370,7 @@ _bg_meta_data :: proc(data: int) -> (y, s: []f64) {
 // the five regression problems: 0 Challenger, 1 British doctors, 2 cars,
 // 3 Dyestuff, 4 cbpp, with the default priors
 @(private = "file")
-_bg_problem :: proc(c: int) -> (x, y: []f64, p: int, fam: st.Family, o: by.Bayes_Glm_Options) {
+_bg_problem :: proc(c: int) -> (x, y: []f64, p: int, fam: by.Glm_Family, o: by.Bayes_Glm_Options) {
 	switch c {
 	case 0:
 		n := len(_BG_SHUTTLE)
@@ -481,7 +481,7 @@ _bg_center :: proc(c: int) -> f64 {
 _bg_direct_log_density :: proc(m: ^by.Bayes_Glm_Model, th: []f64) -> f64 {
 	p, G := m.p, m.n_groups
 	coef :: proc(c: by.Coef_Prior, def_scale, b: f64) -> f64 {
-		switch c.kind {
+		#partial switch c.kind {
 		case .Flat:
 			return 0
 		case .Default:

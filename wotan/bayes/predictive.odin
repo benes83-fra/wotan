@@ -29,9 +29,10 @@ import "core:mem"
 
 // New data for bayes_glm_predict; nil fields take their defaults.
 Glm_New_Data :: struct {
-	groups: []int, // per row: a group of the fit (0 .. G-1), a new group (≥ G; rows with the same index share it) or -1 (a new group of its own); nil = -1 for every row
-	trials: []f64, // binomial: trials per row (nil = 1)
-	offset: []f64, // added to η (nil = 0)
+	groups:      []int, // the first group-level term's group per row: a group of the fit (0 .. G-1), a new group (≥ G; rows with the same index share it) or -1 (a new group of its own); nil = -1 for every row
+	more_groups: [][]int, // the same for the further terms, one slice per term (nil = new groups)
+	trials:      []f64, // binomial: trials per row (nil = 1)
+	offset:      []f64, // added to η (nil = 0)
 }
 
 // Draws from the posterior predictive distribution at the m x p row-major
@@ -54,6 +55,7 @@ bayes_glm_predict :: proc(
 	m := len(x_new) / p if p > 0 else max(len(new.groups), len(new.trials), len(new.offset))
 	if m < 1 {return}
 	if new.groups != nil && len(new.groups) != m {return}
+	for g in new.more_groups {if g != nil && len(g) != m {return}}
 	if new.trials != nil && len(new.trials) != m {return}
 	if new.offset != nil && len(new.offset) != m {return}
 	for v in x_new {if !_finite1(v) {return}}
@@ -67,10 +69,14 @@ bayes_glm_predict :: proc(
 // it.
 bayes_glm_replicate :: proc(fit: Bayes_Glm, allocator := context.allocator) -> []f64 {
 	m := fit.model
+	w.TEMP_GUARD(ignore = w.is_temp_allocator(allocator))
+	more := make([][]int, max(len(m.terms) - 1, 0), context.temp_allocator)
+	for &g, t in more {g = m.terms[t + 1].groups}
 	new := Glm_New_Data {
-		groups = m.groups,
-		trials = m.trials,
-		offset = m.offset,
+		groups      = m.groups,
+		more_groups = more,
+		trials      = m.trials,
+		offset      = m.offset,
 	}
 	return _glm_simulate(fit, m.x, m.n, new, true, allocator)
 }
@@ -86,56 +92,82 @@ _glm_simulate :: proc(
 	centred: bool,
 	allocator: mem.Allocator,
 ) -> []f64 {
+	fit := fit
 	mod := fit.model
-	p, G := mod.p, mod.n_groups
+	p := mod.p
 	S := fit.sample.chains * fit.sample.draws
 	out := make([]f64, S * m, allocator)
 	w.TEMP_GUARD(ignore = w.is_temp_allocator(allocator))
-	// a new group index per row: -1 rows get their own
-	n_new := 0
-	slot := make([]int, m, context.temp_allocator)
-	if G > 0 {
+	ta := context.temp_allocator
+	// per term: the group of every row, new groups numbered from G on (-1
+	// rows get their own)
+	nt := len(fit.terms)
+	slot := make([][]int, nt, ta)
+	n_new := make([]int, nt, ta)
+	u_new := make([][]f64, nt, ta)
+	for &t, ti in fit.terms {
+		gs :=
+			new.groups if ti == 0 else (new.more_groups[ti - 1] if ti - 1 < len(new.more_groups) else nil)
+		G := t.n_groups
+		slot[ti] = make([]int, m, ta)
 		max_g := G - 1
+		for i in 0 ..< m {max_g = max(max_g, gs[i] if gs != nil else -1)}
+		n_new[ti] = max_g - G + 1
 		for i in 0 ..< m {
-			g := new.groups[i] if new.groups != nil else -1
-			max_g = max(max_g, g)
-		}
-		n_new = max_g - G + 1
-		for i in 0 ..< m {
-			g := new.groups[i] if new.groups != nil else -1
+			g := gs[i] if gs != nil else -1
 			if g < 0 {
-				slot[i] = G + n_new
-				n_new += 1
+				slot[ti][i] = G + n_new[ti]
+				n_new[ti] += 1
 			} else {
-				slot[i] = g
+				slot[ti][i] = g
 			}
 		}
+		u_new[ti] = make([]f64, n_new[ti] * t.d, ta)
 	}
-	u_new := make([]f64, n_new, context.temp_allocator)
+	xr := make([]f64, p, ta)
 	for s in 0 ..< S {
 		d := fit.draws[s * fit.q:(s + 1) * fit.q]
-		for &u in u_new {u = d[fit.tau_index] * st.normal_random(st.STANDARD_NORMAL)}
+		for &t, ti in fit.terms {
+			for g in 0 ..< n_new[ti] {_term_new_effect(&t, d, u_new[ti][g * t.d:(g + 1) * t.d])}
+		}
 		for i in 0 ..< m {
-			eta := d[0]
-			for j in 0 ..< p {
-				xv := x[i * p + j]
-				if centred {xv += mod.x_mean[j]}
-				eta += d[1 + j] * xv
-			}
+			for j in 0 ..< p {xr[j] = x[i * p + j] + (mod.x_mean[j] if centred else 0)}
+			eta := _glm_eta_natural(&fit, d, xr)
 			if new.offset != nil {eta += new.offset[i]}
-			if G > 0 {
-				g := slot[i]
-				eta += d[fit.u_index + g] if g < G else u_new[g - G]
+			for &t, ti in fit.terms {
+				g := slot[ti][i]
+				u :=
+					d[t.u + g * t.d:t.u + (g + 1) * t.d] if g < t.n_groups else u_new[ti][(g - t.n_groups) * t.d:(g - t.n_groups + 1) * t.d]
+				for a in 0 ..< t.d {
+					wv: f64
+					if t.intercept {wv = 1 if a == 0 else xr[t.slopes[a - 1]]} else {wv = xr[t.slopes[a]]}
+					eta += wv * u[a]
+				}
 			}
 			y: f64
-			#partial switch mod.family {
+			switch mod.family {
 			case .Gaussian:
 				y = st.normal_random(st.Normal{eta, d[fit.sigma_index]})
+			case .Student_T:
+				y = eta + d[fit.sigma_index] * st.student_t_random(st.Student_T{d[fit.nu_index]})
 			case .Binomial:
 				t := new.trials[i] if new.trials != nil else 1
 				y = f64(st.binomial_random(st.Binomial{int(t), _sigmoid(eta)}))
 			case .Poisson:
 				y = f64(st.poisson_random(st.Poisson{math.exp(eta)}))
+			case .Negative_Binomial:
+				phi := d[fit.aux_index]
+				lam := st.gamma_random(st.Gamma{phi, math.exp(eta) / phi})
+				y = f64(st.poisson_random(st.Poisson{lam}))
+			case .Gamma:
+				a := d[fit.aux_index]
+				y = st.gamma_random(st.Gamma{a, math.exp(eta) / a})
+			case .Ordinal:
+				// the latent η + logistic noise against the cutpoints
+				z := eta + st.logistic_random(st.Logistic{0, 1})
+				k := 0
+				for c in d[:mod.n_icpt] {if c < z {k += 1}}
+				y = f64(k)
 			}
 			out[s * m + i] = y
 		}
@@ -154,7 +186,7 @@ bayes_glm_prior :: proc(
 	x: []f64,
 	y: []f64,
 	p: int,
-	family: st.Family,
+	family: Glm_Family,
 	options := Bayes_Glm_Options{},
 	draws := 4000,
 	allocator := context.allocator,
@@ -170,8 +202,10 @@ bayes_glm_prior :: proc(
 			s.kind == .Improper_Uniform ||
 			s.kind == .Jeffreys \
 		)}
-	if (family == .Gaussian && improper(m.prior_sigma)) ||
-	   (m.n_groups > 0 && improper(m.prior_tau)) {
+	aux_prior := m.prior_sigma if family == .Gaussian || family == .Student_T else m.prior_aux
+	if (m.aux_first >= 0 && improper(aux_prior)) ||
+	   (m.nu_first >= 0 && improper(m.prior_df)) ||
+	   (len(m.terms) > 0 && improper(m.prior_tau)) {
 		bayes_glm_model_destroy(&m)
 		return {}, false
 	}
@@ -185,23 +219,72 @@ bayes_glm_prior :: proc(
 		samples   = make([]f64, draws * dim, allocator),
 		allocator = allocator,
 	}
+	w.TEMP_GUARD(ignore = w.is_temp_allocator(allocator))
+	cuts := make([]f64, m.n_icpt, context.temp_allocator)
 	for s in 0 ..< draws {
 		th := r.samples[s * dim:(s + 1) * dim]
-		th[0] = _coef_prior_random(m.prior_intercept, 0)
-		for j in 0 ..< p {th[1 + j] = _coef_prior_random(m.prior, m.slope_scale[j])}
-		k := 1 + p
-		if family == .Gaussian {
-			th[k] = math.ln(_scale_prior_random(m.prior_sigma))
-			k += 1
+		if family == .Ordinal {
+			// iid draws, ordered: the prior restricted to ordered cutpoints
+			for &c in cuts {c = _coef_prior_random(m.prior_intercept, 0)}
+			_sort_f64(cuts)
+			th[0] = cuts[0]
+			for k in 1 ..< len(cuts) {th[k] = math.ln(cuts[k] - cuts[k - 1])}
+		} else {
+			th[0] = _coef_prior_random(m.prior_intercept, 0)
 		}
-		if m.n_groups > 0 {
-			th[k] = math.ln(_scale_prior_random(m.prior_tau))
-			for g in 0 ..< m.n_groups {th[k + 1 + g] = st.normal_random(st.STANDARD_NORMAL)}
+		b := m.slope_first
+		if m.prior.kind == .Horseshoe {
+			h := m.prior
+			for j in 0 ..< p {
+				th[b + j] = st.normal_random(st.STANDARD_NORMAL)
+				th[b + p + j] = math.ln(
+					_scale_prior_random({kind = .Half_T, scale = 1, df = h.df}),
+				)
+			}
+			th[b + 2 * p] = math.ln(
+				_scale_prior_random({kind = .Half_T, scale = h.scale, df = h.global_df}),
+			)
+			// c² ~ inverse gamma(ν/2, ν s²/2)
+			ia, ib := 0.5 * h.slab_df, 0.5 * h.slab_df * h.slab_scale * h.slab_scale
+			th[b + 2 * p + 1] = -math.ln(st.gamma_random(st.Gamma{ia, 1 / ib}))
+		} else {
+			for j in 0 ..< p {th[b + j] = _coef_prior_random(m.prior, m.slope_scale[j])}
+		}
+		if m.aux_first >= 0 {th[m.aux_first] = math.ln(_scale_prior_random(aux_prior))}
+		if m.nu_first >= 0 {th[m.nu_first] = math.ln(_scale_prior_random(m.prior_df))}
+		for t in m.terms {
+			d := t.d
+			for a in 0 ..< d {th[t.first + a] = math.ln(_scale_prior_random(m.prior_tau))}
+			// the canonical partial correlations of LKJ(η) are independent:
+			// (z + 1)/2 ~ beta(η + (d - 2 - j)/2) for the column j
+			kk := t.first + d
+			for i in 1 ..< d {
+				for j in 0 ..< i {
+					bb := m.lkj + f64(d - 2 - j) / 2
+					z := 2 * st.beta_random(st.Beta{bb, bb}) - 1
+					th[kk] = math.atanh(clamp(z, -1 + 1e-16, 1 - 1e-16))
+					kk += 1
+				}
+			}
+			for q in 0 ..< t.n_groups * d {th[kk + q] = st.normal_random(st.STANDARD_NORMAL)}
 		}
 	}
 	fit.sample = r
 	_glm_finish(&fit)
 	return fit, true
+}
+
+@(private = "file")
+_sort_f64 :: proc(x: []f64) {
+	for i in 1 ..< len(x) {
+		v := x[i]
+		j := i
+		for j > 0 && x[j - 1] > v {
+			x[j] = x[j - 1]
+			j -= 1
+		}
+		x[j] = v
+	}
 }
 
 // a draw from a proper coefficient prior; default_scale for .Default
@@ -232,6 +315,8 @@ _scale_prior_random :: proc(s: Scale_Prior) -> f64 {
 		return s.scale * st.exponential_random(st.Exponential{1})
 	case .Uniform:
 		return s.scale * rand.float64()
+	case .Gamma:
+		return st.gamma_random(st.Gamma{s.df, s.scale})
 	}
 	return math.nan_f64()
 }

@@ -132,7 +132,7 @@ The model of Maher (1982), in the Bayesian form of Baio and Blangiardo (2010), g
 - home goals ~ Poisson(exp(c + h + attack[home] - defence[away]))
 - away goals ~ Poisson(exp(c + attack[away] - defence[home]))
 
-The strengths come from N(0, τ_a²) and N(0, τ_d²). A team with few informative results is pulled toward the average, and how strongly is learned from the league: partial pooling. `bayes_glm` handles one grouping of intercepts. This model has two, a team's attack and its defence, entering every match twice. So it is written directly as a `Log_Density` with its gradient, the way any model can be given to `bayes.sample` (section 12 of the Bayesian guide):
+The strengths come from N(0, τ_a²) and N(0, τ_d²). A team with few informative results is pulled toward the average, and how strongly is learned from the league: partial pooling. The model could also be given to `bayes_glm`, with one row per team and match: a Poisson model of the goals on a home dummy, with two crossed group-level terms, the scoring team (attack) and the conceding team (defence, with the opposite sign). Here it is written directly as a `Log_Density` with its gradient, the way any model can be given to `bayes.sample` (section 12 of the Bayesian guide). Its parameters are then exactly the quantities of interest, and its likelihood loops over the 306 matches once:
 
 ```odin
 strength_log_density :: proc(x: []f64, grad: []f64, data: rawptr) -> f64 {

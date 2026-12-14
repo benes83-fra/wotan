@@ -8,7 +8,10 @@ The `bayes` package holds Bayesian inference in closed form:
 - **Approximation and model comparison:** the Laplace approximation, Pareto-smoothed importance sampling (PSIS), leave-one-out cross-validation (PSIS-LOO) and WAIC, as in R's loo package.
 - **Bayes factors:** the default Bayes factors of the t-test, correlation, proportion, contingency tables and linear regression, as in R's BayesFactor package, and bridge sampling of the evidence of any model from its posterior draws.
 - **Linear regression:** the conjugate normal-inverse-gamma linear model, and Bayesian model averaging over all subsets of predictors with g-priors, as in R's BAS package.
-- **Hierarchical models:** random-effects meta-analysis in closed form up to one integral, as R's bayesmeta, and Gaussian, binomial and Poisson GLMs with group-level intercepts sampled by NUTS, as R's rstanarm.
+- **Hierarchical models:** random-effects meta-analysis in closed form up to one integral, as R's bayesmeta. Bayesian GLMs sampled by NUTS, as R's rstanarm and brms:
+  - Gaussian, Student t, binomial, Poisson, negative binomial, gamma and ordinal families;
+  - varying intercepts and slopes with LKJ-correlated effects, for crossed and nested groupings;
+  - the regularized horseshoe for many predictors.
 - **Model checking and decisions:** posterior and prior predictive checks, LOO-PIT, the sampler's warnings (divergences, E-BFMI), simulation-based calibration, K-fold cross-validation, stacking and pseudo-BMA+ model weights, regions of practical equivalence, exact A/B comparisons of proportions and rates, and the Bayesian bootstrap.
 
 For the package at work on real data, from download to conclusions, see the [football example](e2e_football_guide.md): twenty Bundesliga seasons with a random-effects meta-analysis, Bayes factors, a hierarchical model sampled by NUTS, PSIS-LOO and posterior predictive simulation.
@@ -1123,6 +1126,7 @@ Given τ, everything is normal. The posterior is therefore exact up to one integ
 | `{kind = .Half_T, scale = s, df = ν}` | \|t_ν(0, s)\| |
 | `{kind = .Exponential, scale = s}` | exponential with mean s |
 | `{kind = .Uniform, scale = s}` | uniform on (0, s) |
+| `{kind = .Gamma, df = k, scale = s}` | gamma with shape k and scale s (mean k s); shape 2 keeps τ away from 0 (Chung et al. 2013) |
 | `{kind = .Improper_Uniform}` | flat on (0, ∞); needs k ≥ 3 (k ≥ 2 with a normal μ prior) |
 | `{kind = .Jeffreys}` | Jeffreys' prior √Σ (τ/(σ_i² + τ²))², improper; needs k ≥ 2 |
 
@@ -1167,38 +1171,62 @@ m, _ := by.bayes_meta(log_rr, se, {kind = .Half_Normal, scale = 0.5}, {0, 4})
 
 ### Bayesian GLMs
 
-`bayes_glm(x, y, p, family, options)` fits a generalized linear model by NUTS (section 12) with the analytic gradient, as R's rstanarm does with Stan. x is n x p, row-major, without the intercept column:
+`bayes_glm(x, y, p, family, options)` fits a generalized linear model by NUTS (section 12) with the analytic gradient, as R's rstanarm and brms do with Stan. x is n x p, row-major, without the intercept column:
 
 | `family` | Model | Options |
 |---|---|---|
 | `.Gaussian` | y ~ N(η, σ²) | σ's prior `prior_sigma` |
+| `.Student_T` | y ~ η + σ t_ν: regression robust to outliers | `prior_sigma`; ν's prior `prior_df` |
 | `.Binomial` | y ~ Binomial(trials, logit⁻¹ η) | `trials` (nil: y in {0, 1}) |
 | `.Poisson` | y ~ Poisson(e^η) | `offset`: log exposure |
+| `.Negative_Binomial` | y ~ NB(μ = e^η, φ): variance μ + μ²/φ, for overdispersed counts | `offset`; φ's prior `prior_aux` |
+| `.Gamma` | y ~ Gamma(shape a, mean e^η): variance μ²/a, for positive skewed values | a's prior `prior_aux` |
+| `.Ordinal` | P(y ≤ k) = logit⁻¹(c_k - η) for the categories y = 0 .. K-1 (cumulative logit, as R's `ordinal::clm`) | `categories` (0: max(y) + 1) |
 
-η = α + xβ + offset, plus u_g with `groups`.
+η = α + xβ + offset, plus the group-level terms. The ordinal model has the K-1 ordered cutpoints c_0 < ... < c_{K-2} in place of the intercept.
 
-`groups` gives each row a group 0 .. G-1. Each group gets its own intercept u_g ~ N(0, τ²), with `prior_tau` on τ: the varying-intercept model of rstanarm's `stan_glmer(y ~ x + (1 | g))`. The sampler works on u_g = τ z_g (non-centred), which avoids the funnel of section 12.
+**Group-level terms.** Each `Glm_Group_Term` in `terms` gives every row a group 0 .. G-1 with its own coefficients:
+- **A varying intercept** (unless `no_intercept`).
+- **Varying slopes:** for the predictor columns in `slopes`. The term `{groups = subject, slopes = {0}}` is lme4's `(1 + x | subject)`.
 
-The defaults are weakly informative and scaled to the data, as rstanarm's. With s_y = sd(y) for the Gaussian family and 1 otherwise:
-- **Intercept:** at the predictors' means, N(ȳ, (2.5 s_y)²) for the Gaussian family and N(0, 2.5²) otherwise.
+A group's d coefficients are u_g ~ N(0, Σ):
+- **Standard deviations:** Σ has τ_1 .. τ_d, each with the prior `prior_tau`.
+- **Correlations:** an LKJ(η) prior with η = `lkj` (default 1, uniform over correlation matrices; larger values pull toward independence).
+
+Several terms make crossed groupings, such as plates and samples, or nested ones, such as casks within batches: give each cask its own index. `groups` is shorthand for a first term with a varying intercept: the varying-intercept model of rstanarm's `stan_glmer(y ~ x + (1 | g))`.
+
+The sampler works on u_g = diag(τ) L z_g:
+- z_g is standard normal (non-centred), which avoids the funnel of section 12.
+- L is the Cholesky factor of the correlations, in Stan's parameterization.
+- Varying slopes multiply the uncentred predictors, so τ and the correlations read as lme4's.
+
+**Priors.** The defaults are weakly informative and scaled to the data, as rstanarm's. With s_y = sd(y) for the Gaussian and Student t families and 1 otherwise:
+- **Intercept:** at the predictors' means, N(ȳ, (2.5 s_y)²) for the identity link and N(0, 2.5²) otherwise.
+- **Cutpoints:** each Student t(3, 0, 2.5), as brms; ordered.
 - **Slopes:** N(0, (2.5 s_y / sd(x_j))²).
 - **σ and τ:** exponential with mean s_y.
+- **φ and a:** exponential with mean 1.
+- **ν:** gamma(2, rate 0.1), `{kind = .Gamma, df = 2, scale = 10}` (brms).
 
-`Coef_Prior` sets other priors: `.Normal`, `.Student_T` (df = 1 is the Cauchy) or `.Flat`. A `Scale_Prior` sets σ and τ.
+`Coef_Prior` sets other priors:
+- `.Normal`, `.Student_T` (df = 1 is the Cauchy) or `.Flat`;
+- `.Horseshoe` for the slopes: the regularized horseshoe (Piironen and Vehtari 2017) for many predictors of which few matter. It acts on the standardized slopes β_j sd(x_j) / s_y. Its fields `scale` (the global scale, 0.01), `df` (1), `global_df` (1), `slab_df` (4) and `slab_scale` (2.5) default to rstanarm's `hs()`. Piironen and Vehtari suggest the global scale p₀ / (p - p₀) / √n for p₀ relevant predictors, times σ / s_y for the Gaussian family.
+
+A `Scale_Prior` sets σ, φ, a, ν and τ.
 
 The result's `summary` has a `Chain_Summary` per parameter, on the natural scale. In order:
-- the intercept for the uncentred predictors;
-- the slopes;
-- σ (at `sigma_index`);
-- τ (at `tau_index`);
-- the group effects u_g (from `u_index`).
+- the intercept for the uncentred predictors (ordinal: the K-1 cutpoints);
+- the slopes, from `slope_index`;
+- σ (`sigma_index`), φ or a (`aux_index`), ν (`nu_index`);
+- with the horseshoe, its global scale τ and slab c (`hs_index`);
+- per group-level term, at the indices in `terms[t]` (a `Glm_Term_Index`): the d standard deviations (`tau`), the d(d-1)/2 correlations (`cor`) and the effects u_g (`u`, group by group). `tau_index` and `u_index` are the first term's.
 
 Other parts of the result:
 - **`draws`:** every draw of these parameters.
 - **`log_lik`:** the pointwise log likelihood, for `loo` and `waic` (section 14).
 - **`sample`:** the sampler's statistics.
-- **`bayes_glm_mean(fit, x_new, group)`:** draws of the mean response at x_new, for one group or for a new group.
-- **`bayes_glm_model` with `bayes_glm_log_density`:** the model as a log density, for `laplace` and `bridge_sampling`.
+- **`bayes_glm_mean(fit, x_new, group, more_groups)`:** draws of the mean response at x_new (ordinal: the expected category). The groups of the terms can be fitted groups or new ones (-1), whose effects are drawn from N(0, Σ).
+- **`bayes_glm_model` with `bayes_glm_log_density`:** the model as a log density, for `laplace` and `bridge_sampling`. `bayes_glm_natural(&model, x)` turns its parameters, such as a Laplace mode, into the natural ones above.
 
 **Challenger.** The O-rings of the 23 shuttle flights before 1986 failed more often in the cold. The night before the Challenger launch the forecast was 31 °F, far below any earlier launch:
 
@@ -1245,6 +1273,147 @@ What the comparison shows:
 - **τ:** its posterior mean is above the maximum-likelihood estimate. The posterior also averages over the uncertainty in the fixed effects, and τ's distribution is skewed to the right.
 - **Period:** LOO prefers the model with period, by 9.3 ± 8.2 in elpd (section 14).
 - **Herd 15 against a new herd:** herd 15, with 3 cases in 64 examinations over the four periods, has an incidence of 0.13 [0.05, 0.24] in period 1. A new herd's is 0.23 [0.05, 0.55], wider because its intercept is unknown.
+
+### More families
+
+**Overdispersed counts.** In MASS's quine data, 146 Australian schoolchildren's days absent vary far more than a Poisson model allows: their sd is 16.3 around a mean of 16.5. A negative binomial model on ethnicity, sex, age group and learner status:
+
+```odin
+nb, _ := by.bayes_glm(x, days, 6, .Negative_Binomial)    // 8 parameters, 0.4 s
+```
+
+| | rate ratio [95%] | `MASS::glm.nb` |
+|---|---|---|
+| not Aboriginal | 0.57 [0.42, 0.77] | 0.57 |
+| slow learner | 1.36 [0.93, 1.91] | 1.34 |
+| age group F3 against F0 | 1.47 [0.86, 2.34] | 1.43 |
+| φ | 1.21 [0.94, 1.53] | 1.27 |
+
+What the comparison shows:
+- **The Poisson model fails:** none of its replications reaches the data's spread (`ppc_stat` of the sd: p = 0.000 against the negative binomial's 0.764). LOO prefers the negative binomial by 640 ± 98 in elpd.
+- **The coefficients:** they agree with `glm.nb`. The posterior of φ lies a little below the maximum-likelihood estimate, as posteriors of dispersion parameters tend to in small samples.
+
+**Positive, skewed values.** Daily ozone in New York (R's airquality, the 116 days with ozone measured) against temperature and wind, with a gamma model and log link:
+
+```odin
+g, _ := by.bayes_glm(x, ozone, 2, .Gamma)
+m := by.bayes_glm_mean(g, []f64{90, 5})    // 90 °F, 5 mph
+```
+
+- **Temperature:** each °F multiplies the mean ozone by 1.051 [1.039, 1.063].
+- **Wind:** each mph multiplies it by 0.943 [0.914, 0.971].
+- **Shape:** a = 3.6 [2.8, 4.6], a coefficient of variation of about 0.5.
+- **A hot, calm day** (90 °F, 5 mph) has mean ozone 85.5 [71.9, 100.6] ppb. Maximum likelihood gives the same coefficients, 1.051 and 0.942.
+
+**Outliers.** Brownlee's stack loss data (R's stackloss: 21 days of a plant oxidizing ammonia) has a few days that least squares fits badly. The Student t model lets the data choose how heavy the tails are:
+
+```odin
+t, _ := by.bayes_glm(x, loss, 3, .Student_T)
+```
+
+| | Student t | Gaussian |
+|---|---|---|
+| air flow | 0.76 [0.47, 1.04] | 0.72 [0.43, 1.02] |
+| water temperature | 1.12 [0.32, 1.95] | 1.28 [0.47, 2.06] |
+| acid concentration | -0.14 [-0.45, 0.17] | -0.16 [-0.49, 0.17] |
+
+What the posterior says:
+- **The degrees of freedom:** ν has median 15.6, and P(ν < 10) = 0.29. 21 days cannot tell heavy tails from light ones.
+- **The coefficients** move little, and LOO sees no difference (0.3 ± 0.6).
+- **The advantage:** the t model adapts on its own, with no need to decide beforehand which days are outliers.
+
+**Ordered categories.** In the wine data of R's ordinal package, judges rated the bitterness of wines from 1 to 5. The wines were made at a cold or warm temperature, with or without skin contact. The cumulative logit model (`y` holds the ratings minus 1):
+
+```odin
+o, _ := by.bayes_glm(x, rating, 2, .Ordinal)
+```
+
+| | posterior mean [95%] | `ordinal::clm` |
+|---|---|---|
+| warm | 2.49 [1.49, 3.60] | 2.50 |
+| contact | 1.51 [0.54, 2.47] | 1.53 |
+| cutpoints | -1.37, 1.23, 3.43, 5.01 | -1.34, 1.25, 3.47, 5.01 |
+
+The category probabilities:
+- **Cold, without contact:** the ratings 1 to 5 have probabilities 0.22, 0.55, 0.20, 0.03 and 0.01.
+- **Warm, with contact:** they have 0.01, 0.06, 0.30, 0.36 and 0.28.
+
+The judges differ, so a varying intercept per judge (`terms = {{groups = judge}}`) gives τ = 1.23 [0.50, 2.29]. The effects grow to 2.98 (warm) and 1.79 (contact), as they do in `ordinal::clmm`: the judges' scatter had attenuated them.
+
+### Varying slopes, crossed and nested groups
+
+**Varying slopes.** In lme4's sleepstudy, 18 subjects' reaction times were measured on 10 days of sleep deprivation. Each subject gets an intercept and a slope, with a correlation:
+
+```odin
+terms := []by.Glm_Group_Term{{groups = subject, slopes = []int{0}}}    // (1 + days | subject)
+fit, _ := by.bayes_glm(days, reaction, 1, .Gaussian, {terms = terms})  // 42 parameters, 0.9 s
+```
+
+| | posterior mean [95%] | lme4 (REML) |
+|---|---|---|
+| intercept | 251.2 [236.6, 266.0] | 251.4 |
+| days | 10.5 [7.2, 13.9] | 10.5 |
+| τ intercept | 26.3 [15.2, 41.7] | 24.7 |
+| τ days | 6.5 [4.2, 9.8] | 5.9 |
+| correlation | 0.09 [-0.47, 0.68] | 0.07 |
+| σ | 25.9 [23.0, 29.0] | 25.6 |
+
+The posterior widths differ from lme4's:
+- **The correlation:** with 18 subjects it is barely determined; lme4 reports only its point estimate.
+- **Subject 308:** a slope of 19.6 ms per day and an intercept of 254.0 (lme4: 19.7, 253.7).
+- **Predictions at day 9:** subject 308's mean response is 430 [402, 459] ms. A new subject's is 346 [206, 486] ms, wide because the new subject's correlated intercept and slope are drawn from the fitted N(0, Σ).
+
+**Crossed groupings.** In lme4's Penicillin data, the potency of 6 penicillin samples was measured by the diameter of the zone of inhibition on 24 plates, every sample on every plate. Plates and samples are crossed:
+
+```odin
+terms := []by.Glm_Group_Term{{groups = plate}, {groups = sample}}
+fit, _ := by.bayes_glm(nil, diameter, 0, .Gaussian, {terms = terms})
+```
+
+- **The plates:** τ_plate = 0.89 [0.65, 1.24] (lme4 0.85).
+- **The samples:** τ_sample = 2.21 [1.18, 4.24] (lme4 1.93). With only 6 samples it is uncertain, and its distribution is skewed to the right.
+- **Residual:** σ = 0.555 [0.489, 0.630] (lme4 0.550).
+
+**Nested groupings.** In lme4's Pastes, two casks were chosen from each of 10 deliveries (batches) of a chemical paste, and each cask was assayed twice. Casks are nested in batches: number the 30 casks 0 .. 29 across the batches, and give batch and cask a term each:
+
+| | posterior mean [95%] | lme4 (REML) |
+|---|---|---|
+| τ batch | 1.29 [0.04, 3.30] | 1.29 |
+| τ cask within batch | 3.06 [2.26, 4.18] | 2.90 |
+| σ | 0.85 [0.66, 1.11] | 0.82 |
+
+The casks hold 0.77 [0.39, 0.96] of the variance. The batches add little, and their τ reaches down to 0.
+
+That near-zero τ is a funnel (section 12). With the default target acceptance of 0.8, NUTS reports 182 divergent transitions (section 18). With `sample = {target_accept = 0.99, draws = 2000}` there are none, and every R-hat is at most 1.009. Above are the numbers of that run.
+
+### Many predictors: the horseshoe
+
+UScrime (MASS) has the crime rates of 47 US states in 1960 with 15 predictors. Many are related, such as police spending in 1959 and 1960. The regularized horseshoe shrinks predictors that do not help to near zero and leaves strong ones alone. Here the global scale assumes about 3 relevant predictors, with p₀ / (p - p₀) / √n · σ / s_y ≈ 3/12/√47 · 0.5:
+
+```odin
+o := by.Bayes_Glm_Options{
+    prior  = {kind = .Horseshoe, scale = 3.0 / 12 / math.sqrt(47.0) * 0.5},
+    sample = {target_accept = 0.99},    // rstanarm's advice for the horseshoe
+}
+fit, _ := by.bayes_glm(x, log_crime, 15, .Gaussian, o)    // 34 parameters, 2.3 s
+```
+
+Standardized slopes (per sd of the predictor, in sd of log crime):
+
+| predictor | horseshoe | default priors |
+|---|---|---|
+| Po1, police spending 1960 | 0.52 [-0.08, 1.15] | 1.15 [-0.38, 2.71] |
+| Po2, police spending 1959 | 0.23 [-0.25, 0.99] | -0.53 [-2.09, 1.08] |
+| Ineq, income inequality | 0.42 [-0.01, 0.96] | 0.78 [0.29, 1.26] |
+| Ed, schooling | 0.20 [-0.05, 0.65] | 0.58 [0.20, 0.98] |
+| M, young men | 0.16 [-0.03, 0.48] | 0.35 [0.07, 0.64] |
+| Prob, probability of prison | -0.14 [-0.44, 0.03] | -0.33 [-0.62, -0.05] |
+| the other 9 | between -0.01 and 0.11 | between -0.19 and 0.40 |
+
+What the shrinkage does:
+- **The nearly collinear police spendings:** under the default priors they have estimates of opposite signs. The horseshoe gives both the same sign, most of the weight on 1960's.
+- **Prediction:** LOO is the same for both (-0.4 ± 4.3). With 12.2 effective parameters against 17.9 the horseshoe says it more simply.
+
 
 ## 18. Checking models and making decisions
 
@@ -1550,6 +1719,26 @@ The interval integrals evaluate the noncentral t density far in its tails, where
 
 `bayes_glm_test` checks these with tolerances of 1e-10 (meta-analysis) and 4.5 Monte Carlo standard errors, together with the pointwise log likelihood, `loo`, predictions for a group and a new group, and `ok = false` for invalid input.
 
+**GLM families, group-level terms and the horseshoe:**
+- **The log density** of 12 models at 3 random points each agrees within 5.6e-15 with an independent mpmath computation, with every constant. The models:
+  - negative binomial (quine, and epil with subject intercepts);
+  - gamma (airquality);
+  - Student t (stackloss, with default and other priors);
+  - ordinal (wine, with and without judges);
+  - varying intercepts and slopes (sleepstudy), crossed groups (Penicillin), nested groups (Pastes);
+  - three LKJ(2)-correlated coefficients per subject (epil, Poisson);
+  - the horseshoe (UScrime).
+- **How the reference differs:** it takes the LKJ density on the correlation matrix, with the Jacobian of the parameterization computed numerically; wotan uses the density of the Cholesky factor. The normalizing constant was checked against direct integration over the correlations in 2 and 3 dimensions, within 1e-11.
+- **Gradients and conversions:** the gradients agree with central differences within 2e-7, and `bayes_glm_natural` agrees with the reference's natural parameters within 5.5e-15.
+- **NUTS:** six fits agree with reference posteriors within 2.4 Monte Carlo errors in all means and standard deviations, with no divergences and every R-hat below 1.01:
+  - the negative binomial, gamma, Student t and ordinal models, against importance sampling with 1 million draws and effective sample sizes of 386 000 or more;
+  - sleepstudy and Penicillin, against the exact normal posterior of the coefficients and group effects given the variance parameters, averaged over those by importance sampling.
+- **Predictions:** replicated counts and values of the negative binomial, gamma and ordinal models match their expectations over the draws. A new sleepstudy subject's predictions have the variance and covariance implied by the fitted τ and correlation.
+- **Prior draws:** they have the priors' moments: LKJ(2) correlations in 3 dimensions with variance 1/6, ordered cutpoints, gamma ν.
+- **Meta-analysis:** `bayes_meta` with a gamma prior on τ agrees with B7's 22-digit reference within 6.4e-15.
+
+`bayes_glm2_test` checks these, the horseshoe and Pastes without sampler warnings at target acceptance 0.99, and `ok = false` for invalid input.
+
 **Predictive checks, model weights and decisions:**
 - **A/B comparisons:** P(B > A) and both expected losses for six pairs of beta posteriors (cbpp's periods, the BCG and Salk vaccine trials) and three of gamma posteriors (the British doctors). The reference is 30-digit quadrature of P(B > x) against A's density, and of the losses as ∫ f_B(x) ∫₀ˣ F_A(u) du dx (wotan uses the identity E[B 1(B > A)] = E[B] P(B' > A)). For the Salk trial's large counts it is Evan Miller's closed-form sum. All agree within 7e-13, including probabilities of 1e-10 and their complements.
 - **K-fold and LOO:** `kfold` with the exact Student t predictive densities of four linear models of Swiss fertility, for leave-one-out and five folds. These were compared with 30-digit references that solve each training set's normal equations: all 376 pointwise values, the totals and the standard errors are within 1.6e-15.
@@ -1705,18 +1894,22 @@ Each returns `(log_bf, ok)`: the natural log of BF₁₀, the alternative over t
 | `bayes_meta_mu_pdf/_cdf/_quantile`, `bayes_meta_predictive_pdf/_cdf/_quantile` | μ's posterior, a new study's effect |
 | `bayes_meta_theta_pdf/_cdf/_quantile(m, i, x or p)` | study i's effect |
 | `bayes_meta_destroy(&m)` | frees it |
-| `bayes_glm(x, y, p, family, options = Bayes_Glm_Options{}, allocator)` | `(Bayes_Glm, ok)`: `summary` and `draws` of the natural parameters (intercept, slopes, σ at `sigma_index`, τ at `tau_index`, u_g from `u_index`), `log_lik` (S x n), `sample`; family `.Gaussian`, `.Binomial` or `.Poisson` |
-| `bayes_glm_mean(fit, x_new, group = -1, allocator)` | draws of the mean response; group -1 is a new group |
+| `bayes_glm(x, y, p, family: Glm_Family, options = Bayes_Glm_Options{}, allocator)` | `(Bayes_Glm, ok)`: `summary` and `draws` of the natural parameters (intercept or cutpoints, slopes from `slope_index`, `sigma_index`, `aux_index`, `nu_index`, `hs_index`, per term `terms[t]`), `log_lik` (S x n), `sample` |
+| `bayes_glm_mean(fit, x_new, group = -1, more_groups = nil, allocator)` | draws of the mean response; -1 is a new group, its effects drawn from N(0, Σ) |
 | `bayes_glm_destroy(&fit)` | frees it |
 | `bayes_glm_model(x, y, p, family, options, allocator)` | `(Bayes_Glm_Model, ok)`: the model alone; free with `bayes_glm_model_destroy` |
 | `bayes_glm_log_density` | its `Log_Density` (data: `^Bayes_Glm_Model`), for `sample`, `laplace`, `bridge_sampling` |
+| `bayes_glm_natural(&model, x, allocator)` | the natural parameters at internal parameters x, in the layout of `draws`; `delete` them |
 
 | Type | Fields |
 |---|---|
-| `Scale_Prior` | `kind` (`.Half_Normal`, `.Half_Cauchy`, `.Half_T`, `.Exponential`, `.Uniform`, `.Improper_Uniform`, `.Jeffreys`), `scale`, `df`; in `bayes_glm` scale 0 is the default exponential |
+| `Glm_Family` | `.Gaussian`, `.Binomial`, `.Poisson`, `.Negative_Binomial`, `.Gamma`, `.Student_T`, `.Ordinal` |
+| `Scale_Prior` | `kind` (`.Half_Normal`, `.Half_Cauchy`, `.Half_T`, `.Exponential`, `.Uniform`, `.Gamma` (shape `df`), `.Improper_Uniform`, `.Jeffreys`), `scale`, `df`; in `bayes_glm` scale 0 is the family's default |
 | `Mu_Prior` | `mean`, `sd`; sd = 0 is flat |
-| `Coef_Prior` | `kind` (`.Default`, `.Normal`, `.Student_T`, `.Flat`), `loc`, `scale`, `df` |
-| `Bayes_Glm_Options` | `trials`, `offset`, `groups`, `prior`, `prior_intercept`, `prior_sigma`, `prior_tau`, `sample` (`Sample_Options`) |
+| `Coef_Prior` | `kind` (`.Default`, `.Normal`, `.Student_T`, `.Flat`, `.Horseshoe`), `loc`, `scale`, `df`; horseshoe also `global_df`, `slab_df`, `slab_scale` |
+| `Glm_Group_Term` | `groups` (0 .. G-1 per row), `no_intercept`, `slopes` (predictor columns) |
+| `Glm_Term_Index` | `tau`, `cor` (-1 for one coefficient), `u` (group-major), `d`, `n_groups`, `intercept`, `slopes` |
+| `Bayes_Glm_Options` | `trials`, `offset`, `groups`, `terms`, `prior`, `prior_intercept`, `prior_sigma`, `prior_aux`, `prior_df`, `prior_tau`, `lkj`, `categories`, `sample` (`Sample_Options`) |
 
 ### Predictive checks, model weights and decisions
 
@@ -1743,7 +1936,7 @@ Each returns `(log_bf, ok)`: the natural log of BF₁₀, the alternative over t
 
 | Type | Fields |
 |---|---|
-| `Glm_New_Data` | `groups` (a fitted group, ≥ G a new shared group, -1 a new group per row; nil = -1), `trials`, `offset` |
+| `Glm_New_Data` | `groups` (the first term's: a fitted group, ≥ G a new shared group, -1 a new group per row; nil = -1), `more_groups` (the further terms'), `trials`, `offset` |
 | `Ppc_Stat` | `proc(y: []f64, data: rawptr) -> f64` |
 | `Sbc_Model` | `dim`, `n`, `data`, `prior(theta, data)`, `simulate(theta, y, data)`, `posterior(y, data, allocator) -> (draws S x dim, ok)` |
 | `Kfold_Fit` | `proc(train, test: []int, data: rawptr, allocator) -> (log_lik S x len(test), ok)` |
