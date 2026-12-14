@@ -517,7 +517,7 @@ G_Prior_Kind :: enum {
 	Fixed_g, // a fixed g
 }
 
-// The prior on g in β | g, σ ~ N(0, g σ² n (XᵀX)⁻¹) for the centred
+// The prior on g in β | g, σ ~ N(0, g σ² (XᵀX)⁻¹) for the centred
 // predictors; the intercept and σ have the usual flat and 1/σ priors.
 G_Prior :: struct {
 	kind: G_Prior_Kind,
@@ -547,29 +547,69 @@ HYPER_G_N :: G_Prior {
 // False for p < 1, n ≤ p + 1, R² outside [0, 1), or a prior parameter out
 // of range (r ≤ 0, a ≤ 2, g ≤ 0).
 regression_bf_r2 :: proc(r2: f64, n, p: int, prior := ZELLNER_SIOW) -> (log_bf: f64, ok: bool) {
-	if p < 1 || n <= p + 1 || !(r2 >= 0 && r2 < 1) {return}
-	rg := _Reg {
+	rg := _reg_init(r2, n, p, prior) or_return
+	return _reg_log_bf(&rg), true
+}
+
+// true when the prior's parameter is in range
+@(private)
+_g_prior_ok :: proc(prior: G_Prior) -> bool {
+	switch prior.kind {
+	case .Fixed_g:
+		return prior.g > 0 && !math.is_inf(prior.g)
+	case .Zellner_Siow:
+		return prior.r > 0 && !math.is_inf(prior.r)
+	case .Hyper_g, .Hyper_g_n:
+		return prior.a > 2 && !math.is_inf(prior.a)
+	}
+	return false
+}
+
+// the integrand's constants for a model with p predictors and R² r2
+@(private)
+_reg_init :: proc(r2: f64, n, p: int, prior: G_Prior) -> (rg: _Reg, ok: bool) {
+	if p < 1 || n <= p + 1 || !(r2 >= 0 && r2 < 1) || !_g_prior_ok(prior) {return}
+	rg = _Reg {
 		n     = f64(n),
 		p     = f64(p),
 		l1mr2 = math.log1p(-r2),
 		prior = prior,
 	}
-	switch prior.kind {
-	case .Fixed_g:
-		if !(prior.g > 0) || math.is_inf(prior.g) {return}
-		return _reg_lik(&rg, math.ln(prior.g)), true
+	#partial switch prior.kind {
 	case .Zellner_Siow:
-		if !(prior.r > 0) || math.is_inf(prior.r) {return}
 		rg.s = prior.r * prior.r * rg.n / 2
 		rg.lc = 0.5 * math.ln(rg.s) - 0.5 * math.ln(math.PI)
 	case .Hyper_g, .Hyper_g_n:
-		if !(prior.a > 2) || math.is_inf(prior.a) {return}
 		rg.lc = math.ln(0.5 * (prior.a - 2))
 		if prior.kind == .Hyper_g_n {rg.lc -= math.ln(rg.n)}
 	}
 	// the likelihood ratio peaks near g = R² / (1 - R²) n / p
-	guess := math.ln(max(r2 / (1 - r2) * rg.n / rg.p, 1))
-	return st.log_integrate(_reg_log, &rg, math.NEG_INF_F64, math.INF_F64, guess, 1), true
+	rg.guess = math.ln(max(r2 / (1 - r2) * rg.n / rg.p, 1))
+	return rg, true
+}
+
+@(private)
+_reg_log_bf :: proc(rg: ^_Reg) -> f64 {
+	if rg.prior.kind == .Fixed_g {return _reg_lik(rg, math.ln(rg.prior.g))}
+	rg.moment = 0
+	return st.log_integrate(_reg_log, rg, math.NEG_INF_F64, math.INF_F64, rg.guess, 1)
+}
+
+// The posterior moments E[s] and E[s²] of the shrinkage factor s = g/(1 + g)
+// (the posterior mean of β is E[s] times the least-squares estimate), given
+// the model's log Bayes factor
+@(private)
+_reg_shrinkage :: proc(rg: ^_Reg, log_bf: f64) -> (es, es2: f64) {
+	if rg.prior.kind == .Fixed_g {
+		s := rg.prior.g / (1 + rg.prior.g)
+		return s, s * s
+	}
+	rg.moment = 1
+	l1 := st.log_integrate(_reg_log, rg, math.NEG_INF_F64, math.INF_F64, rg.guess, 1)
+	rg.moment = 2
+	l2 := st.log_integrate(_reg_log, rg, math.NEG_INF_F64, math.INF_F64, rg.guess, 1)
+	rg.moment = 0
+	return min(1, math.exp(l1 - log_bf)), min(1, math.exp(l2 - log_bf))
 }
 
 // The regression Bayes factor from data: x is n x p row-major without the
@@ -615,10 +655,12 @@ regression_bf :: proc(
 	return log_bf, r2, ok
 }
 
-@(private = "file")
+@(private)
 _Reg :: struct {
 	n, p, l1mr2: f64,
 	s, lc:       f64, // Zellner-Siow rate, log prior constant
+	guess:       f64, // near the mode in ln g
+	moment:      f64, // the integrand carries s^moment, s = g/(1 + g)
 	prior:       G_Prior,
 }
 
@@ -643,5 +685,6 @@ _reg_log :: proc(data: rawptr, u: f64) -> f64 {
 	case .Hyper_g_n:
 		lp = rg.lc - 0.5 * rg.prior.a * _log1pexp(u - math.ln(rg.n)) + u
 	}
+	if rg.moment != 0 {lp += rg.moment * (u - _log1pexp(u))}
 	return _reg_lik(rg, u) + lp
 }

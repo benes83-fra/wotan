@@ -7,6 +7,7 @@ The `bayes` package holds Bayesian inference in closed form:
 - **MCMC sampling** from any posterior given by its log density: the no-U-turn sampler (NUTS) with Stan's adaptation, adaptive random-walk Metropolis and slice sampling, with chains in parallel.
 - **Approximation and model comparison:** the Laplace approximation, Pareto-smoothed importance sampling (PSIS), leave-one-out cross-validation (PSIS-LOO) and WAIC, as in R's loo package.
 - **Bayes factors:** the default Bayes factors of the t-test, correlation, proportion, contingency tables and linear regression, as in R's BayesFactor package, and bridge sampling of the evidence of any model from its posterior draws.
+- **Linear regression:** the conjugate normal-inverse-gamma linear model, and Bayesian model averaging over all subsets of predictors with g-priors, as in R's BAS package.
 
 The distributions it returns are those of the `stats` package. A posterior is an ordinary `st.Beta`, `st.Gamma` or `st.Scaled_T` value, so its density, tails, quantiles and draws are the procedures of the [statistics guide](stats_guide.md).
 
@@ -27,8 +28,9 @@ The distributions it returns are those of the `stats` package. A posterior is an
 13. [The Laplace approximation and importance sampling](#13-the-laplace-approximation-and-importance-sampling)
 14. [Comparing models by prediction: LOO and WAIC](#14-comparing-models-by-prediction-loo-and-waic)
 15. [Bayes factors for common tests](#15-bayes-factors-for-common-tests)
-16. [Accuracy and validation](#16-accuracy-and-validation)
-17. [Quick reference](#17-quick-reference)
+16. [Linear regression and model averaging](#16-linear-regression-and-model-averaging)
+17. [Accuracy and validation](#17-accuracy-and-validation)
+18. [Quick reference](#18-quick-reference)
 
 ## 1. Setup
 
@@ -885,7 +887,7 @@ Women applied mostly to the departments that admitted few applicants of either s
 
 `regression_bf(x, y, p)` compares a linear model with `p` predictors and an intercept against the intercept-only model. `x` is n x p, row-major, without the intercept column; the procedure also returns R². `regression_bf_r2(r2, n, p)` does the same from a published R². Two models compare by the difference of their log Bayes factors.
 
-The prior on the coefficients is β | g, σ ~ N(0, g σ² n (XᵀX)⁻¹) for the centred predictors. The `G_Prior` sets the distribution of g:
+The prior on the coefficients is β | g, σ ~ N(0, g σ² (XᵀX)⁻¹) for the centred predictors. The `G_Prior` sets the distribution of g:
 
 | `G_Prior` | g | |
 |---|---|---|
@@ -950,7 +952,146 @@ Bayes factor 1.33e+11 (exact 1.32e+11)
 
 The bridge estimates are within their estimated errors of the exact evidences, and the Bayes factor for a new mean from 1899 is section 9's. The normal proposal suits posteriors that are roughly normal on the sampling scale. For heavy tails, many modes or hundreds of parameters, check the estimate with a second run or another seed.
 
-## 16. Accuracy and validation
+## 16. Linear regression and model averaging
+
+### The conjugate linear model
+
+`linear_posterior(x, y, k, prior)` fits y = Xβ + ε, ε ~ N(0, σ² I), with the conjugate normal-inverse-gamma prior:
+
+- σ² ~ Inverse_Gamma{alpha, beta};
+- β | σ² ~ N(mean, σ² precision⁻¹).
+
+`x` is the full n x k design matrix, row-major. Include a column of ones for an intercept. A precision of nil (or zero) is flat, and `alpha = beta = 0` gives p(σ²) ∝ 1/σ². The zero value `Linear_Prior{}` is therefore the reference prior p(β, σ²) ∝ 1/σ².
+
+The posterior has the same form, so all of it is exact:
+
+| Field or procedure | Distribution |
+|---|---|
+| `post.coefficients` | β: `st.Mv_T` with 2αn degrees of freedom |
+| `post.variance` | σ²: `st.Inverse_Gamma{αn, βn}` |
+| `linear_coefficient(post, j)` | one coefficient: `st.Scaled_T` |
+| `linear_mean_response(post, x_new)` | the regression line at x_new: `st.Scaled_T` |
+| `linear_predictive(post, x_new)` | a new observation at x_new: `st.Scaled_T` |
+| `linear_log_evidence(x, y, k, prior)` | log p(y), for a proper prior |
+
+Under the reference prior, the posterior mean is the least-squares estimate. The equal-tailed intervals are the classical t confidence and prediction intervals. Swiss fertility in 1888 on the five predictors of section 15:
+
+```odin
+// x: 47 x 6, a column of ones and the five predictors; y: fertility
+post, _ := by.linear_posterior(x, y, 6)
+defer by.linear_posterior_destroy(&post)
+for j in 0 ..< 6 {
+    c := by.linear_coefficient(post, j)
+    fmt.printf("%-17s %8.3f  [%8.3f, %8.3f]\n", names[j], c.loc,
+               st.scaled_t_ppf(c, 0.025), st.scaled_t_ppf(c, 0.975))
+}
+pr := by.linear_predictive(post, []f64{1, 50, 15, 10, 40, 20})
+```
+
+```
+intercept           66.915  [  45.294,   88.536]
+agriculture         -0.172  [  -0.314,   -0.030]
+examination         -0.258  [  -0.771,    0.255]
+education           -0.871  [  -1.241,   -0.501]
+catholic             0.104  [   0.033,    0.175]
+infant mortality     1.077  [   0.306,    1.848]
+```
+
+A province with 50% in agriculture, 15% top examination marks, 10% beyond primary school, 40% Catholics and 20% infant mortality is predicted at 71.4. Its 95% predictive interval is [56.8, 86.1]. The interval for the mean fertility of such provinces is [69.2, 73.7], much narrower.
+
+With a prior on the slopes, each N(0, σ²), and σ² ~ Inverse_Gamma{2, 50}, the intervals narrow slightly. The data dominate this prior:
+
+```odin
+prec := make([]f64, 36)        // 6 x 6, the intercept's row and column stay 0: flat
+for j in 1 ..< 6 {prec[j * 6 + j] = 1}
+post, _ := by.linear_posterior(x, y, 6, {precision = prec, alpha = 2, beta = 50})
+```
+
+```
+education           -0.871  [  -1.211,   -0.530]
+infant mortality     1.074  [   0.364,    1.784]
+```
+
+A posterior is the prior for more data. Its fields `mean`, `precision`, `alpha` and `beta` form a `Linear_Prior`, and updating in batches gives the posterior of all the data:
+
+```odin
+first, _ := by.linear_posterior(x[:30 * 6], y[:30], 6, prior)
+both, _ := by.linear_posterior(x[30 * 6:], y[30:], 6,
+                               {first.mean, first.precision, first.alpha, first.beta})
+```
+
+The mean and scale come from a QR factorization of x stacked on the prior's Cholesky factor, never from XᵀX. Under the reference prior they are as accurate as least squares: on NIST's ill-conditioned Longley data they reproduce the certified values to 13 digits.
+
+The evidence `linear_log_evidence` needs a proper prior: a positive definite precision, alpha > 0 and beta > 0. Comparing models with different predictors by these evidences makes the result depend on the priors chosen for each. The g-priors of `regression_bf` and `regression_bma` choose them in a consistent way.
+
+### Model averaging
+
+Which predictors matter, when many models fit about equally well? `regression_bma` gives every subset of the p predictors a posterior probability: its prior times its Bayes factor against the intercept-only model, with the g-prior of `regression_bf`. Averaging over the models gives these quantities:
+- **`inclusion`:** each predictor's posterior inclusion probability, P(β_j ≠ 0 | y).
+- **`mean`, `sd`, `covariance`:** the posterior moments of the coefficients, with β_j = 0 in the models without j.
+- **`sigma2`, `intercept`, `intercept_sd`:** E[σ²], and the moments of the intercept for the uncentred predictors.
+- **`models`:** the most probable models with their R², Bayes factors, prior and posterior probabilities, and shrinkage E[g/(1 + g) | y]. The posterior mean of the coefficients is the shrinkage times least squares.
+- **`bma_predict(res, x_new)`:** the mean and standard deviation of a new observation.
+- **`bma_median_model(res)`:** the predictors with inclusion probability above 1/2 (Barbieri and Berger 2004).
+
+Every model's moments are exact (one-dimensional integrals over g). Up to 20 predictors every model is enumerated, in parallel. Beyond, MC3 (Madigan and York 1995) walks the model space by adding, dropping or swapping one predictor. Its averages use the visited models with their exact Bayes factors, renormalized.
+
+The prior on the models matters:
+
+| `Model_Prior` | Prior |
+|---|---|
+| `BETA_BINOMIAL` (default) | beta-binomial(1, 1): every number of predictors equally likely, as R's BAS package |
+| `UNIFORM_MODELS` | every model equally likely, as BayesFactor's `regressionBF` |
+| `{kind = .Bernoulli, p = ...}` | each predictor in with probability p |
+| `{kind = .Beta_Binomial, a = ..., b = ...}` | other beta-binomials |
+
+The uniform prior favours middle-sized models, because there are many more of them: with 15 predictors, 6435 models have 7 predictors and one has all 15. The beta-binomial(1, 1) gives each size the same total probability, 1/16. That guards against including predictors only because there are many of them (Scott and Berger 2010).
+
+The crime rates of 47 US states in 1960 (MASS's UScrime), on the logs of 15 predictors, are the example of Raftery, Madigan and Hoeting's 1997 paper on model averaging:
+
+```odin
+// x: 47 x 15, row-major; y: log crime rate
+res, _ := by.regression_bma(x, y, 15)                                  // 32768 models, 0.3 s
+defer by.bma_destroy(&res)
+uni, _ := by.regression_bma(x, y, 15, model_prior = by.UNIFORM_MODELS)
+defer by.bma_destroy(&uni)
+```
+
+| Predictor | | inclusion, beta-binomial | inclusion, uniform | mean | sd |
+|---|---|---|---|---|---|
+| Ineq | income inequality | 0.996 | 0.995 | 1.389 | 0.383 |
+| Ed | years of schooling | 0.972 | 0.968 | 1.851 | 0.654 |
+| Prob | probability of imprisonment | 0.916 | 0.890 | -0.230 | 0.119 |
+| M | young men per 1000 | 0.893 | 0.844 | 1.202 | 0.643 |
+| NW | non-white per 1000 | 0.783 | 0.687 | 0.075 | 0.056 |
+| U2 | unemployment, men 35-39 | 0.725 | 0.608 | 0.262 | 0.240 |
+| Po1 | police spending 1960 | 0.723 | 0.663 | 0.602 | 0.588 |
+| GDP | wealth | 0.561 | 0.375 | 0.326 | 0.424 |
+| Po2 | police spending 1959 | 0.555 | 0.464 | 0.245 | 0.587 |
+| Time | time served | 0.555 | 0.380 | -0.129 | 0.181 |
+| Pop | state population | 0.549 | 0.383 | -0.034 | 0.047 |
+| So | southern state | 0.438 | 0.293 | 0.041 | 0.104 |
+| U1 | unemployment, men 14-24 | 0.436 | 0.270 | -0.059 | 0.232 |
+| M.F | men per 1000 women | 0.426 | 0.225 | -0.494 | 1.415 |
+| LF | labour force participation | 0.405 | 0.223 | 0.164 | 0.477 |
+
+Mean and sd are under the beta-binomial prior. What the data show:
+- **The clear predictors:** inequality, education, the probability of imprisonment and the share of young men are in under either prior. Higher inequality and more young men go with more crime; a higher chance of prison goes with less.
+- **Police spending:** the two years are nearly the same variable (correlation 0.99). Together they are in, but the data cannot say which: Po1 0.72, Po2 0.56, each with a wide sd.
+- **No single best model:** under the uniform prior the most probable model, M Ed Po1 NW U2 Ineq Prob Time, has probability 0.015. The ten best together have 0.09. Under the beta-binomial prior the single most probable model is the full one, with 0.04, because it alone carries its size's 1/16. Any one selected model would understate the uncertainty.
+- **The median model:** M Ed Po1 NW U2 Ineq Prob under the uniform prior, its second most probable model. Under the beta-binomial prior it adds Po2, Pop, GDP and Time.
+
+The prediction for the first state is 6.673 ± 0.215 on the log scale, as observed. Its sd includes σ and the uncertainty about which predictors are in.
+
+MC3 is the method beyond 20 predictors; it can be tried here, where enumeration gives the exact answer:
+
+```odin
+res, _ := by.regression_bma(x, y, 15, options = {method = .Mc3})   // 20 000 steps
+```
+
+In 0.15 s it visits about 6000 of the 32768 models and finds the same most probable model. Its inclusion probabilities are within 0.023 of the exact ones. `Bma_Options` sets the method, the number of steps and how many models the result lists (`top`, default 100; -1 lists all). MC3 draws from `context.random_generator`: a seeded generator repeats the result. Enumeration is identical with any number of threads.
+
+## 17. Accuracy and validation
 
 Everything was compared with mpmath at 40 digits, using the closed forms of the models (Murphy's "Conjugate Bayesian analysis of the Gaussian distribution", Gelman et al.'s *Bayesian Data Analysis*). The data were the series of this guide.
 
@@ -1048,7 +1189,17 @@ The interval integrals evaluate the noncentral t density far in its tails, where
 
 `bayes_factors_test` checks all of this with a tolerance of 1e-11, the bridge estimates to within 4 estimated errors, and `ok = false` for invalid input.
 
-## 17. Quick reference
+**Linear regression and model averaging:**
+- **Conjugate linear model:** 7 data sets and priors, from Longley's data under the reference prior to UScrime with a proper prior: the posterior mean, scale, αn, βn, the marginals, the predictive and the evidence. The 40-digit reference solves the normal equations, and takes the evidence from the n-variate t distribution of y rather than wotan's determinant formula. Within 1.4e-13.
+- **NIST:** under the reference prior, Longley's estimates, standard deviations and residual standard deviation agree with NIST's certified values within 1.4e-13.
+- **Batches:** updating in two batches equals one fit, and the two evidences add up to the evidence of all the data, within 1e-13.
+- **Model averaging, Swiss:** all 32 models under six combinations of g-prior and model prior. Every model's R², Bayes factor, prior, probability and shrinkage, and the inclusion probabilities, means, covariances, E[σ²], intercept and a prediction are within 3.2e-14 of 40-digit references. The references integrate over s = g/(1 + g) (wotan: over log g) and use the hypergeometric closed form for hyper-g.
+- **Model averaging, UScrime:** all 32768 models against a float64 reference with numpy's inverses of the Gram matrices (wotan: Cholesky factors of the correlation matrix) and a trapezoid rule in log g. Within 4.2e-12; the top models' Bayes factors and shrinkage agree with 40-digit values within 4.9e-15.
+- **MC3:** when it visits every Swiss model it reproduces enumeration to 4e-16. On UScrime, 20 000 steps find the most probable model and the inclusion probabilities within 0.025.
+
+`bayes_regression_test` checks these, together with the repeatability of MC3 with a seed, enumeration on one thread and `ok = false` for invalid input.
+
+## 18. Quick reference
 
 ### Conjugate models
 
@@ -1156,6 +1307,27 @@ Each returns `(log_bf, ok)`: the natural log of BF₁₀, the alternative over t
 | `PROPORTION_SCALE` | 1/2 |
 | `REGRESSION_SCALE` | √2/4 |
 | `ZELLNER_SIOW`, `HYPER_G`, `HYPER_G_N` | `G_Prior{kind, r, a, g}` values: r = √2/4; a = 3; `{kind = .Fixed_g, g = ...}` for a fixed g |
+
+### Linear regression and model averaging
+
+| Procedure | Returns |
+|---|---|
+| `linear_posterior(x, y, k, prior = Linear_Prior{}, allocator)` | `(Linear_Posterior, ok)`: `mean`, `precision` (Λn), `factor` (L, Λn = L Lᵀ), `scale` (Λn⁻¹), `alpha`, `beta`, `coefficients` (`st.Mv_T`), `variance` (`st.Inverse_Gamma`); x is the n x k design, row-major |
+| `linear_posterior_destroy(&post)` | frees it |
+| `linear_coefficient(post, j)` | `st.Scaled_T` of β_j |
+| `linear_mean_response(post, x_new)`, `linear_predictive(post, x_new)` | `st.Scaled_T` of x_newᵀβ, of a new observation |
+| `linear_log_evidence(x, y, k, prior)` | log p(y); NaN for an improper prior |
+| `regression_bma(x, y, p, prior = ZELLNER_SIOW, model_prior = BETA_BINOMIAL, options = Bma_Options{}, allocator)` | `(Bma_Result, ok)`: `models`, `inclusion`, `mean`, `sd`, `covariance`, `intercept`, `intercept_sd`, `sigma2`, `visited`, `enumerated`; x is n x p without the intercept |
+| `bma_predict(res, x_new)` | `(mean, sd)` of a new observation |
+| `bma_median_model(res)` | `u64`: bit j set when predictor j has inclusion probability above 1/2 |
+| `bma_destroy(&res)` | frees it |
+
+| Type | Fields |
+|---|---|
+| `Linear_Prior` | `mean`, `precision` (k x k; nil = flat), `alpha`, `beta`; the zero value is the reference prior p(β, σ²) ∝ 1/σ² |
+| `Model_Prior` | `kind` (`.Beta_Binomial`, `.Uniform`, `.Bernoulli`), `a`, `b`, `p`; `BETA_BINOMIAL` (a = b = 1), `UNIFORM_MODELS` |
+| `Bma_Options` | `method` (`.Auto`: enumerate up to 20 predictors, `.Enumerate` up to 22, `.Mc3`), `iterations` (20 000), `top` (100; -1 all) |
+| `Bma_Model` | `include` (bit mask), `size`, `r2`, `log_bf`, `log_prior`, `probability`, `shrinkage` |
 
 ### MCMC diagnostics
 
