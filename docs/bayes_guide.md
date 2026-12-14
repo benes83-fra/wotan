@@ -10,6 +10,8 @@ The `bayes` package holds Bayesian inference in closed form:
 - **Linear regression:** the conjugate normal-inverse-gamma linear model, and Bayesian model averaging over all subsets of predictors with g-priors, as in R's BAS package.
 - **Hierarchical models:** random-effects meta-analysis in closed form up to one integral, as R's bayesmeta, and Gaussian, binomial and Poisson GLMs with group-level intercepts sampled by NUTS, as R's rstanarm.
 
+For the package at work on real data, from download to conclusions, see the [football example](e2e_football_guide.md): twenty Bundesliga seasons with a random-effects meta-analysis, Bayes factors, a hierarchical model sampled by NUTS, PSIS-LOO and posterior predictive simulation.
+
 The distributions it returns are those of the `stats` package. A posterior is an ordinary `st.Beta`, `st.Gamma` or `st.Scaled_T` value, so its density, tails, quantiles and draws are the procedures of the [statistics guide](stats_guide.md).
 
 ## Contents
