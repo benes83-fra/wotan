@@ -22,7 +22,7 @@
 //     optimize             SGD, Adam, RMSProp, L-BFGS, least squares
 //     stats                probability distributions and special functions
 //     bayes                conjugate models, MCMC sampling and diagnostics, Laplace, LOO, WAIC, Bayes factors, BMA,
-//                          meta-analysis, GLMs
+//                          meta-analysis, GLMs, predictive checks, model weights
 //     analytics            time series, statistical tests, GARCH, Kalman filters
 //     analytics/ML         classical machine learning
 //     finance              pricing, curves, credit, portfolios, risk, backtests

@@ -68,6 +68,8 @@ Sample_Result :: struct {
 	step_size:          []f64, // per chain after warmup: NUTS step size, Metropolis proposal scale
 	inv_metric:         []f64, // per chain (dim values): NUTS inverse metric, Metropolis proposal variances, Slice widths
 	divergences:        int, // all chains
+	sampler:            Sampler,
+	max_depth:          int, // NUTS: the limit on the tree depth
 	allocator:          mem.Allocator,
 }
 
@@ -125,6 +127,8 @@ sample :: proc(
 		energy      = make([]f64, m * n, allocator),
 		step_size   = make([]f64, m, allocator),
 		inv_metric  = make([]f64, m * dim, allocator),
+		sampler     = o.sampler,
+		max_depth   = o.max_depth,
 		allocator   = allocator,
 	}
 	Job :: struct {
@@ -187,6 +191,63 @@ sample_summary :: proc(
 		out[j], _ = summarize_chains(ch, prob)
 	}
 	return out
+}
+
+// The sampler's own warnings, from a NUTS result: divergent transitions
+// (the trajectory's energy error exceeded 1000; the posterior has regions
+// the sampler cannot follow, and the draws may be biased), transitions that
+// stopped at the tree-depth limit (an efficiency problem), and the energy
+// Bayesian fraction of missing information per chain (Betancourt 2016):
+// E-BFMI = mean((E_t - E_{t-1})²) / var(E), as ArviZ's bfmi. Below 0.3 the
+// momentum resampling explores the energy distribution poorly, typically
+// in heavy tails or funnels.
+Sampler_Diagnostics :: struct {
+	divergences:    int,
+	max_depth_hits: int,
+	min_e_bfmi:     f64, // over the chains; NaN without NUTS energies
+	low_e_bfmi:     int, // chains with E-BFMI below 0.3
+	ok:             bool, // no divergences, no depth hits and no low E-BFMI
+}
+
+// E-BFMI per chain from the energies of a NUTS result (nil otherwise, or
+// with fewer than 3 draws per chain). Allocated; delete it.
+e_bfmi :: proc(r: Sample_Result, allocator := context.allocator) -> []f64 {
+	if r.sampler != .NUTS || len(r.energy) != r.chains * r.draws || r.draws < 3 {return nil}
+	out := make([]f64, r.chains, allocator)
+	for c in 0 ..< r.chains {
+		e := r.energy[c * r.draws:(c + 1) * r.draws]
+		num := 0.0
+		for i in 1 ..< len(e) {num += (e[i] - e[i - 1]) * (e[i] - e[i - 1])}
+		num /= f64(len(e) - 1)
+		m := 0.0
+		for v in e {m += v}
+		m /= f64(len(e))
+		den := 0.0
+		for v in e {den += (v - m) * (v - m)}
+		den /= f64(len(e) - 1)
+		out[c] = num / den
+	}
+	return out
+}
+
+// The warnings of a NUTS result (for other samplers only the divergences,
+// which are 0, and ok)
+sampler_diagnostics :: proc(r: Sample_Result) -> Sampler_Diagnostics {
+	d := Sampler_Diagnostics {
+		divergences = r.divergences,
+		min_e_bfmi  = math.nan_f64(),
+	}
+	if r.sampler == .NUTS {
+		for t in r.tree_depth {if t >= r.max_depth {d.max_depth_hits += 1}}
+		w.TEMP_GUARD()
+		b := e_bfmi(r, context.temp_allocator)
+		for v in b {
+			if !(v >= d.min_e_bfmi) {d.min_e_bfmi = v}
+			if v < 0.3 {d.low_e_bfmi += 1}
+		}
+	}
+	d.ok = d.divergences == 0 && d.max_depth_hits == 0 && d.low_e_bfmi == 0
+	return d
 }
 
 // ---------------------------------------------------------------------------

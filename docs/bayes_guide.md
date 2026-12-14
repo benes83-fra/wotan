@@ -9,6 +9,7 @@ The `bayes` package holds Bayesian inference in closed form:
 - **Bayes factors:** the default Bayes factors of the t-test, correlation, proportion, contingency tables and linear regression, as in R's BayesFactor package, and bridge sampling of the evidence of any model from its posterior draws.
 - **Linear regression:** the conjugate normal-inverse-gamma linear model, and Bayesian model averaging over all subsets of predictors with g-priors, as in R's BAS package.
 - **Hierarchical models:** random-effects meta-analysis in closed form up to one integral, as R's bayesmeta, and Gaussian, binomial and Poisson GLMs with group-level intercepts sampled by NUTS, as R's rstanarm.
+- **Model checking and decisions:** posterior and prior predictive checks, LOO-PIT, the sampler's warnings (divergences, E-BFMI), simulation-based calibration, K-fold cross-validation, stacking and pseudo-BMA+ model weights, regions of practical equivalence, exact A/B comparisons of proportions and rates, and the Bayesian bootstrap.
 
 For the package at work on real data, from download to conclusions, see the [football example](e2e_football_guide.md): twenty Bundesliga seasons with a random-effects meta-analysis, Bayes factors, a hierarchical model sampled by NUTS, PSIS-LOO and posterior predictive simulation.
 
@@ -33,8 +34,9 @@ The distributions it returns are those of the `stats` package. A posterior is an
 15. [Bayes factors for common tests](#15-bayes-factors-for-common-tests)
 16. [Linear regression and model averaging](#16-linear-regression-and-model-averaging)
 17. [Meta-analysis and Bayesian GLMs](#17-meta-analysis-and-bayesian-glms)
-18. [Accuracy and validation](#18-accuracy-and-validation)
-19. [Quick reference](#19-quick-reference)
+18. [Checking models and making decisions](#18-checking-models-and-making-decisions)
+19. [Accuracy and validation](#19-accuracy-and-validation)
+20. [Quick reference](#20-quick-reference)
 
 ## 1. Setup
 
@@ -1244,7 +1246,195 @@ What the comparison shows:
 - **Period:** LOO prefers the model with period, by 9.3 ± 8.2 in elpd (section 14).
 - **Herd 15 against a new herd:** herd 15, with 3 cases in 64 examinations over the four periods, has an incidence of 0.13 [0.05, 0.24] in period 1. A new herd's is 0.23 [0.05, 0.55], wider because its intercept is unknown.
 
-## 18. Accuracy and validation
+## 18. Checking models and making decisions
+
+A posterior is only as good as the model behind it. This section has the tools to check a model and the sampler, and to turn a posterior into decisions:
+- **Predictive checks:** simulate data from the fitted model and compare it with the real data.
+- **LOO-PIT:** check that each observation's leave-one-out predictive distribution is calibrated.
+- **Sampler warnings:** divergences, the tree-depth limit and the energy diagnostic E-BFMI.
+- **Simulation-based calibration (SBC):** check that a posterior computation is correct at all.
+- **K-fold cross-validation and model weights:** stacking and pseudo-BMA+.
+- **Decisions:** the probability of direction, regions of practical equivalence, A/B comparisons of proportions and rates, and the Bayesian bootstrap.
+
+### Posterior predictive checks
+
+A posterior predictive check simulates replicated data sets y_rep from the fitted model, one per posterior draw, and compares a statistic T of the real data with its distribution over the replications. The p-value P(T(y_rep) ≥ T(y)) near 0 or 1 shows what the model cannot reproduce.
+
+For `bayes_glm` fits:
+- **`bayes_glm_replicate(fit)`:** replicated data sets at the observed predictors, groups, trials and offsets. The result is S x n, row-major.
+- **`bayes_glm_predict(fit, x_new, new)`:** new observations at new predictors. `Glm_New_Data` gives their groups, trials and offsets. A group of the fit uses its estimated intercept. A group index of G or more is a new group, shared by the rows with that index; -1 gives each row a new group of its own.
+- **`bayes_glm_prior(x, y, p, family, options, draws)`:** a `Bayes_Glm` whose draws come from the priors alone. The same procedures then give the prior predictive distribution: what the model expects before it sees the data. Improper priors are refused.
+
+`ppc_stat(y, y_rep, stat, data)` evaluates the statistic on the data and on every replication. It returns a `Ppc_Result` with `observed`, `replicated` and `p_value`. `ppc_mean`, `ppc_sd`, `ppc_min`, `ppc_max` and `ppc_zeros` (the share of zeros) are ready-made. Any `proc(y: []f64, data: rawptr) -> f64` works, with `data` passed through.
+
+**Herds of cattle.** cbpp's 56 herd-period counts of pleuropneumonia (section 17), fitted with one rate for all herds and with an intercept per herd (the periods are left out here to keep the example small). The statistic of interest is the spread of the proportions y / size, which needs the sizes:
+
+```odin
+prop_sd :: proc(y: []f64, data: rawptr) -> f64 {
+    size := (^[]f64)(data)^
+    p := make([]f64, len(y), context.temp_allocator)
+    for v, i in y {p[i] = v / size[i]}
+    return by.ppc_sd(p, nil)
+}
+
+fit, _ := by.bayes_glm(nil, cases, 0, .Binomial, {trials = size, groups = herd})
+rep := by.bayes_glm_replicate(fit)
+sd, _ := by.ppc_stat(cases, rep, prop_sd, &size)
+zeros, _ := by.ppc_stat(cases, rep, by.ppc_zeros)
+pit, _ := by.loo_pit(cases, rep, fit.log_lik, discrete = true)
+```
+
+| | data | one rate: p-value | herd intercepts: p-value |
+|---|---|---|---|
+| sd of the proportions | 0.140 | 0.034 | 0.578 |
+| share of zero counts | 0.393 | 0.004 | 0.047 |
+| largest count | 12 | 0.000 | 0.380 |
+| LOO-PIT, Kolmogorov-Smirnov p-value | | 0.022 | 0.047 |
+| elpd (PSIS-LOO) | | -121.9 | -109.0 |
+
+![cbpp, one rate: the sd of the proportions](images/bayes_ppc_sd.png)
+
+What the checks show:
+- **One rate for all herds:** the data spread more than the model allows. The replicated sd is 0.102 [0.077, 0.147] against the data's 0.140. Not one replication reaches the data's largest count of 12, and there are too few zeros. This is overdispersion: the herds differ.
+- **Herd intercepts:** these reproduce the spread (replicated sd 0.149 [0.104, 0.209]) and the largest count, and LOO prefers them by 12.9 in elpd.
+- **The zeros:** they are still at the edge (p = 0.047). The incidence falls over the four periods; with the periods added, as in section 17, their p-value is 0.34.
+
+![cbpp, herd intercepts: the proportions of the data and 50 replications](images/bayes_ppc_density.png)
+
+A **new herd** of 20 cattle, from `bayes_glm_predict(fit, nil, {trials = []f64{20}})`: no case with probability 0.157, one or two with 0.382, three to five with 0.313, six or more with 0.148, 2.94 on average. Its intercept is unknown, so the predictions spread over the herds' range.
+
+The **prior predictive distribution** of the herd model (`bayes_glm_prior`, 4000 draws) shows what the default priors imply. The mean incidence proportion over the 56 herd-periods has median 0.50 and a 90% range of 0.022 to 0.978. The priors are weakly informative: they allow nearly any incidence without piling up at 0 or 1, with P(< 1%) = P(> 99%) = 0.03.
+
+### LOO-PIT
+
+The probability integral transform of observation i under its leave-one-out predictive distribution, P(y_rep,i ≤ y_i), is uniform when the model is calibrated. A U shape means predictions that are too narrow; a hump in the middle means predictions that are too wide. `loo_pit(y, y_rep, log_lik, r_eff, discrete)` computes it from the replications and the pointwise log likelihood (the same draws) with PSIS weights, as ArviZ's `loo_pit`. For counts the transform is randomized, P(y_rep < y) + U P(y_rep = y) with U uniform, so that it is uniform too (`discrete = true`). A test of uniformity, such as `stats.ks_test_one_sample(pit, st.Uniform{0, 1})`, summarizes it. For cbpp it is 0.022 with one rate and 0.047 with herd intercepts (the table above).
+
+### Sampler warnings
+
+`sampler_diagnostics(res)` collects the warnings of a NUTS run:
+- **Divergences:** transitions whose energy error exceeded 1000. The posterior has regions the sampler cannot follow, and the draws may be biased.
+- **Depth-limit hits:** transitions that stopped at `max_depth` doublings. They are an efficiency problem.
+- **E-BFMI:** the energy Bayesian fraction of missing information of each chain, mean((E_t - E_{t-1})²) / var(E) (`e_bfmi`, as ArviZ's `bfmi`). Below 0.3, momentum resampling explores the energy distribution poorly, typically in funnels and heavy tails.
+
+`ok` is true when none of them fires. `trace_png` and `rank_png` of the `plot` package draw a coordinate's chains. Well-mixed chains give rank histograms that are flat and overlap.
+
+The eight schools of section 12, centred (the effects θ_j sampled directly) and non-centred (θ_j = μ + τ z_j):
+
+```odin
+res, _ := by.sample(schools_centred, nil, 10, {has_gradient = true})
+d := by.sampler_diagnostics(res)
+plot.rank_png(res.samples, res.chains, res.draws, res.dim, 1, "rank.png")   // log τ
+```
+
+| | divergences | E-BFMI of the four chains | R-hat of log τ | bulk ESS of log τ |
+|---|---|---|---|---|
+| centred | 93 | 0.29, 0.26, 0.24, 0.22 | 1.022 | 144 |
+| non-centred (target acceptance 0.95) | 0 | 0.99, 0.96, 0.90, 0.98 | 1.001 | 2929 |
+
+![Eight schools, centred: rank histograms of log τ](images/bayes_rank_centred.png)
+
+The centred model fails every check: divergences, low E-BFMI in all four chains, and chains that disagree about small τ. Chain 4 piles up in the lowest ranks, the neck of the funnel. The non-centred model passes them all.
+
+### Simulation-based calibration
+
+SBC (Talts et al. 2018) checks the posterior computation itself, not the model:
+1. Draw parameters θ from the prior.
+2. Simulate data from the model given θ.
+3. Compute the posterior from the data.
+4. Record the rank of θ among the posterior draws.
+
+When the computation is correct, the ranks are uniform. `sbc(model, sims, thin, bins)` takes an `Sbc_Model` with `prior`, `simulate` and `posterior` procedures. It returns the ranks and a chi-squared test of their uniformity for every parameter. MCMC draws are autocorrelated, which makes the ranks non-uniform even for a correct sampler: thin them to roughly independent draws.
+
+A normal model with unknown mean and sd, y_i ~ N(μ, σ²), μ ~ N(0, 1), σ ~ half-normal(0, 1), sampled by NUTS on (μ, log σ). There are 500 simulations of 3 observations each, with 2 x 500 draws thinned by 10:
+
+```odin
+model := by.Sbc_Model{dim = 2, n = 3, prior = prior, simulate = simulate, posterior = nuts_posterior}
+r, _ := by.sbc(model, 500, thin = 10)
+```
+
+| | μ: χ², p-value | σ: χ², p-value |
+|---|---|---|
+| the correct log density | 12.2, 0.878 | 29.2, 0.062 |
+| without the Jacobian of log σ | p = 0.001 | 150.5, 1.7e-22 |
+
+The correct sampler passes. Forgetting the term log σ that the change of variables to log σ requires is a classic bug. It passes every convergence diagnostic, but SBC finds it at once. With 3 observations per data set the prior matters, so its mistakes show; with many observations the same bug can hide.
+
+### K-fold cross-validation and model weights
+
+PSIS-LOO (section 14) needs one fit. When many k̂ exceed the threshold, or when whole groups rather than observations should be left out, K-fold cross-validation refits the model K times:
+- **`kfold_split(n, k)`:** random folds of sizes differing by at most one, as loo's `kfold_split_random`.
+- **`kfold_split_grouped(groups, k)`:** whole groups go to one fold.
+- **`kfold(folds, fit, data)`:** calls `fit(train, test, data, allocator)` for every fold. `fit` returns the S x len(test) log likelihood of the held-out observations under the posterior from the others. The result is a `Loo_Result` for `loo_compare` and `loo_model_weights`; its effective number of parameters is NaN.
+
+`loo_model_weights(models, method)` combines models by their pointwise elpd, as loo's `loo_model_weights`:
+- **`.Stacking`:** the weights that maximize Σ_i log Σ_k w_k exp(elpd_ik). The weighted mixture of the models' predictive distributions predicts best. Stacking spreads weight over models that predict different observations well, and gives none to a model that adds nothing.
+- **`.Pseudo_BMA_Plus`:** w_k ∝ exp(elpd_k) averaged over Bayesian bootstrap draws of the observations. This accounts for the uncertainty in the elpd estimates.
+- **`.Pseudo_BMA`:** w_k ∝ exp(elpd_k).
+
+**Swiss fertility** (section 16) with four sets of predictors. Under the reference prior the leave-one-out predictive distributions are Student t in closed form, so `kfold` with one fold per province gives the exact LOO. The callback refits `linear_posterior` without the fold:
+
+```odin
+fit :: proc(train, test: []int, data: rawptr, allocator: mem.Allocator) -> ([]f64, bool) {
+    // build x, y from the train rows; post := by.linear_posterior(x, y, k)
+    // out[s * len(test) + i] = st.scaled_t_logpdf(by.linear_predictive(post, x_i), y_i)
+}
+r, _ := by.kfold(folds, fit, &model)
+w, _ := by.loo_model_weights(results[:], .Stacking)
+```
+
+| model | exact LOO elpd (se) | 10-fold elpd | stacking | pseudo-BMA | pseudo-BMA+ |
+|---|---|---|---|---|---|
+| all five predictors | -163.86 (4.89) | -163.58 | 0.000 | 0.329 | 0.338 |
+| without Examination | -163.15 (4.72) | -162.79 | 0.850 | 0.669 | 0.575 |
+| Education + Catholic | -168.80 (3.67) | -168.24 | 0.150 | 0.002 | 0.087 |
+| intercept only | -187.06 (5.65) | -187.60 | 0.000 | 0.000 | 0.000 |
+
+How the weights differ:
+- **The full model:** its elpd is only 0.71 ± 1.14 below the best, so pseudo-BMA gives it a third of the weight. Stacking gives it none: it predicts the same provinces as the model without Examination, and nothing better.
+- **Education + Catholic:** 5.6 ± 4.2 below the best, it has almost no pseudo-BMA weight. Stacking gives it 0.15 because it predicts some provinces better than the others do.
+- **Pseudo-BMA+** sits in between. The bootstrap shows that the ranking of the top models is uncertain.
+
+### Decisions: direction, ROPE and A/B comparisons
+
+`p_direction(draws)` is the posterior probability that an effect has the sign of most of its draws, max(P(> 0), P(< 0)), as bayestestR's `p_direction`. It measures existence, not size.
+
+A region of practical equivalence (ROPE) is an interval of effects too small to matter, such as ±0.1 standard deviations. `rope(draws, lo, hi, prob)` gives the share of the draws inside the 95% HDI that lie in the ROPE. `rope_decision` applies Kruschke's rule:
+- **`.Reject`:** the HDI lies entirely outside the ROPE, so the effect is practically relevant.
+- **`.Accept`:** the HDI lies entirely inside, so the effect is practically zero.
+- **`.Undecided`:** otherwise.
+
+Swiss fertility on all five predictors, with draws of two coefficients from `linear_coefficient`. The ROPE is ±0.1 sd(y) / sd(x), a tenth of a standard deviation of fertility per standard deviation of the predictor:
+
+| coefficient | posterior | p_direction | ROPE | share in ROPE | decision |
+|---|---|---|---|---|---|
+| Examination | -0.258 (sd 0.260) | 0.844 | ±0.157 | 0.313 | undecided |
+| Education | -0.871 | 1.000 | ±0.130 | 0.000 | reject: a relevant effect |
+
+**A/B comparisons.** `beta_compare(a, b)` compares two beta posteriors of proportions; `gamma_compare(a, b)` compares two gamma posteriors of rates. Both are exact, with no draws. They return the probability that B is larger, and the expected loss of choosing either one: loss_a = E[max(B - A, 0)], the amount by which B exceeds A on average. P(B > A) comes from one integral (beta) or in closed form (gamma), and stays accurate deep in the tails.
+
+```odin
+control := st.Beta{0.5 + 11, 0.5 + 128}   // Jeffreys prior, 11 of 139 unvaccinated got TB
+vaccine := st.Beta{0.5 + 4, 0.5 + 119}    // 4 of 123 vaccinated
+c, _ := by.beta_compare(control, vaccine)  // c.prob_b_greater: P(vaccine rate > control rate)
+```
+
+| comparison | result |
+|---|---|
+| BCG, Aronson's trial (section 17): tuberculosis 4/123 vaccinated, 11/139 not | P(vaccine rate lower) = 0.9498. Choosing the vaccine risks E[max(vaccine - control, 0)] = 0.0006; choosing no vaccine, 0.0465 |
+| Salk 1954, placebo-controlled areas: polio 57/200 745 vaccinated, 142/201 229 placebo | P(placebo rate higher) = 1 - 5.7 · 10⁻¹⁰; 42 excess cases per 100 000 without the vaccine |
+| British doctors aged 35-44: coronary deaths 2 in 18 790 person-years of non-smokers, 32 in 52 407 of smokers | P(smokers' rate higher) = 0.9989 |
+
+**The Bayesian bootstrap.** `bayesian_bootstrap_mean(x, draws)` gives draws of the mean of x under Rubin's (1981) Bayesian bootstrap. Every draw weighs the observations with Dirichlet(1, ..., 1) weights: the posterior of the mean when the data's distribution is left unknown. `bayesian_bootstrap_weights(n, draws)` gives the weights for any other statistic. The Nile's mean flow before (1871-1898) and after (1899-1970) the drop around the first Aswan dam:
+
+```odin
+before := by.bayesian_bootstrap_mean(nile[:28], 20000)
+after := by.bayesian_bootstrap_mean(nile[28:], 20000)
+// d[i] = before[i] - after[i]
+```
+
+The mean dropped by 247.8 (sd 28.8; 95% HDI 189.7 to 302.3), with p_direction 1.0000. None of the draws lies in a ROPE of ±50.
+
+## 19. Accuracy and validation
 
 Everything was compared with mpmath at 40 digits, using the closed forms of the models (Murphy's "Conjugate Bayesian analysis of the Gaussian distribution", Gelman et al.'s *Bayesian Data Analysis*). The data were the series of this guide.
 
@@ -1360,7 +1550,22 @@ The interval integrals evaluate the noncentral t density far in its tails, where
 
 `bayes_glm_test` checks these with tolerances of 1e-10 (meta-analysis) and 4.5 Monte Carlo standard errors, together with the pointwise log likelihood, `loo`, predictions for a group and a new group, and `ok = false` for invalid input.
 
-## 19. Quick reference
+**Predictive checks, model weights and decisions:**
+- **A/B comparisons:** P(B > A) and both expected losses for six pairs of beta posteriors (cbpp's periods, the BCG and Salk vaccine trials) and three of gamma posteriors (the British doctors). The reference is 30-digit quadrature of P(B > x) against A's density, and of the losses as ∫ f_B(x) ∫₀ˣ F_A(u) du dx (wotan uses the identity E[B 1(B > A)] = E[B] P(B' > A)). For the Salk trial's large counts it is Evan Miller's closed-form sum. All agree within 7e-13, including probabilities of 1e-10 and their complements.
+- **K-fold and LOO:** `kfold` with the exact Student t predictive densities of four linear models of Swiss fertility, for leave-one-out and five folds. These were compared with 30-digit references that solve each training set's normal equations: all 376 pointwise values, the totals and the standard errors are within 1.6e-15.
+- **Stacking:** the weights of the four models agree within 6e-16 with the optimum found by solving the KKT conditions on every support with mpmath. Two of the four weights are exactly zero. Pseudo-BMA agrees within 3e-14, and pseudo-BMA+ with 20 000 bootstrap draws is within 2 Monte Carlo errors of a 4-million-draw reference.
+- **ArviZ:** `loo_pit` for a normal model of the Nile flows on lattice draws agrees with ArviZ 0.14's `_psislw` and `_loo_pit` within 2.8e-15. `e_bfmi` agrees with its `bfmi` within 1e-13, and `rope`'s HDI shares with its `hdi` exactly.
+- **Posterior predictive p-values:** these are counted exactly.
+- **Simulation and calibration:** checked statistically:
+  - the replicated cbpp counts match the expectations from the posterior draws within 2.7 binomial standard errors;
+  - two rows of a shared new herd are correlated, and rows of separate new herds are not;
+  - draws from the priors have the priors' moments;
+  - SBC accepts an exact conjugate posterior and rejects one that is half as wide (p = 4e-207);
+  - the Bayesian bootstrap's mean and variance are Rubin's x̄ and Σ (x_i - x̄)² / (n (n + 1)).
+
+`bayes_predictive_test` checks these, the sampler warnings on the centred and non-centred eight schools, the plots, and `ok = false` for invalid input.
+
+## 20. Quick reference
 
 ### Conjugate models
 
@@ -1429,6 +1634,7 @@ The interval integrals evaluate the noncentral t density far in its tails, where
 | `log_density`, `accept_stat`, `divergent`, `tree_depth`, `n_leapfrog`, `energy` | per draw, `[c * draws + i]` (`n_leapfrog` counts log density evaluations for the slice sampler) |
 | `step_size`, `inv_metric` | per chain: NUTS step size and diagonal inverse metric, Metropolis scale and proposal variances, slice widths |
 | `divergences` | over all chains |
+| `sampler`, `max_depth` | the sampler and NUTS's tree-depth limit, for `sampler_diagnostics` |
 
 ### Laplace approximation, PSIS, LOO and WAIC
 
@@ -1511,6 +1717,38 @@ Each returns `(log_bf, ok)`: the natural log of BF₁₀, the alternative over t
 | `Mu_Prior` | `mean`, `sd`; sd = 0 is flat |
 | `Coef_Prior` | `kind` (`.Default`, `.Normal`, `.Student_T`, `.Flat`), `loc`, `scale`, `df` |
 | `Bayes_Glm_Options` | `trials`, `offset`, `groups`, `prior`, `prior_intercept`, `prior_sigma`, `prior_tau`, `sample` (`Sample_Options`) |
+
+### Predictive checks, model weights and decisions
+
+| Procedure | Returns |
+|---|---|
+| `bayes_glm_replicate(fit, allocator)` | replicated data sets at the observed data, S x n; `delete` it |
+| `bayes_glm_predict(fit, x_new, new = Glm_New_Data{}, allocator)` | `(y_rep, ok)`: new observations, S x m |
+| `bayes_glm_prior(x, y, p, family, options, draws = 4000, allocator)` | `(Bayes_Glm, ok)` with draws from the priors; free with `bayes_glm_destroy` |
+| `ppc_stat(y, y_rep, stat: Ppc_Stat, data = nil, allocator)` | `(Ppc_Result, ok)`: `observed`, `replicated`, `p_value` = P(T(y_rep) ≥ T(y)); free with `ppc_destroy` |
+| `ppc_mean`, `ppc_sd`, `ppc_min`, `ppc_max`, `ppc_zeros` | statistics for `ppc_stat` |
+| `loo_pit(y, y_rep, log_lik, r_eff = nil, discrete = false, allocator)` | `(pit, ok)`, one value per observation; `delete` it |
+| `sampler_diagnostics(res)` | `Sampler_Diagnostics`: `divergences`, `max_depth_hits`, `min_e_bfmi`, `low_e_bfmi` (chains below 0.3), `ok` |
+| `e_bfmi(res, allocator)` | E-BFMI per chain of a NUTS result; `delete` it |
+| `sbc(model: Sbc_Model, sims, thin = 1, bins = 0, allocator)` | `(Sbc_Result, ok)`: `ranks` (sims x dim), `max_rank`, `bins`, `chi_square`, `p_value`, `failed`; free with `sbc_destroy` |
+| `kfold_split(n, k, allocator)`, `kfold_split_grouped(groups, k, allocator)` | fold of every observation, 0 .. k-1; `delete` it |
+| `kfold(folds, fit: Kfold_Fit, data = nil, allocator)` | `(Loo_Result, ok)`; free with `loo_destroy` |
+| `loo_model_weights(models: []Loo_Result, method = .Stacking, bootstrap = 0, allocator)` | `(weights, ok)`; methods `.Stacking`, `.Pseudo_BMA_Plus` (1000 draws), `.Pseudo_BMA`; `delete` them |
+| `p_direction(draws)` | max(P(> 0), P(< 0)) |
+| `rope(draws, lo, hi, prob = 0.95)` | `(share, ok)`: the share of the prob HDI's draws in [lo, hi]; prob = 1 uses all draws |
+| `rope_decision(draws, lo, hi, prob = 0.95)` | `(Rope_Decision, share, ok)`: `.Reject`, `.Accept`, `.Undecided` |
+| `beta_compare(a, b: st.Beta)`, `gamma_compare(a, b: st.Gamma)` | `(Posterior_Comparison, ok)`: `prob_b_greater`, `loss_a` = E[max(B - A, 0)], `loss_b` = E[max(A - B, 0)] |
+| `bayesian_bootstrap_mean(x, draws, allocator)` | draws of the mean; `delete` them |
+| `bayesian_bootstrap_weights(n, draws, allocator)` | draws x n Dirichlet(1, ..., 1) weights; `delete` them |
+
+| Type | Fields |
+|---|---|
+| `Glm_New_Data` | `groups` (a fitted group, ≥ G a new shared group, -1 a new group per row; nil = -1), `trials`, `offset` |
+| `Ppc_Stat` | `proc(y: []f64, data: rawptr) -> f64` |
+| `Sbc_Model` | `dim`, `n`, `data`, `prior(theta, data)`, `simulate(theta, y, data)`, `posterior(y, data, allocator) -> (draws S x dim, ok)` |
+| `Kfold_Fit` | `proc(train, test: []int, data: rawptr, allocator) -> (log_lik S x len(test), ok)` |
+
+The `plot` package draws them: `trace_png` and `rank_png` (one coordinate of a `Sample_Result`'s draws by chain), `ppc_density_png(y, y_rep)` (kernel densities of the data and of 50 replications) and `ppc_stat_png(replicated, observed)` (a statistic's histogram with the data's value).
 
 ### MCMC diagnostics
 

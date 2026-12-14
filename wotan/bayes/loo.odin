@@ -206,7 +206,7 @@ loo_relative_eff :: proc(
 // ---------------------------------------------------------------------------
 // internals
 
-@(private = "file")
+@(private)
 _ll_dims :: proc(log_lik: []f64, n_obs: int) -> (s: int, ok: bool) {
 	if n_obs < 1 || len(log_lik) % n_obs != 0 {return 0, false}
 	s = len(log_lik) / n_obs
@@ -215,7 +215,7 @@ _ll_dims :: proc(log_lik: []f64, n_obs: int) -> (s: int, ok: bool) {
 	return s, true
 }
 
-@(private = "file")
+@(private)
 _ic_totals :: proc(r: ^Loo_Result, lpd: f64) {
 	r.elpd = 0
 	for v in r.pointwise {r.elpd += v}
@@ -245,7 +245,7 @@ _lse :: proc(x: []f64) -> f64 {
 
 // R loo's do_psis_i: the normalized smoothed log weights into lw; returns
 // k̂ and the tail length
-@(private = "file")
+@(private)
 _psis_smooth :: proc(lr: []f64, r_eff: f64, lw: []f64) -> (k: f64, tail_len: int) {
 	s := len(lr)
 	mx := slice.max(lr)

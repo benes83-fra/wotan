@@ -428,8 +428,19 @@ bayes_glm :: proc(
 		return {}, false
 	}
 	fit.sample = sres
+	_glm_finish(&fit)
+	return fit, true
+}
 
-	// the natural parameters
+// the natural parameters, their summary and the pointwise log likelihood
+// from fit.sample
+@(private)
+_glm_finish :: proc(fit: ^Bayes_Glm) {
+	m := &fit.model
+	sres := fit.sample
+	p := m.p
+	family := m.family
+	allocator := fit.allocator
 	G := m.n_groups
 	fit.q = 1 + p + (1 if family == .Gaussian else 0) + (1 + G if G > 0 else 0)
 	fit.sigma_index, fit.tau_index, fit.u_index = -1, -1, -1
@@ -461,7 +472,7 @@ bayes_glm :: proc(
 			out[kt] = tau
 			for g in 0 ..< G {out[fit.u_index + g] = tau * th[kt + 1 + g]}
 		}
-		_glm_pointwise(&fit.model, th, fit.log_lik[s * m.n:(s + 1) * m.n])
+		_glm_pointwise(m, th, fit.log_lik[s * m.n:(s + 1) * m.n])
 	}
 	view := Sample_Result {
 		dim     = fit.q,
@@ -470,7 +481,6 @@ bayes_glm :: proc(
 		samples = fit.draws,
 	}
 	fit.summary = sample_summary(view, 0.95, allocator)
-	return fit, true
 }
 
 // the log likelihood of each observation at the parameters th

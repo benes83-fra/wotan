@@ -46,12 +46,18 @@ The chart procedures:
 | `qq_png(theoretical, ordered, slope, intercept, path, config, allocator)` | a Q-Q (probability) plot with its reference line |
 | `bar_png(labels, values, path, config, allocator)` | one bar per label |
 | `heatmap_png(data, rows, cols, path, row_labels, col_labels, config, allocator)` | a matrix as coloured cells with a colour bar |
+| `trace_png(samples, chains, draws, dim, j, path, config, allocator)` | one coordinate of MCMC draws, a line per chain |
+| `rank_png(samples, chains, draws, dim, j, path, bins = 20, config, allocator)` | the ranks of one coordinate's draws, a histogram per chain |
+| `ppc_density_png(y, y_rep, path, shown = 50, config, allocator)` | kernel densities of data and replicated data sets |
+| `ppc_stat_png(replicated, observed, path, bins = 30, config, allocator)` | a statistic's histogram over replications with the data's value |
 
 Each procedure returns `true` once the file is written. It returns `false` if the input cannot be drawn or the file cannot be written:
 - `xs` and `ys` of different lengths, or empty;
 - a column name the DataFrame doesn't have, or a column that is not `Float`;
 - `bins <= 0`;
 - `len(data) != rows · cols`.
+
+The last four take the draws and replicated data of the `bayes` package; the [Bayesian statistics guide](bayes_guide.md), section 18, shows them in use.
 
 ## 2. Configuration
 
@@ -451,6 +457,7 @@ The fonts are embedded in the binary with `#load` and decoded once, on first use
 | Area | Procedures and types |
 |---|---|
 | Charts | `line_png`, `multi_line_png`, `scatter_png`, `histogram_png`, `qq_png`, `bar_png`, `heatmap_png` |
+| Bayesian charts | `trace_png`, `rank_png`, `ppc_density_png`, `ppc_stat_png` |
 | Configuration | `PlotConfig`, `DEFAULT_PLOT_CONFIG`, `config_resolve`, `LineData`, `LineStyle`, `Color`, `PALETTE`, `WHITE`, `BLACK`, `RED`, `BLUE`, `GREEN`, `ORANGE`, `PURPLE`, `BROWN`, `PINK`, `GRAY`, `OLIVE`, `CYAN` |
 | Images | `Image`, `image_new`, `image_clear`, `image_free`, `image_save_png`, `image_encode_png` |
 | Drawing | `draw_pixel`, `blend_pixel`, `draw_line`, `draw_line_segment`, `draw_rect`, `draw_char`, `draw_number`, `draw_text`, `draw_string`, `draw_string_vertical`, `H_Align`, `V_Align` |
