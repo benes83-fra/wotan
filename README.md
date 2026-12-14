@@ -79,6 +79,8 @@ Wotan is a library for data analysis, statistics and quantitative finance in Odi
 - The Laplace approximation; Pareto-smoothed importance sampling, PSIS leave-one-out cross-validation and WAIC (as R's loo)
 - Default Bayes factors (as R's BayesFactor): JZS t-tests (one-sample, paired, two-sample, directional), correlation, proportion, contingency tables under every sampling plan (Gunel-Dickey), linear regression with Zellner-Siow and hyper-g priors; bridge sampling of the evidence of any sampled model
 - Bayesian linear regression with the conjugate normal-inverse-gamma prior (exact posterior, predictive and evidence); model averaging over all subsets of predictors with g-priors and beta-binomial or uniform model priors (as R's BAS): inclusion probabilities, averaged coefficients and predictions, enumeration up to 20 predictors and MC3 beyond
+- Random-effects meta-analysis (as R's bayesmeta): exact posteriors of the overall effect, the heterogeneity, each study's effect and a new study's, under half-normal, half-Cauchy, half-t, exponential, uniform and Jeffreys priors; Bayes factors for an effect and for heterogeneity
+- Bayesian GLMs (as R's rstanarm): Gaussian, binomial and Poisson models with offsets, trials and group-level intercepts, sampled by NUTS with the analytic gradient; weakly informative defaults; pointwise log likelihood for LOO
 
 **Time series and linear algebra** (`analytics`, `linalg`)
 - Linear algebra: LU, QR, Cholesky (also banded), SVD and symmetric eigen decompositions, eigenvalues of general matrices, with SIMD kernels
@@ -335,7 +337,7 @@ wotan/
 ├── linalg/             matrices and decompositions (LU, QR, SVD, eigen, Cholesky)
 ├── fft/                discrete Fourier transforms of any length
 ├── stats/              distributions and fitting, hypothesis tests, effect sizes, robust statistics, meta-analysis, ANOVA, repeated measures, agreement, resampling, KDE, GLMs, quantile, robust, ordinal and multinomial regression, count, censored, bounded and clustered regression, survival, mixed models, power, multivariate (PCA, factor analysis, LDA, clustering, reliability), smoothing and GAMs, descriptive statistics, regression diagnostics, nls and model selection, prediction intervals, robust covariances, contrasts, marginal means, power transforms
-├── bayes/              conjugate models, credible intervals, MCMC sampling and diagnostics, Laplace, PSIS-LOO, WAIC, Bayes factors, model averaging
+├── bayes/              conjugate models, credible intervals, MCMC sampling and diagnostics, Laplace, PSIS-LOO, WAIC, Bayes factors, model averaging, meta-analysis, GLMs
 ├── analytics/          time series, statistical tests, Kalman filters, GARCH
 │   └── ML/             classical machine learning
 ├── tensor/             autograd engine

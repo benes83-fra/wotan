@@ -8,6 +8,7 @@ The `bayes` package holds Bayesian inference in closed form:
 - **Approximation and model comparison:** the Laplace approximation, Pareto-smoothed importance sampling (PSIS), leave-one-out cross-validation (PSIS-LOO) and WAIC, as in R's loo package.
 - **Bayes factors:** the default Bayes factors of the t-test, correlation, proportion, contingency tables and linear regression, as in R's BayesFactor package, and bridge sampling of the evidence of any model from its posterior draws.
 - **Linear regression:** the conjugate normal-inverse-gamma linear model, and Bayesian model averaging over all subsets of predictors with g-priors, as in R's BAS package.
+- **Hierarchical models:** random-effects meta-analysis in closed form up to one integral, as R's bayesmeta, and Gaussian, binomial and Poisson GLMs with group-level intercepts sampled by NUTS, as R's rstanarm.
 
 The distributions it returns are those of the `stats` package. A posterior is an ordinary `st.Beta`, `st.Gamma` or `st.Scaled_T` value, so its density, tails, quantiles and draws are the procedures of the [statistics guide](stats_guide.md).
 
@@ -29,8 +30,9 @@ The distributions it returns are those of the `stats` package. A posterior is an
 14. [Comparing models by prediction: LOO and WAIC](#14-comparing-models-by-prediction-loo-and-waic)
 15. [Bayes factors for common tests](#15-bayes-factors-for-common-tests)
 16. [Linear regression and model averaging](#16-linear-regression-and-model-averaging)
-17. [Accuracy and validation](#17-accuracy-and-validation)
-18. [Quick reference](#18-quick-reference)
+17. [Meta-analysis and Bayesian GLMs](#17-meta-analysis-and-bayesian-glms)
+18. [Accuracy and validation](#18-accuracy-and-validation)
+19. [Quick reference](#19-quick-reference)
 
 ## 1. Setup
 
@@ -1091,7 +1093,156 @@ res, _ := by.regression_bma(x, y, 15, options = {method = .Mc3})   // 20 000 ste
 
 In 0.15 s it visits about 6000 of the 32768 models and finds the same most probable model. Its inclusion probabilities are within 0.023 of the exact ones. `Bma_Options` sets the method, the number of steps and how many models the result lists (`top`, default 100; -1 lists all). MC3 draws from `context.random_generator`: a seeded generator repeats the result. Enumeration is identical with any number of threads.
 
-## 17. Accuracy and validation
+## 17. Meta-analysis and Bayesian GLMs
+
+### Random-effects meta-analysis
+
+`bayes_meta(y, sigma, tau_prior, mu_prior)` combines k estimates y_i with standard errors σ_i in the normal-normal hierarchical model, as R's bayesmeta package:
+
+- y_i | θ_i ~ N(θ_i, σ_i²): each study measures its own effect θ_i;
+- θ_i ~ N(μ, τ²): the effects scatter around the overall effect μ, with heterogeneity τ;
+- μ ~ N(mean, sd²), or flat (the zero value `Mu_Prior{}`); τ from a `Scale_Prior`.
+
+Given τ, everything is normal. The posterior is therefore exact up to one integral over τ, done by adaptive quadrature over log τ, in about 20 ms. The result holds the summaries:
+- **`tau`, `mu`, `prediction`:** mean, sd, median and 95% equal-tailed interval of τ, μ and a new study's effect θ_new. Each is a `Meta_Summary`.
+- **`theta_mean`, `theta_sd`:** each study's effect, shrunk toward μ.
+- **`log_evidence`:** log p(y), when both priors are proper.
+- **`log_bf_tau`:** the log Bayes factor for heterogeneity, τ > 0 against τ = 0, for a proper τ prior.
+- **`log_bf_mu`:** the log Bayes factor for an effect, μ ≠ 0 against μ = 0 (Savage-Dickey), for a normal μ prior.
+
+`bayes_meta_tau_pdf`, `_cdf` and `_quantile` give τ's posterior distribution. The `mu_`, `predictive_` and `theta_` variants do the same for μ, θ_new and each θ_i.
+
+| `Scale_Prior` | Prior on τ |
+|---|---|
+| `{kind = .Half_Normal, scale = s}` | \|N(0, s²)\| |
+| `{kind = .Half_Cauchy, scale = s}` | \|Cauchy(0, s)\| |
+| `{kind = .Half_T, scale = s, df = ν}` | \|t_ν(0, s)\| |
+| `{kind = .Exponential, scale = s}` | exponential with mean s |
+| `{kind = .Uniform, scale = s}` | uniform on (0, s) |
+| `{kind = .Improper_Uniform}` | flat on (0, ∞); needs k ≥ 3 (k ≥ 2 with a normal μ prior) |
+| `{kind = .Jeffreys}` | Jeffreys' prior √Σ (τ/(σ_i² + τ²))², improper; needs k ≥ 2 |
+
+The eight schools of section 12 under four priors on τ, with a flat prior on μ:
+
+```odin
+y := []f64{28, 8, -3, 7, -1, 1, 18, 12}
+s := []f64{15, 10, 16, 11, 9, 11, 10, 18}
+m, _ := by.bayes_meta(y, s, {kind = .Half_Cauchy, scale = 25})
+defer by.bayes_meta_destroy(&m)
+```
+
+| τ prior | τ median [95%] | μ mean [95%] | new school [95%] |
+|---|---|---|---|
+| improper uniform | 5.24 [0.24, 20.75] | 7.93 [-2.09, 18.22] | [-12.41, 28.86] |
+| half-Cauchy(25) | 4.78 [0.22, 18.03] | 7.91 [-1.75, 17.76] | [-10.53, 26.86] |
+| half-normal(10) | 4.05 [0.19, 13.99] | 7.86 [-1.27, 17.12] | [-7.72, 23.82] |
+| Jeffreys | 7.22 [1.32, 21.11] | 8.01 [-2.58, 18.85] | [-14.62, 31.12] |
+
+What the posterior shows:
+- **The prior on τ matters:** eight noisy estimates say little about τ. Jeffreys' prior, which vanishes at τ = 0, pushes τ up; a half-normal pulls it down. μ hardly changes.
+- **Shrinkage:** school A's 28 points shrink to 10.9 ± 7.9 under the half-Cauchy prior, school C's -3 to 6.4 ± 7.4. Every school's posterior lies between its own estimate and μ.
+- **Uncertainty:** P(τ < 1) is 0.11, and P(μ > 0) is 0.95.
+
+With section 12's priors, μ ~ N(0, 5) and τ ~ half-Cauchy(0, 5), `bayes_meta` gives E[μ] = 4.3968, E[τ] = 3.5977 and E[θ_A] = 6.2119. These are the quadrature values NUTS was checked against, without any sampling.
+
+The BCG vaccine trials of the statistics guide's meta-analysis, as log risk ratios. The priors are weakly informative for log ratios: τ ~ half-normal(0.5), and μ ~ N(0, 4²):
+
+```odin
+m, _ := by.bayes_meta(log_rr, se, {kind = .Half_Normal, scale = 0.5}, {0, 4})
+```
+
+| | Bayesian | classical (REML) |
+|---|---|---|
+| risk ratio (median, 95%) | 0.49 [0.34, 0.71] | 0.49 [0.34, 0.70] |
+| τ | 0.55 [0.35, 0.90] | 0.56 |
+| a new trial's risk ratio | [0.14, 1.68] | [0.15, 1.55] |
+
+- **The overall effect:** both analyses agree that the vaccine halves the risk on average. The Bayes factor for an effect is e^3.04 = 21.
+- **Heterogeneity:** the Bayes factor for heterogeneity is e^57.8; the trials differ beyond doubt.
+- **The next trial:** its effect could lie anywhere from a strong benefit to a 68% increase. P(a new trial's risk ratio < 1) is 0.89.
+
+### Bayesian GLMs
+
+`bayes_glm(x, y, p, family, options)` fits a generalized linear model by NUTS (section 12) with the analytic gradient, as R's rstanarm does with Stan. x is n x p, row-major, without the intercept column:
+
+| `family` | Model | Options |
+|---|---|---|
+| `.Gaussian` | y ~ N(η, σ²) | σ's prior `prior_sigma` |
+| `.Binomial` | y ~ Binomial(trials, logit⁻¹ η) | `trials` (nil: y in {0, 1}) |
+| `.Poisson` | y ~ Poisson(e^η) | `offset`: log exposure |
+
+η = α + xβ + offset, plus u_g with `groups`.
+
+`groups` gives each row a group 0 .. G-1. Each group gets its own intercept u_g ~ N(0, τ²), with `prior_tau` on τ: the varying-intercept model of rstanarm's `stan_glmer(y ~ x + (1 | g))`. The sampler works on u_g = τ z_g (non-centred), which avoids the funnel of section 12.
+
+The defaults are weakly informative and scaled to the data, as rstanarm's. With s_y = sd(y) for the Gaussian family and 1 otherwise:
+- **Intercept:** at the predictors' means, N(ȳ, (2.5 s_y)²) for the Gaussian family and N(0, 2.5²) otherwise.
+- **Slopes:** N(0, (2.5 s_y / sd(x_j))²).
+- **σ and τ:** exponential with mean s_y.
+
+`Coef_Prior` sets other priors: `.Normal`, `.Student_T` (df = 1 is the Cauchy) or `.Flat`. A `Scale_Prior` sets σ and τ.
+
+The result's `summary` has a `Chain_Summary` per parameter, on the natural scale. In order:
+- the intercept for the uncentred predictors;
+- the slopes;
+- σ (at `sigma_index`);
+- τ (at `tau_index`);
+- the group effects u_g (from `u_index`).
+
+Other parts of the result:
+- **`draws`:** every draw of these parameters.
+- **`log_lik`:** the pointwise log likelihood, for `loo` and `waic` (section 14).
+- **`sample`:** the sampler's statistics.
+- **`bayes_glm_mean(fit, x_new, group)`:** draws of the mean response at x_new, for one group or for a new group.
+- **`bayes_glm_model` with `bayes_glm_log_density`:** the model as a log density, for `laplace` and `bridge_sampling`.
+
+**Challenger.** The O-rings of the 23 shuttle flights before 1986 failed more often in the cold. The night before the Challenger launch the forecast was 31 °F, far below any earlier launch:
+
+```odin
+fit, _ := by.bayes_glm(temperature, failed, 1, .Binomial)    // 4 x 1000 draws, 25 ms
+defer by.bayes_glm_destroy(&fit)
+p31 := by.bayes_glm_mean(fit, []f64{31})
+defer delete(p31)
+s, _ := by.summarize_draws(p31)
+```
+
+| Temperature | P(O-ring failure) [95%] |
+|---|---|
+| 70 °F | 0.24 [0.07, 0.45] |
+| 53 °F, the coldest earlier launch | 0.90 [0.52, 1.00] |
+| 31 °F | 0.985 [0.86, 1.00] |
+
+The temperature effect is -0.25 per °F [-0.49, -0.07] on the log-odds scale. Even the lower end of the interval at 31 °F means failure was more likely than not.
+
+**British doctors.** Doll and Hill's coronary deaths by age and smoking, with log person-years as offset:
+
+```odin
+fit, _ := by.bayes_glm(x, deaths, 2, .Poisson, {offset = log_person_years})   // x: smoker, (age - 60)/10
+```
+
+Smokers die of coronary disease at 1.50 [1.23, 1.86] times the rate of non-smokers of the same age. The rate grows 2.3-fold per decade of age.
+
+**Herds.** In lme4's cbpp data, 15 herds of cattle were examined for contagious bovine pleuropneumonia in four periods. The herds differ, so each gets its own intercept:
+
+```odin
+fit, _ := by.bayes_glm(period_dummies, cases, 3, .Binomial, {trials = herd_size, groups = herd})
+```
+
+| | Bayesian (posterior mean, 95%) | maximum likelihood (`stats.glmm`, as lme4) |
+|---|---|---|
+| intercept (period 1) | -1.40 [-1.91, -0.94] | -1.40 |
+| period 2 | -1.00 [-1.60, -0.41] | -0.99 |
+| period 3 | -1.14 [-1.81, -0.51] | -1.13 |
+| period 4 | -1.62 [-2.50, -0.79] | -1.58 |
+| τ, herd sd | 0.72 [0.39, 1.19] | 0.64 |
+
+What the comparison shows:
+- **Coefficients:** the two fits agree.
+- **τ:** its posterior mean is above the maximum-likelihood estimate. The posterior also averages over the uncertainty in the fixed effects, and τ's distribution is skewed to the right.
+- **Period:** LOO prefers the model with period, by 9.3 ± 8.2 in elpd (section 14).
+- **Herd 15 against a new herd:** herd 15, with 3 cases in 64 examinations over the four periods, has an incidence of 0.13 [0.05, 0.24] in period 1. A new herd's is 0.23 [0.05, 0.55], wider because its intercept is unknown.
+
+## 18. Accuracy and validation
 
 Everything was compared with mpmath at 40 digits, using the closed forms of the models (Murphy's "Conjugate Bayesian analysis of the Gaussian distribution", Gelman et al.'s *Bayesian Data Analysis*). The data were the series of this guide.
 
@@ -1199,7 +1350,15 @@ The interval integrals evaluate the noncentral t density far in its tails, where
 
 `bayes_regression_test` checks these, together with the repeatability of MC3 with a seed, enumeration on one thread and `ok = false` for invalid input.
 
-## 18. Quick reference
+**Meta-analysis and GLMs:**
+- **Meta-analysis:** the eight schools and the BCG trials under seven priors on τ, with flat and normal priors on μ (11 combinations), against mpmath at 22 digits. The reference integrates over τ itself (wotan: over log τ) and finds quantiles by root finding. It covers the summaries of τ, μ and a new study's effect, every study's shrunken effect, densities and distribution functions at three points each, the evidences and the Bayes factors. All agree within 4.9e-14. With section 12's priors, the posterior means of μ, τ and θ_A equal that section's 40-digit quadrature within 4e-16. One study with a flat μ prior leaves τ's prior unchanged, as it must.
+- **The GLM log density:** for five models with every kind of prior, its gradient matches central differences (8.5e-8, the differences' own error). Its value matches the sum of the `stats` package's densities, with every constant, within 6.5e-16.
+- **Laplace:** on the Challenger model, `laplace` finds the mode and covariance of an exact Newton solution within 2.3e-7. Its log evidence, -13.306, is 0.07 from the exact -13.237 found by quadrature, the approximation's own error for this skewed posterior.
+- **NUTS:** on five models (Challenger, British doctors, cars, Dyestuff with batch intercepts, cbpp with herd intercepts), the posterior means and standard deviations of all 34 parameters are within 2.4 Monte Carlo standard errors of exact values. The exact values come from quadrature, after integrating analytically where the model allows: the coefficients given σ, the intercepts given σ and τ, and each herd's effect by its own integral. There were no divergences, and every R-hat is below 1.008.
+
+`bayes_glm_test` checks these with tolerances of 1e-10 (meta-analysis) and 4.5 Monte Carlo standard errors, together with the pointwise log likelihood, `loo`, predictions for a group and a new group, and `ok = false` for invalid input.
+
+## 19. Quick reference
 
 ### Conjugate models
 
@@ -1328,6 +1487,28 @@ Each returns `(log_bf, ok)`: the natural log of BF₁₀, the alternative over t
 | `Model_Prior` | `kind` (`.Beta_Binomial`, `.Uniform`, `.Bernoulli`), `a`, `b`, `p`; `BETA_BINOMIAL` (a = b = 1), `UNIFORM_MODELS` |
 | `Bma_Options` | `method` (`.Auto`: enumerate up to 20 predictors, `.Enumerate` up to 22, `.Mc3`), `iterations` (20 000), `top` (100; -1 all) |
 | `Bma_Model` | `include` (bit mask), `size`, `r2`, `log_bf`, `log_prior`, `probability`, `shrinkage` |
+
+### Meta-analysis and GLMs
+
+| Procedure | Returns |
+|---|---|
+| `bayes_meta(y, sigma, tau_prior: Scale_Prior, mu_prior = Mu_Prior{}, allocator)` | `(Bayes_Meta, ok)`: `tau`, `mu`, `prediction` (`Meta_Summary`: mean, sd, median, lower, upper), `theta_mean`, `theta_sd`, `log_evidence`, `log_bf_tau`, `log_bf_mu` |
+| `bayes_meta_tau_pdf/_cdf/_quantile(m, x or p)` | τ's posterior |
+| `bayes_meta_mu_pdf/_cdf/_quantile`, `bayes_meta_predictive_pdf/_cdf/_quantile` | μ's posterior, a new study's effect |
+| `bayes_meta_theta_pdf/_cdf/_quantile(m, i, x or p)` | study i's effect |
+| `bayes_meta_destroy(&m)` | frees it |
+| `bayes_glm(x, y, p, family, options = Bayes_Glm_Options{}, allocator)` | `(Bayes_Glm, ok)`: `summary` and `draws` of the natural parameters (intercept, slopes, σ at `sigma_index`, τ at `tau_index`, u_g from `u_index`), `log_lik` (S x n), `sample`; family `.Gaussian`, `.Binomial` or `.Poisson` |
+| `bayes_glm_mean(fit, x_new, group = -1, allocator)` | draws of the mean response; group -1 is a new group |
+| `bayes_glm_destroy(&fit)` | frees it |
+| `bayes_glm_model(x, y, p, family, options, allocator)` | `(Bayes_Glm_Model, ok)`: the model alone; free with `bayes_glm_model_destroy` |
+| `bayes_glm_log_density` | its `Log_Density` (data: `^Bayes_Glm_Model`), for `sample`, `laplace`, `bridge_sampling` |
+
+| Type | Fields |
+|---|---|
+| `Scale_Prior` | `kind` (`.Half_Normal`, `.Half_Cauchy`, `.Half_T`, `.Exponential`, `.Uniform`, `.Improper_Uniform`, `.Jeffreys`), `scale`, `df`; in `bayes_glm` scale 0 is the default exponential |
+| `Mu_Prior` | `mean`, `sd`; sd = 0 is flat |
+| `Coef_Prior` | `kind` (`.Default`, `.Normal`, `.Student_T`, `.Flat`), `loc`, `scale`, `df` |
+| `Bayes_Glm_Options` | `trials`, `offset`, `groups`, `prior`, `prior_intercept`, `prior_sigma`, `prior_tau`, `sample` (`Sample_Options`) |
 
 ### MCMC diagnostics
 

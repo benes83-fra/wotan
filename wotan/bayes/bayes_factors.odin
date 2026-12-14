@@ -366,7 +366,7 @@ _logit :: proc(p: f64) -> f64 {
 }
 
 // ln(1 + e^x) without overflow
-@(private = "file")
+@(private)
 _log1pexp :: proc(x: f64) -> f64 {
 	return x + math.log1p(math.exp(-x)) if x > 0 else math.log1p(math.exp(x))
 }

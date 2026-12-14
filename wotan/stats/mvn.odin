@@ -528,6 +528,32 @@ _exp_shifted :: proc(data: rawptr, x: f64) -> f64 {
 // range (likelihoods of large samples) exact. A second mode is only
 // integrated if it lies within the 45-unit fall from the first.
 log_integrate :: proc(g: Log_Integrand, data: rawptr, lo, hi, guess, h: f64) -> f64 {
+	breaks: [INTEGRATION_BREAKS]f64
+	nb, gm := log_integrate_breaks(g, data, lo, hi, guess, h, breaks[:])
+	if math.is_inf(gm) || nb < 2 {return gm if math.is_inf(gm) else math.NEG_INF_F64}
+	e := _Exp_Data{g, data, gm}
+	return gm + math.ln(integrate_panels(_exp_shifted, &e, breaks[:nb]))
+}
+
+// the most breaks log_integrate_breaks returns
+INTEGRATION_BREAKS :: 128
+
+// The panels of log_integrate: fills breaks (at least INTEGRATION_BREAKS
+// long) with the n panel boundaries around the mode of g, and returns the
+// peak value of g. Other integrands concentrated where e^g is, such as e^g
+// times a bounded function, can then be integrated over the same panels
+// with integrate_panels, shifted by the peak:
+// ∫ f(x) e^(g(x) - peak) dx.
+log_integrate_breaks :: proc(
+	g: Log_Integrand,
+	data: rawptr,
+	lo, hi, guess, h: f64,
+	breaks: []f64,
+) -> (
+	n: int,
+	peak: f64,
+) {
+	assert(len(breaks) >= INTEGRATION_BREAKS, "log_integrate_breaks: breaks too short")
 	x := clamp(guess, lo, hi)
 	gx := g(data, x)
 	blo, bhi := max(x - h, lo), min(x + h, hi)
@@ -570,9 +596,8 @@ log_integrate :: proc(g: Log_Integrand, data: rawptr, lo, hi, guess, h: f64) -> 
 	m, gm := p1, g1
 	if g2 > g1 {m, gm = p2, g2}
 	if gx > gm {m, gm = x, gx}
-	if math.is_inf(gm) {return gm}
+	if math.is_inf(gm) {return 0, gm}
 
-	breaks: [128]f64
 	nb := 0
 	left: [60]f64
 	nl := 0
@@ -617,15 +642,21 @@ log_integrate :: proc(g: Log_Integrand, data: rawptr, lo, hi, guess, h: f64) -> 
 		breaks[nb] = m
 		nb += 1
 	}
-	e := _Exp_Data{g, data, gm}
-	v := _gk_breaks(_exp_shifted, &e, breaks[:nb])
-	return gm + math.ln(v)
+	return nb, gm
 }
 
-// adaptive Gauss-Kronrod over the panels between the breaks, to 1e-13
-// relative error of the total
-@(private = "file")
-_gk_breaks :: proc(f: proc(_: rawptr, _: f64) -> f64, data: rawptr, breaks: []f64) -> f64 {
+// ∫ f over [breaks[0], breaks[n-1]] by adaptive Gauss-Kronrod (21 points)
+// on the panels between the breaks, bisecting the panel with the largest
+// error estimate until the summed estimates fall below tol times |total|,
+// or abs_tol, or 500 panels are reached. f must be finite on the open
+// panels.
+integrate_panels :: proc(
+	f: Log_Integrand,
+	data: rawptr,
+	breaks: []f64,
+	tol := 1e-13,
+	abs_tol := 0.0,
+) -> f64 {
 	Piece :: struct {
 		a, b, k, err: f64,
 	}
@@ -646,7 +677,9 @@ _gk_breaks :: proc(f: proc(_: rawptr, _: f64) -> f64, data: rawptr, breaks: []f6
 			_sum_add(&err, pieces[i].err)
 			if pieces[i].err > pieces[worst].err {worst = i}
 		}
-		if n == 0 || _sum(err) <= 1e-13 * abs(_sum(total)) || n == MAX {return _sum(total)}
+		if n == 0 || _sum(err) <= max(tol * abs(_sum(total)), abs_tol) || n == MAX {
+			return _sum(total)
+		}
 		p := pieces[worst]
 		mid := 0.5 * (p.a + p.b)
 		k1, e1 := _gk21(f, data, p.a, mid)

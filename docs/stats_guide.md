@@ -344,6 +344,8 @@ The normal quantile is Acklam's approximation with one Halley step, accurate to 
 
 The integrals behind several distributions (the noncentral t, the multivariate normal and t probabilities) go through one public integrator, `log_integrate(g, data, lo, hi, guess, h)`. It returns ln ∫ e^g(x) dx over [lo, hi], either end possibly infinite, for the log of a unimodal integrand: `g: Log_Integrand` is `proc(data: rawptr, x: f64) -> f64`, `guess` is a point near the mode and `h` the scale on which g changes (a smaller value is safe; it is doubled while climbing to the mode). It locates the mode, lays panels that widen geometrically away from it until g has fallen by 45, and integrates them by adaptive Gauss-Kronrod to about 1e-13 relative error. Working with the log keeps integrands far outside the double range, such as the likelihood of a large sample, exact. A second mode is integrated only if it lies within that fall of 45 from the first. The Bayes factors of the `bayes` package are such integrals.
 
+To integrate several functions against the same peaked density, split the two steps. `log_integrate_breaks(g, data, lo, hi, guess, h, breaks)` fills `breaks` (at least `INTEGRATION_BREAKS` long) with the panel boundaries and returns their number and the peak value of g. `integrate_panels(f, data, breaks, tol = 1e-13, abs_tol = 0)` then integrates any f over those panels by adaptive Gauss-Kronrod. For ∫ f(x) e^g(x) dx, let f return f(x) e^(g(x) - peak). The Bayesian meta-analysis computes all its moments, densities and distribution functions this way.
+
 ## 8. Fitting distributions and probability plots
 
 `fit(x, D)` fits distribution type `D` to a sample by maximum likelihood. It returns a `Fit_Result(D)` and `ok`. The example fits the generalized extreme value distribution to the 65 annual maximum sea levels at Port Pirie, South Australia (1923–1987, in metres). This is the example of Coles' *An Introduction to Statistical Modeling of Extreme Values* (2001):
@@ -5769,7 +5771,7 @@ lowess on 100,000 points takes 0.15 s, and loess 0.06 s with 1 predictor or 0.28
 | `cdf`, `sf`, `ppf`, `isf`, `mean`, `variance` | the univariate distributions |
 | `random`, `sample` | all |
 
-Special functions: `log_multigamma`, `gamma_p`, `gamma_q`, `gamma_pq`, `gamma_p_inv`, `gamma_q_inv`, `beta_inc`, `beta_inc_c`, `beta_inc_pair`, `beta_inc_inv`, `beta_inc_inv_pair`, `log_beta`, `log_gamma`, `expm1`, `log1pmx`, `erf_inv`, `erfc_inv`, `digamma`, `trigamma`; the integrator `log_integrate`.
+Special functions: `log_multigamma`, `gamma_p`, `gamma_q`, `gamma_pq`, `gamma_p_inv`, `gamma_q_inv`, `beta_inc`, `beta_inc_c`, `beta_inc_pair`, `beta_inc_inv`, `beta_inc_inv_pair`, `log_beta`, `log_gamma`, `expm1`, `log1pmx`, `erf_inv`, `erfc_inv`, `digamma`, `trigamma`; the integrators `log_integrate`, `log_integrate_breaks` and `integrate_panels`.
 
 ### Fitting and probability plots
 
