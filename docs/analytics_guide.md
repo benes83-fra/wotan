@@ -1108,6 +1108,8 @@ UKF: price 103.0980  var(log price) 0.000078
 
 The control and smoother conventions (which `u[t]` or `F_seq[t]` belongs to which step) are spelled out in the doc comments in [`kalman.odin`](../wotan/analytics/kalman.odin) and checked in [`kalman_test.odin`](../tests/kalman_test.odin).
 
+For structural time series, use `dlm` in the [Bayesian guide](bayes_guide.md#dynamic-linear-models) instead of assembling a filter. It covers trends, seasonals and regression effects with unknown variances, any number of states, a diffuse first state, missing values, draws of the states and forecasts.
+
 ## 15. Regression diagnostics and optimisation
 
 **Regression diagnostics.** These tests take the residuals of a regression and, where needed, the regressor matrix (an `l.Matrix(f64)` that includes a constant column). They match statsmodels' `durbin_watson`, `het_breuschpagan`, `het_white`, `acorr_breusch_godfrey` and `het_arch`, and return an `LMTestResult` with the LM statistic, its χ² p-value and the F version. The example fits a straight line to data whose error spread grows with x:

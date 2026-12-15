@@ -93,22 +93,27 @@ chol_solve :: proc(l: []f64, n: int, b: []f64) {
 	lower_t_solve(l, n, b)
 }
 
-// (L Lᵀ)⁻¹ into inv (n x n), exactly symmetric. Temp allocator for one column.
+// (L Lᵀ)⁻¹ into inv (n x n), exactly symmetric: W = L⁻¹ by substitution,
+// then inv = Wᵀ W over the lower triangle, about n³/3 multiply-adds. Temp
+// allocator for W.
 chol_inverse :: proc(l: []f64, n: int, inv: []f64) {
-	col := make([]f64, n, context.temp_allocator)
+	w := make([]f64, n * n, context.temp_allocator)
 	for j in 0 ..< n {
-		for &v in col {v = 0}
-		col[j] = 1
-		chol_solve(l, n, col)
-		for i in 0 ..< n {inv[i * n + j] = col[i]}
-	}
-	for i in 0 ..< n {
-		for j in 0 ..< i {
-			v := (inv[i * n + j] + inv[j * n + i]) / 2
-			inv[i * n + j], inv[j * n + i] = v, v
+		w[j * n + j] = 1 / l[j * n + j]
+		for i in j + 1 ..< n {
+			s := 0.0
+			for k in j ..< i {s += l[i * n + k] * w[k * n + j]}
+			w[i * n + j] = -s / l[i * n + i]
 		}
 	}
-	delete(col, context.temp_allocator)
+	for i in 0 ..< n {
+		for j in 0 ..= i {
+			s := 0.0
+			for k in i ..< n {s += w[k * n + i] * w[k * n + j]}
+			inv[i * n + j], inv[j * n + i] = s, s
+		}
+	}
+	delete(w, context.temp_allocator)
 }
 
 // ---------------------------------------------------------------------------

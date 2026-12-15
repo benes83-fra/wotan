@@ -1,5 +1,6 @@
 package tests
 
+import l "../wotan/linalg"
 import t "../wotan/tensor"
 import "core:fmt"
 import "core:math/rand"
@@ -606,6 +607,36 @@ gradcheck_ops_test :: proc(allocator: mem.Allocator) {
 		gcl_free_inputs(7)
 	}
 
+	// Cholesky factor and triangular solves: A = x xᵀ / n + I is symmetric by
+	// construction (the gradient is symmetrized, as in PyTorch); L as an input
+	// has its upper triangle ignored (its finite differences are 0)
+	gcl_in[0] = gcl_rand(4, 4, {4, 4, 1, 1}, 146, true, allocator)
+	gcl_in[1] = gcl_rand(4, 3, {4, 3, 1, 1}, 147, true, allocator)
+	gcl_check("cholesky [4,4] of x xᵀ / 4 + I", 1, proc() -> ^t.Tensor {
+			return gcl_weighted_sum(t.tensor_cholesky(gco_spd(gcl_in[0], 4, 1)))
+		}, allocator)
+	gcl_check("triangular_solve L X = B, L = cholesky", 2, proc() -> ^t.Tensor {
+			return gcl_weighted_sum(t.tensor_triangular_solve(t.tensor_cholesky(gco_spd(gcl_in[0], 4, 1)), gcl_in[1]))
+		}, allocator)
+	gcl_check("triangular_solve Lᵀ X = B, L = cholesky", 2, proc() -> ^t.Tensor {
+			return gcl_weighted_sum(t.tensor_triangular_solve(t.tensor_cholesky(gco_spd(gcl_in[0], 4, 1)), gcl_in[1], true))
+		}, allocator)
+	gcl_check("triangular_solve, L an input (upper triangle ignored)", 2, proc() -> ^t.Tensor {
+			return gcl_weighted_sum(t.tensor_triangular_solve(gco_spd(gcl_in[0], 0, 3), gcl_in[1], true))
+		}, allocator)
+	gcl_free_inputs(2)
+
 	fmt.printf("Op gradcheck summary: %d/%d passed\n", gc_passed, gc_total)
 	record_failures(gc_total - gc_passed)
+}
+
+// x xᵀ / n + d I (n = 0: x + d I) for a square x, the constants freed with the graph
+gco_spd :: proc(x: ^t.Tensor, n: int, d: f64) -> ^t.Tensor {
+	k := x.data.rows
+	m := l.matrix_new(f64, k, k)
+	for i in 0 ..< k {m.data[i * k + i] = d}
+	eye := t.tensor_new(m)
+	eye.owned_by_graph = true
+	if n == 0 {return t.tensor_add(x, eye)}
+	return t.tensor_add(t.tensor_scale(t.tensor_matmul(x, t.tensor_transpose(x)), 1 / f64(n)), eye)
 }

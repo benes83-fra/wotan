@@ -65,6 +65,11 @@ Kernel :: enum {
 	Ctc_Loss, // CTC loss of every sample (weighted for the reduction)
 	Ctc_Grad, // CTC gradient of the log-probabilities
 	Row_Prob_Grad, // per row: dx += coef * (softmax(x) - onehot) (logsumexp, cross-entropy)
+	Chol_Fwd, // the Cholesky factor of one n x n matrix, one workgroup stepping through the columns
+	Tri_Solve, // per column of B: L X = B or Lᵀ X = B by substitution, one workgroup per column
+	Chol_Phi, // Φ(Lᵀ L̄): the lower triangle with the diagonal halved (Cholesky backward)
+	Tril_Outer, // dL (+)= -tril(U Vᵀ) (triangular solve backward)
+	Sym_Acc, // dA (+)= (Z + Zᵀ) / 2 (Cholesky backward)
 	Norm_Fwd, // per row: layer norm / RMS norm
 	Norm_Stats, // per row: (mean, 1 / std) or (0, 1 / rms)
 	Norm_Bwd_X, // per row: input gradient of layer norm / RMS norm
@@ -1584,6 +1589,145 @@ fn main(@builtin(global_invocation_id) g: vec3<u32>, @builtin(num_workgroups) nw
 	// dx[r, j] += coef_r * (softmax(x_r)[j] - [j == target_r]); u0 rows, u1 C,
 	// u2 mode (0 logsumexp: coef_r = g[r], no target; 1 cross-entropy:
 	// coef = g[0] * f0, targets in t)
+	// Cholesky factor of the n x n matrix a (u0 n): its lower triangle copied to
+	// o, then column by column: the pivot, the column below it, the trailing
+	// lower triangle, a storage barrier between the phases. A pivot that is not
+	// positive makes every entry NaN.
+	.Chol_Fwd           = `
+@group(0) @binding(1) var<storage, read> a: array<f32>;
+@group(0) @binding(2) var<storage, read_write> o: array<f32>;
+var<workgroup> bad: u32;
+@compute @workgroup_size(256)
+fn main(@builtin(local_invocation_id) l3: vec3<u32>) {
+	let lid = l3.x;
+	let n = p.u0;
+	if (lid == 0u) { bad = 0u; }
+	for (var e = lid; e < n * n; e += 256u) {
+		o[e] = select(0.0, a[e], e % n <= e / n);
+	}
+	storageBarrier();
+	workgroupBarrier();
+	for (var j = 0u; j < n; j++) {
+		if (lid == 0u) {
+			let d = o[j * n + j];
+			if (d > 0.0) { o[j * n + j] = sqrt(d); } else { bad = 1u; o[j * n + j] = 1.0; }
+		}
+		storageBarrier();
+		workgroupBarrier();
+		let djj = o[j * n + j];
+		for (var i = j + 1u + lid; i < n; i += 256u) { o[i * n + j] = o[i * n + j] / djj; }
+		storageBarrier();
+		workgroupBarrier();
+		for (var i = j + 1u; i < n; i++) {
+			let lij = o[i * n + j];
+			for (var k = j + 1u + lid; k <= i; k += 256u) { o[i * n + k] = o[i * n + k] - lij * o[k * n + j]; }
+		}
+		storageBarrier();
+		workgroupBarrier();
+	}
+	if (bad == 1u) {
+		let nan = bitcast<f32>(0x7fc00000u | (p.u0 & 0u));
+		for (var e = lid; e < n * n; e += 256u) { o[e] = nan; }
+	}
+}
+`,
+	// X with L X = B (u2 0) or Lᵀ X = B (u2 1) for lower triangular n x n L;
+	// u0 n, u1 m columns, u3 1: B is read transposed (B[c n + i]), u4 1: add
+	// to X (u7 1: overwrite, see keep). One workgroup per column, a workgroup
+	// reduction per row; n is at most 2048.
+	.Tri_Solve          = `
+@group(0) @binding(1) var<storage, read> L: array<f32>;
+@group(0) @binding(2) var<storage, read> B: array<f32>;
+@group(0) @binding(3) var<storage, read_write> X: array<f32>;
+var<workgroup> col: array<f32, 2048>;
+var<workgroup> sh: array<f32, 256>;
+@compute @workgroup_size(256)
+fn main(@builtin(local_invocation_id) l3: vec3<u32>, @builtin(workgroup_id) wid: vec3<u32>, @builtin(num_workgroups) nw: vec3<u32>) {
+	let lid = l3.x;
+	let c = row_of(wid, nw);
+	if (c >= p.u1) { return; }
+	let n = p.u0;
+	let m = p.u1;
+	for (var s = 0u; s < n; s++) {
+		let i = select(s, n - 1u - s, p.u2 == 1u);
+		var acc = 0.0;
+		if (p.u2 == 0u) {
+			for (var k = lid; k < i; k += 256u) { acc = acc + L[i * n + k] * col[k]; }
+		} else {
+			for (var k = i + 1u + lid; k < n; k += 256u) { acc = acc + L[k * n + i] * col[k]; }
+		}
+		sh[lid] = acc;
+		workgroupBarrier();
+		for (var w = 128u; w > 0u; w = w >> 1u) {
+			if (lid < w) { sh[lid] = sh[lid] + sh[lid + w]; }
+			workgroupBarrier();
+		}
+		if (lid == 0u) {
+			let b = select(B[i * m + c], B[c * n + i], p.u3 == 1u);
+			col[i] = (b - sh[0]) / L[i * n + i];
+		}
+		workgroupBarrier();
+	}
+	for (var i = lid; i < n; i += 256u) {
+		let e = i * m + c;
+		X[e] = select(0.0, keep(X[e], p.u7), p.u4 == 1u) + col[i];
+	}
+}
+`,
+	// P = Φ(Lᵀ G): for j <= i, Σ_{k >= i} L[k, i] G[k, j], halved on the
+	// diagonal; 0 above it. u0 n; one thread per entry.
+	.Chol_Phi           = `
+@group(0) @binding(1) var<storage, read> L: array<f32>;
+@group(0) @binding(2) var<storage, read> G: array<f32>;
+@group(0) @binding(3) var<storage, read_write> phi: array<f32>;
+@compute @workgroup_size(256)
+fn main(@builtin(global_invocation_id) g3: vec3<u32>, @builtin(num_workgroups) nw: vec3<u32>) {
+	let e = idx1(g3, nw);
+	let n = p.u0;
+	if (e >= n * n) { return; }
+	let i = e / n;
+	let j = e % n;
+	var s = 0.0;
+	if (j <= i) {
+		for (var k = i; k < n; k++) { s = s + L[k * n + i] * G[k * n + j]; }
+		if (i == j) { s = 0.5 * s; }
+	}
+	phi[e] = s;
+}
+`,
+	// dL (+)= -tril(U Vᵀ) for n x m U and V; u0 n, u1 m, u7 overwrite.
+	.Tril_Outer         = `
+@group(0) @binding(1) var<storage, read> U: array<f32>;
+@group(0) @binding(2) var<storage, read> V: array<f32>;
+@group(0) @binding(3) var<storage, read_write> dL: array<f32>;
+@compute @workgroup_size(256)
+fn main(@builtin(global_invocation_id) g3: vec3<u32>, @builtin(num_workgroups) nw: vec3<u32>) {
+	let e = idx1(g3, nw);
+	let n = p.u0;
+	if (e >= n * n) { return; }
+	let i = e / n;
+	let j = e % n;
+	var s = 0.0;
+	if (j <= i) {
+		for (var c = 0u; c < p.u1; c++) { s = s + U[i * p.u1 + c] * V[j * p.u1 + c]; }
+	}
+	dL[e] = keep(dL[e], p.u7) - s;
+}
+`,
+	// dA (+)= (Z + Zᵀ) / 2; u0 n, u7 overwrite.
+	.Sym_Acc            = `
+@group(0) @binding(1) var<storage, read> Z: array<f32>;
+@group(0) @binding(2) var<storage, read_write> dA: array<f32>;
+@compute @workgroup_size(256)
+fn main(@builtin(global_invocation_id) g3: vec3<u32>, @builtin(num_workgroups) nw: vec3<u32>) {
+	let e = idx1(g3, nw);
+	let n = p.u0;
+	if (e >= n * n) { return; }
+	let i = e / n;
+	let j = e % n;
+	dA[e] = keep(dA[e], p.u7) + 0.5 * (Z[i * n + j] + Z[j * n + i]);
+}
+`,
 	.Row_Prob_Grad      = `
 @group(0) @binding(1) var<storage, read> x: array<f32>;
 @group(0) @binding(2) var<storage, read> t: array<f32>;

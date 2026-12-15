@@ -14,6 +14,8 @@ The `bayes` package holds Bayesian inference in closed form:
   - the regularized horseshoe for many predictors.
 - **Your own models:** constrained parameters (positive, bounded, simplexes, ordered vectors, Cholesky factors of correlation and covariance matrices), and log densities written with the tensor package's operations, whose gradients come from its automatic differentiation, for `sample`, `laplace` and `bridge_sampling`.
 - **Model checking and decisions:** posterior and prior predictive checks, LOO-PIT, the sampler's warnings (divergences, E-BFMI), simulation-based calibration, K-fold cross-validation, stacking and pseudo-BMA+ model weights, regions of practical equivalence, exact A/B comparisons of proportions and rates, and the Bayesian bootstrap.
+- **Gaussian processes:** regression with the exact marginal likelihood (squared exponential, Matérn, rational quadratic, periodic, linear and ARD kernels, sums of them, mean functions), type-II maximum likelihood or NUTS over the hyperparameters, binary classification by the Laplace approximation, and latent GPs in tensor models through the tensor package's Cholesky factor.
+- **Time series:** dynamic linear models (structural time series: trends, seasonals, regression effects) with the exact diffuse likelihood, sampled by NUTS with the states drawn by the simulation smoother; Bayesian change points, online (BOCPD) and as the exact offline posterior; stochastic volatility as a tensor model.
 
 For the package at work on real data, from download to conclusions, see the [football example](e2e_football_guide.md): twenty Bundesliga seasons with a random-effects meta-analysis, Bayes factors, a hierarchical model sampled by NUTS, PSIS-LOO and posterior predictive simulation.
 
@@ -40,8 +42,10 @@ The distributions it returns are those of the `stats` package. A posterior is an
 17. [Meta-analysis and Bayesian GLMs](#17-meta-analysis-and-bayesian-glms)
 18. [Checking models and making decisions](#18-checking-models-and-making-decisions)
 19. [Your own models: constraints and automatic differentiation](#19-your-own-models-constraints-and-automatic-differentiation)
-20. [Accuracy and validation](#20-accuracy-and-validation)
-21. [Quick reference](#21-quick-reference)
+20. [Time series: state space models, change points and volatility](#20-time-series-state-space-models-change-points-and-volatility)
+21. [Gaussian processes](#21-gaussian-processes)
+22. [Accuracy and validation](#22-accuracy-and-validation)
+23. [Quick reference](#23-quick-reference)
 
 ## 1. Setup
 
@@ -1734,7 +1738,310 @@ How to choose:
 - **A tensor graph** costs a fixed overhead per node and for the backward pass. This dominates for small models, about 1.5 to 6 times a hand-written gradient here. It is still about 9 to 10 times faster than central differences, which need 2 dim evaluations per gradient and give NUTS a less exact one.
 - **Hand-written gradients** pay off for models fitted often, such as `bayes_glm`.
 
-## 20. Accuracy and validation
+## 20. Time series: state space models, change points and volatility
+
+Three kinds of models for series observed over time:
+- **Dynamic linear models:** a level that wanders, a slope, a seasonal pattern and regression effects, all estimated together, with forecasts.
+- **Change points:** a series that jumps between segments, each with its own mean or rate.
+- **Stochastic volatility:** returns whose variance follows its own random process, written as a tensor model (section 19).
+
+### Dynamic linear models
+
+A dynamic linear model, or structural time series, describes each observation as the sum of unobserved components plus noise:
+
+```
+y_t = μ_t + γ_t + x_tᵀβ + ε_t                   ε_t ~ N(0, σ_ε²)
+μ_{t+1} = μ_t + ν_t + ξ_t                       ξ_t ~ N(0, σ_level²)    the level
+ν_{t+1} = ν_t + ζ_t                             ζ_t ~ N(0, σ_slope²)    the slope
+γ_{t+1} = -(γ_t + ... + γ_{t-s+2}) + ω_t        ω_t ~ N(0, σ_seasonal²) s seasons summing to about 0
+```
+
+A `Dlm_Spec` chooses the components:
+- **`trend`:** `.Local_Level` (the default: a random walk), `.Local_Linear_Trend` (level and slope both random walks), `.Smooth_Trend` (only the slope moves, so the trend bends smoothly), `.Random_Walk_Drift` (a constant slope), `.Constant` or `.None`.
+- **`seasonal`:** the period s of a dummy seasonal, such as 12 for monthly data; `fixed_seasonal` keeps the pattern constant.
+- **`x`, `p`:** regressors, n x p row-major, with constant coefficients β.
+- **`priors`:** one `Scale_Prior` (section 17) per standard deviation. The zero value is an exponential prior with mean sd(y).
+
+These are statsmodels' `UnobservedComponents` and R's `StructTS` models. The unknowns are the standard deviations. The level, slope, seasonal effects and β at the first time point get a flat prior, so the likelihood is the exact diffuse likelihood of Durbin and Koopman, which statsmodels also uses. `dlm` samples the log standard deviations by NUTS, with the likelihood's exact gradient. For every posterior draw it then draws all the states, μ_t, γ_t and β, by the simulation smoother. A missing observation is NaN; the model fills it in like any other state.
+
+**The Nile.** The annual flow at Aswan, 1871 to 1970, as a local level, the textbook example of Durbin and Koopman:
+
+```odin
+fit, _ := by.dlm(nile, {trend = .Local_Level})   // 0.19 s
+defer by.dlm_destroy(&fit)
+// fit.summary: σ_ε and σ_level (the order of fit.model.components)
+// fit.level: S x 100 draws of μ_t
+f := by.dlm_forecast(&fit, 5)                    // S x 5 draws of 1971..1975
+```
+
+| | posterior mean [95%] | maximum likelihood (statsmodels) |
+|---|---|---|
+| σ_ε | 121.8 [96.5, 147.6] | 122.8 |
+| σ_level | 44.2 [18.9, 80.7] | 38.5 |
+
+What it shows:
+- **The level** falls from 1112 [982, 1243] in 1871 to 999 in 1898 and 942 in 1899, while the first Aswan dam was being built (1898 to 1902). The model has no break in it; the random walk moves fast when the data demand it. The step from 1898 to 1899 is -56 [-167, 22].
+- **The forecast** for 1971 is 793 [494, 1086]. Plugging in the maximum likelihood estimates gives 798 ± 281, slightly narrower: the posterior also carries the uncertainty of the two standard deviations.
+
+**Seat belts.** Monthly drivers killed or seriously injured in Great Britain, 1969 to 1984 (R's Seatbelts). The seat belt law came into force in February 1983, and petrol prices affect how much people drive. On the log scale, a local level, a monthly seasonal, and the law and log petrol price as regressors:
+
+```odin
+// y: log drivers; x: n x 2 rows {law, log petrol price}
+fit, _ := by.dlm(y, {trend = .Local_Level, seasonal = 12, x = x, p = 2})   // 12.6 s
+// fit.beta: S x 2 draws of the coefficients; fit.seasonal: S x n draws of γ_t
+```
+
+| | posterior mean [95%] |
+|---|---|
+| σ_ε | 0.062 [0.053, 0.071] |
+| σ_level | 0.019 [0.010, 0.030] |
+| σ_seasonal | 0.005 [0.000, 0.013] |
+| law (log scale) | -0.237 [-0.337, -0.139] |
+| log petrol price | -0.279 [-0.484, -0.059] |
+
+What it shows:
+- **The law** cut the casualties by 21.1% [13.0%, 28.6%], with posterior probability 1. statsmodels' maximum likelihood estimate is -0.236 ± 0.045.
+- **Petrol:** a 10% rise in price reduces the casualties by about 2.6%.
+- **December** has 27% more casualties than the average month (γ = 0.237 [0.190, 0.278] in 1984), and the seasonal pattern hardly changes over the 16 years.
+
+**Forecasting airline passengers.** The monthly international airline passengers of 1949 to 1960 (Box and Jenkins), on the log scale, with a local linear trend and a monthly seasonal. This is the basic structural model:
+
+```odin
+fit, _ := by.dlm(log_air, {trend = .Local_Linear_Trend, seasonal = 12})   // 16.8 s
+f := by.dlm_forecast(&fit, 12)    // log passengers in 1961, S x 12
+```
+
+The forecasts, back on the original scale: January 1961 457 [421, 494] thousand, July 650 [549, 769], December 484 [385, 603]. The year's total is 6209 [5412, 7101], against 5714 in 1960. The intervals widen with the horizon because the level, slope and seasonal pattern keep moving. Each draw is a whole path, so sums and other functions of the forecasts have correct intervals too.
+
+**At fixed standard deviations:**
+- `dlm_model(y, spec)` builds the model alone.
+- `dlm_log_likelihood(&m, sd, grad)` is the exact diffuse log likelihood and its gradient.
+- `dlm_smooth(&m, sd)` gives the means and covariances of the states given all the data.
+- `dlm_simulate_states(&m, sd, draws)` draws whole paths of the states.
+- `dlm_predict(&m, sd, h, x_future)` gives the forecasts' means and variances.
+
+These are the classical (plug-in) results of statsmodels, and `dlm_log_density` is the posterior density for `sample`, `laplace` or `bridge_sampling`.
+
+**How fast.** One evaluation of the likelihood and its gradient costs O(n s²) for s states: 14 µs for the Nile (n = 100, 1 state) and 0.74 ms for Seatbelts (n = 192, 14 states: the level, 11 seasonal effects and 2 coefficients). The transition matrix is sparse, so a step costs O(s²) rather than O(s³). NUTS with 4 x 1000 draws then takes 0.2 s for the Nile and 10 to 20 s for the monthly models, including one draw of all the states per posterior draw.
+
+### Change points
+
+A series cut into segments, each with its own parameter: a mean and variance (`.Normal`), a rate of counts (`.Poisson`) or a probability (`.Bernoulli`). A `Cp_Model` holds the family, its conjugate prior and the `hazard`, the probability that a new segment starts at any step. 1/hazard is the expected length of a segment. Because the priors are conjugate, the evidence of every possible segment is exact, and so is everything below:
+- **`bayes_changepoints(y, model)`:** the posterior of the whole segmentation given all the data (Fearnhead 2006):
+  - `prob`: the probability that a segment starts at each t;
+  - `count`: the distribution of the number of changes;
+  - `map_changes`: the most probable segmentation;
+  - `mean`, `sd`: the segment parameter at each t;
+  - `log_evidence`.
+- **`bocpd(y, model)`:** the online detector of Adams and MacKay (2007). After each observation it gives the distribution of the current run length, the number of observations since the last change, using only the data so far. It also gives the one-step forecast. Its evidence equals the offline one.
+
+Both cost O(n²): 1.3 ms for the 100 Nile years.
+
+**The Nile, once more.** Segments with unknown means and variances. The prior: μ near 900, weighted as 0.1 observations; σ² inverse gamma(2, 45000), with prior mean 212²; a change every 100 years on average:
+
+```odin
+model := by.Cp_Model{family = .Normal, normal = {mu = 900, kappa = 0.1, alpha = 2, beta = 45000}, hazard = 0.01}
+c, _ := by.bayes_changepoints(nile, model)
+defer by.bayes_changepoints_destroy(&c)
+```
+
+The results:
+- **One change, in 1899:** the most probable segmentation has one change, in 1899, with probability 0.74 for that year. 1898 has 0.12, 1897 0.06 and 1900 0.06.
+- **The number of changes:** P(exactly one) = 0.87, P(two) = 0.12, P(none) < 0.001.
+- **The mean flow** is 1096 ± 30 before and 850 ± 26 after.
+- **The hazard:** the evidence for 0.001, 0.01, 0.05 and 0.2 is -641.5, -639.9, -641.6 and -651.8, so 0.01 fits best of these.
+- **PELT:** `st.changepoints(nile, {type = .Mean_Var})` (statistics guide) also finds 1899, but adds changes in 1875 and 1877. The two years between are both 1160, a segment with zero variance and an infinite likelihood, hence that guide's `min_segment = 5`. The Bayesian segments have a proper prior on their variance and need no such floor.
+
+Online, `bocpd` sees the change with a delay. In 1899 the probability of a new segment is only 0.034, since one low year could be noise. The one-step forecast drifts down from 1097 to 1016 by 1901. In 1902 the most probable run length drops from 31 to 4, a segment started in 1899, and the forecast jumps to 865.
+
+**Coal mining disasters.** British coal mining disasters per year, 1851 to 1962 (Jarrett 1979), as Poisson counts with a gamma(2, 1) prior on the rates:
+
+```odin
+c, _ := by.bayes_changepoints(coal, {family = .Poisson, rate = st.Gamma{2, 1}, hazard = 0.01})
+```
+
+The results:
+- **The most probable segmentation** has one change, in 1892, the same year as PELT.
+- **The change's year is uncertain:** 1887 to 1893 together hold 0.91 of the probability, no single year more than 0.21.
+- **The number of changes:** the posterior favours two changes (0.41) over one (0.32), with 2.0 expected.
+- **The rate** falls from 3.1 ± 0.3 disasters a year in the 1850s to 0.7 ± 0.3 at the end.
+
+### Stochastic volatility
+
+Daily returns y_t with a log variance h_t that follows an AR(1) process:
+
+```
+y_t ~ N(0, exp(h_t / 2)²)      h_t = μ + φ (h_{t-1} - μ) + σ η_t,   η_t ~ N(0, 1)
+```
+
+This is not a linear model, so it is written as a tensor model (section 19). The 1859 log variances are parameters too. Sampled directly ("centred"), they mix badly with φ and σ. The non-centred form samples standard normals z_t instead and builds h from them by the AR(1) recursion h̃_t = φ h̃_{t-1} + σ z_t.
+
+That recursion is a linear scan, one call of `tensor_ssm`, the selective scan of the Mamba layers, with one channel and one state. exp(A) = φ needs φ > 0, which daily volatility always has:
+
+```odin
+// parameters: mu (.Real), phi (.Interval 0..1), sigma (.Positive), z (.Real, size T)
+z0 := tn.tensor_div(tn.tensor_slice_cols(z, 0, 1), tn.tensor_sqrt(tn.tensor_sub(one, tn.tensor_mul(phi, phi))))
+x := tn.tensor_mul(by.broadcast(sigma, T), tn.tensor_concat({z0, tn.tensor_slice_cols(z, 1, T - 1)}, 1))
+ones := by.const_fill(p, 1, T)
+ht := tn.tensor_ssm(x, by.const_fill(p, 0), tn.tensor_log(phi), ones, ones, ones, by.const_fill(p, 0))
+h := tn.tensor_add(by.broadcast(mu, T), tn.tensor_reshape(ht, {1, T, 1, 1}))
+lp = tn.tensor_add(lp, by.lp_normal(by.const_row(p, y), by.const_fill(p, 0, T), tn.tensor_exp(tn.tensor_scale(h, 0.5))))
+// priors: μ ~ N(0, 10²), (φ + 1)/2 ~ Beta(20, 1.5), σ ~ N⁺(0, 1), z ~ N(0, 1)
+```
+
+On the DAX's daily log returns of 1991 to 1998 (R's EuStockMarkets, in %, centred), NUTS needs 18 s for the 1862 parameters with 4 x 1000 draws. There were no divergences and the worst R-hat over all parameters is 1.006:
+
+| | posterior mean [95%] |
+|---|---|
+| μ | -0.24 [-0.50, 0.04] |
+| φ | 0.957 [0.928, 0.978] |
+| σ | 0.22 [0.17, 0.29] |
+
+The typical daily volatility is exp(μ/2) = 0.89%, about 14% a year. A volatility shock halves in log 0.5 / log 0.957 ≈ 16 trading days. With 500 + 500 iterations, the centred form leaves R-hat at 1.33 for σ, the non-centred one at 1.02.
+
+## 21. Gaussian processes
+
+A Gaussian process (GP) is a prior on a whole function f. Any finite set of values f(x_1), ..., f(x_n) is multivariate normal, and its covariance is given by a kernel k(x_i, x_j). The kernel encodes what the function looks like: smooth or rough, periodic, trending.
+
+With normal noise the computations are exact matrix algebra (Rasmussen and Williams, *Gaussian Processes for Machine Learning*, 2006):
+- the marginal likelihood of the kernel's hyperparameters;
+- the predictions with their uncertainty.
+
+The hyperparameters can be fitted by type-II maximum likelihood (empirical Bayes) or sampled by NUTS. Binary classification uses the Laplace approximation. For other likelihoods, such as counts, write the GP as a tensor model.
+
+### Kernels and models
+
+A kernel is a sum of `Gp_Term`s. Each term is sd² times a base kernel of the scaled distance r = |x - x'| / ℓ:
+
+| `Gp_Kernel` | k / sd² | Hyperparameters |
+|---|---|---|
+| `.Squared_Exponential` | exp(-r²/2) | ℓ (one per dimension with `ard`) |
+| `.Matern12`, `.Matern32`, `.Matern52` | exp(-r), (1 + √3 r) e^{-√3 r}, (1 + √5 r + 5r²/3) e^{-√5 r} | ℓ (or per dimension) |
+| `.Rational_Quadratic` | (1 + r²/(2α))^-α | ℓ, α |
+| `.Periodic` | exp(-2 sin²(π d / period) / ℓ²) | ℓ; `period` is fixed |
+| `.Linear` | x·x' | none |
+
+A term's other options:
+- **`decay`:** multiplies it by a squared exponential with its own length, for a pattern that changes slowly.
+- **`dims`:** restricts it to some input columns.
+
+The mean is `Gp_Mean`: `.Zero`, `.Constant`, `.Linear` (in the inputs) or `.Basis` (your own n x m columns). Its coefficients have a flat prior and are integrated out, so the likelihood is the REML likelihood (Rasmussen and Williams section 2.7) and the predictions carry the coefficients' uncertainty.
+
+`gp_model(x, y, d, terms, options, classification)` builds the model; x is n x d, row-major. The hyperparameters live on the log scale, in the order of `gp_param_names(&m)`: "noise", then per term "1.sd", "1.length" (or "1.length.1", ...), "1.alpha", "1.decay". Then:
+- **`gp_log_likelihood(&m, th, grad)`:** the exact log marginal likelihood and its gradient (sklearn's `log_marginal_likelihood`).
+- **`gp_fit_ml(&m, init)`:** maximizes it (type-II maximum likelihood); `map_ = true` maximizes the posterior instead.
+- **`gp_predict(&m, th, xs)`:** the means and variances of f and of new observations at the new inputs, optionally the whole covariance of f.
+- **`gp(x, y, d, terms)`:** samples the hyperparameters by NUTS. `gp_predict_draws(&fit, xs)` then draws f jointly at the new inputs, one draw per posterior draw.
+
+The default priors are on the natural scale, set in `Gp_Options.priors`:
+- the noise and every sd: exponential, mean sd(y);
+- the length scales: inverse gamma(2, range / 10), which keeps them away from 0;
+- α: gamma(2, 1).
+
+**Mauna Loa CO₂.** Monthly means 1958 to 2001, with Rasmussen and Williams' kernel (section 5.4.3):
+- a long-term trend (squared exponential);
+- a yearly cycle that changes slowly (periodic with decay);
+- medium-term irregularities (rational quadratic);
+- short-term noise (squared exponential plus noise);
+- a constant mean.
+
+```odin
+terms := []by.Gp_Term{{kernel = .Squared_Exponential}, {kernel = .Periodic, period = 1, decay = true},
+                      {kernel = .Rational_Quadratic}, {kernel = .Squared_Exponential}}
+m, _ := by.gp_model(year, ppm, 1, terms, {mean = .Constant})
+th, loglik, _ := by.gp_fit_ml(&m, init)       // 9.3 s for 521 months and 11 hyperparameters
+p, _ := by.gp_predict(&m, th, []f64{2002.04, 2005.04, 2010.04})
+```
+
+| | estimate | Rasmussen and Williams |
+|---|---|---|
+| trend: sd, length | 58.9 ppm, 57.5 years | 66, 67 |
+| cycle: sd, periodic length, decay | 2.64 ppm, 1.49, 91.8 years | 2.4, 1.3, 90 |
+| irregularities: sd, length, α | 0.54 ppm, 0.97 years, 2.7 | 0.66, 1.2, 0.78 |
+| short term: sd, length | 0.19 ppm, 1.5 months | 0.18, 1.6 |
+| noise | 0.19 ppm | 0.19 |
+
+The log likelihood is -110.23. These are their data's estimates to within the different span (they used data to 2003). The irregular term trades α against its scale, so those two differ most.
+
+The forecasts are 371.9 ± 0.2 ppm in January 2002, 376.4 ± 0.9 in 2005 and 383.6 ± 1.4 in 2010. The uncertainty grows with the distance from the data, and a forecast can be no better than the assumption that the trend keeps the shape it had.
+
+The kernel matrix is ill conditioned here: the long-term term's sd of 59 ppm stands against noise of 0.19. In double precision any implementation's log likelihood is then good to about 1e-8. A 30-digit computation puts wotan 1.4e-8 from the exact value, and sklearn's dense formulas 1.9e-8.
+
+**Motorcycle crash.** The head acceleration in a simulated motorcycle crash (MASS mcycle), 133 readings over 58 ms. A squared exponential plus noise, with the hyperparameters sampled:
+
+```odin
+fit, _ := by.gp(times, accel, 1, []by.Gp_Term{{kernel = .Squared_Exponential}})   // 15.7 s
+f := by.gp_predict_draws(&fit, []f64{14, 20, 30, 40, 50})                        // S x 5
+```
+
+| | posterior mean [95%] | maximum likelihood |
+|---|---|---|
+| noise | 22.8 [20.2, 25.8] g | 22.6 |
+| sd | 48.0 [28.9, 85.2] g | 45.2 |
+| length | 5.05 [3.48, 6.72] ms | 5.24 |
+
+The curve has a dip to -114 [-126, -102] g at 20 ms and a rebound to 31 [17, 45] g at 30 ms. The intervals of f are slightly wider than the plug-in ones from the maximum likelihood estimates: at 50 ms, [-29.1, 12.5] against -7.9 ± 19.6. They include the uncertainty of the hyperparameters. The data's noise is not constant over time, which this model ignores; a GP for the log noise variance would be the next step.
+
+### Classification
+
+With `classification = true`, y holds 0 and 1, P(y = 1) = σ(f), and the posterior of f is approximated by a normal distribution at its mode (Laplace; Rasmussen and Williams, algorithms 3.1, 3.2 and 5.1). The procedures:
+- **`gp_classify_log_likelihood`:** the approximate log marginal likelihood and its gradient, which `gp_fit_ml` maximizes.
+- **`gp_predict`:** gives `prob`, the probability ∫ σ(f) N(f; mean, var) df, integrated numerically rather than through sklearn's erf approximation.
+
+**Diabetes in Pima women.** MASS's Pima data: 7 standardized predictors (pregnancies, glucose, blood pressure, skin fold, BMI, pedigree, age), 200 women for training and 332 for testing:
+
+| | log likelihood | test accuracy | test log score |
+|---|---|---|---|
+| GP, one length scale | -102.72 | 0.798 | -0.4411 |
+| GP, a length per predictor (ARD) | -99.89 | 0.795 | -0.4429 |
+| GP, hyperparameters by NUTS (1 min 52 s) | | 0.795 | -0.4463 |
+| logistic regression | | 0.801 | -0.4407 |
+
+What the comparison shows:
+- **ARD's lengths:** those of pregnancies, blood pressure and skin fold go to 10⁷ or more, which removes those predictors. Glucose, BMI, pedigree and age remain, with lengths 3 to 7.
+- **The fit:** ARD fits the training data better, but on the test women no GP beats logistic regression. The relation is nearly linear on the logit scale, which is what the logistic model assumes.
+
+### Latent GPs in your own models
+
+For other likelihoods, write the GP into a tensor model (section 19). The pieces:
+- **`tensor_gp_cov(kernel, dist, n, sd, length, jitter)`:** the covariance matrix from a constant matrix of distances, for the squared exponential and Matérn kernels.
+- **`tensor_cholesky`:** the tensor package's Cholesky factor (see the [tensor guide](tensor_guide.md)).
+
+Non-centred, f = μ + L z with z ~ N(0, I) and L Lᵀ = K, so NUTS sees independent normals.
+
+**Coal mining disasters as a log-Gaussian Cox process.** The yearly counts of section 20, with a smoothly varying log rate instead of segments:
+
+```odin
+L := tn.tensor_cholesky(by.tensor_gp_cov(.Squared_Exponential, dist, n, sd, length))
+f := tn.tensor_add(by.broadcast(mu, n), tn.tensor_transpose(tn.tensor_matmul(L, tn.tensor_transpose(z))))
+lp = tn.tensor_add(lp, by.lp_poisson_log(counts, f))
+// priors: μ ~ N(0, 2²), sd ~ N⁺(0, 1), length ~ LogNormal(log 20, 1) years, z ~ N(0, I)
+```
+
+NUTS with target acceptance 0.95 takes 5 min 14 s for the 115 parameters. There are no divergences, and the worst R-hat is 1.007.
+
+The rate, disasters per year:
+
+| 1851 | 1871 | 1886 | 1891 | 1901 | 1921 | 1962 |
+|---|---|---|---|---|---|---|
+| 2.87 [1.66, 4.56] | 3.48 [2.58, 4.49] | 2.36 [1.71, 3.17] | 1.73 [1.13, 2.35] | 1.06 [0.64, 1.60] | 0.85 [0.43, 1.29] | 0.53 [0.16, 1.13] |
+
+The rate's length scale is 19 [8, 43] years. The rate falls over about 20 years around 1890, rather than in one step, while the change-point model of section 20 put a step in 1892 (probability 0.21 for that year). Both fit; the data cannot say whether the change was a step or a slope of a decade or two.
+
+A note on the jitter: the squared exponential's K over 112 years is nearly singular. A jitter of 1e-8 on the diagonal keeps it positive definite, but then the log density is good to only about 1e-8, in wotan as in PyTorch (both checked against 40 digits). That is harmless for sampling. A Matérn kernel or a larger jitter is better conditioned.
+
+### How fast
+
+One evaluation of the likelihood and its gradient costs O(n³) for the Cholesky factor and the inverse, plus O(n²) per hyperparameter:
+
+| | likelihood | with gradient |
+|---|---|---|
+| mcycle, n = 133, 3 hyperparameters | 0.31 ms | 1.05 ms |
+| Pima classification (Laplace), n = 200, 2 hyperparameters | 4.2 ms | 8.2 ms |
+
+NUTS needs tens of thousands of evaluations: 16 s for mcycle and under 2 minutes for the Pima classifier. Type-II maximum likelihood needs a few hundred, about 9 s for the 521 CO₂ months. For thousands of points, exact GPs become slow: the cost grows with n³.
+
+## 22. Accuracy and validation
 
 Everything was compared with mpmath at 40 digits, using the closed forms of the models (Murphy's "Conjugate Bayesian analysis of the Gaussian distribution", Gelman et al.'s *Bayesian Data Analysis*). The data were the series of this guide.
 
@@ -1907,7 +2214,47 @@ The interval integrals evaluate the noncentral t density far in its tails, where
 
 `bayes_predictive_test` checks these, the sampler warnings on the centred and non-centred eight schools, the plots, and `ok = false` for invalid input.
 
-## 21. Quick reference
+**Time series:**
+- **The DLM likelihood:** 10 models at fixed standard deviations, on the Nile (also with 40 years missing), Seatbelts and the airline passengers:
+  - every trend, fixed and random seasonals, regressors, and no level.
+
+  Two references:
+  - **statsmodels' `UnobservedComponents`** with its exact diffuse initialization;
+  - **an independent dense computation:** the flat prior on the first state integrated out of the n-variate normal distribution of y, which makes the likelihood a REML likelihood. Done in numpy, and for the regression models at 30 digits in mpmath.
+
+  wotan agrees with mpmath within 4.4e-12, and with statsmodels within 1.3e-12 for the models without regressors. With regressors in the state, statsmodels' exact diffuse filter loses digits: its log likelihood is 1.1e-8 off and its smoothed variances 9e-4 relatively off, which mpmath settled.
+- **Gradient, smoother and forecasts:** the gradient matches the exact REML score -½ tr(P ∂Ω) + ½ yᵀP ∂Ω P y within 6.4e-10. The smoothed means and variances and the forecasts' means and variances match the references (dense GLS with regressors, statsmodels otherwise) within 3.5e-12.
+- **Draws:** 4000 draws of the simulation smoother have the smoother's means and variances (worst |z| 3.5 over 2980 state values). The log density adds the priors and Jacobian exactly, and its gradient matches differences.
+- **Sampling:** NUTS agrees with grid quadrature of the posterior over the log standard deviations (2 for the Nile, 3 for Seatbelts) for the standard deviations, the level at three times and a forecast, within 2.7 Monte Carlo errors. There were no divergences, and the draws of the states do not depend on the number of threads.
+- **Change points:** all three families, against two references:
+  - brute force over all 2^11 segmentations of 12-year windows, in mpmath, with the closed-form evidence of each segment (wotan: one-step predictive densities, observation by observation);
+  - an O(n²) mpmath recursion over the whole series.
+
+  The evidence, change probabilities, number of changes, segment parameter, MAP segmentation, run lengths and one-step forecasts agree within 5.4e-12. The online and offline evidences agree within 1e-14.
+- **Stochastic volatility:** the non-centred model's log density and its gradient through `tensor_ssm` agree with PyTorch float64 autograd within 1.6e-15. PyTorch runs the AR(1) recursion as a plain loop.
+
+`bayes_timeseries_test` checks these, `max_run` truncation, `linalg.givens_lsq` and `ok = false` for invalid input.
+
+**Gaussian processes:**
+- **Regression, 10 models:** squared exponential, Matérn 1/2, 3/2 and 5/2, rational quadratic, periodic with decay, linear and ARD kernels, sums of terms, and zero, constant and linear means, on mcycle, Old Faithful, the Mauna Loa CO₂ record and Pima glucose. Checked against two references:
+  - sklearn 1.2's `GaussianProcessRegressor`;
+  - an independent dense REML computation on sklearn's kernel matrices and kernel gradients.
+
+  The log likelihood, its gradient and the predictions agree within 1e-11, except for CO₂.
+- **CO₂:** its kernel is ill conditioned, and the double-precision references agree with each other only to 1e-8. A 30-digit mpmath computation with its own kernel code puts wotan within 1.4e-8 of the exact value on all 521 months, and within 3e-11 on every fourth month.
+- **Classification:** three models on Pima, with the Laplace approximation, against sklearn's `GaussianProcessClassifier`:
+  - the approximate log likelihood, its gradient, and the latent means and variances agree within 5e-12;
+  - the probabilities agree with mpmath quadrature within 4e-13.
+
+  Building this reference exposed a sign error in wotan's first version of the gradient term that accounts for the mode moving with the hyperparameters. Central differences confirmed sklearn's sign.
+- **Type-II maximum likelihood:** from the same start it reaches sklearn's optimum or higher, in four fits.
+- **NUTS:** on mcycle, NUTS agrees with grid quadrature of the posterior (three hyperparameters, and f at two times) within 1.8 Monte Carlo errors.
+- **Latent GP:** the coal model's log density and gradient through `tensor_gp_cov` and `tensor_cholesky` agree with PyTorch float64 autograd within 7e-12 at a jitter of 1e-4.
+- **The tensor ops:** `tensor_cholesky` and `tensor_triangular_solve` agree with PyTorch within 4e-16 and with finite differences. Their GPU kernels agree with the CPU within 3.5e-7 (f32).
+
+`bayes_gp_test` checks these and `ok = false` for invalid input.
+
+## 23. Quick reference
 
 ### Conjugate models
 
@@ -2057,7 +2404,7 @@ Each returns `(log_bf, ok)`: the natural log of BF₁₀, the alternative over t
 | Type | Fields |
 |---|---|
 | `Glm_Family` | `.Gaussian`, `.Binomial`, `.Poisson`, `.Negative_Binomial`, `.Gamma`, `.Student_T`, `.Ordinal` |
-| `Scale_Prior` | `kind` (`.Half_Normal`, `.Half_Cauchy`, `.Half_T`, `.Exponential`, `.Uniform`, `.Gamma` (shape `df`), `.Improper_Uniform`, `.Jeffreys`), `scale`, `df`; in `bayes_glm` scale 0 is the family's default |
+| `Scale_Prior` | `kind` (`.Half_Normal`, `.Half_Cauchy`, `.Half_T`, `.Exponential`, `.Uniform`, `.Gamma` (shape `df`), `.Inverse_Gamma` (shape `df`), `.Improper_Uniform`, `.Jeffreys`), `scale`, `df`; in `bayes_glm` scale 0 is the family's default |
 | `Mu_Prior` | `mean`, `sd`; sd = 0 is flat |
 | `Coef_Prior` | `kind` (`.Default`, `.Normal`, `.Student_T`, `.Flat`, `.Horseshoe`), `loc`, `scale`, `df`; horseshoe also `global_df`, `slab_df`, `slab_scale` |
 | `Glm_Group_Term` | `groups` (0 .. G-1 per row), `no_intercept`, `slopes` (predictor columns) |
@@ -2121,6 +2468,53 @@ The `plot` package draws them: `trace_png` and `rank_png` (one coordinate of a `
 | `Param` | `name`, `constraint`, `size`, `lower`, `upper` |
 | `Constraint` | `.Real`, `.Positive`, `.Lower`, `.Upper`, `.Interval`, `.Simplex`, `.Ordered`, `.Positive_Ordered`, `.Cholesky_Corr`, `.Cholesky_Cov` |
 | `Tensor_Model` | `proc(p: ^tn.Tensor, data: rawptr) -> ^tn.Tensor` |
+
+### Time series
+
+| Procedure | Returns |
+|---|---|
+| `dlm(y, spec: Dlm_Spec, options = Dlm_Options{}, allocator)` | `(Dlm_Fit, ok)`: `sd` (S x k, `model.components` order), `summary`, `level`, `slope`, `seasonal` (S x n each; nil when absent), `beta` (S x p), `state` (S x states, the last), `sample`; free with `dlm_destroy` |
+| `dlm_forecast(&fit, h, x_future = nil, allocator)` | S x h draws of y_n .. y_{n+h-1}; `delete` them |
+| `dlm_model(y, spec, allocator)` | `(Dlm_Model, ok)`; free with `dlm_model_destroy` |
+| `dlm_log_likelihood(&m, sd, grad = nil)` | the exact diffuse log likelihood; grad by sd |
+| `dlm_log_density` | its `Log_Density` over log σ (data: `^Dlm_Model`) |
+| `dlm_smooth(&m, sd, allocator)` | `(Dlm_Smoothed, ok)`: `mean` (n x states), `cov` (n x states x states); free with `dlm_smoothed_destroy` |
+| `dlm_simulate_states(&m, sd, draws, allocator)` | draws x n x states; `delete` them |
+| `dlm_predict(&m, sd, h, x_future = nil, allocator)` | `(mean, variance, ok)` of the forecasts |
+| `bayes_changepoints(y, model: Cp_Model, options = Changepoint_Options{}, allocator)` | `(Bayes_Changepoints, ok)`: `log_evidence`, `prob`, `expected_count`, `count`, `map_changes`, `mean`, `sd`; free with `bayes_changepoints_destroy` |
+| `bocpd(y, model, options = Bocpd_Options{}, allocator)` | `(Bocpd_Result, ok)`: `p_new`, `map_run`, `mean_run`, `log_predictive`, `forecast_mean`, `forecast_sd`, `log_evidence`; free with `bocpd_destroy` |
+| `bocpd_run_lengths(&res, t)` | P(R_t = r \| y_0..y_t), r = 1, 2, ... (with `keep_run_lengths`) |
+
+| Type | Fields |
+|---|---|
+| `Dlm_Spec` | `trend` (`.Local_Level`, `.Local_Linear_Trend`, `.Smooth_Trend`, `.Random_Walk_Drift`, `.Constant`, `.None`), `seasonal` (period), `fixed_seasonal`, `x`, `p`, `priors: [Dlm_Component]Scale_Prior` |
+| `Dlm_Component` | `.Irregular`, `.Level`, `.Slope`, `.Seasonal` |
+| `Dlm_Options` | `sample` (`Sample_Options`), `prob` |
+| `Cp_Model` | `family` (`.Normal`, `.Poisson`, `.Bernoulli`), `normal` (`Normal_Inverse_Gamma`), `rate` (`st.Gamma`), `prob` (`st.Beta`), `hazard` |
+| `Changepoint_Options` | `max_count` (10; -1 skips the count distribution) |
+| `Bocpd_Options` | `max_run` (0 = exact), `keep_run_lengths` |
+
+### Gaussian processes
+
+| Procedure | Returns |
+|---|---|
+| `gp_model(x, y, d, terms: []Gp_Term, options = Gp_Options{}, classification = false, allocator)` | `(Gp_Model, ok)`; free with `gp_model_destroy` |
+| `gp_param_names(&m)` | the hyperparameters' names, in order (temp) |
+| `gp_log_likelihood(&m, th, grad = nil)` | the exact (REML with a mean basis) log marginal likelihood; grad by log hyperparameters |
+| `gp_classify_log_likelihood(&m, th, grad = nil)` | its Laplace approximation for classification |
+| `gp_log_density` | the `Log_Density` of the log hyperparameters (data: `^Gp_Model`) |
+| `gp_fit_ml(&m, init = nil, map_ = false, allocator)` | `(th, loglik, ok)`: type-II maximum likelihood (or the posterior mode) |
+| `gp_predict(&m, th, xs, basis_new = nil, full_cov = false, allocator)` | `(Gp_Prediction, ok)`: `mean`, `var_f`, `var_y`, `prob` (classification), `cov`; free with `gp_prediction_destroy` |
+| `gp(x, y, d, terms, options, classification, allocator)` | `(Gp_Fit, ok)`: `params` (S x dim), `summary`, `sample`; free with `gp_destroy` |
+| `gp_predict_draws(&fit, xs, basis_new = nil, allocator)` | S x k draws of f (classification: of P(y = 1)); `delete` them |
+| `tensor_gp_cov(kernel, dist, n, sd, length, jitter = 1e-8)` | the covariance matrix as a tensor, for latent GPs in tensor models |
+
+| Type | Fields |
+|---|---|
+| `Gp_Term` | `kernel` (`.Squared_Exponential`, `.Matern12`, `.Matern32`, `.Matern52`, `.Rational_Quadratic`, `.Periodic`, `.Linear`), `ard`, `decay`, `period`, `dims` |
+| `Gp_Options` | `mean` (`.Zero`, `.Constant`, `.Linear`, `.Basis`), `basis`, `m`, `priors`, `sample`, `prob` |
+
+`Scale_Prior` also has `.Inverse_Gamma` (shape `df`, scale `scale`).
 
 ### MCMC diagnostics
 

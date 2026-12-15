@@ -317,6 +317,8 @@ _scale_prior_random :: proc(s: Scale_Prior) -> f64 {
 		return s.scale * rand.float64()
 	case .Gamma:
 		return st.gamma_random(st.Gamma{s.df, s.scale})
+	case .Inverse_Gamma:
+		return st.inverse_gamma_random(st.Inverse_Gamma{s.df, s.scale})
 	}
 	return math.nan_f64()
 }

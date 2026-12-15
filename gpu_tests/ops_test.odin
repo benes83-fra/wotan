@@ -1626,6 +1626,61 @@ op_cases := [?]Op_Case {
 			)
 		},
 	},
+	{
+		name = "cholesky 7 x 7",
+		op = .Cholesky,
+		shapes = {{7, 7, 1, 1}},
+		tol = 1e-4,
+		run = proc(x: []^t.Tensor) -> ^t.Tensor {return t.tensor_cholesky(_spd(x[0], 7))},
+	},
+	{
+		name = "cholesky 300 x 300",
+		op = .Cholesky,
+		shapes = {{300, 300, 1, 1}},
+		tol = 1e-4,
+		run = proc(x: []^t.Tensor) -> ^t.Tensor {return t.tensor_cholesky(_spd(x[0], 300))},
+	},
+	{
+		name = "triangular_solve L X = B",
+		op = .TriangularSolve,
+		shapes = {{6, 6, 1, 1}, {6, 4, 1, 1}},
+		tol = 1e-4,
+		run = proc(x: []^t.Tensor) -> ^t.Tensor {return t.tensor_triangular_solve(
+				t.tensor_cholesky(_spd(x[0], 6)),
+				x[1],
+			)},
+	},
+	{
+		name = "triangular_solve Lᵀ X = B",
+		op = .TriangularSolve,
+		shapes = {{6, 6, 1, 1}, {6, 4, 1, 1}},
+		tol = 1e-4,
+		run = proc(x: []^t.Tensor) -> ^t.Tensor {return t.tensor_triangular_solve(
+				t.tensor_cholesky(_spd(x[0], 6)),
+				x[1],
+				true,
+			)},
+	},
+	{
+		name = "triangular_solve 300 x 2, transposed",
+		op = .TriangularSolve,
+		shapes = {{300, 300, 1, 1}, {300, 2, 1, 1}},
+		tol = 1e-4,
+		run = proc(x: []^t.Tensor) -> ^t.Tensor {return t.tensor_triangular_solve(
+				t.tensor_cholesky(_spd(x[0], 300)),
+				x[1],
+				true,
+			)},
+	},
+}
+
+// _spd: x xᵀ / n + I, a well conditioned symmetric positive definite matrix
+_spd :: proc(x: ^t.Tensor, n: int) -> ^t.Tensor {
+	m := l.matrix_new(f64, n, n)
+	for i in 0 ..< n {m.data[i * n + i] = 1}
+	eye := t.tensor_new(m)
+	eye.owned_by_graph = true
+	return t.tensor_add(t.tensor_scale(t.tensor_matmul(x, t.tensor_transpose(x)), 1 / f64(n)), eye)
 }
 
 // _const_like: a constant tensor shaped like x, freed with the graph

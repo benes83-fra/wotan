@@ -614,6 +614,33 @@ For a 50×8 Vandermonde matrix, `numpy.linalg.cond` gives 110849.713169. All thr
 
 `lstsq` gives coefficients only. For standard errors, t-statistics, robust covariance and the rest of a regression table, use `ml.ols_fit` from the `ML` package, described in section 4 of the [ML guide](ml_guide.md#4-linear-regression).
 
+### One row at a time
+
+`Givens_Lsq` solves least squares while the rows arrive. Each call of `givens_lsq_add(&g, x, y)` rotates one row into an upper triangular R with Givens rotations, so that XᵀX = RᵀR and Xᵀy = Rᵀz for the rows so far:
+- `givens_lsq_solve(g, beta)` gives the coefficients at any point. It returns false while R is singular, that is, before k independent rows.
+- `givens_lsq_rss(g)` gives the residual sum of squares. It is exact for every prefix of rows and summed with compensation.
+
+Like QR, and unlike the normal equations, it never squares the condition number. Each row costs O(k²). The `stats` package's structural breaks use it for the sums of squares of all segments, and the Bayesian dynamic linear models use it for the information about their first state.
+
+```odin
+g := l.givens_lsq_init(2)
+defer l.givens_lsq_destroy(&g)
+ys := []f64{1, 2, 2, 4}
+beta: [2]f64
+for x, i in ([]f64{1, 2, 3, 4}) {
+    l.givens_lsq_add(&g, []f64{1, x}, ys[i])
+    if i >= 1 && l.givens_lsq_solve(g, beta[:]) {
+        fmt.printf("%d rows: beta = [%.4f, %.4f]  rss = %.4f\n", i + 1, beta[0], beta[1], l.givens_lsq_rss(g))
+    }
+}
+```
+
+```
+2 rows: beta = [0.0000, 1.0000]  rss = 0.0000
+3 rows: beta = [0.6667, 0.5000]  rss = 0.1667
+4 rows: beta = [0.0000, 0.9000]  rss = 0.7000
+```
+
 ## 10. Eigenvalues, SVD and condition numbers
 
 ### Symmetric matrices
@@ -1052,6 +1079,7 @@ The coefficients, standard errors and t-values agree with `statsmodels.OLS(y, X)
 | Cholesky | `cholesky(&M, mode)`, `cholesky_try`, `solve_spd_cholesky`, `forward_substitute_simd`, `backward_substitute_simd` |
 | QR | `qr_decompose`, `qr_decompose_thin`, `upper_tri_solve` |
 | Least squares | `lstsq(&X, y, method)`, `lstsq_result_free` |
+| Least squares row by row | `givens_lsq_init(k)`, `givens_lsq_add(&g, x, y)`, `givens_lsq_solve(g, beta)`, `givens_lsq_rss(g)`, `givens_lsq_destroy` |
 | Symmetric eigen | `eigh(&A, order)` (returns ok), `jacobi_eigen_symmetric` (unsorted, unchecked) |
 | General eigenvalues | `eigvals_general`, `eigvals_modulus_max` |
 | SVD | `svd`, `svd_thin`, `svd_jacobi`, `pinv` |

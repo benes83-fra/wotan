@@ -4932,13 +4932,15 @@ Free with `changepoint_destroy`. `ok` is false in these cases:
 
 R's `cpt.meanvar` with `method = "AMOC"` uses p = 1 in the penalty, and so does `changepoints`.
 
+For the posterior probability of a change at every position, the distribution of the number of changes, and detection online as the data arrive, see `bayes_changepoints` and `bocpd` in the [Bayesian guide](bayes_guide.md#change-points).
+
 ### Structural breaks in regression
 
 `breakpoints(y, x, options)` is R's `strucchange::breakpoints(y ~ x)` (Bai and Perron 2003). It finds breaks in the coefficients of a linear regression of y on an intercept and the columns of `x`; `x = nil` gives breaks in the mean.
 
 For every number of breaks up to `max_breaks`, it finds the partition with the smallest residual sum of squares. It does this by dynamic programming over all segments of at least h observations: `h` is 15% of n by default, a fraction below 1 or a count. The number of breaks is the one with the smallest BIC, unless `breaks` fixes it.
 
-Each break date gets Bai's (1997) interval, as `confint` computes it in strucchange, with `het.reg` and `het.err`. The interval allows the regressors and the error variance to differ between segments. The segments' sums of squares come from Givens rotations that add one observation at a time. They take O(n² k²) time and n² / 2 values of memory, as in strucchange.
+Each break date gets Bai's (1997) interval, as `confint` computes it in strucchange, with `het.reg` and `het.err`. The interval allows the regressors and the error variance to differ between segments. The segments' sums of squares come from Givens rotations that add one observation at a time (`linalg.givens_lsq`). They take O(n² k²) time and n² / 2 values of memory, as in strucchange.
 
 ```odin
 bp, _ := st.breakpoints(tmean, nil)          // annual mean temperature

@@ -1,6 +1,7 @@
 package stats
 
 import w "../core"
+import la "../linalg"
 import opt "../optimize"
 import "core:math"
 
@@ -672,76 +673,15 @@ _pargmax_v :: proc(x: f64, p: ^_Bai) -> f64 {
 	)
 }
 
-// least squares by Givens rotations that add one row at a time to the
-// triangular factor R (Q'y in z); `ss` accumulates the residual sum of
-// squares, exact for every prefix of rows
-@(private)
-_Givens_Ls :: struct {
-	R, z, row: []f64,
-	k:         int,
-	ss:        _Sum,
-}
-
-@(private)
-_givens_init :: proc(k: int) -> _Givens_Ls {
-	ta := context.temp_allocator
-	return {R = make([]f64, k * k, ta), z = make([]f64, k, ta), row = make([]f64, k, ta), k = k}
-}
-
-@(private)
-_givens_add :: proc(g: ^_Givens_Ls, x: []f64, y: f64) {
-	k, R, z, row := g.k, g.R, g.z, g.row
-	copy(row, x)
-	yt := y
-	for c in 0 ..< k {
-		if row[c] == 0 {continue}
-		r := R[c * k + c]
-		if r == 0 {
-			// an empty pivot takes the row: no residual
-			for j in c ..< k {R[c * k + j] = row[j]}
-			z[c] = yt
-			yt = 0
-			break
-		}
-		hyp := math.hypot(r, row[c])
-		cs, sn := r / hyp, row[c] / hyp
-		for j in c ..< k {
-			a, b := R[c * k + j], row[j]
-			R[c * k + j] = cs * a + sn * b
-			row[j] = -sn * a + cs * b
-		}
-		a, b := z[c], yt
-		z[c] = cs * a + sn * b
-		yt = -sn * a + cs * b
-	}
-	// what is left of y once the row is rotated in is a residual
-	_sum_add(&g.ss, yt * yt)
-}
-
-// the coefficients (temp); false when R is singular
-@(private)
-_givens_solve :: proc(g: ^_Givens_Ls) -> (beta: []f64, ok: bool) {
-	k := g.k
-	beta = make([]f64, k, context.temp_allocator)
-	for c := k - 1; c >= 0; c -= 1 {
-		d := g.R[c * k + c]
-		if d == 0 {return nil, false}
-		v := g.z[c]
-		for j in c + 1 ..< k {v -= g.R[c * k + j] * beta[j]}
-		beta[c] = v / d
-	}
-	return beta, true
-}
-
 // RSS of the regressions of y[i .. j] on X[i .. j], j = i .. n-1 (NaN
 // until the segment has k observations; temp)
 @(private)
 _bp_rss_row :: proc(X, y: []f64, k, i, n: int) -> []f64 {
 	out := make([]f64, n - i, context.temp_allocator)
-	g := _givens_init(k)
+	g := la.givens_lsq_init(k, context.temp_allocator)
 	for t in i ..< n {
-		_givens_add(&g, X[t * k:(t + 1) * k], y[t])
-		out[t - i] = _sum(g.ss) if t - i + 1 >= k else math.nan_f64()
+		la.givens_lsq_add(&g, X[t * k:(t + 1) * k], y[t])
+		out[t - i] = la.givens_lsq_rss(g) if t - i + 1 >= k else math.nan_f64()
 	}
 	return out
 }
@@ -749,8 +689,9 @@ _bp_rss_row :: proc(X, y: []f64, k, i, n: int) -> []f64 {
 // OLS of y on the k columns of the row-major X: coefficients (temp) and RSS
 @(private)
 _bp_ols :: proc(X, y: []f64, k: int) -> (beta: []f64, rss: f64, ok: bool) {
-	g := _givens_init(k)
-	for t in 0 ..< len(y) {_givens_add(&g, X[t * k:(t + 1) * k], y[t])}
-	beta = _givens_solve(&g) or_return
-	return beta, _sum(g.ss), true
+	g := la.givens_lsq_init(k, context.temp_allocator)
+	for t in 0 ..< len(y) {la.givens_lsq_add(&g, X[t * k:(t + 1) * k], y[t])}
+	beta = make([]f64, k, context.temp_allocator)
+	la.givens_lsq_solve(g, beta) or_return
+	return beta, la.givens_lsq_rss(g), true
 }

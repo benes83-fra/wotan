@@ -1591,6 +1591,10 @@ _backward_node_cpu :: proc(node: ^Tensor, allocator: mem.Allocator) {
 				}
 			}
 		}
+	case .Cholesky:
+		_cholesky_backward(node)
+	case .TriangularSolve:
+		_triangular_solve_backward(node)
 	case .Transpose:
 		a_in := node.inputs[0]
 		if a_in.requires_grad {

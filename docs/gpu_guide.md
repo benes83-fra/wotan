@@ -208,6 +208,7 @@ These ops have GPU kernels for the forward and the backward pass:
 | finance and VAE | `tensor_sharpe_loss`, `tensor_prospect_value`, `tensor_prob_weighting`, `tensor_prospect_utility`, `tensor_normalize_time`, `tensor_permute_lob`, `tensor_lgamma`, `tensor_entropy`, `tensor_kl_divergence`, `nn.reparameterize`, `tensor_top_k_mask` (no gradient) |
 | sequences | `tensor_embedding`, `tensor_permute_mha`, `tensor_permute_mha_inverse`, `tensor_scaled_dot_product_attention`, `tensor_masked_scaled_dot_product_attention`, `tensor_flash_attention`, `tensor_multi_head_attention` (one node; its kernels read and write the `[batch, seq, heads·head_dim]` layout directly) |
 | shape | `tensor_reshape`, `tensor_as_matrix`, `tensor_transpose`, `tensor_slice_cols`, `tensor_concat` |
+| linear algebra | `tensor_cholesky` (one workgroup steps through the columns), `tensor_triangular_solve` (one workgroup per right-hand column); n up to 2048, larger matrices on the CPU |
 | recurrent | `tensor_lstm`, `tensor_gru` (with or without `bias_hn`), `tensor_rnn` (used by the LSTM, GRU and RNN layers and sequence blocks of `nn`), `tensor_ssm` (Mamba's selective scan, `d_state` up to 256) |
 
 With these, MLPs, CNNs, TCNs, GPT (with flash attention, RMSNorm, tied embeddings or mixture-of-experts layers), BERT, VAEs and the `ml_finance` models train without any CPU fallback, and so do the LSTM, GRU, RNN and Mamba layers.

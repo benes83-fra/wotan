@@ -268,6 +268,35 @@ d sum / dx [2, 2, 0, 0, 1, 1, 3, 3]
 
 The gradient of each step is its duration, because every copy of it adds 1 to the sum.
 
+### Cholesky factors and triangular solves
+
+Models built on covariance matrices, such as Gaussian processes or multivariate normals whose covariance depends on parameters, need two more ops:
+- **`tensor_cholesky(a)`:** the lower triangular L with A = L Lᵀ of a symmetric positive definite n x n matrix. It reads only A's lower triangle, and L's upper triangle is 0. A matrix that is not positive definite gives NaN in every entry rather than a panic, so a log density built on it is NaN, which samplers reject.
+- **`tensor_triangular_solve(l, b, transpose = false)`:** X with L X = B, or Lᵀ X = B with `transpose`, for a lower triangular n x n L (its upper triangle is ignored) and an n x m B.
+
+Their gradients:
+- **Cholesky factor:** Murray's (2016), symmetrized as in PyTorch: Ā = ½ (S + Sᵀ) with S = L⁻ᵀ Φ(Lᵀ L̄) L⁻¹, where Φ keeps the lower triangle and halves the diagonal. It is the gradient for an A that is symmetric by construction, as a covariance matrix is.
+- **Triangular solve:** B̄ = L⁻ᵀ X̄ and L̄ = -tril(B̄ Xᵀ); transposed, B̄ = L⁻¹ X̄ and L̄ = -tril(X B̄ᵀ).
+
+Solving A z = b through the factor:
+
+```odin
+A := t.tensor_new(l.matrix_from_flat([]f64{4, 2, 0.6, 2, 5, 1, 0.6, 1, 3}, 3, 3), true)
+b := t.tensor_new(l.matrix_from_flat([]f64{1, 2, 3}, 3, 1), true)
+L := t.tensor_cholesky(A)
+y := t.tensor_triangular_solve(L, b)        // L y = b
+z := t.tensor_triangular_solve(L, y, true)  // Lᵀ z = y, so A z = b
+t.tensor_backward(t.tensor_sum(z))
+```
+```
+L = [2.0000, 0.0000, 0.0000, 1.0000, 2.0000, 0.0000, 0.3000, 0.3500, 1.6696]
+z = [0.0045, 0.2126, 0.9283]
+d sum(z) / db = [0.1704, 0.0771, 0.2735]
+d sum(z) / dA = [-0.0008, -0.0183, -0.0797, -0.0183, -0.0164, -0.0649, -0.0797, -0.0649, -0.2539]
+```
+
+The gradient by b is A⁻¹ 1, and the gradient by A is -½ (A⁻¹ 1 zᵀ + z 1ᵀ A⁻¹), the symmetric form. The Bayesian guide's latent Gaussian processes are built on these two ops.
+
 ## 6. Reductions and losses
 
 | Op | Output | Value |
@@ -816,6 +845,7 @@ The same network in PyTorch 2.1.0 (float64, the same initial weights, plain SGD)
 | Arithmetic | `tensor_add`, `_sub`, `_mul`, `_div`, `_neg`, `_scale`, `_add_bias`, `_gate_mul` |
 | Element-wise math | `tensor_exp`, `_log`, `_sqrt`, `_lgamma`, `_abs`, `_sin`, `_cos`, `_sign`, `_clamp`, `_norm_cdf` |
 | Activations | `tensor_relu`, `_leaky_relu`, `_sigmoid`, `_tanh`, `_softplus`, `_gelu`, `_gelu_tanh`, `_softmax`, `_log_softmax` |
+| Linear algebra | `tensor_cholesky`, `_triangular_solve` |
 | Products and shapes | `tensor_matmul`, `_transpose`, `_reshape`, `_as_matrix`, `_flatten`, `_concat`, `_slice_cols`, `_slice_gate`, `_permute_mha`, `_permute_mha_inverse`, `_permute_lob` |
 | Time steps | `tensor_index_select_time`, `_slice_time`, `_pad_time` (`Time_Pad`), `_length_regulate`; `length_regulator_indices` |
 | Reductions | `tensor_sum`, `_mean`, `_masked_sum`, `_masked_mean`, `_sum_dim1`, `_logsumexp_dim1`; `sequence_mask` |

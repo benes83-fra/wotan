@@ -463,3 +463,63 @@ lp_lkj_cholesky :: proc(L: ^tn.Tensor, d: int, eta: f64) -> ^tn.Tensor {
 	}
 	return lp
 }
+
+// ---------------------------------------------------------------------------
+// latent Gaussian processes
+
+// The n x n covariance sd² g(r) + jitter I of a Gaussian process at points
+// with the pairwise distances dist (n x n, row-major, |x_i - x_j|; data),
+// r = dist / length, for the kernels of gp.odin that depend on the distance
+// alone: .Squared_Exponential, .Matern12, .Matern32 and .Matern52; sd and
+// length are 1 x 1 tensors. With tensor_cholesky it gives a latent GP in a
+// tensor model, non-centred as f = μ + L z with z ~ N(0, I):
+//
+//     L := tn.tensor_cholesky(by.tensor_gp_cov(.Squared_Exponential, dist, n, sd, length))
+//     f := tn.tensor_add(by.broadcast(mu, n), tn.tensor_transpose(tn.tensor_matmul(L, tn.tensor_transpose(z))))
+tensor_gp_cov :: proc(
+	kernel: Gp_Kernel,
+	dist: []f64,
+	n: int,
+	sd, length: ^tn.Tensor,
+	jitter := 1e-8,
+) -> ^tn.Tensor {
+	assert(len(dist) == n * n, "tensor_gp_cov: dist is n x n")
+	r := tn.tensor_div(const_matrix(sd, dist, n, n), _square(length, n))
+	g: ^tn.Tensor
+	#partial switch kernel {
+	case .Squared_Exponential:
+		g = tn.tensor_exp(tn.tensor_scale(_sq(r), -0.5))
+	case .Matern12:
+		g = tn.tensor_exp(tn.tensor_neg(r))
+	case .Matern32:
+		a := tn.tensor_scale(r, math.sqrt(3.0))
+		g = tn.tensor_mul(tn.tensor_add(a, _ones(a, n)), tn.tensor_exp(tn.tensor_neg(a)))
+	case .Matern52:
+		a := tn.tensor_scale(r, math.sqrt(5.0))
+		poly := tn.tensor_add(tn.tensor_add(a, _ones(a, n)), tn.tensor_scale(_sq(a), 1.0 / 3))
+		g = tn.tensor_mul(poly, tn.tensor_exp(tn.tensor_neg(a)))
+	case:
+		panic("tensor_gp_cov: a kernel of the distance (squared exponential or Matérn)")
+	}
+	k := tn.tensor_mul(_square(_sq(sd), n), g)
+	eye := make([]f64, n * n, context.temp_allocator)
+	for i in 0 ..< n {eye[i * n + i] = jitter}
+	return tn.tensor_add(k, const_matrix(sd, eye, n, n))
+}
+
+// a 1 x 1 tensor repeated over an n x n matrix
+@(private = "file")
+_square :: proc(a: ^tn.Tensor, n: int) -> ^tn.Tensor {
+	return tn.tensor_matmul(
+		tn.tensor_transpose(const_fill(a, 1, n)),
+		tn.tensor_matmul(a, const_fill(a, 1, n)),
+	)
+}
+
+// an n x n matrix of ones
+@(private = "file")
+_ones :: proc(like: ^tn.Tensor, n: int) -> ^tn.Tensor {
+	v := make([]f64, n * n, context.temp_allocator)
+	for &x in v {x = 1}
+	return const_matrix(like, v, n, n)
+}

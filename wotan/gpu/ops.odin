@@ -73,6 +73,9 @@ SUPPORTED :: bit_set[t.Op] {
 	.IndexSelectTime,
 	.LogSoftmax,
 	.CTCLoss,
+	// Cholesky factor and triangular solves (linalg_ops.odin)
+	.Cholesky,
+	.TriangularSolve,
 	.MaxPool2d,
 	.AvgPool2d,
 	.BatchNorm2d,

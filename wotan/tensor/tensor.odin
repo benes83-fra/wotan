@@ -100,6 +100,8 @@ Op :: enum {
 	IndexSelectTime, // tensor_index_select_time (and slice / pad / length regulation)
 	LogSoftmax, // tensor_log_softmax (ctc.odin)
 	CTCLoss, // tensor_ctc_loss (ctc.odin)
+	Cholesky, // tensor_cholesky (linalg_ops.odin)
+	TriangularSolve, // tensor_triangular_solve (linalg_ops.odin)
 }
 
 PoolParams :: struct {

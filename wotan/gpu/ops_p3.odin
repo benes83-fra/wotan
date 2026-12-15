@@ -245,6 +245,10 @@ _forward_p3 :: proc(op: t.Op, out: ^t.Tensor, inputs: []^t.Tensor, ints: []int, 
 		_log_softmax_forward(out, inputs[0], ints[0])
 	case .CTCLoss:
 		_ctc_forward(out, inputs[0], ints)
+	case .Cholesky:
+		_cholesky_forward(out, inputs[0], ints[0])
+	case .TriangularSolve:
+		_tri_solve_forward(out, inputs[0], inputs[1], ints[0], ints[1], ints[2] != 0)
 	case .IndexSelectTime:
 		src := _gather_time_sources(ints)
 		_dispatch_1d(
@@ -309,6 +313,10 @@ _backward_p3 :: proc(node: ^t.Tensor, dy: Bind, n: int) -> bool {
 		_log_softmax_backward(node, dy)
 	case .CTCLoss:
 		return _ctc_backward(node, dy)
+	case .Cholesky:
+		return _cholesky_backward(node, dy)
+	case .TriangularSolve:
+		return _tri_solve_backward(node, dy)
 	case .IndexSelectTime:
 		x := node.inputs[0]
 		if !x.requires_grad {return true}
