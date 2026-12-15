@@ -15,6 +15,7 @@ The `bayes` package holds Bayesian inference in closed form:
 - **Your own models:** constrained parameters (positive, bounded, simplexes, ordered vectors, Cholesky factors of correlation and covariance matrices), and log densities written with the tensor package's operations, whose gradients come from its automatic differentiation, for `sample`, `laplace` and `bridge_sampling`.
 - **Model checking and decisions:** posterior and prior predictive checks, LOO-PIT, the sampler's warnings (divergences, E-BFMI), simulation-based calibration, K-fold cross-validation, stacking and pseudo-BMA+ model weights, regions of practical equivalence, exact A/B comparisons of proportions and rates, and the Bayesian bootstrap.
 - **Gaussian processes:** regression with the exact marginal likelihood (squared exponential, Matérn, rational quadratic, periodic, linear and ARD kernels, sums of them, mean functions), type-II maximum likelihood or NUTS over the hyperparameters, binary classification by the Laplace approximation, and latent GPs in tensor models through the tensor package's Cholesky factor.
+- **Variational inference:** Pathfinder and ADVI (mean-field and full-rank, deterministic or Stan's stochastic algorithm), normal approximations found by optimization, with their draws and the Pareto k̂ diagnostic; any model can use them as the `Variational` sampler.
 - **Time series:** dynamic linear models (structural time series: trends, seasonals, regression effects) with the exact diffuse likelihood, sampled by NUTS with the states drawn by the simulation smoother; Bayesian change points, online (BOCPD) and as the exact offline posterior; stochastic volatility as a tensor model.
 
 For the package at work on real data, from download to conclusions, see the [football example](e2e_football_guide.md): twenty Bundesliga seasons with a random-effects meta-analysis, Bayes factors, a hierarchical model sampled by NUTS, PSIS-LOO and posterior predictive simulation.
@@ -44,8 +45,9 @@ The distributions it returns are those of the `stats` package. A posterior is an
 19. [Your own models: constraints and automatic differentiation](#19-your-own-models-constraints-and-automatic-differentiation)
 20. [Time series: state space models, change points and volatility](#20-time-series-state-space-models-change-points-and-volatility)
 21. [Gaussian processes](#21-gaussian-processes)
-22. [Accuracy and validation](#22-accuracy-and-validation)
-23. [Quick reference](#23-quick-reference)
+22. [Variational inference](#22-variational-inference)
+23. [Accuracy and validation](#23-accuracy-and-validation)
+24. [Quick reference](#24-quick-reference)
 
 ## 1. Setup
 
@@ -502,6 +504,8 @@ Three samplers are available:
 | `.NUTS` (default) | the no-U-turn sampler of Stan, explained below | almost everything: it scales to hundreds of parameters |
 | `.Metropolis` | random-walk Metropolis: Gaussian proposals with a covariance estimated during warmup, scaled to an acceptance rate of 0.234 (0.44 in one dimension) | log densities without gradients, a few parameters |
 | `.Slice` | Neal's slice sampler, one coordinate at a time, with stepping out and shrinkage; widths from the warmup draws | a few parameters, no tuning, no gradients |
+
+`.Variational` is not MCMC: it returns independent draws from a normal approximation (section 22).
 
 How NUTS works:
 - **Trajectories:** Hamiltonian trajectories are doubled until they turn back on themselves.
@@ -2041,7 +2045,132 @@ One evaluation of the likelihood and its gradient costs O(n³) for the Cholesky 
 
 NUTS needs tens of thousands of evaluations: 16 s for mcycle and under 2 minutes for the Pima classifier. Type-II maximum likelihood needs a few hundred, about 9 s for the 521 CO₂ months. For thousands of points, exact GPs become slow: the cost grows with n³.
 
-## 22. Accuracy and validation
+## 22. Variational inference
+
+MCMC (section 12) draws from the posterior itself and becomes exact with enough draws. Variational inference fits an approximation instead: the normal distribution q on the unconstrained scale that comes closest to the posterior. Closest means the largest evidence lower bound,
+
+  ELBO(q) = E_q[log p(θ)] - E_q[log q(θ)],
+
+which is the log evidence minus the Kullback-Leibler divergence from q to the posterior. It is an optimization, not a simulation, and so it is often much faster than NUTS. The price is that the answer is only as good as a normal distribution can be. Use it for a first look at a model, for models too slow to sample, or for starting values. Then check it, and confirm the final results with NUTS where you can.
+
+`variational` takes the same log density as `sample`:
+
+```odin
+res, ok := by.variational(eight_schools, &schools, 10, {method = .Fullrank, has_gradient = true})
+defer by.vi_destroy(&res)
+// res.mean, res.cov: the normal; res.draws: 1000 draws as a Sample_Result with one chain
+// res.k_hat: the diagnostic, below
+```
+
+### The methods
+
+| `method` | How it works |
+|---|---|
+| `.Pathfinder` (default) | Zhang, Carpenter, Gelman and Vehtari (2022), as in Stan. Details below the table. |
+| `.Meanfield` | ADVI (Kucukelbir et al. 2017) with independent normals: a mean and a standard deviation per coordinate. |
+| `.Fullrank` | ADVI with a full covariance, through its Cholesky factor: d(d+3)/2 parameters. |
+
+**Pathfinder:**
+- **The path:** L-BFGS runs from a random start towards the mode.
+- **A normal at each iterate:** the inverse Hessian estimate from the last `history` steps (5), with a diagonal updated as Gilbert and Lemaréchal's, gives a normal there. Its ELBO is estimated from `elbo_draws` draws (25).
+- **The best normal:** the one with the highest ELBO; it draws `path_draws` points (1000).
+- **Several paths:** `paths` (4) run in parallel from different starts. Their pooled draws are resampled by Pareto-smoothed importance weights (section 13) down to `draws` (1000); with `no_resample` all the pooled draws are returned.
+
+**ADVI.** ADVI maximizes the ELBO directly, in one of two ways:
+- **Deterministic (default):** the expectation is an average over a fixed set of standard normal draws, `fixed_draws` of them (30 for mean-field, 200 for full-rank). L-BFGS maximizes that average exactly (Giordano, Ingram and Broderick 2024). The result is reproducible and has a clear convergence test.
+  - **The convergence test:** `converged` says that moving any parameter by one standard deviation of the approximation changes the ELBO by less than `tol_grad` (1e-3), to first order.
+  - **The cost of fixed draws:** they add a Monte Carlo error to the fit of about 1/√`fixed_draws` posterior standard deviations. You can also pass your own draws, `base_draws`.
+- **Stochastic (`stochastic = true`):** Stan's algorithm.
+  - **The steps:** stochastic gradient ascent, with `grad_samples` draws per gradient (1) and an adaptive step size whose scale `eta` is tried at 100, 10, 1, 0.1 and 0.01 for `adapt_iterations` (50) each.
+  - **When it stops:** when the mean or median relative change of the ELBO, estimated from `elbo_samples` draws (100) every `eval_elbo` iterations (100), falls below `tol_rel_obj` (0.01), or after `iterations` (10,000).
+
+  Its estimates keep the noise of the last steps. The relative test depends on the constants left out of the log density: near an ELBO of zero it rarely stops early.
+
+Mean-field ADVI ignores correlations, so it understates the variance of correlated parameters. Full-rank ADVI captures them, but costs more per step.
+
+The building blocks of Pathfinder are public: `lbfgs_normal` forms the normal from an iterate, its gradient and the history; `lbfgs_diagonal_update` is the update of the diagonal; and `lbfgs_minimize` (package `optimize`) reports every iterate to an `iterate` callback.
+
+### The diagnostic: Pareto k̂
+
+`k_hat` is the shape estimated by Pareto-smoothed importance sampling (section 13) of log p(θ) - log q(θ) over the draws (Yao, Vehtari, Simpson and Gelman 2018):
+- **Below 0.5:** the approximation is close, and its means and variances can be used.
+- **0.5 to 0.7:** usable for means; importance weighting by `psis` can correct it.
+- **Above 0.7:** the approximation is far from the posterior. Do not use it for inference.
+
+k̂ only sees where q puts its draws. A posterior with mass where q has none can still give a small k̂, so it can miss a failure, as the eight schools below show.
+
+### In the models
+
+`Sampler.Variational` makes `sample` call `variational`, with the method and its settings in `Sample_Options.vi`. It returns the draws as one chain of chains × draws (4000 by default). So every model that takes `Sample_Options` can use it: `bayes_glm`, `gp`, `dlm` and tensor models:
+
+```odin
+fit, ok := by.bayes_glm(x, y, 7, .Binomial, {sample = {sampler = .Variational}})                              // Pathfinder
+fit2, ok2 := by.bayes_glm(x, y, 7, .Binomial, {sample = {sampler = .Variational, vi = {method = .Fullrank}}})
+```
+
+The draws are independent, so R-hat and effective sample sizes say nothing about them. Pathfinder's resampling repeats draws.
+
+### Pima diabetes: logistic regression
+
+The diabetes data of MASS's `Pima.tr` (200 women, seven predictors on their own scales), with `bayes_glm`'s default priors. Three coefficients, posterior mean and (sd), with the time of the whole `bayes_glm` call and the k̂ of the same approximation from `variational`:
+
+| | glucose | BMI | pedigree | time | k̂ |
+|---|---|---|---|---|---|
+| NUTS, 4 x 1000 | 0.0337 (0.0072) | 0.086 (0.042) | 1.90 (0.68) | 331 ms | |
+| Pathfinder | 0.0340 (0.0072) | 0.085 (0.044) | 1.92 (0.67) | 120 ms | 0.51 |
+| mean-field ADVI | 0.0336 (0.0054) | 0.081 (0.035) | 1.94 (0.62) | 227 ms | 0.73 |
+| full-rank ADVI | 0.0348 (0.0071) | 0.086 (0.044) | 1.86 (0.72) | 1.96 s | 0.31 |
+| mean-field ADVI, stochastic | 0.0388 (0.0075) | 0.085 (0.034) | 1.94 (0.68) | 191 ms | |
+
+What the table shows:
+- **Pathfinder and full-rank ADVI:** they match NUTS to well within a posterior standard deviation.
+- **Mean-field ADVI:** it understates the standard deviations by up to a quarter, because the coefficients are correlated. k̂ (0.73) warns.
+- **Stochastic ADVI:** off by up to 0.7 sd (glucose 0.039 against 0.034), from the noise of its last steps.
+
+Full-rank ADVI is the slowest here. The coefficients' scales differ by a factor of 250, which makes its optimization ill conditioned; standardized predictors help.
+
+### Eight schools: when it fails
+
+The eight schools of section 12, non-centred and centred. The exact posterior means are μ 4.40 and τ 3.60:
+
+| | non-centred: k̂ | μ | τ | centred: k̂ | μ | τ |
+|---|---|---|---|---|---|---|
+| Pathfinder | 0.79 | 2.02 | 6.16 | 1.13 | 0.13 | 0.54 |
+| mean-field ADVI | 0.33 | 4.37 | 3.17 | 0.60 | 4.61 | 5.72 |
+| full-rank ADVI | 0.15 | 4.47 | 3.01 | 0.92 | 4.80 | 4.06 |
+
+**Pathfinder fails on both forms:**
+- **Non-centred:** the joint mode of the non-centred posterior lies at τ ≈ 29, far from its bulk. The normal of the Laplace approximation there has an ELBO of -23, so the normals near the end of each path are poor.
+- **Centred:** the funnel has no mode at all, so L-BFGS runs to its iteration limit (`converged` is false).
+
+k̂ flags both.
+
+**ADVI:**
+- **Non-centred:** both versions find μ, and τ to within its large uncertainty. A normal on log τ cannot follow τ's skewed posterior.
+- **Centred:** mean-field ADVI puts τ at 5.72, far too high, yet its k̂ of 0.60 looks acceptable. Its draws miss the neck of the funnel, and k̂ cannot see what the draws miss.
+
+Reparametrize as you would for NUTS, and check against NUTS when the model is new.
+
+### Coal mining disasters: a large latent model
+
+The log-Gaussian Cox process of section 21 has 115 parameters, and NUTS takes 5 min 14 s. The rate in disasters per year, posterior mean [95% interval]:
+
+| | time | k̂ | length scale | 1871 | 1891 | 1921 | 1962 |
+|---|---|---|---|---|---|---|---|
+| NUTS | 5 min 14 s | | 19 [8, 43] | 3.48 [2.58, 4.49] | 1.73 [1.13, 2.35] | 0.85 [0.43, 1.29] | 0.53 [0.16, 1.13] |
+| full-rank ADVI | 27 s | 5.9 | 18 [12, 25] | 3.56 [2.56, 4.95] | 1.76 [1.07, 2.67] | 0.94 [0.46, 1.70] | 0.78 [0.09, 2.79] |
+| mean-field ADVI | 1.9 s | 1.6 | 26 [20, 34] | 2.92 [1.93, 4.31] | 1.74 [0.84, 2.95] | 0.97 [0.44, 1.77] | 0.93 [0.37, 1.81] |
+| Pathfinder (means only: its intervals collapse) | 5.8 s | 3.0 | 33 | 2.54 | 2.09 | 1.51 | 1.36 |
+
+**Full-rank ADVI:** it recovers the rate curve in a twelfth of NUTS's time. Its length scale's interval is too narrow.
+
+**Mean-field ADVI:** it smooths the curve too much.
+
+**Pathfinder:** it collapses onto a nearly degenerate normal near the joint mode, where the latent field's scale shrinks.
+
+**k̂:** above 0.7 for all three. In 115 dimensions a normal is far from the posterior in the tails, even when the summaries look close. Full-rank ADVI is good for a quick first picture, or for starting NUTS, but not as the final answer.
+
+## 23. Accuracy and validation
 
 Everything was compared with mpmath at 40 digits, using the closed forms of the models (Murphy's "Conjugate Bayesian analysis of the Gaussian distribution", Gelman et al.'s *Bayesian Data Analysis*). The data were the series of this guide.
 
@@ -2245,8 +2374,6 @@ The interval integrals evaluate the noncentral t density far in its tails, where
 - **Classification:** three models on Pima, with the Laplace approximation, against sklearn's `GaussianProcessClassifier`:
   - the approximate log likelihood, its gradient, and the latent means and variances agree within 5e-12;
   - the probabilities agree with mpmath quadrature within 4e-13.
-
-  Building this reference exposed a sign error in wotan's first version of the gradient term that accounts for the mode moving with the hyperparameters. Central differences confirmed sklearn's sign.
 - **Type-II maximum likelihood:** from the same start it reaches sklearn's optimum or higher, in four fits.
 - **NUTS:** on mcycle, NUTS agrees with grid quadrature of the posterior (three hyperparameters, and f at two times) within 1.8 Monte Carlo errors.
 - **Latent GP:** the coal model's log density and gradient through `tensor_gp_cov` and `tensor_cholesky` agree with PyTorch float64 autograd within 7e-12 at a jitter of 1e-4.
@@ -2254,7 +2381,19 @@ The interval integrals evaluate the noncentral t density far in its tails, where
 
 `bayes_gp_test` checks these and `ok = false` for invalid input.
 
-## 23. Quick reference
+**Variational inference:**
+- **Pathfinder's normal (`lbfgs_normal`):** seven approximations from real L-BFGS trajectories (eight schools, Pima; two in the dense form, five low-rank), against two references:
+  - a port of Stan's formulas;
+  - the covariance from sequential dense BFGS updates.
+
+  The mean, covariance, log determinant, draws and their log densities agree within 2e-15. The diagonal update agrees within 7e-16 with Gilbert and Lemaréchal's formula and with the diagonal of the equivalent BFGS update.
+- **Deterministic ADVI:** six fits (a correlated normal, Pima, eight schools; mean-field and full-rank) on the same fixed draws, against scipy's BFGS followed by Newton steps on PyTorch's exact Hessian. The parameters agree within 1e-7 and the objective within 4e-16. On the normal target, the full-rank optimum satisfies its exact identities (mean + L z̄ = m, L C Lᵀ = Σ) within 4e-8.
+- **Stochastic ADVI:** on the normal target, within 0.06 standard deviations and 7% of the exact optimum of the KL divergence.
+- **Pathfinder and full-rank ADVI on Pima:** the means are within 0.15 posterior standard deviations and the standard deviations within 9% of importance sampling with 400,000 draws (effective sample size 273,000), and k̂ ≤ 0.66.
+
+`bayes_vi_test` checks these, the funnel's k̂ and unconverged L-BFGS, Pathfinder's independence from the number of threads, `sample` and `bayes_glm` with the `Variational` sampler, and `ok = false` for invalid input.
+
+## 24. Quick reference
 
 ### Conjugate models
 
@@ -2309,13 +2448,14 @@ The interval integrals evaluate the noncentral t density far in its tails, where
 
 | `Sample_Options` field | Meaning (zero value) |
 |---|---|
-| `sampler` | `.NUTS`, `.Metropolis`, `.Slice` (NUTS) |
+| `sampler` | `.NUTS`, `.Metropolis`, `.Slice`, `.Variational` (NUTS) |
 | `chains`, `warmup`, `draws` | 4, 1000, 1000; `warmup = -1` for none |
 | `init` | the start of every chain (uniform(-2, 2) per coordinate) |
 | `has_gradient` | the log density fills `grad` (central differences) |
 | `target_accept` | 0.8 for NUTS, 0.234 for Metropolis (0.44 in one dimension) |
 | `max_depth`, `step_size` | NUTS: 10 doublings, first step 1 |
 | `serial` | run the chains on the calling thread (in parallel) |
+| `vi` | `.Variational`: a `Vi_Options` (draws 0 = chains x draws) |
 
 | `Sample_Result` field | Meaning |
 |---|---|
@@ -2515,6 +2655,36 @@ The `plot` package draws them: `trace_png` and `rank_png` (one coordinate of a `
 | `Gp_Options` | `mean` (`.Zero`, `.Constant`, `.Linear`, `.Basis`), `basis`, `m`, `priors`, `sample`, `prob` |
 
 `Scale_Prior` also has `.Inverse_Gamma` (shape `df`, scale `scale`).
+
+### Variational inference
+
+| Procedure | Returns |
+|---|---|
+| `variational(f: Log_Density, data, dim, options = Vi_Options{}, allocator)` | `(Vi_Result, ok)`; free with `vi_destroy` |
+| `lbfgs_normal(x, grad, s, y, alpha, allocator)` | `(Lbfgs_Normal, ok)`: N(x + H grad, H) from an L-BFGS history; free with `lbfgs_normal_destroy` |
+| `lbfgs_normal_draw(a, u, out)` | out = mean + F u for standard normal u; returns log q(out) |
+| `lbfgs_normal_cov(a, out)` | H, dim x dim |
+| `lbfgs_diagonal_update(alpha, s, y)` | updates the diagonal in place; false when the pair fails the curvature test |
+
+| `Vi_Options` field | Meaning (zero value) |
+|---|---|
+| `method` | `.Pathfinder`, `.Meanfield`, `.Fullrank` (Pathfinder) |
+| `draws` | draws returned (1000) |
+| `init`, `has_gradient`, `serial` | as for `sample` (Pathfinder: uniform(-2, 2) per path; ADVI: zeros) |
+| `iterations` | L-BFGS iterations (1000); stochastic ADVI: gradient steps (10,000) |
+| `paths`, `history`, `elbo_draws`, `path_draws`, `no_resample` | Pathfinder: 4, 5, 25, 1000, resampling on |
+| `stochastic` | ADVI: Stan's stochastic gradient ascent instead of fixed draws |
+| `fixed_draws`, `base_draws`, `tol_grad` | deterministic ADVI: 30 (mean-field) or 200 (full-rank) draws, your own draws, 1e-3 |
+| `grad_samples`, `elbo_samples`, `eval_elbo`, `eta`, `adapt_iterations`, `tol_rel_obj` | stochastic ADVI: 1, 100, 100, adapted, 50, 0.01 |
+
+| `Vi_Result` field | Meaning |
+|---|---|
+| `mean`, `cov` | the normal (Pathfinder: the best path's) |
+| `draws` | a `Sample_Result` with one chain; `log_density` holds log p at each draw |
+| `log_q` | the approximation's log density at each draw |
+| `elbo`, `k_hat`, `converged` | the ELBO estimate, the Pareto k̂, the convergence test |
+| `iterations`, `evaluations`, `eta` | work done; stochastic ADVI's step size |
+| `path_elbo`, `path_iteration` | Pathfinder: per path, -Inf where a path failed |
 
 ### MCMC diagnostics
 

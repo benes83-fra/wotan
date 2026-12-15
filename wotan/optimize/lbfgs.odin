@@ -22,6 +22,10 @@ ObjectiveFunc :: proc(x: []f64, user_data: rawptr) -> f64
 // Objective and gradient at x: writes the gradient to grad, returns the objective
 ValueGradFunc :: proc(x: []f64, grad: []f64, user_data: rawptr) -> f64
 
+// Called by lbfgs_minimize at the start and after every accepted step with
+// the iterate, its gradient and objective (views: copy what you keep)
+LBFGS_Iterate_Func :: proc(x, grad: []f64, f: f64, user_data: rawptr)
+
 // ============================================================================
 // History and search direction (shared by both interfaces)
 // ============================================================================
@@ -122,7 +126,8 @@ LBFGS_Result :: struct {
 // A non-finite objective counts as too large. Stops when no gradient component
 // exceeds gtol (converged), after max_iter iterations, when the line search
 // finds no decrease, or when three steps in a row change the objective by less
-// than its rounding.
+// than its rounding. iterate, if given, sees the start and every accepted
+// step (Pathfinder builds its approximations from them).
 lbfgs_minimize :: proc(
 	fg: ValueGradFunc,
 	x: []f64,
@@ -131,6 +136,7 @@ lbfgs_minimize :: proc(
 	gtol := 1e-6,
 	m := 10,
 	allocator := context.allocator,
+	iterate: LBFGS_Iterate_Func = nil,
 ) -> (
 	res: LBFGS_Result,
 ) {
@@ -148,6 +154,7 @@ lbfgs_minimize :: proc(
 	f := fg(x, g, user_data)
 	res.n_eval = 1
 	if !_lbfgs_finite(f) {return {f = math.INF_F64, n_eval = 1}}
+	if iterate != nil {iterate(x, g, f, user_data)}
 	stalls := 0
 	for it in 0 ..< max_iter {
 		if _lbfgs_max_abs(g) <= gtol {break}
@@ -195,6 +202,7 @@ lbfgs_minimize :: proc(
 		copy(g, g_new)
 		f = f_new
 		res.n_iter = it + 1
+		if iterate != nil {iterate(x, g, f, user_data)}
 		if stalls >= 3 {break}
 	}
 	res.f = f

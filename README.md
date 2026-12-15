@@ -84,6 +84,7 @@ Wotan is a library for data analysis, statistics and quantitative finance in Odi
 - Your own models: constrained parameters (positive, bounded, simplexes, ordered vectors, Cholesky factors of correlation and covariance matrices) and log densities written as tensor graphs, with gradients from the tensor package's automatic differentiation, for NUTS, Laplace and bridge sampling
 - Model checking and decisions: posterior and prior predictive checks, LOO-PIT, divergence and E-BFMI warnings, simulation-based calibration, K-fold cross-validation, stacking and pseudo-BMA+ model weights, ROPE and probability of direction, exact A/B comparisons of proportions and rates, the Bayesian bootstrap; trace, rank and predictive-check plots
 - Gaussian processes: regression with the exact marginal likelihood (squared exponential, Matérn, rational quadratic, periodic, linear and ARD kernels, sums of them, mean functions), type-II maximum likelihood or NUTS over the hyperparameters, binary classification by the Laplace approximation; latent GPs in tensor models through the tensor package's Cholesky factor and triangular solves (with GPU kernels)
+- Variational inference: Pathfinder and ADVI (mean-field and full-rank, deterministic or Stan's stochastic algorithm) for any log density, with the Pareto k̂ diagnostic; any model can use it as its sampler
 - Time series: dynamic linear models (local level, local linear and smooth trends, seasonals, regression effects, missing values) with the exact diffuse likelihood, sampled by NUTS with the states drawn by the simulation smoother, and forecasts; Bayesian change points for normal, Poisson and 0/1 data, exact offline (change probabilities, number of changes, segment profiles) and online (BOCPD); stochastic volatility as a tensor model
 
 **Time series and linear algebra** (`analytics`, `linalg`)
@@ -341,7 +342,7 @@ wotan/
 ├── linalg/             matrices and decompositions (LU, QR, SVD, eigen, Cholesky)
 ├── fft/                discrete Fourier transforms of any length
 ├── stats/              distributions and fitting, hypothesis tests, effect sizes, robust statistics, meta-analysis, ANOVA, repeated measures, agreement, resampling, KDE, GLMs, quantile, robust, ordinal and multinomial regression, count, censored, bounded and clustered regression, survival, mixed models, power, multivariate (PCA, factor analysis, LDA, clustering, reliability), smoothing and GAMs, descriptive statistics, regression diagnostics, nls and model selection, prediction intervals, robust covariances, contrasts, marginal means, power transforms
-├── bayes/              conjugate models, credible intervals, MCMC sampling and diagnostics, Laplace, PSIS-LOO, WAIC, Bayes factors, model averaging, meta-analysis, GLMs, predictive checks, model weights, dynamic linear models, change points, Gaussian processes
+├── bayes/              conjugate models, credible intervals, MCMC sampling and diagnostics, Laplace, PSIS-LOO, WAIC, Bayes factors, model averaging, meta-analysis, GLMs, predictive checks, model weights, dynamic linear models, change points, Gaussian processes, variational inference
 ├── analytics/          time series, statistical tests, Kalman filters, GARCH
 │   └── ML/             classical machine learning
 ├── tensor/             autograd engine

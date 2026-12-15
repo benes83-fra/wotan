@@ -38,6 +38,7 @@ Sampler :: enum {
 	NUTS,
 	Metropolis,
 	Slice,
+	Variational, // not MCMC: independent draws from a normal approximation (vi.odin, options.vi)
 }
 
 // The zero value is NUTS with 4 chains of 1000 warmup and 1000 draws.
@@ -52,6 +53,7 @@ Sample_Options :: struct {
 	max_depth:     int, // NUTS: the most doublings of a trajectory; 0 = 10
 	step_size:     f64, // NUTS: the first step size, before the heuristic; 0 = 1
 	serial:        bool, // run the chains one after another on the calling thread
+	vi:            Vi_Options, // Variational: the method and its settings (draws 0 = chains x draws)
 }
 
 // The draws and the sampler's statistics, chain by chain. Free with
@@ -112,6 +114,19 @@ sample :: proc(
 	if !(o.step_size > 0) {o.step_size = 1}
 	if !(o.target_accept > 0 && o.target_accept < 1) {
 		o.target_accept = 0.8 if o.sampler == .NUTS else (0.44 if dim == 1 else 0.234)
+	}
+	if o.sampler == .Variational {
+		vo := o.vi
+		if vo.init == nil {vo.init = o.init}
+		vo.has_gradient = vo.has_gradient || o.has_gradient
+		vo.serial = vo.serial || o.serial
+		if vo.draws <= 0 {vo.draws = o.chains * o.draws}
+		vr, vok := variational(f, data, dim, vo, allocator)
+		if !vok {return {}, false}
+		res = vr.draws
+		vr.draws = {}
+		vi_destroy(&vr)
+		return res, true
 	}
 	m, n := o.chains, o.draws
 	res = Sample_Result {
@@ -320,6 +335,7 @@ _run_chain :: proc(
 		return _run_metropolis(&t, o, res, c)
 	case .Slice:
 		return _run_slice(&t, o, res, c)
+	case .Variational:
 	}
 	return false
 }

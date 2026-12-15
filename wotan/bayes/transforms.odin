@@ -19,8 +19,9 @@ import "core:mem"
 //   into the gradient by x, the Jacobian's own gradient included;
 // - params_unconstrain maps values back to x, for initial values;
 // - params_draws turns a Sample_Result into draws of the values.
-// With the automatic differentiation of autodiff.odin (ad_log_density) all
-// of this happens behind the scenes.
+// With tensor_log_density (tensor_density.odin) the transforms run inside
+// the tensor graph and the tensor package differentiates them: all of this
+// happens behind the scenes.
 
 Constraint :: enum {
 	Real, // y itself

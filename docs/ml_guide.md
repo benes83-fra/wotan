@@ -543,7 +543,8 @@ converged true after 49 iterations, 58 evaluations
 SciPy's L-BFGS-B takes 42 iterations from the same start. Pass data to the function through `user_data`, as a pointer to your own struct. Other parameters:
 - `max_iter`: the iteration limit (default 1000);
 - `m`: how many past steps approximate the curvature (default 10);
-- `allocator`: for the work buffers.
+- `allocator`: for the work buffers;
+- `iterate`: a procedure called with the start and after every accepted step, with the iterate, its gradient and the function value (Pathfinder in the `bayes` package builds its approximations from them).
 
 The result's `converged` is false when the search stopped for another reason:
 - the iteration limit;
