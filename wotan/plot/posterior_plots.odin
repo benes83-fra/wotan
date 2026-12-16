@@ -9,7 +9,8 @@ import "core:slice"
 
 // More charts for Bayesian workflows: posterior intervals, pairs plots with
 // divergences, the NUTS energy plot, autocorrelations, a posterior density
-// with an interval, Pareto k values and the PIT-ECDF check of calibration.
+// with an interval, Pareto k values, the PIT-ECDF check of calibration and
+// power-scaling sensitivity.
 // As in bayes_plots.odin the inputs are plain slices, the draws in the
 // layout of bayes.Sample_Result (chain c, draw i, coordinate j at
 // samples[(c * draws + i) * dim + j]):
@@ -22,6 +23,7 @@ import "core:slice"
 //     plot.posterior_density_png(x, "posterior.png", lo, hi)
 //     plot.pareto_k_png(l.k_hat, "khat.png", l.k_threshold)
 //     plot.pit_ecdf_png(pit, "pit.png")
+//     plot.powerscale_png(q.alphas, prior_series, likelihood_series, "powerscale.png")
 
 // NaN as a constant default: "no reference line"
 @(private = "file")
@@ -613,6 +615,120 @@ pit_ecdf_png :: proc(
 	cov_polyline(&cv, pxs, pys, 0.5 * lw, .Solid)
 	cov_flush(&img, &cv, cfg.bar_color)
 	axes_draw_frame(&ax)
+	return image_save_png(&img, path)
+}
+
+// One coordinate's power-scaled posteriors (from bayes.powerscale_sequence:
+// q05, median and q95 of a component at [j * len(alphas):(j + 1) * len(alphas)],
+// and its k_hat); nil slices for a component that was not scaled.
+Powerscale_Series :: struct {
+	lo, mid, hi: []f64,
+	k_hat:       []f64,
+}
+
+// How a posterior moves when the prior or the likelihood is power-scaled by
+// alpha, as priorsense's powerscale_plot_quantities: the median and the 90%
+// interval against alpha (increasing, from bayes.powerscale_sequence), in
+// blue for the prior and orange for the likelihood, with a dashed line at
+// alpha = 1. Alphas whose weights have a Pareto k̂ above k_threshold (0 =
+// 0.7) are marked red: there the estimates are unreliable. A flat band for
+// the prior and a moving one for the likelihood is the usual healthy
+// picture. false for fewer than 2 alphas, series of other lengths, neither
+// series, or a failed write.
+powerscale_png :: proc(
+	alphas: []f64,
+	prior, likelihood: Powerscale_Series,
+	path: string,
+	k_threshold := 0.0,
+	config: PlotConfig = DEFAULT_PLOT_CONFIG,
+	allocator: mem.Allocator = context.allocator,
+) -> bool {
+	A := len(alphas)
+	if A < 2 {return false}
+	series := [2]Powerscale_Series{prior, likelihood}
+	any := false
+	for s in series {
+		if s.mid == nil {continue}
+		if len(s.mid) != A ||
+		   len(s.lo) != A ||
+		   len(s.hi) != A ||
+		   (s.k_hat != nil && len(s.k_hat) != A) {return false}
+		any = true
+	}
+	if !any {return false}
+	kt := k_threshold if k_threshold > 0 else 0.7
+	w.TEMP_GUARD()
+	ta := context.temp_allocator
+	ymin, ymax := math.inf_f64(1), math.inf_f64(-1)
+	for s in series {
+		if s.mid == nil {continue}
+		a, b := data_range(s.lo)
+		c, d := data_range(s.hi)
+		ymin, ymax = min(ymin, a, c), max(ymax, b, d)
+	}
+	cfg := config_resolve(config)
+	if cfg.x_label == "" {cfg.x_label = "power-scaling α"}
+	img := _pp_begin(cfg, allocator)
+	defer image_free(&img)
+	ax := axes_setup(&img, cfg, alphas[0], alphas[A - 1], ymin, ymax)
+	axes_draw_grid(&ax)
+	colors := [2]Color{BLUE, ORANGE}
+	// the bands, one pixel column at a time
+	for s, c in series {
+		if s.mid == nil {continue}
+		shade := colors[c]
+		shade.a = 60
+		x0 := int(math.ceil(axes_px(&ax, alphas[0])))
+		x1 := int(math.floor(axes_px(&ax, alphas[A - 1])))
+		seg := 0
+		for px in x0 ..= x1 {
+			x :=
+				ax.xmin +
+				(f64(px) + 0.5 - f64(ax.left)) / f64(ax.right - ax.left) * (ax.xmax - ax.xmin)
+			x = clamp(x, alphas[0], alphas[A - 1])
+			for seg < A - 2 && x > alphas[seg + 1] {seg += 1}
+			t := (x - alphas[seg]) / (alphas[seg + 1] - alphas[seg])
+			lo := s.lo[seg] + t * (s.lo[seg + 1] - s.lo[seg])
+			hi := s.hi[seg] + t * (s.hi[seg + 1] - s.hi[seg])
+			fill_rect_clipped(&ax, f64(px), axes_py(&ax, hi), f64(px + 1), axes_py(&ax, lo), shade)
+		}
+	}
+	cv := coverage_new(&ax, allocator)
+	defer coverage_free(&cv, allocator)
+	lw := line_width_of(cfg)
+	{
+		px := axes_px(&ax, 1)
+		xs := [2]f64{px, px}
+		ys := [2]f64{f64(ax.top), f64(ax.bottom)}
+		cov_polyline(&cv, xs[:], ys[:], 0.5 * lw, .Dashed)
+		cov_flush(&img, &cv, GRAY)
+	}
+	pxs := make([]f64, A, ta)
+	pys := make([]f64, A, ta)
+	for s, c in series {
+		if s.mid == nil {continue}
+		for i in 0 ..< A {pxs[i], pys[i] = axes_px(&ax, alphas[i]), axes_py(&ax, s.mid[i])}
+		cov_polyline(&cv, pxs, pys, 0.5 * lw, .Solid)
+		for i in 0 ..< A {cov_disc(&cv, pxs[i], pys[i], 1.5 * lw + 1)}
+		cov_flush(&img, &cv, colors[c])
+		if s.k_hat == nil {continue}
+		for i in 0 ..< A {
+			if s.k_hat[i] > kt {cov_disc(&cv, pxs[i], pys[i], 1.5 * lw + 1)}
+		}
+		cov_flush(&img, &cv, RED)
+	}
+	entries := make([dynamic]Legend_Entry, 0, 3, ta)
+	pts_x := make([dynamic][]f64, 0, 2, ta)
+	pts_y := make([dynamic][]f64, 0, 2, ta)
+	names := [2]string{"prior scaled", "likelihood scaled"}
+	for s, c in series {
+		if s.mid == nil {continue}
+		append(&entries, Legend_Entry{names[c], colors[c], .Solid, false})
+		append(&pts_x, alphas)
+		append(&pts_y, s.mid)
+	}
+	axes_draw_frame(&ax)
+	axes_draw_legend(&ax, entries[:], pts_x[:], pts_y[:], allocator)
 	return image_save_png(&img, path)
 }
 

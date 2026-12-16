@@ -13,7 +13,7 @@ The `bayes` package holds Bayesian inference in closed form:
   - varying intercepts and slopes with LKJ-correlated effects, for crossed and nested groupings;
   - the regularized horseshoe for many predictors.
 - **Your own models:** constrained parameters (positive, bounded, simplexes, ordered vectors, Cholesky factors of correlation and covariance matrices), and log densities written with the tensor package's operations, whose gradients come from its automatic differentiation, for `sample`, `laplace` and `bridge_sampling`.
-- **Model checking and decisions:** posterior and prior predictive checks, LOO-PIT with simultaneous bands, the sampler's warnings (divergences, E-BFMI) and plots of the draws (intervals, pairs with divergences, energy, autocorrelation, Pareto k), simulation-based calibration, K-fold cross-validation, stacking and pseudo-BMA+ model weights, regions of practical equivalence, exact A/B comparisons of proportions and rates, and the Bayesian bootstrap.
+- **Model checking and decisions:** posterior and prior predictive checks, LOO-PIT with simultaneous bands, the sampler's warnings (divergences, E-BFMI) and plots of the draws (intervals, pairs with divergences, energy, autocorrelation, Pareto k), prior and likelihood sensitivity by power-scaling (as R's priorsense), simulation-based calibration, K-fold cross-validation, stacking and pseudo-BMA+ model weights, regions of practical equivalence, exact A/B comparisons of proportions and rates, and the Bayesian bootstrap.
 - **Gaussian processes:** regression with the exact marginal likelihood (squared exponential, Matérn, rational quadratic, periodic, linear and ARD kernels, sums of them, mean functions), type-II maximum likelihood or NUTS over the hyperparameters, binary classification by the Laplace approximation, and latent GPs in tensor models through the tensor package's Cholesky factor.
 - **Variational inference:** Pathfinder and ADVI (mean-field and full-rank, deterministic or Stan's stochastic algorithm), normal approximations found by optimization, with their draws and the Pareto k̂ diagnostic; any model can use them as the `Variational` sampler.
 - **Mixture models:** finite and Dirichlet process mixtures of multivariate normals, sampled by collapsed Gibbs sampling, with summaries that do not depend on the labels (density, number of clusters, co-clustering), relabeling by Stephens' algorithm, and `lp_mixture` for mixtures in tensor models.
@@ -1490,6 +1490,7 @@ A posterior is only as good as the model behind it. This section has the tools t
 - **Predictive checks:** simulate data from the fitted model and compare it with the real data.
 - **LOO-PIT:** check that each observation's leave-one-out predictive distribution is calibrated.
 - **Sampler warnings and plots of the draws:** divergences, the tree-depth limit and the energy diagnostic E-BFMI; pairs, energy, autocorrelation, posterior density and Pareto k plots.
+- **Prior sensitivity:** power-scale the prior and the likelihood to see which parameters depend on the prior.
 - **Simulation-based calibration (SBC):** check that a posterior computation is correct at all.
 - **K-fold cross-validation and model weights:** stacking and pseudo-BMA+.
 - **Decisions:** the probability of direction, regions of practical equivalence, A/B comparisons of proportions and rates, and the Bayesian bootstrap.
@@ -1624,6 +1625,77 @@ The posterior of τ in the non-centred model has mean 3.53, and its 90% HDI [0.0
 ![cbpp, herd intercepts: Pareto k of PSIS-LOO](images/bayes_pareto_k.png)
 
 The herd model's PSIS-LOO has five herd-periods with k̂ above 0.7 (the largest 1.28): their leave-one-out estimates are unreliable. Each herd's intercept rests on about four observations, so leaving one out changes the posterior a lot. K-fold cross-validation (below) avoids the importance sampling.
+
+### Prior sensitivity: power-scaling
+
+How much does a posterior depend on its prior? Power-scaling (Kallioinen, Paananen, Bürkner and Vehtari 2023; R's priorsense, ArviZ's `psens`) answers it without refitting:
+- **The perturbation:** raise the prior to a power α, p(θ)^α p(y | θ). α > 1 makes it stronger, α < 1 weaker. Raising the likelihood instead does the same to the data.
+- **No refitting:** the power-scaled posterior is the posterior reweighted by p(θ)^(α-1), with Pareto-smoothed importance sampling (section 13). All the model has to provide is the log prior and the log likelihood at each draw.
+- **The measure:** the cumulative Jensen-Shannon distance between the distribution functions of the draws with and without the weights (`cjs_distance`), per parameter. The sensitivity is its derivative with respect to log₂ α, from α = 0.99 and 1.01.
+
+What the two sensitivities say, with priorsense's threshold of 0.05:
+
+| prior | likelihood | diagnosis | meaning |
+|---|---|---|---|
+| < 0.05 | ≥ 0.05 | none | the data dominate, as usual |
+| ≥ 0.05 | ≥ 0.05 | `.Prior_Data_Conflict` | prior and data pull in different directions |
+| > 0.05 | < 0.05 | `.Strong_Prior_Weak_Likelihood` | the posterior is mostly the prior |
+
+```odin
+// draws: S x dim; lprior: the log prior at each draw; log_lik: S values or S x n pointwise
+r, _ := by.powerscale_sensitivity(draws, dim, lprior, log_lik)
+defer by.powerscale_sensitivity_destroy(&r)
+// r.prior[j], r.likelihood[j], r.diagnosis[j]; r.k_hat: Pareto k̂ of the four weightings
+```
+
+**The log prior.** It is the density of the parameters as the model states them, without the Jacobians of the transformations to the sampled scale. In hierarchical models it covers the top-level parameters only: the distribution of group effects given their standard deviation is part of the model, not the prior (brms's `lprior` convention). For `bayes_glm` fits, `bayes_glm_powerscale(&fit)` does it all; `bayes_glm_log_priors(&fit)` gives the log prior of every draw.
+
+**The Nile after the first Aswan dam.** The flow of 1899-1970 (72 years, mean 850, sd 125), with a normal model for the mean flow and the sd known. Three priors for the mean flow:
+
+```odin
+post, _ := by.normal_mean_posterior(prior, after, sd)
+// S = 4000 draws th[s] from post; lp[s] = log prior(th[s]); ll[s] = Σ_i log N(y_i | th[s], sd)
+r, _ := by.powerscale_sensitivity(th, 1, lp, ll)
+```
+
+| prior for the mean flow | posterior | prior | likelihood | diagnosis |
+|---|---|---|---|---|
+| N(1098, 25.5²): the mean of 1871-1898 and its standard error | 911.8 (sd 12.7) | 0.585 | 0.603 | prior-data conflict |
+| N(1098, 135²): one year of 1871-1898 | 852.9 (sd 14.6) | 0.031 | 0.103 | none |
+| N(1000, 500²): weakly informative | 850.1 (sd 14.7) | 0.001 | 0.083 | none |
+
+The first prior says the flow is still that of the years before the dam, give or take 25. The data say 850, and the posterior settles at 912, a compromise that neither supports. Power-scaling flags it. The other two priors leave the data in charge.
+
+`powerscale_sequence(draws, dim, lprior, log_lik, lower_alpha = 0.8, steps = 4)` shows the same as a picture. It computes the power-scaled posteriors for α from 0.8 to 1.25: their means, standard deviations, 5%, 50% and 95% quantiles, CJS distances and k̂. `plot.powerscale_png` draws a parameter's median and 90% interval against α:
+
+```odin
+q, _ := by.powerscale_sequence(th, 1, lp, ll)
+plot.powerscale_png(q.alphas, {q.q05[0], q.median[0], q.q95[0], q.k_hat[0]}, {q.q05[1], q.median[1], q.q95[1], q.k_hat[1]}, "powerscale.png", q.k_threshold)
+```
+
+![The Nile with the prior from 1871-1898: the mean flow moves with both the prior and the likelihood](images/bayes_powerscale_nile.png)
+
+With the conflicting prior, a stronger prior (α = 1.25) moves the mean flow from 912 to 923, and a stronger likelihood moves it to 902. Without a conflict the prior's line would be flat. For a parameter with more than one coordinate, take its rows from the arrays: `q.median[c][j * len(q.alphas):(j + 1) * len(q.alphas)]` for coordinate j.
+
+**Eight schools** (non-centred, section 12), with the log prior of μ ~ N(0, 5²) and τ ~ half-Cauchy(0, 5); the θ̃_j belong to the model, not the prior:
+
+| parameter | prior | likelihood | diagnosis |
+|---|---|---|---|
+| μ | 0.110 | 0.103 | prior-data conflict |
+| τ | 0.179 | 0.029 | strong prior, weak likelihood |
+| θ₁ | 0.095 | 0.070 | prior-data conflict |
+
+Eight estimates say little about their spread τ, so its posterior is mostly the half-Cauchy prior: a different prior on τ gives a different answer. μ's N(0, 5²) prior is narrow next to the data's average effect of about 8 with a standard error of about 4, so μ depends on both.
+
+**UScrime with `bayes_glm`** (section 17):
+- **Default priors:** no flags. Every prior sensitivity is below 0.05 (the largest are the police spendings, 0.049 and 0.048); the likelihood sensitivities are 0.10 to 0.50. The data dominate.
+- **The horseshoe:** it is a strong prior by design, and it shows. The clear predictors are flagged as prior-data conflicts, for example education (0.115, 0.588), inequality (0.080, 0.491) and the probability of prison (0.114, 0.400). So are the global scale τ (0.380, 0.658) and the slab c (0.551, 0.138). The predictors shrunk to near zero are not flagged. Their estimates depend on the choices of global scale and slab, so report those choices, and compare with the default priors as in section 17.
+
+**Cautions:**
+- **k̂:** the importance weights must be reliable. `r.k_hat` holds the Pareto k̂ of the four weightings (prior and likelihood, α below and above 1); above `r.k_threshold` the sensitivities are unreliable. For α near 1 this is rare; in all the examples above k̂ ≤ 0.11. Longer sequences (`lower_alpha` far from 1) reach it sooner.
+- **Constant components:** a component that is constant over the draws, such as a flat prior, cannot be power-scaled. Its sensitivities are NaN.
+- **The number of draws:** the CJS distance is normalized over the range of the draws, so the values shift slightly with their number. For the Nile model over all 100 years with a N(1200, 50²) prior, the prior sensitivity is 0.241 from 4000 draws and 0.220 from 100,000.
+- **Cost:** a few milliseconds per parameter, without any new fits: 20 ms for eight schools and 35 ms for the 17 parameters of UScrime.
 
 ### Simulation-based calibration
 
@@ -2719,6 +2791,16 @@ The interval integrals evaluate the noncentral t density far in its tails, where
 
 `bayes_metric_plots_test` checks these, that the seven new plots of section 18's table write their files, and `ok = false` for invalid input.
 
+**Prior sensitivity by power-scaling:**
+- **ArviZ:** ArviZ 0.20's `psens` (its `_powerscale_sens`, `_cjs_dist` and PSIS, with α = 1/1.01 and 1.01), run on the same draws:
+  - real NUTS draws, eight schools (10 parameters) and the UScrime `bayes_glm` fit (17): sensitivities within 6e-12, k̂ within 2e-13, and `powerscale_sequence`'s weighted means, standard deviations, quantiles and CJS distances within 4e-14;
+  - lattice draws of the Nile model with three priors and quasi-random draws of a normal-inverse-gamma model: within 3e-13.
+- **Exact:** the power-scaled posteriors of a normal mean with known σ are normal. The CJS distance of their distribution functions was integrated numerically (scipy's `quad`) over the draws' range. The sensitivities from 4000 lattice draws are within 0.3% of it, and from 100,000 within 0.03%. `powerscale_sequence`'s means and standard deviations for α from 0.8 to 1.25 are within 0.003 and 0.006 standard deviations of the closed forms (0.00006 and 0.00015 from 100,000 draws).
+- **`bayes_glm_log_prior`:** within 1.4e-14 of the `stats` package's densities, for four models (group-level slopes with LKJ, Student t, ordinal, horseshoe) at random parameters.
+- **R's priorsense** was not run (no R here). Its formulas are the ones above, and its default α are 0.99 and 1.01, as here. It smooths the weights with the posterior package's `pareto_smooth`, where ArviZ and this package use the PSIS of section 13.
+
+`bayes_powerscale_test` checks these, the diagnoses, `powerscale_png`, and `ok = false` for invalid input.
+
 ## 25. Quick reference
 
 ### Conjugate models
@@ -2914,6 +2996,19 @@ The `plot` package draws them:
 - **Checks:** `ppc_density_png(y, y_rep)` (kernel densities of the data and of 50 replications), `ppc_stat_png(replicated, observed)` (a statistic's histogram with the data's value), `pit_ecdf_png(pit)` and `pareto_k_png(k)`.
 
 `stats.ecdf_band(n, cdf, prob)` gives the simultaneous band of an ECDF: `Ecdf_Band` with `lower`, `upper`, `gamma` (the pointwise level) and `coverage`; free with `ecdf_band_destroy`.
+
+### Prior sensitivity
+
+| Procedure | Returns |
+|---|---|
+| `powerscale_sensitivity(draws, dim, log_prior, log_lik, options = {}, allocator)` | `(Powerscale_Sensitivity, ok)`: `prior`, `likelihood`, `diagnosis` per coordinate, `k_hat` [prior, likelihood][lower, upper], `k_threshold`; free with `powerscale_sensitivity_destroy` |
+| `powerscale_sequence(draws, dim, log_prior, log_lik, lower_alpha = 0.8, steps = 4, allocator)` | `(Powerscale_Sequence, ok)`: `alphas`; per component c and coordinate j at `[c][j * len(alphas) + a]`: `mean`, `sd`, `q05`, `median`, `q95`, `cjs`; `k_hat[c][a]`; free with `powerscale_sequence_destroy` |
+| `powerscale_weights(log_component, alpha, allocator)` | `(weights, k_hat, ok)`: normalized PSIS weights; `delete` them |
+| `cjs_distance(x, weights)` | the cumulative Jensen-Shannon distance between x and x weighted, in [0, 1] |
+| `bayes_glm_log_prior(&fit.model, x)`, `bayes_glm_log_priors(&fit, allocator)` | the log prior of one sampled draw, of every draw |
+| `bayes_glm_powerscale(&fit, options = {}, allocator)` | `powerscale_sensitivity` of every natural parameter |
+
+`Powerscale_Options`: `lower_alpha` (0.99), `upper_alpha` (1.01), `threshold` (0.05). `Powerscale_Diagnosis`: `.None`, `.Prior_Data_Conflict`, `.Strong_Prior_Weak_Likelihood`. `plot.powerscale_png(alphas, prior, likelihood: Powerscale_Series, path, k_threshold)` draws one coordinate of a sequence.
 
 ### Constrained parameters and tensor log densities
 

@@ -57,6 +57,7 @@ The chart procedures:
 | `posterior_density_png(values, path, low, high, reference, config, allocator)` | a kernel density with an interval shaded |
 | `pareto_k_png(k, path, threshold = 0.7, config, allocator)` | PSIS-LOO's k̂ per observation, those above the threshold in red |
 | `pit_ecdf_png(pit, path, prob = 0.95, points, difference = true, config, allocator)` | the ECDF of probability integral transforms with a simultaneous band |
+| `powerscale_png(alphas, prior, likelihood, path, k_threshold = 0.7, config, allocator)` | a posterior's median and 90% interval as the prior or the likelihood is power-scaled |
 
 Each procedure returns `true` once the file is written. It returns `false` if the input cannot be drawn or the file cannot be written:
 - `xs` and `ys` of different lengths, or empty;
@@ -64,7 +65,7 @@ Each procedure returns `true` once the file is written. It returns `false` if th
 - `bins <= 0`;
 - `len(data) != rows · cols`.
 
-The last eleven take the draws, replicated data and diagnostics of the `bayes` package; the [Bayesian statistics guide](bayes_guide.md), sections 12 and 18, shows them in use.
+The last twelve take the draws, replicated data and diagnostics of the `bayes` package; the [Bayesian statistics guide](bayes_guide.md), sections 12 and 18, shows them in use.
 
 ## 2. Configuration
 
@@ -464,7 +465,7 @@ The fonts are embedded in the binary with `#load` and decoded once, on first use
 | Area | Procedures and types |
 |---|---|
 | Charts | `line_png`, `multi_line_png`, `scatter_png`, `histogram_png`, `qq_png`, `bar_png`, `heatmap_png` |
-| Bayesian charts | `trace_png`, `rank_png`, `ppc_density_png`, `ppc_stat_png`, `posterior_intervals_png`, `pairs_png`, `energy_png`, `autocorrelation_png`, `posterior_density_png`, `pareto_k_png`, `pit_ecdf_png` |
+| Bayesian charts | `trace_png`, `rank_png`, `ppc_density_png`, `ppc_stat_png`, `posterior_intervals_png`, `pairs_png`, `energy_png`, `autocorrelation_png`, `posterior_density_png`, `pareto_k_png`, `pit_ecdf_png`, `powerscale_png`, `Powerscale_Series` |
 | Configuration | `PlotConfig`, `DEFAULT_PLOT_CONFIG`, `config_resolve`, `LineData`, `LineStyle`, `Color`, `PALETTE`, `WHITE`, `BLACK`, `RED`, `BLUE`, `GREEN`, `ORANGE`, `PURPLE`, `BROWN`, `PINK`, `GRAY`, `OLIVE`, `CYAN` |
 | Images | `Image`, `image_new`, `image_clear`, `image_free`, `image_save_png`, `image_encode_png` |
 | Drawing | `draw_pixel`, `blend_pixel`, `draw_line`, `draw_line_segment`, `draw_rect`, `draw_char`, `draw_number`, `draw_text`, `draw_string`, `draw_string_vertical`, `H_Align`, `V_Align` |

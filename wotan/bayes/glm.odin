@@ -735,6 +735,57 @@ _glm_row :: proc(
 	return
 }
 
+// The log prior density of the model's top-level parameters at x (the
+// sampled, unconstrained parameters), as brms's lprior, for power-scaling
+// (powerscale.odin): the intercept at the centred predictors or the
+// cutpoints, the slopes (with the horseshoe: its global scale τ and its
+// slab c²), σ, φ, a and ν, and the group-level standard deviations and
+// correlations (LKJ, as the density of their Cholesky factor). Each is the
+// density of the parameter itself, without the Jacobian of the
+// transformation to x. Not included, as in brms: the group-level effects
+// and the horseshoe's local scales, which are part of the model's
+// hierarchy. Improper flat priors contribute 0.
+bayes_glm_log_prior :: proc(m: ^Bayes_Glm_Model, x: []f64) -> f64 {
+	p := m.p
+	cp :: proc(c: Coef_Prior, scale, b: f64) -> f64 {
+		l, _ := _coef_prior_log(c, scale, b)
+		return l
+	}
+	sp :: proc(c: Scale_Prior, v: f64) -> f64 {
+		l, _ := _scale_prior_log(c, v)
+		return l
+	}
+	w.TEMP_GUARD()
+	s := _glm_state(m, x, context.temp_allocator)
+	lp := 0.0
+	if m.family == .Ordinal {
+		// (K-1)! Π f(c_k): iid priors restricted to ordered values
+		lp += st.log_gamma(f64(m.n_icpt + 1))
+		for c in s.cut {lp += cp(m.prior_intercept, 0, c)}
+	} else {
+		lp += cp(m.prior_intercept, 0, s.alpha)
+	}
+	if m.prior.kind == .Horseshoe {
+		h := m.prior
+		lp += sp({kind = .Half_T, scale = h.scale, df = h.global_df}, s.hs_tau)
+		// c² ~ inverse gamma(ν/2, ν s²/2)
+		ia, ib := 0.5 * h.slab_df, 0.5 * h.slab_df * h.slab_scale * h.slab_scale
+		lp += ia * math.ln(ib) - st.log_gamma(ia) - (ia + 1) * math.ln(s.hs_c2) - ib / s.hs_c2
+	} else {
+		for j in 0 ..< p {lp += cp(m.prior, m.slope_scale[j], s.beta[j])}
+	}
+	if m.aux_first >= 0 {
+		gs := m.family == .Gaussian || m.family == .Student_T
+		lp += sp(m.prior_sigma if gs else m.prior_aux, s.sigma if gs else s.aux)
+	}
+	if m.nu_first >= 0 {lp += sp(m.prior_df, s.nu)}
+	for t, ti in m.terms {
+		for a in 0 ..< t.d {lp += sp(m.prior_tau, s.tau[ti][a])}
+		if t.d > 1 {lp += lkj_cholesky_log_density(s.L[ti], t.d, m.lkj)}
+	}
+	return lp
+}
+
 // The log posterior density of the model's parameters (with every
 // constant, so that its integral is the evidence when the priors are
 // proper), with its gradient when grad is not nil. data: ^Bayes_Glm_Model.
