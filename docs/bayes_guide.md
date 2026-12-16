@@ -9,7 +9,7 @@ The `bayes` package holds Bayesian inference in closed form:
 - **Bayes factors:** the default Bayes factors of the t-test, correlation, proportion, contingency tables and linear regression, as in R's BayesFactor package, and bridge sampling of the evidence of any model from its posterior draws.
 - **Linear regression:** the conjugate normal-inverse-gamma linear model, and Bayesian model averaging over all subsets of predictors with g-priors, as in R's BAS package.
 - **Hierarchical models:** random-effects meta-analysis in closed form up to one integral, as R's bayesmeta. Bayesian GLMs sampled by NUTS, as R's rstanarm and brms:
-  - Gaussian, Student t, binomial, Poisson, negative binomial, gamma and ordinal families;
+  - Gaussian, Student t, binomial, Poisson, negative binomial, gamma, ordinal and beta families, survival times (exponential, Weibull, lognormal) with right-, left- and interval-censored observations, and zero-inflated and hurdle counts;
   - varying intercepts and slopes with LKJ-correlated effects, for crossed and nested groupings;
   - the regularized horseshoe for many predictors.
 - **Your own models:** constrained parameters (positive, bounded, simplexes, ordered vectors, Cholesky factors of correlation and covariance matrices), and log densities written with the tensor package's operations, whose gradients come from its automatic differentiation, for `sample`, `laplace` and `bridge_sampling`.
@@ -1251,8 +1251,23 @@ m, _ := by.bayes_meta(log_rr, se, {kind = .Half_Normal, scale = 0.5}, {0, 4})
 | `.Negative_Binomial` | y ~ NB(μ = e^η, φ): variance μ + μ²/φ, for overdispersed counts | `offset`; φ's prior `prior_aux` |
 | `.Gamma` | y ~ Gamma(shape a, mean e^η): variance μ²/a, for positive skewed values | a's prior `prior_aux` |
 | `.Ordinal` | P(y ≤ k) = logit⁻¹(c_k - η) for the categories y = 0 .. K-1 (cumulative logit, as R's `ordinal::clm`) | `categories` (0: max(y) + 1) |
+| `.Beta` | y ~ Beta with mean logit⁻¹ η and precision φ: variance μ(1 - μ)/(1 + φ), for proportions in (0, 1) (as R's betareg) | φ's prior `prior_aux` |
+| `.Exponential` | survival times with mean e^η | `censoring` |
+| `.Weibull` | survival times with mean e^η and shape k (scale e^η / Γ(1 + 1/k), as brms) | `censoring`; k's prior `prior_aux` |
+| `.Lognormal` | log y ~ N(η, σ²) | `censoring`; `prior_sigma` |
+| `.Zero_Inflated_Poisson`, `.Zero_Inflated_Negative_Binomial` | a zero with probability π, otherwise a Poisson or NB count (possibly zero too) | π's prior `prior_zi`; NB: `prior_aux` |
+| `.Hurdle_Poisson`, `.Hurdle_Negative_Binomial` | a zero with probability π, otherwise a count from the zero-truncated Poisson or NB | `prior_zi`; NB: `prior_aux` |
 
 η = α + xβ + offset, plus the group-level terms. The ordinal model has the K-1 ordered cutpoints c_0 < ... < c_{K-2} in place of the intercept.
+
+π is one probability for all rows, as brms's `zi` and `hu` without predictors, with a beta(1, 1) prior by default (`prior_zi`, an `st.Beta`). The beta precision and the Weibull shape have brms's vague default, gamma(0.01, rate 0.01). The intercept's default prior of the survival families is centred at the log of the mean of y (lognormal: the mean of log y), as brms centres it on the data.
+
+**Censoring.** `censoring` (one `Censoring` per row, nil for none) marks rows whose value is only partly known:
+- `.Right`: the value exceeds y, such as the survival time of a patient still alive at the end of the study;
+- `.Left`: the value is at most y, such as a measurement below a detection limit;
+- `.Interval`: the value lies in (y, `y_upper[i]`], such as a time known only to the month.
+
+Their likelihood is the probability of what is known: P(Y > y), P(Y ≤ y) or P(y < Y ≤ y_upper). Censoring works for the Gaussian (the tobit model), lognormal, Weibull and exponential families. `log_lik` holds these log probabilities for the censored rows, so LOO compares the models on what was observed. Replications and predictions (`bayes_glm_replicate`, `bayes_glm_predict`) are uncensored values.
 
 **Group-level terms.** Each `Glm_Group_Term` in `terms` gives every row a group 0 .. G-1 with its own coefficients:
 - **A varying intercept** (unless `no_intercept`).
@@ -1408,6 +1423,64 @@ The category probabilities:
 - **Warm, with contact:** they have 0.01, 0.06, 0.30, 0.36 and 0.28.
 
 The judges differ, so a varying intercept per judge (`terms = {{groups = judge}}`) gives τ = 1.23 [0.50, 2.29]. The effects grow to 2.98 (warm) and 1.79 (contact), as they do in `ordinal::clmm`: the judges' scatter had attenuated them.
+
+**Survival times.** R's survival package has the veteran data: 137 men with advanced lung cancer, of whom 9 were still alive at the end (right-censored). Survival time against the Karnofsky performance score (0 to 100), age and treatment (standard or test):
+
+```odin
+cens := make([]by.Censoring, n)
+for s, i in status {cens[i] = .Right if s == 0 else .None}
+fit, _ := by.bayes_glm(x, time, 3, .Weibull, {censoring = cens})    // 0.3 s
+```
+
+| | Weibull | lognormal | exponential |
+|---|---|---|---|
+| Karnofsky score (log mean per point) | 0.035 [0.026, 0.046] | 0.041 [0.031, 0.050] | 0.035 [0.026, 0.045] |
+| age | 0.001 [-0.018, 0.020] | 0.011 [-0.008, 0.029] | 0.000 [-0.018, 0.018] |
+| test treatment | -0.13 [-0.53, 0.22] | -0.14 [-0.53, 0.25] | -0.13 [-0.47, 0.22] |
+| shape k or σ | k = 0.96 [0.84, 1.09] | σ = 1.13 [1.01, 1.29] | |
+| elpd (PSIS-LOO) | -731.5 (se 20.8) | -726.1 (se 20.7) | -730.6 (se 20.8) |
+
+What the models say:
+- **The Karnofsky score:** each 10 points multiply the mean survival by 1.42 [1.29, 1.57] (Weibull). A patient with score 60, aged 60, on the standard treatment has a mean survival of 128 [95, 163] days.
+- **The treatment** makes no clear difference, and neither does age.
+- **The shape:** the Weibull's k is close to 1, so the exponential (k = 1) fits as well. The lognormal, whose hazard rises and then falls, fits best, by 5.4 in elpd.
+- **Interval censoring:** with the deaths known only to the month, `{censoring = cens, y_upper = upper}` with intervals of 30 days gives the Karnofsky effect 0.037 [0.027, 0.049]: little information is lost.
+
+**Values below a limit: the tobit model.** In AER's Affairs data, 601 people reported their number of affairs in the past year, and 451 reported none. A Gaussian model with the zeros left-censored at 0, `{censoring = cens}` with `.Left` for y = 0, is the tobit model of Kleiber and Zeileis (2008):
+
+| | tobit [95%] | `AER::tobit` | Gaussian, zeros as values |
+|---|---|---|---|
+| years married | 0.56 [0.30, 0.84] | 0.554 | 0.16 [0.09, 0.23] |
+| religiousness | -1.72 [-2.52, -0.88] | -1.686 | -0.48 [-0.70, -0.26] |
+| self-rated marriage | -2.31 [-3.17, -1.55] | -2.285 | -0.71 [-0.93, -0.47] |
+| σ | 8.41 [7.45, 9.64] | 8.247 | 3.09 [2.93, 3.27] |
+
+Treating the zeros as exact values shrinks every effect to about a third: they are bounds, not measurements.
+
+**Proportions.** betareg's GasolineYield: the share of crude oil converted to gasoline, in 10 batches of crude at temperatures from 205 to 470 °F (32 observations). The beta model on the batch and the temperature (0.8 s):
+- **Temperature:** each °F raises the log odds of the yield by 0.0109 [0.0098, 0.0121], as betareg's 0.01097.
+- **The precision** φ has median 222 [100, 371], where maximum likelihood gives 440. With 12 parameters and 32 observations, the maximum-likelihood estimate of a precision is biased upwards, and the posterior spreads over a wide range.
+
+**Excess zeros.** pscl's bioChemists: the articles of 915 PhD students in biochemistry in their last three years, 30% of them none. They are modelled against sex, marriage, young children, the PhD programme's prestige and the mentor's articles:
+
+```odin
+fit, _ := by.bayes_glm(x, articles, 5, .Zero_Inflated_Negative_Binomial)
+```
+
+| family | elpd (se) | replicated share of zeros (p-value) | π |
+|---|---|---|---|
+| Poisson | -1660.9 (42.8) | 0.210 (0.000) | |
+| zero-inflated Poisson | -1631.2 (38.2) | 0.289 (0.305) | 0.156 [0.117, 0.196] |
+| hurdle Poisson | -1649.9 (37.8) | 0.301 (0.498) | 0.301 [0.269, 0.329] |
+| negative binomial | -1568.2 (26.7) | 0.307 (0.639) | |
+| zero-inflated NB | -1569.1 (26.8) | 0.310 (0.686) | 0.011 [0.000, 0.039] |
+| hurdle NB | -1595.0 (26.5) | 0.301 (0.505) | 0.301 [0.272, 0.330] |
+
+What the models say:
+- **The Poisson** cannot make 30% zeros. Zero-inflation or a hurdle fixes the zeros but not the spread of the other counts.
+- **The negative binomial** fits best: its overdispersion alone explains the zeros. The zero-inflated NB agrees, with π near 0.
+- **The hurdle models** reproduce the share of zeros exactly by construction (π is the share of zeros), but with one π for everyone they cannot say who has none.
+- **Cost:** the count families with π take 1.6 to 5 s here (915 observations, 7 to 8 parameters).
 
 ### Varying slopes, crossed and nested groups
 
@@ -1852,10 +1925,11 @@ The building blocks:
   - `gather(values, index)` looks up entries by index, such as each observation's group effect. It is `tensor_embedding`, a lookup whose gradient is a scatter-add.
 - **Arithmetic:** the tensor package's `tensor_add`, `_sub`, `_mul`, `_div`, `_matmul`, `_exp`, `_log`, `_lgamma`, `_softplus` and the rest (the [tensor guide](tensor_guide.md)).
 - **Log densities with every constant**, as the `stats` package's, summed over a row of observations with 1 x 1 arguments broadcast:
-  - **Continuous:** `lp_normal`, `lp_lognormal`, `lp_student_t`, `lp_cauchy`, `lp_exponential`, `lp_gamma`, `lp_beta`.
-  - **Counts:** `lp_poisson_log`, `lp_binomial_logit`, `lp_neg_binomial_2_log`.
-  - **Multivariate:** `lp_multi_normal_cholesky`, vectorized over the rows of a data matrix, and `lp_lkj_cholesky`.
-  - **Per observation:** every `lp_X` above except the LKJ density has `lp_X_pointwise`, which returns the 1 x n row of the observations' terms instead of their sum. `lp_mixture` combines such rows into the log density of a mixture (section 23).
+  - **Continuous:** `lp_normal`, `lp_lognormal`, `lp_student_t`, `lp_cauchy`, `lp_exponential`, `lp_gamma`, `lp_inv_gamma`, `lp_beta`, `lp_weibull`.
+  - **Censored observations:** the log tail probabilities `lp_normal_lcdf`, `lp_normal_lccdf`, `lp_lognormal_lccdf`, `lp_weibull_lccdf` and `lp_exponential_lccdf`: log P(Y ≤ y) for left-censored and log P(Y > y) for right-censored values. The normal ones are accurate while |y - μ|/σ stays below about 37.
+  - **Counts and categories:** `lp_poisson_log`, `lp_binomial_logit`, `lp_neg_binomial_2_log`, `lp_categorical_logit(k, etas)` (one 1 x n row of logits per category, as `lp_mixture`'s terms) and `lp_ordered_logistic(k, eta, cuts)` (the cumulative logit of the `Ordinal` family).
+  - **Multivariate:** `lp_multi_normal_cholesky`, vectorized over the rows of a data matrix, `lp_dirichlet` and `lp_lkj_cholesky`.
+  - **Per observation:** every `lp_X` above except the Dirichlet and LKJ densities has `lp_X_pointwise`, which returns the 1 x n row of the observations' terms instead of their sum. `lp_mixture` combines such rows into the log density of a mixture (section 23).
 
 Write the likelihood over whole rows of data: a linear predictor is one `tensor_matmul` of the coefficients with the transposed design matrix, not one operation per observation. A model then has a few dozen graph nodes, whatever the number of observations.
 
@@ -2801,6 +2875,17 @@ The interval integrals evaluate the noncentral t density far in its tails, where
 
 `bayes_powerscale_test` checks these, the diagnoses, `powerscale_png`, and `ok = false` for invalid input.
 
+**More GLM families, censoring and log densities:**
+- **Likelihoods:** 11 models on real data (veteran survival times right-censored and coarsened to months, Affairs left-censored at 0, bioChemists' counts, GasolineYield's proportions) at the maximum-likelihood estimates and two other points. They agree within 3e-11 with scipy's densities and tail probabilities, and statsmodels' `ZeroInflatedPoisson`, `ZeroInflatedNegativeBinomialP` and `BetaModel` agree with those. The gradients agree with Richardson-extrapolated central differences within 2e-6.
+- **Maximum likelihood:** L-BFGS on these likelihoods finds the references' estimates within 3e-6 and their maximum log likelihood within 9e-10. Affairs' tobit model matches the published `AER::tobit` estimates to their 4 digits, and GasolineYield's φ and temperature effect betareg's.
+- **Extreme predictors:** the beta likelihood with η near ±25 (μ within 1e-11 of 0 or 1) agrees with 40-digit arithmetic within 1e-15. It takes 1 - μ as logit⁻¹(-η), where 1 - logit⁻¹(η) would lose all digits.
+- **Unchanged families:** the existing families give bit-identical draws, log likelihoods, prior draws and replications.
+- **Simulation:** the replications of the 8 new families at fixed parameters have the means of `bayes_glm_mean` (within 3.1 standard errors with 20,000 draws) and the zero-inflated and hurdle families their P(0).
+- **NUTS:** with the default priors, the veteran Weibull and GasolineYield beta posteriors' medians lie within 0.27 posterior standard deviations of the maximum-likelihood estimates (φ excepted, above).
+- **Tensor densities:** the new `lp_*` agree with scipy within 7e-16, and their automatic gradients with differences of scipy's within 6e-10.
+
+`bayes_families_test` checks these and `ok = false` for invalid input.
+
 ## 25. Quick reference
 
 ### Conjugate models
@@ -2943,7 +3028,7 @@ Each returns `(log_bf, ok)`: the natural log of BF₁₀, the alternative over t
 | `bayes_meta_mu_pdf/_cdf/_quantile`, `bayes_meta_predictive_pdf/_cdf/_quantile` | μ's posterior, a new study's effect |
 | `bayes_meta_theta_pdf/_cdf/_quantile(m, i, x or p)` | study i's effect |
 | `bayes_meta_destroy(&m)` | frees it |
-| `bayes_glm(x, y, p, family: Glm_Family, options = Bayes_Glm_Options{}, allocator)` | `(Bayes_Glm, ok)`: `summary` and `draws` of the natural parameters (intercept or cutpoints, slopes from `slope_index`, `sigma_index`, `aux_index`, `nu_index`, `hs_index`, per term `terms[t]`), `log_lik` (S x n), `sample` |
+| `bayes_glm(x, y, p, family: Glm_Family, options = Bayes_Glm_Options{}, allocator)` | `(Bayes_Glm, ok)`: `summary` and `draws` of the natural parameters (intercept or cutpoints, slopes from `slope_index`, `sigma_index`, `aux_index`, `nu_index`, `zi_index`, `hs_index`, per term `terms[t]`), `log_lik` (S x n), `sample` |
 | `bayes_glm_mean(fit, x_new, group = -1, more_groups = nil, allocator)` | draws of the mean response; -1 is a new group, its effects drawn from N(0, Σ) |
 | `bayes_glm_destroy(&fit)` | frees it |
 | `bayes_glm_model(x, y, p, family, options, allocator)` | `(Bayes_Glm_Model, ok)`: the model alone; free with `bayes_glm_model_destroy` |
@@ -2952,13 +3037,14 @@ Each returns `(log_bf, ok)`: the natural log of BF₁₀, the alternative over t
 
 | Type | Fields |
 |---|---|
-| `Glm_Family` | `.Gaussian`, `.Binomial`, `.Poisson`, `.Negative_Binomial`, `.Gamma`, `.Student_T`, `.Ordinal` |
+| `Glm_Family` | `.Gaussian`, `.Binomial`, `.Poisson`, `.Negative_Binomial`, `.Gamma`, `.Student_T`, `.Ordinal`, `.Beta`, `.Exponential`, `.Weibull`, `.Lognormal`, `.Zero_Inflated_Poisson`, `.Zero_Inflated_Negative_Binomial`, `.Hurdle_Poisson`, `.Hurdle_Negative_Binomial` |
+| `Censoring` | `.None`, `.Right`, `.Left`, `.Interval` |
 | `Scale_Prior` | `kind` (`.Half_Normal`, `.Half_Cauchy`, `.Half_T`, `.Exponential`, `.Uniform`, `.Gamma` (shape `df`), `.Inverse_Gamma` (shape `df`), `.Improper_Uniform`, `.Jeffreys`), `scale`, `df`; in `bayes_glm` scale 0 is the family's default |
 | `Mu_Prior` | `mean`, `sd`; sd = 0 is flat |
 | `Coef_Prior` | `kind` (`.Default`, `.Normal`, `.Student_T`, `.Flat`, `.Horseshoe`), `loc`, `scale`, `df`; horseshoe also `global_df`, `slab_df`, `slab_scale` |
 | `Glm_Group_Term` | `groups` (0 .. G-1 per row), `no_intercept`, `slopes` (predictor columns) |
 | `Glm_Term_Index` | `tau`, `cor` (-1 for one coefficient), `u` (group-major), `d`, `n_groups`, `intercept`, `slopes` |
-| `Bayes_Glm_Options` | `trials`, `offset`, `groups`, `terms`, `prior`, `prior_intercept`, `prior_sigma`, `prior_aux`, `prior_df`, `prior_tau`, `lkj`, `categories`, `sample` (`Sample_Options`) |
+| `Bayes_Glm_Options` | `trials`, `offset`, `groups`, `terms`, `prior`, `prior_intercept`, `prior_sigma`, `prior_aux`, `prior_zi` (`st.Beta`), `censoring`, `y_upper`, `prior_df`, `prior_tau`, `lkj`, `categories`, `sample` (`Sample_Options`) |
 
 ### Predictive checks, model weights and decisions
 
@@ -3026,10 +3112,12 @@ The `plot` package draws them:
 | `tensor_param(layout, p, name)` | a parameter's values, 1 x n |
 | `const_row(like, values)`, `const_fill(like, v, n = 1)`, `const_matrix(like, values, rows, cols)` | constant tensors |
 | `broadcast(a, n)`, `gather(values, index)` | a 1 x 1 tensor repeated, entries looked up by index |
-| `lp_normal`, `lp_lognormal`, `lp_student_t`, `lp_cauchy`, `lp_exponential`, `lp_gamma`, `lp_beta` | log densities summed over a row (y, then the parameters) |
+| `lp_normal`, `lp_lognormal`, `lp_student_t`, `lp_cauchy`, `lp_exponential`, `lp_gamma`, `lp_inv_gamma(y, shape, scale)`, `lp_beta`, `lp_weibull(y, shape, scale)` | log densities summed over a row (y, then the parameters) |
+| `lp_normal_lcdf`, `lp_normal_lccdf`, `lp_lognormal_lccdf(y, mu, sigma)`, `lp_weibull_lccdf(y, shape, scale)`, `lp_exponential_lccdf(y, rate)` | log P(Y ≤ y) and log P(Y > y), for censored observations |
 | `lp_poisson_log(k, eta)`, `lp_binomial_logit(k, trials, eta)`, `lp_neg_binomial_2_log(k, eta, phi)` | log probabilities of counts |
-| `lp_multi_normal_cholesky(y, d, mu, L)`, `lp_lkj_cholesky(L, d, eta)` | multivariate normal rows, LKJ prior |
-| `lp_X_pointwise` (all of the above but `lp_lkj_cholesky`) | the 1 x n row of the observations' terms |
+| `lp_categorical_logit(k, etas: []^Tensor)`, `lp_ordered_logistic(k, eta, cuts)` | categories with one row of logits per category; ordered categories with cutpoints |
+| `lp_multi_normal_cholesky(y, d, mu, L)`, `lp_dirichlet(theta, alpha)`, `lp_lkj_cholesky(L, d, eta)` | multivariate normal rows, Dirichlet, LKJ prior |
+| `lp_X_pointwise` (all of the above but `lp_dirichlet` and `lp_lkj_cholesky`) | the 1 x n row of the observations' terms |
 | `lp_mixture(log_weights, terms)` | the log density of a mixture (section 23) |
 
 | Type | Fields |

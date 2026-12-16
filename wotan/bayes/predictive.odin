@@ -168,6 +168,32 @@ _glm_simulate :: proc(
 				k := 0
 				for c in d[:mod.n_icpt] {if c < z {k += 1}}
 				y = f64(k)
+			case .Beta:
+				phi := d[fit.aux_index]
+				y = st.beta_random(st.Beta{_sigmoid(eta) * phi, _sigmoid(-eta) * phi})
+			case .Exponential:
+				y = st.exponential_random(st.Exponential{math.exp(-eta)})
+			case .Weibull:
+				k := d[fit.aux_index]
+				y = st.weibull_random(st.Weibull{k, math.exp(eta - st.log_gamma(1 + 1 / k))})
+			case .Lognormal:
+				y = math.exp(st.normal_random(st.Normal{eta, d[fit.sigma_index]}))
+			case .Zero_Inflated_Poisson,
+			     .Zero_Inflated_Negative_Binomial,
+			     .Hurdle_Poisson,
+			     .Hurdle_Negative_Binomial:
+				nb :=
+					mod.family == .Zero_Inflated_Negative_Binomial ||
+					mod.family == .Hurdle_Negative_Binomial
+				phi := d[fit.aux_index] if nb else 0
+				if rand.float64() < d[fit.zi_index] {
+					y = 0
+				} else if mod.family == .Hurdle_Poisson ||
+				   mod.family == .Hurdle_Negative_Binomial {
+					y = _positive_count(math.exp(eta), phi, nb)
+				} else {
+					y = _count_draw(math.exp(eta), phi, nb)
+				}
 			}
 			out[s * m + i] = y
 		}
@@ -202,7 +228,7 @@ bayes_glm_prior :: proc(
 			s.kind == .Improper_Uniform ||
 			s.kind == .Jeffreys \
 		)}
-	aux_prior := m.prior_sigma if family == .Gaussian || family == .Student_T else m.prior_aux
+	aux_prior := m.prior_sigma if _glm_has_sigma(family) else m.prior_aux
 	if (m.aux_first >= 0 && improper(aux_prior)) ||
 	   (m.nu_first >= 0 && improper(m.prior_df)) ||
 	   (len(m.terms) > 0 && improper(m.prior_tau)) {
@@ -252,6 +278,10 @@ bayes_glm_prior :: proc(
 		}
 		if m.aux_first >= 0 {th[m.aux_first] = math.ln(_scale_prior_random(aux_prior))}
 		if m.nu_first >= 0 {th[m.nu_first] = math.ln(_scale_prior_random(m.prior_df))}
+		if m.zi_first >= 0 {
+			pi := clamp(st.beta_random(m.prior_zi), 1e-300, 1 - 1e-16)
+			th[m.zi_first] = math.ln(pi) - math.log1p(-pi)
+		}
 		for t in m.terms {
 			d := t.d
 			for a in 0 ..< d {th[t.first + a] = math.ln(_scale_prior_random(m.prior_tau))}
@@ -272,6 +302,37 @@ bayes_glm_prior :: proc(
 	fit.sample = r
 	_glm_finish(&fit)
 	return fit, true
+}
+
+// a Poisson (nb = false) or negative binomial (mean mu, dispersion phi) draw
+@(private = "file")
+_count_draw :: proc(mu, phi: f64, nb: bool) -> f64 {
+	lam := st.gamma_random(st.Gamma{phi, mu / phi}) if nb else mu
+	return f64(st.poisson_random(st.Poisson{lam}))
+}
+
+// a draw of the count conditional on being positive: by rejection when zero
+// is unlikely, else by inversion of the truncated distribution
+@(private = "file")
+_positive_count :: proc(mu, phi: f64, nb: bool) -> f64 {
+	p0 := math.exp(phi * (math.ln(phi) - math.ln(phi + mu))) if nb else math.exp(-mu)
+	if p0 < 0.5 {
+		for {
+			y := _count_draw(mu, phi, nb)
+			if y > 0 {return y}
+		}
+	}
+	// P(Y = k), k ≥ 1, relative to P(Y > 0), summed until it passes u
+	u := rand.float64() * (1 - p0) // the mass above zero
+	q := mu / (phi + mu) if nb else 0
+	pk := p0
+	cum := 0.0
+	for k := 1; k < 1_000_000; k += 1 {
+		pk = pk * (f64(k - 1) + phi) / f64(k) * q if nb else pk * mu / f64(k)
+		cum += pk
+		if cum >= u {return f64(k)}
+	}
+	return 1
 }
 
 @(private = "file")

@@ -485,6 +485,188 @@ lp_multi_normal_cholesky :: proc(y: []f64, d: int, mu, L: ^tn.Tensor) -> ^tn.Ten
 	return tn.tensor_sum(lp_multi_normal_cholesky_pointwise(y, d, mu, L))
 }
 
+// ---------------------------------------------------------------------------
+// More distributions, and censored observations
+//
+// A censored observation enters with the log of its tail probability:
+// right-censored (the value exceeds y, as the survival time of a subject
+// still alive) with the lccdf, log P(Y > y), left-censored (at most y) with
+// the lcdf, log P(Y ≤ y).
+
+// Weibull with shape k and scale λ: log k - log λ + (k - 1) log(y/λ) - (y/λ)^k
+lp_weibull_pointwise :: proc(y, shape, scale: ^tn.Tensor) -> ^tn.Tensor {
+	n := _cols(y, shape, scale)
+	k, s, x := broadcast(shape, n), broadcast(scale, n), broadcast(y, n)
+	z := tn.tensor_sub(tn.tensor_log(x), tn.tensor_log(s)) // log(y/λ)
+	t := tn.tensor_add(
+		tn.tensor_sub(tn.tensor_log(k), tn.tensor_log(s)),
+		tn.tensor_mul(_add_c(k, -1), z),
+	)
+	return tn.tensor_sub(t, tn.tensor_exp(tn.tensor_mul(k, z)))
+}
+
+lp_weibull :: proc(y, shape, scale: ^tn.Tensor) -> ^tn.Tensor {
+	return tn.tensor_sum(lp_weibull_pointwise(y, shape, scale))
+}
+
+// log P(Y > y) of the Weibull: -(y/λ)^k
+lp_weibull_lccdf_pointwise :: proc(y, shape, scale: ^tn.Tensor) -> ^tn.Tensor {
+	n := _cols(y, shape, scale)
+	k, s, x := broadcast(shape, n), broadcast(scale, n), broadcast(y, n)
+	z := tn.tensor_sub(tn.tensor_log(x), tn.tensor_log(s))
+	return tn.tensor_neg(tn.tensor_exp(tn.tensor_mul(k, z)))
+}
+
+lp_weibull_lccdf :: proc(y, shape, scale: ^tn.Tensor) -> ^tn.Tensor {
+	return tn.tensor_sum(lp_weibull_lccdf_pointwise(y, shape, scale))
+}
+
+// log P(Y > y) of the exponential with rate λ: -λ y
+lp_exponential_lccdf_pointwise :: proc(y, rate: ^tn.Tensor) -> ^tn.Tensor {
+	n := _cols(y, rate)
+	return tn.tensor_neg(tn.tensor_mul(broadcast(rate, n), broadcast(y, n)))
+}
+
+lp_exponential_lccdf :: proc(y, rate: ^tn.Tensor) -> ^tn.Tensor {
+	return tn.tensor_sum(lp_exponential_lccdf_pointwise(y, rate))
+}
+
+// log P(Y ≤ y) of N(μ, σ²): log Φ((y - μ)/σ), accurate for (y - μ)/σ above
+// about -37 (below, Φ underflows)
+lp_normal_lcdf_pointwise :: proc(y, mu, sigma: ^tn.Tensor) -> ^tn.Tensor {
+	n := _cols(y, mu, sigma)
+	z := tn.tensor_div(tn.tensor_sub(broadcast(y, n), broadcast(mu, n)), broadcast(sigma, n))
+	return tn.tensor_log(tn.tensor_norm_cdf(z))
+}
+
+lp_normal_lcdf :: proc(y, mu, sigma: ^tn.Tensor) -> ^tn.Tensor {
+	return tn.tensor_sum(lp_normal_lcdf_pointwise(y, mu, sigma))
+}
+
+// log P(Y > y) of N(μ, σ²): log Φ((μ - y)/σ), accurate for (y - μ)/σ below
+// about 37
+lp_normal_lccdf_pointwise :: proc(y, mu, sigma: ^tn.Tensor) -> ^tn.Tensor {
+	n := _cols(y, mu, sigma)
+	z := tn.tensor_div(tn.tensor_sub(broadcast(mu, n), broadcast(y, n)), broadcast(sigma, n))
+	return tn.tensor_log(tn.tensor_norm_cdf(z))
+}
+
+lp_normal_lccdf :: proc(y, mu, sigma: ^tn.Tensor) -> ^tn.Tensor {
+	return tn.tensor_sum(lp_normal_lccdf_pointwise(y, mu, sigma))
+}
+
+// log P(Y > y) of the lognormal (μ, σ the mean and sd of log Y)
+lp_lognormal_lccdf_pointwise :: proc(y, mu, sigma: ^tn.Tensor) -> ^tn.Tensor {
+	return lp_normal_lccdf_pointwise(tn.tensor_log(y), mu, sigma)
+}
+
+lp_lognormal_lccdf :: proc(y, mu, sigma: ^tn.Tensor) -> ^tn.Tensor {
+	return tn.tensor_sum(lp_lognormal_lccdf_pointwise(y, mu, sigma))
+}
+
+// inverse gamma with shape a and scale b: a log b - log Γ(a) - (a + 1) log y - b/y
+lp_inv_gamma_pointwise :: proc(y, shape, scale: ^tn.Tensor) -> ^tn.Tensor {
+	n := _cols(y, shape, scale)
+	a, b, x := broadcast(shape, n), broadcast(scale, n), broadcast(y, n)
+	t := tn.tensor_sub(tn.tensor_mul(a, tn.tensor_log(b)), tn.tensor_lgamma(a))
+	t = tn.tensor_sub(t, tn.tensor_mul(_add_c(a, 1), tn.tensor_log(x)))
+	return tn.tensor_sub(t, tn.tensor_div(b, x))
+}
+
+lp_inv_gamma :: proc(y, shape, scale: ^tn.Tensor) -> ^tn.Tensor {
+	return tn.tensor_sum(lp_inv_gamma_pointwise(y, shape, scale))
+}
+
+// Dirichlet(α) at the simplex θ (both 1 x K): log Γ(Σ α) - Σ log Γ(α_k) +
+// Σ (α_k - 1) log θ_k (1 x 1)
+lp_dirichlet :: proc(theta, alpha: ^tn.Tensor) -> ^tn.Tensor {
+	t := tn.tensor_lgamma(tn.tensor_sum(alpha))
+	t = tn.tensor_sub(t, tn.tensor_sum(tn.tensor_lgamma(alpha)))
+	return tn.tensor_add(t, tn.tensor_sum(tn.tensor_mul(_add_c(alpha, -1), tn.tensor_log(theta))))
+}
+
+// Categories k_i in 0 .. K-1 with the logits of each category, as for
+// lp_mixture: etas[c] is a 1 x n row (or 1 x 1, broadcast) of category c's
+// logits. log softmax(η_i)[k_i], a 1 x n row. Fix one category's logits at
+// 0 (const_fill) to identify the model.
+lp_categorical_logit_pointwise :: proc(k: []int, etas: []^tn.Tensor) -> ^tn.Tensor {
+	n := len(k)
+	K := len(etas)
+	assert(K >= 2, "lp_categorical_logit: at least two categories")
+	cols := make([]^tn.Tensor, K, context.temp_allocator)
+	for e, c in etas {cols[c] = tn.tensor_transpose(broadcast(e, n))}
+	block := tn.tensor_concat(cols, 1) // n x K
+	ls := tn.tensor_reshape(tn.tensor_log_softmax(block), {1, n * K, 1, 1})
+	idx := make([]int, n, context.temp_allocator)
+	for v, i in k {
+		assert(v >= 0 && v < K, "lp_categorical_logit: a category outside 0 .. K-1")
+		idx[i] = i * K + v
+	}
+	return gather(ls, idx)
+}
+
+lp_categorical_logit :: proc(k: []int, etas: []^tn.Tensor) -> ^tn.Tensor {
+	return tn.tensor_sum(lp_categorical_logit_pointwise(k, etas))
+}
+
+// The ordered logistic (cumulative logit) model of bayes_glm's Ordinal
+// family: categories k_i in 0 .. K-1 at linear predictors eta (1 x n) with
+// increasing cutpoints c (1 x K-1), P(y ≤ k) = logistic(c_k - η). Stably:
+// log P(y = k) = a + log(1 - e^{-(c_k - c_{k-1})}) - softplus(a) - softplus(b)
+// with a = c_k - η, b = c_{k-1} - η, and -softplus(-a), -softplus(b) for the
+// first and the last category.
+lp_ordered_logistic_pointwise :: proc(k: []int, eta, cuts: ^tn.Tensor) -> ^tn.Tensor {
+	n := eta.data.cols
+	K1 := cuts.data.cols
+	assert(len(k) == n, "lp_ordered_logistic: one category per value of eta")
+	ta := context.temp_allocator
+	first, last, mid := make([dynamic]int, ta), make([dynamic]int, ta), make([dynamic]int, ta)
+	for v, i in k {
+		assert(v >= 0 && v <= K1, "lp_ordered_logistic: a category outside 0 .. K-1")
+		if v == 0 {append(&first, i)} else if v == K1 {append(&last, i)} else {append(&mid, i)}
+	}
+	parts := make([dynamic]^tn.Tensor, ta)
+	order := make([dynamic]int, ta) // the row of each value of the concatenation
+	cut_at :: proc(cuts: ^tn.Tensor, rows: []int, k: []int, shift: int) -> ^tn.Tensor {
+		idx := make([]int, len(rows), context.temp_allocator)
+		for r, i in rows {idx[i] = k[r] + shift}
+		return gather(cuts, idx)
+	}
+	if len(first) > 0 {
+		a := tn.tensor_sub(cut_at(cuts, first[:], k, 0), gather(eta, first[:]))
+		append(&parts, tn.tensor_neg(tn.tensor_softplus(tn.tensor_neg(a))))
+		append(&order, ..first[:])
+	}
+	if len(last) > 0 {
+		b := tn.tensor_sub(cut_at(cuts, last[:], k, -1), gather(eta, last[:]))
+		append(&parts, tn.tensor_neg(tn.tensor_softplus(b)))
+		append(&order, ..last[:])
+	}
+	if len(mid) > 0 {
+		ca, cb := cut_at(cuts, mid[:], k, 0), cut_at(cuts, mid[:], k, -1)
+		e := gather(eta, mid[:])
+		a, b := tn.tensor_sub(ca, e), tn.tensor_sub(cb, e)
+		gap := tn.tensor_sub(ca, cb)
+		one := const_fill(gap, 1, len(mid))
+		t := tn.tensor_add(a, tn.tensor_log(tn.tensor_sub(one, tn.tensor_exp(tn.tensor_neg(gap)))))
+		append(
+			&parts,
+			tn.tensor_sub(t, tn.tensor_add(tn.tensor_softplus(a), tn.tensor_softplus(b))),
+		)
+		append(&order, ..mid[:])
+	}
+	all := parts[0] if len(parts) == 1 else tn.tensor_concat(parts[:], 1)
+	all = tn.tensor_reshape(all, {1, n, 1, 1})
+	// back to the order of the rows
+	inv := make([]int, n, ta)
+	for r, pos in order {inv[r] = pos}
+	return gather(all, inv)
+}
+
+lp_ordered_logistic :: proc(k: []int, eta, cuts: ^tn.Tensor) -> ^tn.Tensor {
+	return tn.tensor_sum(lp_ordered_logistic_pointwise(k, eta, cuts))
+}
+
 // The log density of a finite mixture, Σ_i log Σ_k w_k p_k(y_i), from the
 // log weights (1 x K, such as tensor_log of a Simplex parameter) and every
 // component's pointwise log densities terms[k] (1 x n each, an

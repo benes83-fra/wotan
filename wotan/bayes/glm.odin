@@ -18,7 +18,25 @@ import "core:mem"
 // - Gamma (log, shape a: variance μ²/a);
 // - Ordinal (cumulative logit: P(y ≤ k) = logistic(c_k - η) for the
 //   categories y = 0 .. K-1, with ordered cutpoints c_0 < ... < c_{K-2} in
-//   place of the intercept).
+//   place of the intercept);
+// - Beta (logit, precision φ: y in (0, 1) with mean μ and variance
+//   μ(1 - μ)/(1 + φ), as betareg and brms);
+// - survival times: Exponential (log of the mean), Weibull (log of the
+//   mean, shape k: scale μ / Γ(1 + 1/k), as brms) and Lognormal (identity
+//   on log y, σ the sd of log y);
+// - zero-inflated counts, Zero_Inflated_Poisson and
+//   Zero_Inflated_Negative_Binomial: a zero with probability π, otherwise a
+//   Poisson or negative binomial count (which may be zero too);
+// - hurdle counts, Hurdle_Poisson and Hurdle_Negative_Binomial: a zero with
+//   probability π, otherwise a count from the zero-truncated distribution.
+//   π is one probability for all rows (as brms's zi and hu), logit-sampled,
+//   with a beta prior.
+//
+// Censored observations (Gaussian, Lognormal, Weibull, Exponential):
+// options.censoring marks rows as right-censored (the value is only known
+// to exceed y: survival times of subjects still alive), left-censored (at
+// most y: values below a detection limit) or interval-censored (between y
+// and y_upper). Their likelihood is P(Y > y), P(Y ≤ y) or P(y < Y ≤ y_upper).
 //
 // Group-level terms: each term t has its groups g_t(i) and varying
 // coefficients, an intercept and/or slopes of some predictors (z_ti holds 1
@@ -49,6 +67,22 @@ Glm_Family :: enum {
 	Gamma,
 	Student_T,
 	Ordinal,
+	Beta,
+	Exponential,
+	Weibull,
+	Lognormal,
+	Zero_Inflated_Poisson,
+	Zero_Inflated_Negative_Binomial,
+	Hurdle_Poisson,
+	Hurdle_Negative_Binomial,
+}
+
+// How an observation is censored
+Censoring :: enum u8 {
+	None,
+	Right, // the value exceeds y
+	Left, // the value is at most y
+	Interval, // the value lies in (y, y_upper]
 }
 
 // A prior on a coefficient
@@ -92,8 +126,11 @@ Bayes_Glm_Options :: struct {
 	terms:           []Glm_Group_Term, // group-level terms (after the one of groups)
 	prior:           Coef_Prior, // every slope
 	prior_intercept: Coef_Prior, // the intercept; ordinal: every cutpoint
-	prior_sigma:     Scale_Prior, // Gaussian, Student t
-	prior_aux:       Scale_Prior, // negative binomial φ, gamma shape (exponential with mean 1)
+	prior_sigma:     Scale_Prior, // Gaussian, Student t, Lognormal
+	prior_aux:       Scale_Prior, // negative binomial φ, gamma shape (exponential with mean 1); beta φ, Weibull shape (gamma(0.01, rate 0.01), as brms)
+	prior_zi:        st.Beta, // zero-inflated and hurdle families: π (zero value = beta(1, 1), uniform)
+	censoring:       []Censoring, // per row (nil = none): Gaussian, Lognormal, Weibull, Exponential
+	y_upper:         []f64, // per row, the upper bounds of the Interval rows (others ignored)
 	prior_df:        Scale_Prior, // Student t ν (gamma(2, rate 0.1): {kind = .Gamma, df = 2, scale = 10})
 	prior_tau:       Scale_Prior, // every group-level standard deviation
 	lkj:             f64, // the LKJ shape η of the group-level correlations (0 = 1, uniform)
@@ -117,8 +154,10 @@ Glm_Term :: struct {
 //   and the logs of the K-2 gaps to the next ones);
 // - the p slopes (horseshoe: the p values z_j, the p values log λ_j, log τ
 //   and log c²);
-// - log σ (Gaussian, Student t), log φ (negative binomial) or log a
-//   (gamma), then log ν (Student t);
+// - log σ (Gaussian, Student t, Lognormal), log φ (negative binomial and
+//   its zero-inflated and hurdle forms, beta), log a (gamma) or log k
+//   (Weibull), then log ν (Student t), then logit π (zero-inflated and
+//   hurdle families);
 // - per group-level term: log τ (d), the correlations' Cholesky factor
 //   (d(d-1)/2 values, as Stan) and the standardized effects z (G x d).
 // Free with bayes_glm_model_destroy.
@@ -136,11 +175,15 @@ Bayes_Glm_Model :: struct {
 	slope_scale:            []f64, // per slope, for the default: 2.5 s_y / sd(x_j)
 	prior_sigma, prior_aux: Scale_Prior,
 	prior_df, prior_tau:    Scale_Prior,
+	prior_zi:               st.Beta,
+	censoring:              []Censoring, // nil when no row is censored
+	y_upper:                []f64, // with censoring: the upper bounds of Interval rows
 	lkj:                    f64,
 	n_icpt:                 int, // 1, or K-1 cutpoints
 	slope_first:            int, // the first slope parameter
 	aux_first:              int, // log σ, log φ or log a; -1 for none
 	nu_first:               int, // log ν; -1 for none
+	zi_first:               int, // logit π; -1 for none
 	log_const:              f64, // the likelihood's constant: log binomial coefficients, -log y!, -n/2 log 2π
 	allocator:              mem.Allocator,
 }
@@ -152,6 +195,8 @@ bayes_glm_model_destroy :: proc(m: ^Bayes_Glm_Model) {
 	delete(m.y, a)
 	delete(m.trials, a)
 	delete(m.offset, a)
+	delete(m.censoring, a)
+	delete(m.y_upper, a)
 	for t in m.terms {
 		delete(t.groups, a)
 		delete(t.slopes, a)
@@ -164,8 +209,9 @@ bayes_glm_model_destroy :: proc(m: ^Bayes_Glm_Model) {
 // Builds the model of y on the n x p row-major predictors x (without the
 // intercept column; p may be 0). ok = false for sizes that do not match,
 // values not finite, y outside the family's support (binomial: 0 ≤ y ≤
-// trials; Poisson, negative binomial: y ≥ 0; gamma: y > 0; ordinal:
-// integers 0 .. K-1 with K ≥ 2), a constant predictor, a term with group
+// trials; counts: y ≥ 0; gamma and the survival families: y > 0; beta: 0 <
+// y < 1; ordinal: integers 0 .. K-1 with K ≥ 2), censoring for another
+// family or with an interval's y_upper ≤ y, a constant predictor, a term with group
 // indices outside 0 .. G-1, a group without rows, no coefficients or a
 // slope column outside 0 .. p-1, or a prior parameter out of range (the
 // horseshoe needs p ≥ 1 and applies to the slopes only).
@@ -200,15 +246,44 @@ bayes_glm_model :: proc(
 		case .Binomial:
 			t := o.trials[i] if o.trials != nil else 1
 			if !(t > 0) || !_finite1(t) || !(v >= 0 && v <= t) {return}
-		case .Poisson, .Negative_Binomial:
+		case .Poisson,
+		     .Negative_Binomial,
+		     .Zero_Inflated_Poisson,
+		     .Zero_Inflated_Negative_Binomial,
+		     .Hurdle_Poisson,
+		     .Hurdle_Negative_Binomial:
 			if !(v >= 0) {return}
-		case .Gamma:
+			if family >= .Zero_Inflated_Poisson && v != math.floor(v) {return}
+		case .Gamma, .Exponential, .Weibull, .Lognormal:
 			if !(v > 0) {return}
+		case .Beta:
+			if !(v > 0 && v < 1) {return}
 		case .Ordinal:
 			if v != math.floor(v) || v < 0 || int(v) >= K {return}
 		case .Gaussian, .Student_T:
 		}
 	}
+	any_cens := false
+	if o.censoring != nil {
+		if len(o.censoring) != n {return}
+		for c, i in o.censoring {
+			if c == .None {continue}
+			if c > .Interval {return}
+			if family != .Gaussian &&
+			   family != .Lognormal &&
+			   family != .Weibull &&
+			   family != .Exponential {return}
+			any_cens = true
+			if c == .Interval {
+				if o.y_upper == nil || len(o.y_upper) != n {return}
+				if !_finite1(o.y_upper[i]) || !(o.y_upper[i] > y[i]) {return}
+			}
+		}
+	}
+	zi_family := family >= .Zero_Inflated_Poisson
+	pz := o.prior_zi
+	if pz == (st.Beta{}) {pz = {1, 1}}
+	if !(pz.a > 0 && pz.b > 0) || !_finite1(pz.a) || !_finite1(pz.b) {return}
 	// the terms: options.groups first
 	n_terms := (1 if o.groups != nil else 0) + len(o.terms)
 	term_spec := make([]Glm_Group_Term, n_terms, context.temp_allocator)
@@ -240,6 +315,16 @@ bayes_glm_model :: proc(
 	if identity {
 		if n < 2 || !(ss > 0) {return}
 		sy = math.sqrt(ss / f64(n - 1))
+	}
+	// lognormal: scaled as an identity link on log y; the survival
+	// families: the intercept's prior centred at the log of the mean
+	if family == .Lognormal {
+		w.TEMP_GUARD()
+		ly := make([]f64, n, context.temp_allocator)
+		for v, i in y {ly[i] = math.ln(v)}
+		lm, lss, _ := _mean_ss(ly)
+		if n < 2 || !(lss > 0) {return}
+		ym, sy = lm, math.sqrt(lss / f64(n - 1))
 	}
 	// priors
 	coef_ok :: proc(c: Coef_Prior, horseshoe_ok: bool) -> bool {
@@ -274,7 +359,11 @@ bayes_glm_model :: proc(
 	}
 	ps, oks := scale_prior(o.prior_sigma, {kind = .Exponential, scale = sy})
 	pt, okt := scale_prior(o.prior_tau, {kind = .Exponential, scale = sy})
-	pa, oka := scale_prior(o.prior_aux, {kind = .Exponential, scale = 1})
+	vague := family == .Beta || family == .Weibull
+	pa, oka := scale_prior(
+		o.prior_aux,
+		Scale_Prior{kind = .Gamma, df = 0.01, scale = 100} if vague else Scale_Prior{kind = .Exponential, scale = 1},
+	)
 	pd, okd := scale_prior(o.prior_df, {kind = .Gamma, df = 2, scale = 10})
 	if !oks || !okt || !oka || !okd {return}
 	lkj := o.lkj if o.lkj != 0 else 1
@@ -283,6 +372,7 @@ bayes_glm_model :: proc(
 	m.n, m.p, m.family, m.allocator = n, p, family, allocator
 	m.categories = K
 	m.prior_sigma, m.prior_tau, m.prior_aux, m.prior_df = ps, pt, pa, pd
+	m.prior_zi = pz
 	m.lkj = lkj
 	m.prior, m.prior_intercept = o.prior, o.prior_intercept
 	if m.prior.kind == .Horseshoe {
@@ -301,9 +391,11 @@ bayes_glm_model :: proc(
 				scale = 2.5,
 			}
 		} else {
+			loc := ym if identity || family == .Lognormal else 0
+			if family == .Weibull || family == .Exponential {loc = math.ln(ym)}
 			m.prior_intercept = {
 				kind  = .Normal,
-				loc   = ym if identity else 0,
+				loc   = loc,
 				scale = 2.5 * sy,
 			}
 		}
@@ -337,20 +429,36 @@ bayes_glm_model :: proc(
 		m.offset = make([]f64, n, allocator)
 		copy(m.offset, o.offset)
 	}
+	if any_cens {
+		m.censoring = make([]Censoring, n, allocator)
+		copy(m.censoring, o.censoring)
+		m.y_upper = make([]f64, n, allocator)
+		for c, i in o.censoring {if c == .Interval {m.y_upper[i] = o.y_upper[i]}}
+	}
 	// the parameter layout
 	m.n_icpt = K - 1 if family == .Ordinal else 1
 	m.slope_first = m.n_icpt
 	k := m.slope_first + (2 * p + 2 if m.prior.kind == .Horseshoe else p)
-	m.aux_first, m.nu_first = -1, -1
-	if family == .Gaussian ||
-	   family == .Student_T ||
-	   family == .Negative_Binomial ||
-	   family == .Gamma {
+	m.aux_first, m.nu_first, m.zi_first = -1, -1, -1
+	#partial switch family {
+	case .Gaussian,
+	     .Student_T,
+	     .Negative_Binomial,
+	     .Gamma,
+	     .Beta,
+	     .Weibull,
+	     .Lognormal,
+	     .Zero_Inflated_Negative_Binomial,
+	     .Hurdle_Negative_Binomial:
 		m.aux_first = k
 		k += 1
 	}
 	if family == .Student_T {
 		m.nu_first = k
+		k += 1
+	}
+	if zi_family {
+		m.zi_first = k
 		k += 1
 	}
 	m.terms = make([]Glm_Term, n_terms, allocator)
@@ -383,17 +491,27 @@ bayes_glm_model :: proc(
 @(private = "file")
 _glm_log_const :: proc(m: ^Bayes_Glm_Model, i: int) -> f64 {
 	y := m.y[i]
+	censored := m.censoring != nil && m.censoring[i] != .None
 	switch m.family {
 	case .Gaussian:
-		return -0.5 * math.ln(2 * math.PI)
+		return 0 if censored else -0.5 * math.ln(2 * math.PI)
 	case .Binomial:
 		t := m.trials[i] if m.trials != nil else 1
 		return st.log_gamma(t + 1) - st.log_gamma(y + 1) - st.log_gamma(t - y + 1)
-	case .Poisson, .Negative_Binomial:
+	case .Poisson,
+	     .Negative_Binomial,
+	     .Zero_Inflated_Poisson,
+	     .Zero_Inflated_Negative_Binomial,
+	     .Hurdle_Poisson,
+	     .Hurdle_Negative_Binomial:
 		return -st.log_gamma(y + 1)
 	case .Gamma:
 		return -math.ln(y)
-	case .Student_T, .Ordinal:
+	case .Exponential, .Weibull:
+		return 0 if censored else -math.ln(y)
+	case .Lognormal:
+		return 0 if censored else -0.5 * math.ln(2 * math.PI) - math.ln(y)
+	case .Student_T, .Ordinal, .Beta:
 	}
 	return 0
 }
@@ -536,8 +654,10 @@ _Glm_State :: struct {
 	alpha:         f64,
 	cut:           []f64, // ordinal: c_0 .. c_{K-2}
 	beta:          []f64,
-	sigma, aux:    f64, // σ (Gaussian, Student t); φ or a
+	sigma, aux:    f64, // σ (Gaussian, Student t, lognormal); φ, a or k
 	nu:            f64,
+	zi:            f64, // π of the zero-inflated and hurdle families
+	lzi, lzi1:     f64, // log π, log(1 - π)
 	hs_tau, hs_c2: f64,
 	lambda_t:      []f64, // horseshoe: the regularized λ̃_j
 	tau, L, U:     [][]f64, // per term: d, d x d, G x d (U_g = diag(τ) L z_g)
@@ -574,9 +694,15 @@ _glm_state :: proc(m: ^Bayes_Glm_Model, x: []f64, allocator: mem.Allocator) -> (
 	s.sigma, s.nu = 1, 0
 	if m.aux_first >= 0 {
 		v := math.exp(x[m.aux_first])
-		if m.family == .Gaussian || m.family == .Student_T {s.sigma = v} else {s.aux = v}
+		if _glm_has_sigma(m.family) {s.sigma = v} else {s.aux = v}
 	}
+	if m.family == .Exponential {s.aux = 1}
 	if m.nu_first >= 0 {s.nu = math.exp(x[m.nu_first])}
+	if m.zi_first >= 0 {
+		z := x[m.zi_first]
+		s.zi = _sigmoid(z)
+		s.lzi, s.lzi1 = -_log1pexp(-z), -_log1pexp(z)
+	}
 	nt := len(m.terms)
 	s.tau = make([][]f64, nt, allocator)
 	s.L = make([][]f64, nt, allocator)
@@ -636,9 +762,15 @@ _log_cosh :: proc(x: f64) -> f64 {
 	return a + math.log1p(math.exp(-2 * a)) - math.LN2
 }
 
+// whether the family's dispersion is σ (prior_sigma)
+@(private)
+_glm_has_sigma :: proc(f: Glm_Family) -> bool {
+	return f == .Gaussian || f == .Student_T || f == .Lognormal
+}
+
 // The log likelihood of row i at η without its constant, and its
-// derivatives: by η, by the log of σ / φ / a, by log ν, and (ordinal) by
-// the cutpoints below and above y
+// derivatives: by η, by the log of σ / φ / a / k, by log ν, (ordinal) by
+// the cutpoints below and above y, and by logit π
 @(private)
 _glm_row :: proc(
 	m: ^Bayes_Glm_Model,
@@ -646,17 +778,103 @@ _glm_row :: proc(
 	i: int,
 	eta: f64,
 ) -> (
-	ll, de, daux, dnu, dlo, dhi: f64,
+	ll, de, daux, dnu, dlo, dhi, dzi: f64,
 ) {
 	y := m.y[i]
+	cens := m.censoring[i] if m.censoring != nil else .None
 	switch m.family {
-	case .Gaussian:
+	case .Gaussian, .Lognormal:
 		sg := s.sigma
-		r := y - eta
+		v := y if m.family == .Gaussian else math.ln(y)
+		if cens != .None {
+			u :=
+				m.y_upper[i] if m.family == .Gaussian else (math.ln(m.y_upper[i]) if cens == .Interval else 0)
+			ll, de, daux = _normal_censored(cens, (v - eta) / sg, (u - eta) / sg, sg)
+			return
+		}
+		r := v - eta
 		inv2 := 1 / (sg * sg)
 		ll = -math.ln(sg) - 0.5 * r * r * inv2
 		de = r * inv2
 		daux = -1 + r * r * inv2
+	case .Exponential, .Weibull:
+		ll, de, daux = _weibull_row(cens, y, m.y_upper[i] if cens == .Interval else 0, eta, s.aux)
+		if m.family == .Exponential {daux = 0}
+	case .Beta:
+		phi := s.aux
+		// 1 - μ as σ(-η): no cancellation for μ near 1
+		mu, mu1 := _sigmoid(eta), _sigmoid(-eta)
+		a, b := mu * phi, mu1 * phi
+		ly, l1y := math.ln(y), math.log1p(-y)
+		pa, pb := st.digamma(a), st.digamma(b)
+		ll = st.log_gamma(phi) - st.log_gamma(a) - st.log_gamma(b) + (a - 1) * ly + (b - 1) * l1y
+		de = mu * mu1 * phi * (pb - pa + ly - l1y)
+		daux = phi * (st.digamma(phi) - mu * pa - mu1 * pb + mu * ly + mu1 * l1y)
+	case .Zero_Inflated_Poisson, .Hurdle_Poisson:
+		mu := math.exp(eta)
+		if y == 0 {
+			if m.family == .Hurdle_Poisson {
+				ll, dzi = s.lzi, 1 - s.zi
+				return
+			}
+			// log(π + (1 - π) e^{-μ})
+			ll = _logaddexp(s.lzi, s.lzi1 - mu)
+			de = -mu * math.exp(s.lzi1 - mu - ll)
+			dzi = math.exp(s.lzi + s.lzi1 + math.ln(-st.expm1(-mu)) - ll)
+			return
+		}
+		ll = s.lzi1 + y * eta - mu
+		de = y - mu
+		dzi = -s.zi
+		if m.family == .Hurdle_Poisson {
+			// truncated at zero: - log(1 - e^{-μ})
+			ll -= math.ln(-st.expm1(-mu))
+			de -= mu / st.expm1(mu)
+		}
+	case .Zero_Inflated_Negative_Binomial, .Hurdle_Negative_Binomial:
+		phi := s.aux
+		lphi := math.ln(phi)
+		lpm :=
+			eta + math.log1p(phi * math.exp(-eta)) if eta > lphi else lphi + math.log1p(math.exp(eta) / phi)
+		q := math.exp(eta - lpm) // μ / (φ + μ)
+		lp0 := phi * (lphi - lpm) // log P(0)
+		dp0_eta := -phi * q
+		dp0_aux := phi * (lphi - lpm + q)
+		if y == 0 {
+			if m.family == .Hurdle_Negative_Binomial {
+				ll, dzi = s.lzi, 1 - s.zi
+				return
+			}
+			ll = _logaddexp(s.lzi, s.lzi1 + lp0)
+			wt := math.exp(s.lzi1 + lp0 - ll)
+			de, daux = wt * dp0_eta, wt * dp0_aux
+			dzi = math.exp(s.lzi + s.lzi1 + math.ln(-st.expm1(lp0)) - ll)
+			return
+		}
+		ll =
+			s.lzi1 +
+			st.log_gamma(y + phi) -
+			st.log_gamma(phi) +
+			phi * lphi -
+			(phi + y) * lpm +
+			y * eta
+		de = y - (phi + y) * q
+		daux =
+			phi *
+			(st.digamma(y + phi) -
+					st.digamma(phi) +
+					lphi +
+					1 -
+					lpm -
+					(phi + y) / (phi + math.exp(eta)))
+		dzi = -s.zi
+		if m.family == .Hurdle_Negative_Binomial {
+			// truncated at zero: - log(1 - P(0))
+			r := 1 / st.expm1(-lp0) // P(0) / (1 - P(0))
+			ll -= math.ln(-st.expm1(lp0))
+			de += dp0_eta * r
+			daux += dp0_aux * r
+		}
 	case .Binomial:
 		t := m.trials[i] if m.trials != nil else 1
 		ll = y * eta - t * _log1pexp(eta)
@@ -735,11 +953,106 @@ _glm_row :: proc(
 	return
 }
 
+@(private = "file")
+_logaddexp :: proc(a, b: f64) -> f64 {
+	m := max(a, b)
+	if math.is_inf(m, -1) {return m}
+	return m + math.log1p(math.exp(-abs(a - b)))
+}
+
+// log Φ(z), accurate in both tails
+@(private)
+_log_ndtr :: proc(z: f64) -> f64 {
+	if z > 5 {return math.log1p(-0.5 * math.erfc(z / math.SQRT_TWO))}
+	if z > -37 {return math.ln(0.5 * math.erfc(-z / math.SQRT_TWO))}
+	// the asymptotic series of the Mills ratio
+	z2 := 1 / (z * z)
+	return(
+		-0.5 * z * z -
+		math.ln(-z) -
+		0.5 * math.ln(2 * math.PI) +
+		math.ln(1 - z2 + 3 * z2 * z2 - 15 * z2 * z2 * z2) \
+	)
+}
+
+// log φ(z)
+@(private = "file")
+_log_npdf :: proc(z: f64) -> f64 {return -0.5 * z * z - 0.5 * math.ln(2 * math.PI)}
+
+// a censored normal observation with standardized bound zl (and zu for an
+// interval) and scale sg: the log probability and its derivatives by the
+// mean and by log sg
+@(private = "file")
+_normal_censored :: proc(c: Censoring, zl, zu, sg: f64) -> (ll, de, dls: f64) {
+	#partial switch c {
+	case .Right:
+		// log Φ(-z): d/dμ = φ(z)/Φ(-z)/σ, d/dlog σ = z φ(z)/Φ(-z)
+		ll = _log_ndtr(-zl)
+		h := math.exp(_log_npdf(zl) - ll)
+		return ll, h / sg, zl * h
+	case .Left:
+		ll = _log_ndtr(zl)
+		h := math.exp(_log_npdf(zl) - ll)
+		return ll, -h / sg, -zl * h
+	case .Interval:
+		// log(Φ(zu) - Φ(zl)), from the tail where both are small
+		if zl > 0 {
+			a, b := _log_ndtr(-zl), _log_ndtr(-zu)
+			ll = a + math.log1p(-math.exp(b - a))
+		} else {
+			a, b := _log_ndtr(zu), _log_ndtr(zl)
+			ll = a + math.log1p(-math.exp(b - a))
+		}
+		pu, pl := math.exp(_log_npdf(zu) - ll), math.exp(_log_npdf(zl) - ll)
+		return ll, -(pu - pl) / sg, -(zu * pu - zl * pl)
+	}
+	return
+}
+
+// a Weibull observation with the mean e^eta and shape k (an exponential at
+// k = 1), possibly censored: the log density without -log y (or the log
+// probability) and its derivatives by eta and log k. With L = k (log v -
+// log λ), λ = e^eta / Γ(1 + 1/k), t = e^L: log f = log k + L - t - log y,
+// log S = -t; dL/deta = -k, dL/dlog k = L - ψ(1 + 1/k).
+@(private = "file")
+_weibull_row :: proc(c: Censoring, y, upper, eta, k: f64) -> (ll, de, daux: f64) {
+	g := st.log_gamma(1 + 1 / k)
+	psi := st.digamma(1 + 1 / k)
+	L := k * (math.ln(y) - eta + g)
+	t := math.exp(L)
+	switch c {
+	case .None:
+		ll = math.ln(k) + L - t
+		de = -k + k * t
+		daux = 1 + (1 - t) * (L - psi)
+	case .Right:
+		ll = -t
+		de = k * t
+		daux = -t * (L - psi)
+	case .Left:
+		// log(1 - e^{-t})
+		ll = math.ln(-st.expm1(-t))
+		r := 1 / st.expm1(t)
+		de = -k * t * r
+		daux = t * (L - psi) * r
+	case .Interval:
+		Lu := k * (math.ln(upper) - eta + g)
+		tu := math.exp(Lu)
+		dt := tu - t
+		ll = -t + math.ln(-st.expm1(-dt))
+		e := math.exp(-dt)
+		den := -st.expm1(-dt)
+		de = (k * t - e * k * tu) / den
+		daux = (-t * (L - psi) + e * tu * (Lu - psi)) / den
+	}
+	return
+}
+
 // The log prior density of the model's top-level parameters at x (the
 // sampled, unconstrained parameters), as brms's lprior, for power-scaling
 // (powerscale.odin): the intercept at the centred predictors or the
 // cutpoints, the slopes (with the horseshoe: its global scale τ and its
-// slab c²), σ, φ, a and ν, and the group-level standard deviations and
+// slab c²), σ, φ, a, k, ν and π, and the group-level standard deviations and
 // correlations (LKJ, as the density of their Cholesky factor). Each is the
 // density of the parameter itself, without the Jacobian of the
 // transformation to x. Not included, as in brms: the group-level effects
@@ -775,10 +1088,14 @@ bayes_glm_log_prior :: proc(m: ^Bayes_Glm_Model, x: []f64) -> f64 {
 		for j in 0 ..< p {lp += cp(m.prior, m.slope_scale[j], s.beta[j])}
 	}
 	if m.aux_first >= 0 {
-		gs := m.family == .Gaussian || m.family == .Student_T
+		gs := _glm_has_sigma(m.family)
 		lp += sp(m.prior_sigma if gs else m.prior_aux, s.sigma if gs else s.aux)
 	}
 	if m.nu_first >= 0 {lp += sp(m.prior_df, s.nu)}
+	if m.zi_first >= 0 {
+		bz := m.prior_zi
+		lp += (bz.a - 1) * s.lzi + (bz.b - 1) * s.lzi1 - st.log_beta(bz.a, bz.b)
+	}
 	for t, ti in m.terms {
 		for a in 0 ..< t.d {lp += sp(m.prior_tau, s.tau[ti][a])}
 		if t.d > 1 {lp += lkj_cholesky_log_density(s.L[ti], t.d, m.lkj)}
@@ -851,8 +1168,9 @@ bayes_glm_log_density :: proc(x: []f64, grad: []f64, data: rawptr) -> f64 {
 	}
 	// σ, φ, a, ν
 	if m.aux_first >= 0 {
-		pr := m.prior_sigma if m.family == .Gaussian || m.family == .Student_T else m.prior_aux
-		v := s.sigma if m.family == .Gaussian || m.family == .Student_T else s.aux
+		gs := _glm_has_sigma(m.family)
+		pr := m.prior_sigma if gs else m.prior_aux
+		v := s.sigma if gs else s.aux
 		l, dl := _scale_prior_log(pr, v)
 		lp += l + x[m.aux_first] // the Jacobian of v = e^x
 		if grad != nil {grad[m.aux_first] += dl * v + 1}
@@ -861,6 +1179,12 @@ bayes_glm_log_density :: proc(x: []f64, grad: []f64, data: rawptr) -> f64 {
 		l, dl := _scale_prior_log(m.prior_df, s.nu)
 		lp += l + x[m.nu_first]
 		if grad != nil {grad[m.nu_first] += dl * s.nu + 1}
+	}
+	if m.zi_first >= 0 {
+		// π ~ beta(a, b) with the Jacobian π (1 - π) of the logit
+		bz := m.prior_zi
+		lp += bz.a * s.lzi + bz.b * s.lzi1 - st.log_beta(bz.a, bz.b)
+		if grad != nil {grad[m.zi_first] += bz.a * (1 - s.zi) - bz.b * s.zi}
 	}
 	// the group-level terms
 	dLs := make([][]f64, len(m.terms), ta)
@@ -902,9 +1226,10 @@ bayes_glm_log_density :: proc(x: []f64, grad: []f64, data: rawptr) -> f64 {
 	for t, ti in m.terms {sums[ti] = make([]f64, t.n_groups * t.d, ta)}
 	for i in 0 ..< m.n {
 		eta := _glm_eta(m, &s, i)
-		l, de, daux, dnu, dlo, dhi := _glm_row(m, &s, i, eta)
+		l, de, daux, dnu, dlo, dhi, dzi := _glm_row(m, &s, i, eta)
 		ll += l
 		if grad == nil {continue}
+		if m.zi_first >= 0 {grad[m.zi_first] += dzi}
 		if m.family == .Ordinal {
 			k := int(m.y[i])
 			if k < m.n_icpt {gcut[k] += dhi}
@@ -999,8 +1324,9 @@ Glm_Term_Index :: struct {
 // scale, draw by draw:
 // - the intercept for the uncentred predictors (ordinal: the K-1
 //   cutpoints instead), then the p slopes from slope_index;
-// - σ (sigma_index: Gaussian, Student t), φ or a (aux_index: negative
-//   binomial, gamma), ν (nu_index: Student t);
+// - σ (sigma_index: Gaussian, Student t, lognormal), φ, a or k
+//   (aux_index: negative binomial, gamma, beta, Weibull), ν (nu_index:
+//   Student t), π (zi_index: zero-inflated and hurdle families);
 // - horseshoe: the global τ and the slab c (hs_index, hs_index + 1);
 // - per group-level term (terms): its τ, correlations and effects u_g =
 //   diag(τ) L z_g, for the uncentred predictors. tau_index and u_index are
@@ -1017,6 +1343,7 @@ Bayes_Glm :: struct {
 	sigma_index: int,
 	aux_index:   int,
 	nu_index:    int,
+	zi_index:    int,
 	hs_index:    int,
 	terms:       []Glm_Term_Index,
 	tau_index:   int,
@@ -1082,6 +1409,32 @@ _glm_init :: proc(m: ^Bayes_Glm_Model, allocator: mem.Allocator) -> []f64 {
 		init[0] = ym
 		init[m.aux_first] = 0.5 * math.ln(max(vy, 1e-300))
 		if m.nu_first >= 0 {init[m.nu_first] = math.ln(10.0)}
+	case .Lognormal:
+		w.TEMP_GUARD()
+		ly := make([]f64, n, context.temp_allocator)
+		for v, i in m.y {ly[i] = math.ln(v)}
+		lm, lss, _ := _mean_ss(ly)
+		init[0] = lm
+		init[m.aux_first] = 0.5 * math.ln(max(lss / f64(max(n - 1, 1)), 1e-300))
+	case .Exponential, .Weibull:
+		init[0] = math.ln(ym)
+	case .Beta:
+		q := clamp(ym, 0.01, 0.99)
+		init[0] = math.ln(q / (1 - q))
+		// φ from var = μ(1 - μ)/(1 + φ)
+		init[m.aux_first] = math.ln(clamp(ym * (1 - ym) / max(vy, 1e-12) - 1, 0.5, 1e4))
+	case .Zero_Inflated_Poisson,
+	     .Zero_Inflated_Negative_Binomial,
+	     .Hurdle_Poisson,
+	     .Hurdle_Negative_Binomial:
+		// the share of zeros, and the mean of the positive counts
+		zeros, pos := 0.0, 0.0
+		for v in m.y {if v == 0 {zeros += 1} else {pos += v}}
+		pz := clamp(zeros / f64(n), 0.05, 0.95)
+		init[m.zi_first] = math.ln(pz / (1 - pz))
+		mp := pos / max(f64(n) - zeros, 1)
+		init[0] = math.ln(max(mp, 0.5) * f64(n) / exposure)
+		if m.aux_first >= 0 {init[m.aux_first] = 0}
 	case .Binomial:
 		ts := 0.0
 		for i in 0 ..< n {ts += m.trials[i] if m.trials != nil else 1}
@@ -1133,8 +1486,8 @@ _glm_layout :: proc(fit: ^Bayes_Glm, allocator: mem.Allocator) {
 	m := &fit.model
 	q := m.n_icpt + m.p
 	fit.slope_index = m.n_icpt
-	fit.sigma_index, fit.aux_index, fit.nu_index, fit.hs_index = -1, -1, -1, -1
-	if m.family == .Gaussian || m.family == .Student_T {
+	fit.sigma_index, fit.aux_index, fit.nu_index, fit.hs_index, fit.zi_index = -1, -1, -1, -1, -1
+	if _glm_has_sigma(m.family) {
 		fit.sigma_index = q
 		q += 1
 	} else if m.aux_first >= 0 {
@@ -1143,6 +1496,10 @@ _glm_layout :: proc(fit: ^Bayes_Glm, allocator: mem.Allocator) {
 	}
 	if m.nu_first >= 0 {
 		fit.nu_index = q
+		q += 1
+	}
+	if m.zi_first >= 0 {
+		fit.zi_index = q
 		q += 1
 	}
 	if m.prior.kind == .Horseshoe {
@@ -1194,6 +1551,7 @@ _glm_natural :: proc(
 	if fit.sigma_index >= 0 {out[fit.sigma_index] = s.sigma}
 	if fit.aux_index >= 0 {out[fit.aux_index] = s.aux}
 	if fit.nu_index >= 0 {out[fit.nu_index] = s.nu}
+	if fit.zi_index >= 0 {out[fit.zi_index] = s.zi}
 	if fit.hs_index >= 0 {
 		out[fit.hs_index] = s.hs_tau
 		out[fit.hs_index + 1] = math.sqrt(s.hs_c2)
@@ -1250,7 +1608,7 @@ _glm_finish :: proc(fit: ^Bayes_Glm) {
 		s := _glm_natural(fit, th, fit.draws[sd * q:(sd + 1) * q], context.temp_allocator)
 		ll := fit.log_lik[sd * m.n:(sd + 1) * m.n]
 		for i in 0 ..< m.n {
-			l, _, _, _, _, _ := _glm_row(m, &s, i, _glm_eta(m, &s, i))
+			l, _, _, _, _, _, _ := _glm_row(m, &s, i, _glm_eta(m, &s, i))
 			ll[i] = l + _glm_log_const(m, i)
 		}
 	}
@@ -1342,12 +1700,26 @@ _term_new_effect :: proc(t: ^Glm_Term_Index, d: []f64, u: []f64) {
 @(private)
 _glm_mean_at :: proc(fit: ^Bayes_Glm, d: []f64, eta: f64) -> f64 {
 	switch fit.model.family {
-	case .Binomial:
+	case .Binomial, .Beta:
 		return _sigmoid(eta)
-	case .Poisson, .Negative_Binomial, .Gamma:
+	case .Poisson, .Negative_Binomial, .Gamma, .Exponential, .Weibull:
 		return math.exp(eta)
 	case .Gaussian, .Student_T:
 		return eta
+	case .Lognormal:
+		sg := d[fit.sigma_index]
+		return math.exp(eta + 0.5 * sg * sg)
+	case .Zero_Inflated_Poisson, .Zero_Inflated_Negative_Binomial:
+		return (1 - d[fit.zi_index]) * math.exp(eta)
+	case .Hurdle_Poisson, .Hurdle_Negative_Binomial:
+		// (1 - π) E[Y | Y > 0] = (1 - π) μ / (1 - P(0))
+		mu := math.exp(eta)
+		lp0 := -mu
+		if fit.model.family == .Hurdle_Negative_Binomial {
+			phi := d[fit.aux_index]
+			lp0 = phi * (math.ln(phi) - math.ln(phi + mu))
+		}
+		return (1 - d[fit.zi_index]) * mu / -st.expm1(lp0)
 	case .Ordinal:
 		// E[y] = Σ_k P(y > k) over the cutpoints
 		e := 0.0
@@ -1360,8 +1732,9 @@ _glm_mean_at :: proc(fit: ^Bayes_Glm, d: []f64, eta: f64) -> f64 {
 // Draws of the mean response at the uncentred predictors x_new (p values):
 // the probability (binomial; times trials for the expected count), the
 // rate per unit of exposure (Poisson, negative binomial; offset 0), the
-// mean (Gaussian, gamma), the location (Student t) or the expected
-// category E[y] (ordinal). group is the first group-level term's group
+// mean (Gaussian, gamma, beta, the survival families; lognormal
+// e^(η + σ²/2); zero-inflated and hurdle counts including their zeros), the
+// location (Student t) or the expected category E[y] (ordinal). group is the first group-level term's group
 // (0 .. G-1) or a new group (-1: its effects drawn from N(0, Σ) with the
 // context's generator); more_groups gives the groups of the further terms
 // (nil: new groups). Allocated; delete it.
