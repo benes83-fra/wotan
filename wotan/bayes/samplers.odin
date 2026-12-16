@@ -11,7 +11,9 @@ import "core:mem"
 // - NUTS, the no-U-turn sampler as in Stan (Hoffman and Gelman 2014,
 //   Betancourt 2017): Hamiltonian trajectories doubled until they turn
 //   back, multinomial sampling of the draw, step size by dual averaging
-//   and a diagonal metric estimated in widening windows during warmup.
+//   and a metric (the inverse mass matrix) estimated in widening windows
+//   during warmup: the variances (Diagonal, the default) or the whole
+//   covariance (Dense), for posteriors with strongly correlated coordinates.
 //   Needs the gradient: from the log density, or by central differences.
 // - Metropolis, a random-walk Metropolis sampler whose proposal covariance
 //   is estimated in the same windows and whose scale is tuned to an
@@ -41,6 +43,17 @@ Sampler :: enum {
 	Variational, // not MCMC: independent draws from a normal approximation (vi.odin, options.vi)
 }
 
+// The metric of NUTS: the momentum's covariance is its inverse, and warmup
+// sets it to the covariance of the draws (Stan's diag_e and dense_e). The
+// right metric makes the posterior look like a standard normal to the
+// sampler. Diagonal corrects different scales; Dense also corrects
+// correlations, at O(dim²) per leapfrog step instead of O(dim), and needs
+// enough warmup draws to estimate dim(dim+1)/2 values.
+Metric :: enum {
+	Diagonal,
+	Dense,
+}
+
 // The zero value is NUTS with 4 chains of 1000 warmup and 1000 draws.
 Sample_Options :: struct {
 	sampler:       Sampler,
@@ -52,6 +65,8 @@ Sample_Options :: struct {
 	target_accept: f64, // 0 = 0.8 (NUTS), 0.234 (Metropolis; 0.44 in one dimension)
 	max_depth:     int, // NUTS: the most doublings of a trajectory; 0 = 10
 	step_size:     f64, // NUTS: the first step size, before the heuristic; 0 = 1
+	metric:        Metric, // NUTS: Diagonal (default) or Dense
+	inv_metric:    []f64, // NUTS: the metric to start from, dim variances (Diagonal) or a dim x dim covariance, row-major (Dense); nil = identity. Warmup replaces it, unless it is shorter than 20 iterations
 	serial:        bool, // run the chains one after another on the calling thread
 	vi:            Vi_Options, // Variational: the method and its settings (draws 0 = chains x draws)
 }
@@ -68,9 +83,10 @@ Sample_Result :: struct {
 	n_leapfrog:         []int, // NUTS: leapfrog steps; Slice: log density evaluations
 	energy:             []f64, // NUTS: the Hamiltonian at the draw
 	step_size:          []f64, // per chain after warmup: NUTS step size, Metropolis proposal scale
-	inv_metric:         []f64, // per chain (dim values): NUTS inverse metric, Metropolis proposal variances, Slice widths
+	inv_metric:         []f64, // per chain, dim values: NUTS metric, Metropolis proposal variances, Slice widths; with a Dense NUTS metric dim x dim per chain
 	divergences:        int, // all chains
 	sampler:            Sampler,
+	metric:             Metric, // NUTS
 	max_depth:          int, // NUTS: the limit on the tree depth
 	allocator:          mem.Allocator,
 }
@@ -91,8 +107,9 @@ sample_result_destroy :: proc(r: ^Sample_Result) {
 
 // Draws from the distribution with log density f (up to a constant) over
 // dim coordinates. ok = false for dim < 1, an init of the wrong length or
-// where the log density (or its gradient) is not finite, or when no chain
-// finds a finite starting point in 100 tries.
+// where the log density (or its gradient) is not finite, an inv_metric of
+// the wrong length or not positive definite, or when no chain finds a
+// finite starting point in 100 tries.
 sample :: proc(
 	f: Log_Density,
 	data: rawptr,
@@ -106,6 +123,21 @@ sample :: proc(
 	o := options
 	if dim < 1 || f == nil {return {}, false}
 	if o.init != nil && len(o.init) != dim {return {}, false}
+	dense := o.sampler == .NUTS && o.metric == .Dense
+	if o.sampler == .NUTS && o.inv_metric != nil {
+		if len(o.inv_metric) != (dim * dim if dense else dim) {return {}, false}
+		if dense {
+			w.TEMP_GUARD()
+			l := make([]f64, dim * dim, context.temp_allocator)
+			copy(l, o.inv_metric)
+			for i in 0 ..< dim {
+				for j in 0 ..< i {if o.inv_metric[i * dim + j] != o.inv_metric[j * dim + i] {return {}, false}}
+			}
+			if !_chol(l, dim) {return {}, false}
+		} else {
+			for v in o.inv_metric {if !(v > 0) || math.is_inf(v) {return {}, false}}
+		}
+	}
 	if o.chains <= 0 {o.chains = 4}
 	if o.warmup == 0 {o.warmup = 1000}
 	if o.warmup < 0 {o.warmup = 0}
@@ -141,8 +173,9 @@ sample :: proc(
 		n_leapfrog  = make([]int, m * n, allocator),
 		energy      = make([]f64, m * n, allocator),
 		step_size   = make([]f64, m, allocator),
-		inv_metric  = make([]f64, m * dim, allocator),
+		inv_metric  = make([]f64, m * dim * (dim if dense else 1), allocator),
 		sampler     = o.sampler,
+		metric      = .Dense if dense else .Diagonal,
 		max_depth   = o.max_depth,
 		allocator   = allocator,
 	}
@@ -524,7 +557,9 @@ _Nuts :: struct {
 	t:              ^_Target,
 	d:              int,
 	eps:            f64,
-	minv:           []f64, // the diagonal inverse metric
+	minv:           []f64, // the metric: d variances, or d x d with dense
+	dense:          bool,
+	lchol:          []f64, // dense: the lower Cholesky factor of minv
 	z:              _Point, // the integrator's state
 	levels:         []_Level,
 	n_leapfrog:     int,
@@ -532,10 +567,23 @@ _Nuts :: struct {
 	divergent:      bool,
 }
 
+// row i of the dense metric times p
+@(private = "file")
+_minv_row :: #force_inline proc(s: ^_Nuts, i: int, p: []f64) -> f64 {
+	r := 0.0
+	row := s.minv[i * s.d:(i + 1) * s.d]
+	for v, j in row {r += v * p[j]}
+	return r
+}
+
 @(private = "file")
 _hamiltonian :: proc(s: ^_Nuts, z: ^_Point) -> f64 {
 	k := 0.0
-	for v, j in z.p {k += s.minv[j] * v * v}
+	if s.dense {
+		for v, i in z.p {k += v * _minv_row(s, i, z.p)}
+	} else {
+		for v, j in z.p {k += s.minv[j] * v * v}
+	}
 	return -z.lp + 0.5 * k
 }
 
@@ -543,9 +591,30 @@ _hamiltonian :: proc(s: ^_Nuts, z: ^_Point) -> f64 {
 _leapfrog :: proc(s: ^_Nuts, eps: f64) {
 	z := &s.z
 	for j in 0 ..< s.d {z.p[j] += 0.5 * eps * z.g[j]}
-	for j in 0 ..< s.d {z.q[j] += eps * s.minv[j] * z.p[j]}
+	if s.dense {
+		for i in 0 ..< s.d {z.q[i] += eps * _minv_row(s, i, z.p)}
+	} else {
+		for j in 0 ..< s.d {z.q[j] += eps * s.minv[j] * z.p[j]}
+	}
 	z.lp = _logp(s.t, z.q, z.g)
 	for j in 0 ..< s.d {z.p[j] += 0.5 * eps * z.g[j]}
+}
+
+// a momentum from N(0, M), M = minv⁻¹: z / √minv, or with dense
+// minv = L Lᵀ the solution of Lᵀ p = z (Stan's dense_e_metric::sample_p)
+@(private = "file")
+_sample_p :: proc(s: ^_Nuts, p: []f64) {
+	d := s.d
+	if !s.dense {
+		for j in 0 ..< d {p[j] = rand.norm_float64() / math.sqrt(s.minv[j])}
+		return
+	}
+	for j in 0 ..< d {p[j] = rand.norm_float64()}
+	for i := d - 1; i >= 0; i -= 1 {
+		v := p[i]
+		for k in i + 1 ..< d {v -= s.lchol[k * d + i] * p[k]}
+		p[i] = v / s.lchol[i * d + i]
+	}
 }
 
 @(private = "file")
@@ -569,6 +638,10 @@ _criterion :: proc(p_sharp_minus, p_sharp_plus, rho: []f64) -> bool {
 
 @(private = "file")
 _set_sharp :: proc(s: ^_Nuts, p_sharp, p: []f64) {
+	if s.dense {
+		for i in 0 ..< s.d {p_sharp[i] = _minv_row(s, i, p)}
+		return
+	}
 	for v, j in p {p_sharp[j] = s.minv[j] * v}
 }
 
@@ -682,7 +755,7 @@ _nuts_transition :: proc(
 	energy: f64,
 ) {
 	d := s.d
-	for j in 0 ..< d {s.z.p[j] = rand.norm_float64() / math.sqrt(s.minv[j])}
+	_sample_p(s, s.z.p)
 	_point_copy(&tp.z_fwd, &s.z)
 	_point_copy(&tp.z_bck, &s.z)
 	_point_copy(&tp.z_sample, &s.z)
@@ -770,7 +843,7 @@ _init_stepsize :: proc(s: ^_Nuts, z_init: ^_Point) {
 	if s.eps == 0 || s.eps > 1e7 || math.is_nan(s.eps) {return}
 	trial :: proc(s: ^_Nuts, z_init: ^_Point) -> f64 {
 		_point_copy(&s.z, z_init)
-		for j in 0 ..< s.d {s.z.p[j] = rand.norm_float64() / math.sqrt(s.minv[j])}
+		_sample_p(s, s.z.p)
 		H0 := _hamiltonian(s, &s.z)
 		_leapfrog(s, s.eps)
 		h := _hamiltonian(s, &s.z)
@@ -791,14 +864,29 @@ _init_stepsize :: proc(s: ^_Nuts, z_init: ^_Point) {
 @(private = "file")
 _run_nuts :: proc(t: ^_Target, o: Sample_Options, res: ^Sample_Result, c: int) -> bool {
 	d := t.dim
+	dense := o.metric == .Dense
 	s := _Nuts {
-		t    = t,
-		d    = d,
-		eps  = o.step_size,
-		minv = make([]f64, d, context.temp_allocator),
-		z    = _point_make(d),
+		t     = t,
+		d     = d,
+		eps   = o.step_size,
+		minv  = make([]f64, d * d if dense else d, context.temp_allocator),
+		dense = dense,
+		z     = _point_make(d),
 	}
-	for &v in s.minv {v = 1}
+	if o.inv_metric != nil {
+		copy(s.minv, o.inv_metric)
+	} else if dense {
+		for j in 0 ..< d {s.minv[j * d + j] = 1}
+	} else {
+		for &v in s.minv {v = 1}
+	}
+	minv_new: []f64 // the estimate at the end of a window
+	if dense {
+		s.lchol = make([]f64, d * d, context.temp_allocator)
+		copy(s.lchol, s.minv)
+		_chol(s.lchol, d) // checked in sample
+		minv_new = make([]f64, d * d, context.temp_allocator)
+	}
 	s.levels = make([]_Level, o.max_depth + 1, context.temp_allocator)
 	for &l in s.levels {
 		l = _Level {
@@ -836,7 +924,7 @@ _run_nuts :: proc(t: ^_Target, o: Sample_Options, res: ^Sample_Result, c: int) -
 	da := _da_init(o.target_accept)
 	da.mu = math.ln(10 * s.eps)
 	wd := _windows_init(o.warmup)
-	est := _welford_make(d, false)
+	est := _welford_make(d, dense)
 	z_init := _point_make(d)
 	if o.warmup > 0 {
 		_point_copy(&z_init, &s.z)
@@ -849,7 +937,19 @@ _run_nuts :: proc(t: ^_Target, o: Sample_Options, res: ^Sample_Result, c: int) -
 			if _in_window(&wd) {_welford_add(&est, s.z.q)}
 			if _window_end(&wd) {
 				_next_window(&wd)
-				_welford_take(&est, s.minv)
+				if dense {
+					// keep the old metric if the estimate is not positive definite
+					_welford_take(&est, minv_new)
+					copy(s.lchol, minv_new)
+					if _chol(s.lchol, d) {
+						copy(s.minv, minv_new)
+					} else {
+						copy(s.lchol, s.minv)
+						_chol(s.lchol, d)
+					}
+				} else {
+					_welford_take(&est, s.minv)
+				}
 				wd.counter += 1
 				_point_copy(&z_init, &s.z)
 				_init_stepsize(&s, &z_init)
@@ -871,7 +971,7 @@ _run_nuts :: proc(t: ^_Target, o: Sample_Options, res: ^Sample_Result, c: int) -
 		res.energy[k] = energy
 	}
 	res.step_size[c] = s.eps
-	copy(res.inv_metric[c * d:(c + 1) * d], s.minv)
+	copy(res.inv_metric[c * len(s.minv):(c + 1) * len(s.minv)], s.minv)
 	return true
 }
 

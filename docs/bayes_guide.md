@@ -4,7 +4,7 @@ The `bayes` package holds Bayesian inference in closed form:
 - **Conjugate models:** the posterior, the predictive distribution of new data and the evidence (marginal likelihood) for binomial, Poisson, exponential, normal, multivariate normal and multinomial data.
 - **Credible intervals:** equal-tailed and highest-density intervals of distributions, and summaries of posterior draws.
 - **MCMC diagnostics:** the rank-normalized R-hat, bulk and tail effective sample sizes and Monte Carlo standard errors of chains of draws, as in R's posterior package and ArviZ.
-- **MCMC sampling** from any posterior given by its log density: the no-U-turn sampler (NUTS) with Stan's adaptation, adaptive random-walk Metropolis and slice sampling, with chains in parallel.
+- **MCMC sampling** from any posterior given by its log density: the no-U-turn sampler (NUTS) with Stan's adaptation and a diagonal or dense metric, adaptive random-walk Metropolis and slice sampling, with chains in parallel.
 - **Approximation and model comparison:** the Laplace approximation, Pareto-smoothed importance sampling (PSIS), leave-one-out cross-validation (PSIS-LOO) and WAIC, as in R's loo package.
 - **Bayes factors:** the default Bayes factors of the t-test, correlation, proportion, contingency tables and linear regression, as in R's BayesFactor package, and bridge sampling of the evidence of any model from its posterior draws.
 - **Linear regression:** the conjugate normal-inverse-gamma linear model, and Bayesian model averaging over all subsets of predictors with g-priors, as in R's BAS package.
@@ -13,7 +13,7 @@ The `bayes` package holds Bayesian inference in closed form:
   - varying intercepts and slopes with LKJ-correlated effects, for crossed and nested groupings;
   - the regularized horseshoe for many predictors.
 - **Your own models:** constrained parameters (positive, bounded, simplexes, ordered vectors, Cholesky factors of correlation and covariance matrices), and log densities written with the tensor package's operations, whose gradients come from its automatic differentiation, for `sample`, `laplace` and `bridge_sampling`.
-- **Model checking and decisions:** posterior and prior predictive checks, LOO-PIT, the sampler's warnings (divergences, E-BFMI), simulation-based calibration, K-fold cross-validation, stacking and pseudo-BMA+ model weights, regions of practical equivalence, exact A/B comparisons of proportions and rates, and the Bayesian bootstrap.
+- **Model checking and decisions:** posterior and prior predictive checks, LOO-PIT with simultaneous bands, the sampler's warnings (divergences, E-BFMI) and plots of the draws (intervals, pairs with divergences, energy, autocorrelation, Pareto k), simulation-based calibration, K-fold cross-validation, stacking and pseudo-BMA+ model weights, regions of practical equivalence, exact A/B comparisons of proportions and rates, and the Bayesian bootstrap.
 - **Gaussian processes:** regression with the exact marginal likelihood (squared exponential, Matérn, rational quadratic, periodic, linear and ARD kernels, sums of them, mean functions), type-II maximum likelihood or NUTS over the hyperparameters, binary classification by the Laplace approximation, and latent GPs in tensor models through the tensor package's Cholesky factor.
 - **Variational inference:** Pathfinder and ADVI (mean-field and full-rank, deterministic or Stan's stochastic algorithm), normal approximations found by optimization, with their draws and the Pareto k̂ diagnostic; any model can use them as the `Variational` sampler.
 - **Mixture models:** finite and Dirichlet process mixtures of multivariate normals, sampled by collapsed Gibbs sampling, with summaries that do not depend on the labels (density, number of clusters, co-clustering), relabeling by Stephens' algorithm, and `lp_mixture` for mixtures in tensor models.
@@ -515,7 +515,7 @@ How NUTS works:
 - **Divergences:** a trajectory whose energy error exceeds 1000 is stopped and flagged.
 - **Warmup, as in Stan:**
   - the step size is tuned by dual averaging to an average acceptance of 0.8;
-  - a diagonal metric (the posterior variances) is estimated in windows of 25, 50, 100, ... iterations, between a buffer of 75 iterations at the start and 50 at the end.
+  - the metric is estimated in windows of 25, 50, 100, ... iterations, between a buffer of 75 iterations at the start and 50 at the end: the posterior variances, or with `metric = .Dense` the whole covariance (the end of this section).
 
 **Constraints.** Sample on an unconstrained scale and add the log Jacobian of the transformation:
 - **Positive parameters:** a scale or rate σ becomes `x = log σ`, and `x` is added to the log density.
@@ -528,6 +528,7 @@ How NUTS works:
 - `target_accept` (0.8 for NUTS);
 - `max_depth` (10 doublings);
 - `step_size` (1, the first guess);
+- `metric` (`.Diagonal`) and `inv_metric`, the metric to start from (the identity);
 - `serial`, to run the chains one after another.
 
 **Chains run in parallel.** Each chain has its own generator, seeded from `context.random_generator`. So a seeded generator reproduces the draws exactly, with any number of threads.
@@ -536,7 +537,7 @@ How NUTS works:
 - the draws, `samples[(c * draws + i) * dim + j]` for chain c, draw i and coordinate j;
 - the log density at each draw;
 - for NUTS, per draw: the acceptance statistic, tree depth, leapfrog steps, energy and divergence flag;
-- per chain: the adapted step size and metric;
+- per chain: the adapted step size and metric (dim values, or dim x dim with a dense metric);
 - the total number of divergences.
 
 Free it with `sample_result_destroy`.
@@ -620,6 +621,62 @@ theta1  mean   6.22  sd  5.54  95% HDI  -3.80 ..  18.30  R-hat 1.002  ESS bulk 3
 **Shrinkage.** School 1's observed effect of 28 is pulled towards the common mean, to 6.2: with these standard errors, the schools barely differ.
 
 **The centred form fails.** Sampling θ_j directly, with θ_j ~ N(μ, τ), creates a funnel: when τ is small, the θ_j must be very close to μ. In that form NUTS reports divergences (29 and 142 in two runs of 4000 draws) and far smaller effective sample sizes. Divergences mean that the draws miss part of the posterior; the remedy is a reparametrization like the one above.
+
+### Correlated posteriors: the dense metric
+
+NUTS explores best a posterior that looks like a standard normal. The metric rescales it before the trajectories start: the momentum is drawn from a normal whose covariance is the metric's inverse, and the trajectories then move as if the posterior had the metric's shape divided out. The default metric, the posterior variances, removes different scales, but not correlations. Along a narrow diagonal ridge the step size must fit the ridge's width while the trajectory has to run its whole length, so the trees grow deep.
+
+`metric = .Dense` estimates the whole posterior covariance in warmup instead, as Stan's `dense_e`:
+- **What it fixes:** strong linear correlations, such as uncentred predictors or nearly collinear ones.
+- **What it costs:** every leapfrog step multiplies by a dim x dim matrix, O(dim²) instead of O(dim). The warmup draws must also estimate dim(dim + 1)/2 values, which takes more of them for many parameters.
+- **What it cannot fix:** a posterior whose shape changes from place to place, such as a funnel. No single metric fits it; reparametrize instead.
+
+`inv_metric` sets the metric to start from: dim variances, or with `.Dense` a dim x dim covariance, row-major. A previous run's `res.inv_metric` for one chain can be reused this way. Warmup replaces it; with fewer than 20 warmup iterations it is kept, and only the step size is tuned.
+
+**UScrime on the raw predictors.** The crime rates of 47 US states (MASS's UScrime) against all 15 predictors in their own units, with the reference prior p(β, σ²) ∝ 1/σ². The posterior is exactly known (β is multivariate t). The coefficients are correlated: -0.97 for the two police spendings, -0.77 for the two unemployment rates, -0.63 for the intercept and the sex ratio:
+
+```odin
+Crime :: struct {
+    x: []f64, // 47 x 16, a column of ones first
+    y: []f64,
+}
+
+// x = (β_0 .. β_15, log σ²): log p = -(n/2) log σ² - |y - X β|² / (2σ²)
+uscrime :: proc(x: []f64, grad: []f64, data: rawptr) -> f64 {
+    d := (^Crime)(data)
+    n, k := len(d.y), 16
+    e := math.exp(-x[k])
+    ssr := 0.0
+    if grad != nil {for j in 0 ..< k {grad[j] = 0}}
+    for i in 0 ..< n {
+        r := d.y[i]
+        for j in 0 ..< k {r -= d.x[i * k + j] * x[j]}
+        ssr += r * r
+        if grad != nil {for j in 0 ..< k {grad[j] += d.x[i * k + j] * r * e}}
+    }
+    if grad != nil {grad[k] = -f64(n) / 2 + ssr * e / 2}
+    return -f64(n) / 2 * x[k] - ssr * e / 2
+}
+
+crime := Crime{x, y}
+res, _ := by.sample(uscrime, &crime, 17, {has_gradient = true, metric = .Dense})
+defer by.sample_result_destroy(&res)
+```
+
+| metric | leapfrog steps per draw | draws at the depth limit | time | smallest bulk ESS | ESS per second |
+|---|---|---|---|---|---|
+| diagonal | 445 | 12 | 1.01 s | 1899 | 1900 |
+| dense | 7.3 | 0 | 0.14 s | 2580 | 18 950 |
+
+Both agree with the exact posterior: their means and standard deviations are within 2.7 Monte Carlo standard errors of it. The dense metric needs 60 times fewer gradient evaluations per draw, and gives ten times the effective draws per second. The correlations of its adapted metric are within 0.2 of the exact ones in every chain.
+
+**In the models.** `bayes_glm`, `gp` and `dlm` pass `sample` options through, so `{sample = {metric = .Dense}}` works for them too. `bayes_glm` already centres the predictors and scales its priors, which removes most of the correlation. On UScrime's log crime rate with the default priors the dense metric takes 41 instead of 64 leapfrog steps per draw, and gives 3200 instead of 2550 effective draws per second. What remains is the pair of police spendings (correlation 0.99 between the predictors), whose slopes trade off against each other:
+
+![UScrime, bayes_glm with a dense metric: the slopes of police spending in 1960 and 1959 trade off](images/bayes_pairs_police.png)
+
+![UScrime: standardized slopes with their medians, 50% and 90% intervals](images/bayes_intervals_uscrime.png)
+
+For the horseshoe of section 17 the dense metric is slower, 236 against 391 effective draws per second. Its posterior is a set of funnels whose shape changes with the global scale, which no single metric fits.
 
 ## 13. The Laplace approximation and importance sampling
 
@@ -1432,7 +1489,7 @@ What the shrinkage does:
 A posterior is only as good as the model behind it. This section has the tools to check a model and the sampler, and to turn a posterior into decisions:
 - **Predictive checks:** simulate data from the fitted model and compare it with the real data.
 - **LOO-PIT:** check that each observation's leave-one-out predictive distribution is calibrated.
-- **Sampler warnings:** divergences, the tree-depth limit and the energy diagnostic E-BFMI.
+- **Sampler warnings and plots of the draws:** divergences, the tree-depth limit and the energy diagnostic E-BFMI; pairs, energy, autocorrelation, posterior density and Pareto k plots.
 - **Simulation-based calibration (SBC):** check that a posterior computation is correct at all.
 - **K-fold cross-validation and model weights:** stacking and pseudo-BMA+.
 - **Decisions:** the probability of direction, regions of practical equivalence, A/B comparisons of proportions and rates, and the Bayesian bootstrap.
@@ -1467,28 +1524,37 @@ pit, _ := by.loo_pit(cases, rep, fit.log_lik, discrete = true)
 
 | | data | one rate: p-value | herd intercepts: p-value |
 |---|---|---|---|
-| sd of the proportions | 0.140 | 0.034 | 0.578 |
-| share of zero counts | 0.393 | 0.004 | 0.047 |
-| largest count | 12 | 0.000 | 0.380 |
-| LOO-PIT, Kolmogorov-Smirnov p-value | | 0.022 | 0.047 |
-| elpd (PSIS-LOO) | | -121.9 | -109.0 |
+| sd of the proportions | 0.140 | 0.034 | 0.585 |
+| share of zero counts | 0.393 | 0.004 | 0.048 |
+| largest count | 12 | 0.000 | 0.385 |
+| LOO-PIT, Kolmogorov-Smirnov p-value | | 0.022 | 0.173 |
+| elpd (PSIS-LOO) | | -121.9 | -109.1 |
 
 ![cbpp, one rate: the sd of the proportions](images/bayes_ppc_sd.png)
 
 What the checks show:
 - **One rate for all herds:** the data spread more than the model allows. The replicated sd is 0.102 [0.077, 0.147] against the data's 0.140. Not one replication reaches the data's largest count of 12, and there are too few zeros. This is overdispersion: the herds differ.
-- **Herd intercepts:** these reproduce the spread (replicated sd 0.149 [0.104, 0.209]) and the largest count, and LOO prefers them by 12.9 in elpd.
-- **The zeros:** they are still at the edge (p = 0.047). The incidence falls over the four periods; with the periods added, as in section 17, their p-value is 0.34.
+- **Herd intercepts:** these reproduce the spread (replicated sd 0.150 [0.103, 0.209]) and the largest count, and LOO prefers them by 12.8 in elpd.
+- **The zeros:** they are still at the edge (p = 0.048). The incidence falls over the four periods; with the periods added, as in section 17, their p-value is 0.34.
 
 ![cbpp, herd intercepts: the proportions of the data and 50 replications](images/bayes_ppc_density.png)
 
-A **new herd** of 20 cattle, from `bayes_glm_predict(fit, nil, {trials = []f64{20}})`: no case with probability 0.157, one or two with 0.382, three to five with 0.313, six or more with 0.148, 2.94 on average. Its intercept is unknown, so the predictions spread over the herds' range.
+A **new herd** of 20 cattle, from `bayes_glm_predict(fit, nil, {trials = []f64{20}})`: no case with probability 0.157, one or two with 0.383, three to five with 0.310, six or more with 0.150, 2.95 on average. Its intercept is unknown, so the predictions spread over the herds' range.
 
-The **prior predictive distribution** of the herd model (`bayes_glm_prior`, 4000 draws) shows what the default priors imply. The mean incidence proportion over the 56 herd-periods has median 0.50 and a 90% range of 0.022 to 0.978. The priors are weakly informative: they allow nearly any incidence without piling up at 0 or 1, with P(< 1%) = P(> 99%) = 0.03.
+The **prior predictive distribution** of the herd model (`bayes_glm_prior`, 4000 draws) shows what the default priors imply. The mean incidence proportion over the 56 herd-periods has median 0.51 and a 90% range of 0.024 to 0.977. The priors are weakly informative: they allow nearly any incidence without piling up at 0 or 1, with P(< 1%) = 0.03 and P(> 99%) = 0.02.
 
 ### LOO-PIT
 
-The probability integral transform of observation i under its leave-one-out predictive distribution, P(y_rep,i ≤ y_i), is uniform when the model is calibrated. A U shape means predictions that are too narrow; a hump in the middle means predictions that are too wide. `loo_pit(y, y_rep, log_lik, r_eff, discrete)` computes it from the replications and the pointwise log likelihood (the same draws) with PSIS weights, as ArviZ's `loo_pit`. For counts the transform is randomized, P(y_rep < y) + U P(y_rep = y) with U uniform, so that it is uniform too (`discrete = true`). A test of uniformity, such as `stats.ks_test_one_sample(pit, st.Uniform{0, 1})`, summarizes it. For cbpp it is 0.022 with one rate and 0.047 with herd intercepts (the table above).
+The probability integral transform of observation i under its leave-one-out predictive distribution, P(y_rep,i ≤ y_i), is uniform when the model is calibrated. A U shape means predictions that are too narrow; a hump in the middle means predictions that are too wide. `loo_pit(y, y_rep, log_lik, r_eff, discrete)` computes it from the replications and the pointwise log likelihood (the same draws) with PSIS weights, as ArviZ's `loo_pit`. For counts the transform is randomized, P(y_rep < y) + U P(y_rep = y) with U uniform, so that it is uniform too (`discrete = true`). A test of uniformity, such as `stats.ks_test_one_sample(pit, st.Uniform{0, 1})`, summarizes it. For cbpp it is 0.022 with one rate and 0.173 with herd intercepts (the table above).
+
+`plot.pit_ecdf_png(pit, path)` shows where the transforms depart from uniformity (Säilynoja, Bürkner and Vehtari 2022, as bayesplot's `ppc_pit_ecdf`):
+- **The curve:** the empirical distribution function of the transforms minus the uniform one.
+- **The band:** a simultaneous 95% band, from `stats.ecdf_band`. A uniform sample leaves it anywhere with probability 5%, so a curve that leaves the band is evidence against calibration.
+- **How to read it:** a curve that rises and then falls back means too many small transforms, observations below their predictions, as in the plot of the one-rate model.
+
+The band of pointwise binomial intervals at level γ is widened until the probability that the whole curve stays inside reaches 95%. That probability is computed exactly, by stepping the count of transforms below each grid point along the grid, as ArviZ's `ecdf_confidence_band`.
+
+![cbpp, one rate: the LOO-PIT curve reaches the edge of the band](images/bayes_pit_ecdf_onerate.png)
 
 ### Sampler warnings
 
@@ -1509,12 +1575,55 @@ plot.rank_png(res.samples, res.chains, res.draws, res.dim, 1, "rank.png")   // l
 
 | | divergences | E-BFMI of the four chains | R-hat of log τ | bulk ESS of log τ |
 |---|---|---|---|---|
-| centred | 93 | 0.29, 0.26, 0.24, 0.22 | 1.022 | 144 |
-| non-centred (target acceptance 0.95) | 0 | 0.99, 0.96, 0.90, 0.98 | 1.001 | 2929 |
+| centred | 135 | 0.31, 0.19, 0.14, 0.32 | 1.084 | 37 |
+| non-centred (target acceptance 0.95) | 0 | 0.98, 0.90, 0.94, 0.93 | 1.004 | 2328 |
 
 ![Eight schools, centred: rank histograms of log τ](images/bayes_rank_centred.png)
 
-The centred model fails every check: divergences, low E-BFMI in all four chains, and chains that disagree about small τ. Chain 4 piles up in the lowest ranks, the neck of the funnel. The non-centred model passes them all.
+The centred model fails every check: divergences, low E-BFMI in two chains, and chains that disagree about small τ. Chains 2 and 3 pile up in the lowest ranks, the neck of the funnel. The non-centred model passes them all.
+
+### Plots of the draws
+
+The `plot` package draws the draws of a `Sample_Result` (or any draws in its layout):
+
+| Procedure | Shows |
+|---|---|
+| `trace_png`, `rank_png` | one coordinate by chain (above) |
+| `posterior_intervals_png(samples, chains, draws, dim, path, coords, labels, inner = 0.5, outer = 0.9, reference)` | medians with 50% and 90% intervals, one row per coordinate, as bayesplot's `mcmc_intervals` (section 12) |
+| `pairs_png(samples, chains, draws, dim, path, coords, labels, divergent)` | histograms and pairwise scatter plots, with the draws of divergent transitions in red, as `mcmc_pairs` |
+| `energy_png(energy, chains, draws, path)` | the energy's density and that of its changes between draws, as ArviZ's `plot_energy` |
+| `autocorrelation_png(samples, chains, draws, dim, j, path, max_lag)` | each chain's autocorrelation of coordinate j |
+| `posterior_density_png(values, path, low, high, reference)` | a kernel density with an interval shaded, such as the HDI, as ArviZ's `plot_posterior` |
+| `pareto_k_png(k, path, threshold)` | PSIS-LOO's k̂ of every observation, those above the threshold in red |
+| `pit_ecdf_png(pit, path, prob)` | LOO-PIT with its simultaneous band (above) |
+
+For the centred eight schools of the table above:
+
+```odin
+plot.pairs_png(res.samples, res.chains, res.draws, res.dim, "pairs.png", coords = {0, 1, 2}, labels = {"μ", "log τ", "θ1"}, divergent = res.divergent)
+plot.energy_png(res.energy, res.chains, res.draws, "energy.png")
+plot.autocorrelation_png(res.samples, res.chains, res.draws, res.dim, 1, "acf.png", max_lag = 50)
+```
+
+![Eight schools, centred: the divergent transitions gather at small τ](images/bayes_pairs_centred.png)
+
+The divergences gather where log τ is small, at the neck of the funnel that chains 2 and 3 cannot leave. That is where the posterior's curvature changes faster than the step size allows.
+
+![Eight schools, centred: the energy and its transitions](images/bayes_energy_centred.png)
+
+The energy plot shows E-BFMI as a picture. The changes of the energy between draws (orange) are much narrower than the energy's own spread (blue), so each draw moves only a little through the energy levels.
+
+![Eight schools, centred: autocorrelation of log τ](images/bayes_acf_centred.png)
+
+The autocorrelations of log τ decay slowly; in chain 3 they are still 0.55 after 50 draws. That is why its bulk ESS is 37 out of 4000 draws.
+
+![Eight schools, non-centred: τ with its 90% HDI](images/bayes_posterior_tau.png)
+
+The posterior of τ in the non-centred model has mean 3.53, and its 90% HDI [0.01, 7.66] starts at zero: the schools may not differ at all.
+
+![cbpp, herd intercepts: Pareto k of PSIS-LOO](images/bayes_pareto_k.png)
+
+The herd model's PSIS-LOO has five herd-periods with k̂ above 0.7 (the largest 1.28): their leave-one-out estimates are unreliable. Each herd's intercept rests on about four observations, so leaving one out changes the posterior a lot. K-fold cross-validation (below) avoids the importance sampling.
 
 ### Simulation-based calibration
 
@@ -1535,8 +1644,8 @@ r, _ := by.sbc(model, 500, thin = 10)
 
 | | μ: χ², p-value | σ: χ², p-value |
 |---|---|---|
-| the correct log density | 12.2, 0.878 | 29.2, 0.062 |
-| without the Jacobian of log σ | p = 0.001 | 150.5, 1.7e-22 |
+| the correct log density | 28.6, 0.073 | 29.0, 0.066 |
+| without the Jacobian of log σ | p = 0.001 | 155.2, 2.2e-23 |
 
 The correct sampler passes. Forgetting the term log σ that the change of variables to log σ requires is a classic bug. It passes every convergence diagnostic, but SBC finds it at once. With 3 observations per data set the prior matters, so its mistakes show; with many observations the same bug can hide.
 
@@ -1565,10 +1674,10 @@ w, _ := by.loo_model_weights(results[:], .Stacking)
 
 | model | exact LOO elpd (se) | 10-fold elpd | stacking | pseudo-BMA | pseudo-BMA+ |
 |---|---|---|---|---|---|
-| all five predictors | -163.86 (4.89) | -163.58 | 0.000 | 0.329 | 0.338 |
-| without Examination | -163.15 (4.72) | -162.79 | 0.850 | 0.669 | 0.575 |
-| Education + Catholic | -168.80 (3.67) | -168.24 | 0.150 | 0.002 | 0.087 |
-| intercept only | -187.06 (5.65) | -187.60 | 0.000 | 0.000 | 0.000 |
+| all five predictors | -163.86 (4.89) | -163.34 | 0.000 | 0.329 | 0.322 |
+| without Examination | -163.15 (4.72) | -162.96 | 0.850 | 0.669 | 0.582 |
+| Education + Catholic | -168.80 (3.67) | -168.83 | 0.150 | 0.002 | 0.097 |
+| intercept only | -187.06 (5.65) | -187.26 | 0.000 | 0.000 | 0.000 |
 
 How the weights differ:
 - **The full model:** its elpd is only 0.71 ± 1.14 below the best, so pseudo-BMA gives it a third of the weight. Stacking gives it none: it predicts the same provinces as the model without Examination, and nothing better.
@@ -1613,7 +1722,7 @@ after := by.bayesian_bootstrap_mean(nile[28:], 20000)
 // d[i] = before[i] - after[i]
 ```
 
-The mean dropped by 247.8 (sd 28.8; 95% HDI 189.7 to 302.3), with p_direction 1.0000. None of the draws lies in a ROPE of ±50.
+The mean dropped by 247.8 (sd 28.6; 95% HDI 190.9 to 303.4), with p_direction 1.0000. None of the draws lies in a ROPE of ±50.
 
 ## 19. Your own models: constraints and automatic differentiation
 
@@ -2597,6 +2706,19 @@ The interval integrals evaluate the noncentral t density far in its tails, where
 
 `bayes_mixture_test` checks these, the independence from the number of threads, and `ok = false` for invalid input. The EM fits, the adjusted Rand index and the linear assignment are checked in `ml_mixture_reference_test` (see the [ML guide](ml_guide.md#gaussian-mixtures)).
 
+**The dense metric, ECDF bands and plots:**
+- **The dense metric, exactly:** NUTS with a dense metric Σ = L Lᵀ on a posterior f is the same algorithm as NUTS with the identity metric on x ↦ f(L x), mapped back by L. On the raw UScrime regression of section 12, with a fixed Σ and the same seed, both give the same 4000 draws within 7e-15 posterior standard deviations, with the same trees. A diagonal metric v and the target x ↦ f(√v x) agree within 1e-16. With the step size adapted as well, the dense run agrees within 2.6e-8.
+- **Against the exact posterior:** on the same regression, a 40-digit mpmath reference (multivariate t for β, inverse gamma for σ²). Over 8 seeds of 16,000 draws, the largest of the 34 deviations of means and standard deviations is 1.7 to 3.0 Monte Carlo standard errors, as expected of the largest of 34 standard normal deviations.
+- **The diagonal metric is unchanged:** NUTS and Metropolis give bit-identical draws, metrics and step sizes before and after the dense metric was added.
+- **`ecdf_band`:** 8 cases, n from 10 to 4000, levels 0.9 to 0.99, a uniform grid and a normal reference with ties. These were checked three ways:
+  - every band is the binomial interval at its level, checked in 30-digit arithmetic;
+  - ArviZ's recursion gives the same coverage on its counts within 3e-11;
+  - every lower level gives a band whose coverage falls short of the target.
+
+  20,000 simulated uniform samples per case stay inside the band as often as the coverage says, within 1.9 standard errors. ArviZ 0.20's own `ecdf_confidence_band` computes its coverage on counts truncated from `lower * n`, which moves some of them by one and the coverage by up to 4e-4. Its optimizer can also settle on a band just short of the target (0.9495 for 0.95 at n = 10).
+
+`bayes_metric_plots_test` checks these, that the seven new plots of section 18's table write their files, and `ok = false` for invalid input.
+
 ## 25. Quick reference
 
 ### Conjugate models
@@ -2658,6 +2780,7 @@ The interval integrals evaluate the noncentral t density far in its tails, where
 | `has_gradient` | the log density fills `grad` (central differences) |
 | `target_accept` | 0.8 for NUTS, 0.234 for Metropolis (0.44 in one dimension) |
 | `max_depth`, `step_size` | NUTS: 10 doublings, first step 1 |
+| `metric`, `inv_metric` | NUTS: `.Diagonal` or `.Dense`; the metric to start from, dim variances or dim x dim (identity) |
 | `serial` | run the chains on the calling thread (in parallel) |
 | `vi` | `.Variational`: a `Vi_Options` (draws 0 = chains x draws) |
 
@@ -2665,9 +2788,9 @@ The interval integrals evaluate the noncentral t density far in its tails, where
 |---|---|
 | `samples` | `[(c * draws + i) * dim + j]` |
 | `log_density`, `accept_stat`, `divergent`, `tree_depth`, `n_leapfrog`, `energy` | per draw, `[c * draws + i]` (`n_leapfrog` counts log density evaluations for the slice sampler) |
-| `step_size`, `inv_metric` | per chain: NUTS step size and diagonal inverse metric, Metropolis scale and proposal variances, slice widths |
+| `step_size`, `inv_metric` | per chain: NUTS step size and metric (dim values, dim x dim when dense), Metropolis scale and proposal variances, slice widths |
 | `divergences` | over all chains |
-| `sampler`, `max_depth` | the sampler and NUTS's tree-depth limit, for `sampler_diagnostics` |
+| `sampler`, `max_depth`, `metric` | the sampler, NUTS's tree-depth limit and metric |
 
 ### Laplace approximation, PSIS, LOO and WAIC
 
@@ -2785,7 +2908,12 @@ Each returns `(log_bf, ok)`: the natural log of BF₁₀, the alternative over t
 | `Sbc_Model` | `dim`, `n`, `data`, `prior(theta, data)`, `simulate(theta, y, data)`, `posterior(y, data, allocator) -> (draws S x dim, ok)` |
 | `Kfold_Fit` | `proc(train, test: []int, data: rawptr, allocator) -> (log_lik S x len(test), ok)` |
 
-The `plot` package draws them: `trace_png` and `rank_png` (one coordinate of a `Sample_Result`'s draws by chain), `ppc_density_png(y, y_rep)` (kernel densities of the data and of 50 replications) and `ppc_stat_png(replicated, observed)` (a statistic's histogram with the data's value).
+The `plot` package draws them:
+- **By chain:** `trace_png` and `rank_png` (one coordinate of a `Sample_Result`'s draws), `autocorrelation_png`.
+- **Draws:** `posterior_intervals_png`, `pairs_png` (with divergences), `energy_png`, `posterior_density_png`.
+- **Checks:** `ppc_density_png(y, y_rep)` (kernel densities of the data and of 50 replications), `ppc_stat_png(replicated, observed)` (a statistic's histogram with the data's value), `pit_ecdf_png(pit)` and `pareto_k_png(k)`.
+
+`stats.ecdf_band(n, cdf, prob)` gives the simultaneous band of an ECDF: `Ecdf_Band` with `lower`, `upper`, `gamma` (the pointwise level) and `coverage`; free with `ecdf_band_destroy`.
 
 ### Constrained parameters and tensor log densities
 
