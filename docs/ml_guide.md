@@ -19,7 +19,7 @@ This guide walks through the package with small examples. It assumes you know ba
 9. [Support vector machines](#9-support-vector-machines)
 10. [Trees and ensembles](#10-trees-and-ensembles)
 11. [Neural networks (MLP)](#11-neural-networks-mlp)
-12. [Clustering with k-means](#12-clustering-with-k-means)
+12. [Clustering: k-means and Gaussian mixtures](#12-clustering-k-means-and-gaussian-mixtures)
 13. [Preprocessing: scalers and encoders](#13-preprocessing-scalers-and-encoders)
 14. [Metrics](#14-metrics)
 15. [Splitting data and cross-validation](#15-splitting-data-and-cross-validation)
@@ -950,7 +950,7 @@ stopped after 116 epochs, best validation R² 0.9685
 
 The network only reads `hidden_layers` during `mlp_fit`, so a slice literal is fine here. For larger networks, autograd, other layer types and optimisers, see the deep-learning packages of Wotan.
 
-## 12. Clustering with k-means
+## 12. Clustering: k-means and Gaussian mixtures
 
 `km_fit` runs Lloyd's algorithm. `.KMeansPlusPlus` initialisation with several starts (`n_init`) keeps the run with the lowest inertia. A non-zero `random_state` makes the result reproducible without touching the global RNG:
 
@@ -997,6 +997,103 @@ Cluster Sizes:
 ```
 
 The centres and inertia equal scikit-learn's `KMeans` on this data. `centroids` is a `n_clusters x n_features` matrix and `labels` a `[]int`. To start from given centres (scikit-learn's `init=array`), pass them flat in `init_centers`, for example `init_centers = {0.2, 1.1, 1.5, -0.3}`. With `random_state = 0` the random initialisation uses the global RNG. `metrics_silhouette_samples` gives the silhouette of every point.
+
+### Gaussian mixtures
+
+k-means draws hard boundaries between round clusters. A Gaussian mixture describes the data as a weighted sum of normal distributions,
+
+  p(x) = Σ_k w_k N(x | μ_k, Σ_k),
+
+whose components have their own weights, centres and covariance matrices. Every point then has a probability of belonging to each component. `gmm_fit` fits the mixture by EM (expectation-maximization), as scikit-learn's `GaussianMixture` does. The example uses Old Faithful (R's `faithful`): the length of 272 eruptions of the geyser and the waiting time before each, both in minutes.
+
+```odin
+g, ok := ml.gmm_fit(&X, {n_components = 2, n_init = 5, random_state = 1})
+defer ml.gmm_free(&g)
+fmt.printf("weights %.4f\nmeans %.4f\ncovariances %.4f\n", g.weights, g.means.data, g.covariances)
+fmt.printf("log-likelihood %.4f  BIC %.3f  iterations %d\n", g.log_likelihood, ml.gmm_bic(&g, &X), g.n_iter)
+
+// three new eruptions: (length, waiting time)
+T := l.matrix_new(f64, 3, 2)
+defer l.matrix_free(&T)
+copy(T.data, []f64{3.0, 70, 2.5, 60, 4.0, 75})
+proba := ml.gmm_predict_proba(&g, &T)
+defer l.matrix_free(&proba)
+fmt.printf("P(component) %.4f\n", proba.data)
+```
+
+```
+weights [0.3559, 0.6441]
+means [2.0365, 54.4799, 4.2898, 79.9695]
+covariances [0.0693, 0.4363, 0.4363, 33.7049, 0.1698, 0.9387, 0.9387, 36.0250]
+log-likelihood -1130.2641  BIC 2322.192  iterations 4
+P(component) [0.0369, 0.9631, 0.9999, 0.0001, 0.0000, 1.0000]
+```
+
+There are two kinds of eruption:
+- **Short ones:** 36% of eruptions last about 2.0 minutes and follow waits of about 54 minutes.
+- **Long ones:** the rest last about 4.3 minutes and follow waits of about 80 minutes.
+
+An eruption of 3.0 minutes after 70 minutes belongs to the long kind with probability 0.96. `means` is a K x p matrix. `covariances` holds one p x p matrix per component (row-major), laid out by the covariance type.
+
+**The settings** (`Gmm_Params`):
+- **`n_components`:** the number of components K.
+- **`covariance`:** the structure of the covariance matrices:
+
+  | `covariance` | Every component has | `covariances` holds | mclust's name |
+  |---|---|---|---|
+  | `.Full` (default) | its own matrix | K x p x p values | VVV |
+  | `.Tied` | the same matrix | p x p | EEE |
+  | `.Diag` | its own diagonal matrix | K x p | VVI |
+  | `.Spherical` | its own variance σ_k² I | K | VII |
+
+- **`init`:** where EM starts.
+  - `.KMeans` (default): from one k-means run.
+  - `.KMeans_Plus_Plus` or `.Random_From_Data`: one data point per component.
+  - `.Random`: random responsibilities.
+  - `weights_init`, `means_init` and `covariances_init`: given parameters, which replace the start's.
+- **`n_init`:** EM finds a local maximum, so try several starts; the best one is kept (default 1, as scikit-learn).
+- **When EM stops:** when the mean log-likelihood per point changes by less than `tol` (1e-3), or after `max_iter` (100) iterations. `converged` says which. `lower_bound` is scikit-learn's `lower_bound_`.
+- **`reg_covar`:** added to every covariance diagonal (1e-6), so that a component on a few points stays positive definite.
+- **`random_state`:** the seed, as in `km_fit`.
+
+`ok` is false for invalid settings, and when every start ended with a covariance matrix that was not positive definite.
+
+**How many components?** `gmm_select` fits every combination of numbers of components and covariance types and keeps the one with the lowest BIC, -2 log L + (number of parameters) log n. Lower is better, as in scikit-learn; mclust reports the BIC with the opposite sign.
+
+```odin
+sel, ok := ml.gmm_select(&X, {1, 2, 3, 4, 5}, {.Full, .Tied, .Diag, .Spherical}, {n_init = 10, random_state = 1})
+defer ml.gmm_selection_free(&sel)
+// sel.bic: one row per covariance type, one column per number of components
+```
+
+| BIC | K = 1 | 2 | 3 | 4 | 5 |
+|---|---|---|---|---|---|
+| Full | 2607.6 | 2322.2 | 2334.9 | 2362.0 | 2370.0 |
+| Tied | 2607.6 | 2325.2 | **2314.4** | 2344.1 | 2346.3 |
+| Diag | 3055.8 | 2346.1 | 2333.0 | 2344.6 | 2347.5 |
+| Spherical | 4024.7 | 3458.3 | 3336.6 | 3242.8 | 3129.3 |
+
+BIC prefers three components with one shared covariance matrix, the same choice as R's mclust. The third component splits the long eruptions: 17% of all eruptions last about 3.8 minutes after waits of 77 minutes, against 4.5 minutes after 81 for the main long component. `sel.best` is that fit.
+
+**Clusters and known classes.** `metrics_adjusted_rand(labels_true, labels_pred)` measures how well two clusterings of the same points agree: 1 for the same partition (whatever the label numbers), about 0 for unrelated ones. The four measurements of R's `iris` flowers, three components or clusters, each with 10 starts, against the three species:
+
+| | adjusted Rand | BIC |
+|---|---|---|
+| Gaussian mixture, `.Full` | 0.904 | 580.9 |
+| Gaussian mixture, `.Tied` | 0.886 | 633.8 |
+| Gaussian mixture, `.Diag` | 0.759 | 744.6 |
+| Gaussian mixture, `.Spherical` | 0.730 | 853.8 |
+| k-means | 0.730 | |
+
+The species differ in the shape and orientation of their clouds, not only in their centres. The full covariance matrices capture that, and the model with the lowest BIC also matches the species best. To find which cluster is which species, use `optimize.linear_sum_assignment` (see the [optimize guide](optimize_guide.md#7-linear-assignment)).
+
+**More:**
+- `gmm_predict`: the most probable component of every row.
+- `gmm_score_samples`: log p(x) of every row; `gmm_score` is their mean.
+- `gmm_aic` and `gmm_n_parameters`.
+- `gmm_sample(&g, n)`: n draws and the component of each.
+
+The fits match scikit-learn's to 1e-12, and 30-digit arithmetic to 1e-14, in [`ml_mixture_reference_test.odin`](../tests/ml_mixture_reference_test.odin). For uncertainty about the parameters and the number of components, see the Bayesian mixtures in the [Bayesian statistics guide](bayes_guide.md#23-mixture-models).
 
 ## 13. Preprocessing: scalers and encoders
 
@@ -1489,9 +1586,9 @@ For your own model files, `model_writer_open`, `write_f64`, `write_slice_f64`, `
 
 The package follows the usual Odin rule: whoever creates something frees it. Every fit and predict procedure takes an optional `allocator` (default `context.allocator`) and allocates its result with it.
 
-1. **Every fitted model has a free procedure**, named after the model: `logistic_free`, `gnb_free`, `knn_free`, `svm_free`, `kernel_svm_free`, `svr_free`, `ovr_free`, `dt_free`, `rf_free`, `gb_free`, `mlp_free`, `km_free`, `pcr_free`, the scalers' `*_scaler_free`, `ohe_free`, `le_free`, `pipeline_free`, `dataset_free`, `fama_macbeth_result_free`.
+1. **Every fitted model has a free procedure**, named after the model: `logistic_free`, `gnb_free`, `knn_free`, `svm_free`, `kernel_svm_free`, `svr_free`, `ovr_free`, `dt_free`, `rf_free`, `gb_free`, `mlp_free`, `km_free`, `gmm_free`, `gmm_selection_free`, `pcr_free`, the scalers' `*_scaler_free`, `ohe_free`, `le_free`, `pipeline_free`, `dataset_free`, `fama_macbeth_result_free`.
 2. **Every `OLSResult` is freed with `ml.ols_result_free(&res, allocator)`**, with the allocator the fit used. This covers OLS, robust OLS, WLS, GLS, ridge, lasso, elastic net, and the `best_result` of `ridge_cv` and `lasso_cv`.
-3. **Predictions are plain slices or matrices.** Free a `[]f64` (or the `[]int` of `km_predict`) with `delete`, and a matrix (from `*_predict_proba`, the scaler transforms, `subset_matrix`) with `l.matrix_free`.
+3. **Predictions are plain slices or matrices.** Free a `[]f64` (or the `[]int` of `km_predict` and `gmm_predict`) with `delete`, and a matrix (from `*_predict_proba`, the scaler transforms, `subset_matrix`, `gmm_sample`) with `l.matrix_free`.
 4. **Some results are structs of slices with their own free:** `train_test_split_free(&split, allocator)`, `cv_folds_free(folds)`, `metrics_roc_curve_free`, `metrics_free_classification_report`, `km_stats_free(&stats, allocator)`. `TreeStats` (from `dt_compute_stats` and `rf_compute_stats`) has none: delete its `residuals`, `fitted`, `feature_importance` and `splits_per_feature`. The `cv_errors` of `ridge_cv` and `lasso_cv`, the scores of `cross_val_score`, and `metrics_confusion_matrix` are slices to `delete`.
 5. **Models own copies of what they keep.** KNN copies its training data, the SVMs copy their support vectors, and `prepare_dataset` copies the column names and categories. You can free your inputs (matrices, DataFrames) as soon as the fit returns.
 6. **A pipeline owns its fitted parts.** `pipeline_free` frees the scalers and the model, so do not free `pipe.model.logistic` or a scaler inside a pipeline yourself. Free a loaded pipeline even if `pipeline_load` failed.
@@ -1637,13 +1734,14 @@ The momentum coefficient is positive and the volatility coefficient negative, as
 | Boosting | `gb_fit`, `gb_predict`, `gb_predict_proba`, `gb_decision_function`, `gb_free` |
 | MLP | `mlp_fit`, `mlp_predict`, `mlp_free` |
 | k-means | `km_fit`, `km_predict`, `km_compute_stats`, `km_stats_print`, `km_stats_free`, `km_free` |
+| Gaussian mixtures | `gmm_fit(&X, Gmm_Params) -> (Gmm, ok)`, `gmm_predict`, `gmm_predict_proba`, `gmm_score_samples`, `gmm_score`, `gmm_bic`, `gmm_aic`, `gmm_n_parameters`, `gmm_sample`, `gmm_free`; `gmm_select` → `Gmm_Selection`, `gmm_selection_free`; `Gmm_Covariance` (`.Full`, `.Tied`, `.Diag`, `.Spherical`), `Gmm_Init`, `gmm_covariance_len` |
 | Weights | `sample_weight =` argument; `class_weight = .Balanced` in the params |
 | Scalers | `standard_scaler_*`, `minmax_scaler_*`, `robust_scaler_*` (`_fit`, `_transform`, `_inverse_transform`, `_free`) |
 | Encoders | `ohe_fit`, `ohe_transform`, `ohe_free`, `le_fit`, `le_transform`, `le_free` |
 | Regression metrics | `metrics_mse`, `metrics_rmse`, `metrics_mae`, `metrics_r2`, `metrics_explained_variance`, `metrics_mape` |
 | Classification metrics | `metrics_accuracy`, `metrics_precision`, `metrics_recall`, `metrics_f1`, `metrics_confusion_matrix`, `metrics_classification_report` |
 | Score metrics | `metrics_roc_auc`, `metrics_roc_auc_ovr`, `metrics_roc_curve`, `metrics_average_precision`, `metrics_log_loss`, `metrics_log_loss_binary`, `metrics_brier_score` |
-| Clustering metrics | `metrics_silhouette`, `metrics_silhouette_samples` |
+| Clustering metrics | `metrics_silhouette`, `metrics_silhouette_samples`, `metrics_adjusted_rand` |
 | Splits | `train_test_split`, `train_test_split_free`, `holdout_split`, `subset_matrix`, `subset_slice` |
 | Cross-validation | `CVSplitter` (`.KFold`, `.Stratified_KFold`, `.Time_Series`, `.Purged_KFold`, `.Combinatorial_Purged`), `cv_make_folds`, `cv_folds_free`, `cross_val_score`, `cross_val_score_cv`, `*_cv_evaluator`, `cv_cpcv_paths`, `cv_cpcv_path` |
 | Search | `grid_search`, `grid_search_cv`, `grid_search_<model>`, `random_search`, `random_search_cv`, `random_search_<model>` |

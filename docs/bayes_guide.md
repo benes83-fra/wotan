@@ -16,6 +16,7 @@ The `bayes` package holds Bayesian inference in closed form:
 - **Model checking and decisions:** posterior and prior predictive checks, LOO-PIT, the sampler's warnings (divergences, E-BFMI), simulation-based calibration, K-fold cross-validation, stacking and pseudo-BMA+ model weights, regions of practical equivalence, exact A/B comparisons of proportions and rates, and the Bayesian bootstrap.
 - **Gaussian processes:** regression with the exact marginal likelihood (squared exponential, Matérn, rational quadratic, periodic, linear and ARD kernels, sums of them, mean functions), type-II maximum likelihood or NUTS over the hyperparameters, binary classification by the Laplace approximation, and latent GPs in tensor models through the tensor package's Cholesky factor.
 - **Variational inference:** Pathfinder and ADVI (mean-field and full-rank, deterministic or Stan's stochastic algorithm), normal approximations found by optimization, with their draws and the Pareto k̂ diagnostic; any model can use them as the `Variational` sampler.
+- **Mixture models:** finite and Dirichlet process mixtures of multivariate normals, sampled by collapsed Gibbs sampling, with summaries that do not depend on the labels (density, number of clusters, co-clustering), relabeling by Stephens' algorithm, and `lp_mixture` for mixtures in tensor models.
 - **Time series:** dynamic linear models (structural time series: trends, seasonals, regression effects) with the exact diffuse likelihood, sampled by NUTS with the states drawn by the simulation smoother; Bayesian change points, online (BOCPD) and as the exact offline posterior; stochastic volatility as a tensor model.
 
 For the package at work on real data, from download to conclusions, see the [football example](e2e_football_guide.md): twenty Bundesliga seasons with a random-effects meta-analysis, Bayes factors, a hierarchical model sampled by NUTS, PSIS-LOO and posterior predictive simulation.
@@ -46,8 +47,9 @@ The distributions it returns are those of the `stats` package. A posterior is an
 20. [Time series: state space models, change points and volatility](#20-time-series-state-space-models-change-points-and-volatility)
 21. [Gaussian processes](#21-gaussian-processes)
 22. [Variational inference](#22-variational-inference)
-23. [Accuracy and validation](#23-accuracy-and-validation)
-24. [Quick reference](#24-quick-reference)
+23. [Mixture models](#23-mixture-models)
+24. [Accuracy and validation](#24-accuracy-and-validation)
+25. [Quick reference](#25-quick-reference)
 
 ## 1. Setup
 
@@ -1672,6 +1674,7 @@ The building blocks:
   - **Continuous:** `lp_normal`, `lp_lognormal`, `lp_student_t`, `lp_cauchy`, `lp_exponential`, `lp_gamma`, `lp_beta`.
   - **Counts:** `lp_poisson_log`, `lp_binomial_logit`, `lp_neg_binomial_2_log`.
   - **Multivariate:** `lp_multi_normal_cholesky`, vectorized over the rows of a data matrix, and `lp_lkj_cholesky`.
+  - **Per observation:** every `lp_X` above except the LKJ density has `lp_X_pointwise`, which returns the 1 x n row of the observations' terms instead of their sum. `lp_mixture` combines such rows into the log density of a mixture (section 23).
 
 Write the likelihood over whole rows of data: a linear predictor is one `tensor_matmul` of the coefficients with the transposed design matrix, not one operation per observation. A model then has a few dozen graph nodes, whatever the number of observations.
 
@@ -2170,7 +2173,198 @@ The log-Gaussian Cox process of section 21 has 115 parameters, and NUTS takes 5 
 
 **k̂:** above 0.7 for all three. In 115 dimensions a normal is far from the posterior in the tails, even when the summaries look close. Full-rank ADVI is good for a quick first picture, or for starting NUTS, but not as the final answer.
 
-## 23. Accuracy and validation
+## 23. Mixture models
+
+A mixture model says that every observation comes from one of K groups, its component, without saying which:
+
+  p(x) = Σ_k w_k N(x | μ_k, Σ_k).
+
+The weights w_k are the shares of the components. Mixtures find subpopulations (two kinds of geyser eruption, groups of galaxies). They cluster data with honest uncertainty about which observation belongs where. And they describe densities of any shape. The package has two tools:
+- **`bayes_mixture`:** mixtures of multivariate normals with conjugate priors, sampled by Gibbs sampling. The number of components is fixed (a finite mixture) or left open (a Dirichlet process).
+- **`lp_mixture`:** the log density of a mixture of any components, for your own tensor models and NUTS (section 19).
+
+For maximum-likelihood fits by EM, see `gmm_fit` in the [ML guide](ml_guide.md#gaussian-mixtures).
+
+### The model and the sampler
+
+Every component is a multivariate normal with its own mean and full covariance matrix. Its prior is the conjugate normal-inverse-Wishart distribution of section 7:
+
+  Σ_k ~ Inverse-Wishart(ν, Ψ),   μ_k | Σ_k ~ N(m, Σ_k / κ).
+
+The weights depend on the kind of mixture:
+- **A finite mixture (`kind = .Finite`, the default):** K = `components`, with weights ~ Dirichlet(α, ..., α).
+- **A Dirichlet process (`.Dirichlet_Process`):** there is no fixed number of components. Each observation joins an existing cluster with probability proportional to the cluster's size, or starts a new one with probability proportional to the concentration α (the Chinese restaurant process). A priori, n observations then form about α log(1 + n/α) clusters. With `alpha_shape` and `alpha_rate`, α gets a Gamma(shape, rate) prior and is sampled too (Escobar and West 1995).
+
+The fields of `Mixture_Prior` left at zero take mclust's default prior (Fraley and Raftery 2007), scaled to the data:
+- m = the data mean, κ = 0.01, ν = p + 2;
+- Ψ = cov(x) / K^(2/p), where K is the number of components, or for the Dirichlet process the prior expected number of clusters;
+- α = 1.
+
+The prior on the means is vague, but the one on the covariances is not: Ψ sets the size of a typical component, and so how many components the data seem to need.
+
+The sampler is collapsed Gibbs sampling (Neal 2000, algorithm 3). Every sweep reassigns each observation given all the others, with the component parameters integrated out. It then draws the weights, means and covariances given the assignments. The chains start from a sequential assignment in random order and run in parallel, seeded as in `sample` (section 12).
+
+```odin
+res, ok := by.bayes_mixture(x, 2, {components = 2})   // x: n rows of 2 values, row-major
+defer by.mixture_destroy(&res)
+```
+
+The result has S = chains × draws draws. The components of draw s are `offsets[s] ..< offsets[s+1]`:
+- **`weights`, `means`, `covariances`:** the components' parameters, draw after draw.
+- **`log_lik` (S x n) and `log_likelihood` (S):** log p(x_i | draw), for `loo`, `waic` and R-hat.
+- **`occupied` (S):** the number of components with at least one observation. **`alpha` (S):** the concentration.
+- **`rest_weight` (S):** for the Dirichlet process, the weight of all clusters not occupied yet. Their density is the prior predictive.
+- **`co_clustering` (n x n, when `co_clustering = true`):** the posterior probability that two observations share a component.
+
+### Label switching
+
+Swapping the labels of two components does not change the likelihood, so the posterior has K! identical modes. A chain may move between them, and different chains may settle in different ones. Averaging "component 1" over the draws then mixes different components. There are three ways out:
+- **Summaries that ignore labels:**
+  - the density, from `mixture_density` (mean and band) or `mixture_density_draws` (every draw);
+  - the number of occupied components;
+  - co-clustering probabilities;
+  - `log_lik` and LOO.
+- **Relabeling:** `mixture_relabel` permutes the components of every draw of a finite mixture by Stephens' (2000) algorithm. For each draw, it finds the permutation whose classification probabilities are closest to the average ones, and repeats until no permutation changes. Each draw's permutation solves an assignment problem with `optimize.linear_sum_assignment`. Afterwards, `mixture_classify` gives every observation's probability of belonging to each component.
+- **An ordering constraint** in your own model, as below.
+
+### Old Faithful: two kinds of eruption
+
+Old Faithful's 272 eruptions (R's `faithful`): the length of each and the waiting time before it, in minutes. A finite mixture of two components:
+
+```odin
+res, ok := by.bayes_mixture(faithful, 2, {components = 2})
+defer by.mixture_destroy(&res)
+passes, _ := by.mixture_relabel(&res)
+probs, _ := by.mixture_classify(&res)   // n x 2
+defer delete(probs)
+```
+
+Posterior mean [95% interval], next to EM's estimates (`gmm_fit`):
+
+| | long eruptions | EM | short eruptions | EM |
+|---|---|---|---|---|
+| weight | 0.644 [0.585, 0.701] | 0.644 | 0.356 [0.299, 0.415] | 0.356 |
+| length (min) | 4.29 [4.23, 4.35] | 4.29 | 2.04 [1.98, 2.09] | 2.04 |
+| waiting time (min) | 80.0 [79.1, 80.9] | 80.0 | 54.5 [53.3, 55.6] | 54.5 |
+| sd of the length | 0.42 [0.37, 0.46] | 0.41 | 0.27 [0.24, 0.32] | 0.26 |
+| sd of the waiting time | 6.0 [5.4, 6.7] | 6.0 | 5.8 [5.1, 6.8] | 5.8 |
+| correlation | 0.39 [0.26, 0.51] | 0.38 | 0.31 [0.13, 0.48] | 0.29 |
+
+The run took 0.32 s for 4 chains of 2000 sweeps, and relabeling 2 passes. The R-hat of the log-likelihood is 1.000. The groups are well separated, so the posterior means lie close to EM's estimates; the Bayesian fit adds the intervals. The most uncertain eruption, 2.9 minutes after a wait of 63 minutes, is a long one with probability 0.22. PSIS-LOO gives elpd -1141.6 (se 17.1) with p_loo 11.2, the model's 11 parameters.
+
+### How many components? Galaxies
+
+The velocities of 82 galaxies in the Corona Borealis region (Roeder 1990; MASS's `galaxies`), in 1000 km/s. Clusters of galaxies at different distances appear as groups of velocities. How many groups are there? A Dirichlet process lets the data decide. Here α ~ Gamma(2, 4), as in Escobar and West's (1995) analysis of these data:
+
+```odin
+o := by.Mixture_Options {
+    kind          = .Dirichlet_Process,
+    prior         = {alpha_shape = 2, alpha_rate = 4},
+    co_clustering = true,
+}
+res, ok := by.bayes_mixture(velocities, 1, o)
+defer by.mixture_destroy(&res)
+dens, _ := by.mixture_density(&res, []f64{9.5, 16, 19.5, 21, 23, 26, 33})  // mean, 90% band
+defer by.mixture_density_destroy(&dens)
+```
+
+The run took 0.16 s. The number of occupied clusters:
+
+| clusters | ≤ 4 | 5 | 6 | 7 | 8 | 9 | ≥ 10 |
+|---|---|---|---|---|---|---|---|
+| posterior probability | 0.075 | 0.151 | 0.238 | 0.242 | 0.147 | 0.082 | 0.064 |
+
+α's posterior mean is 0.97 [0.32, 1.95]. The posterior predictive density, mean [90% band]:
+
+| velocity | 9.5 | 16 | 19.5 | 21 | 23 | 26 | 33 |
+|---|---|---|---|---|---|---|---|
+| density | 0.043 [0.018, 0.080] | 0.009 [0.002, 0.026] | 0.193 [0.117, 0.270] | 0.111 [0.062, 0.166] | 0.124 [0.086, 0.172] | 0.019 [0.006, 0.036] | 0.012 [0.003, 0.027] |
+
+**Which galaxies belong together?** Turn the co-clustering probabilities into dissimilarities and cluster them with `stats.hclust` (see the [statistics guide](stats_guide.md)):
+
+```odin
+n := res.n
+d := make([]f64, n * (n - 1) / 2)   // 1 - P(same cluster), in hclust's order
+k := 0
+for i in 0 ..< n {for j in i + 1 ..< n {d[k] = 1 - res.co_clustering[i * n + j]; k += 1}}
+tree, _ := st.hclust(d, .Average)
+groups, _ := st.cutree(&tree, 3)
+```
+
+Three groups stand out: 7 slow galaxies (9.2 to 10.4), 72 in the middle (16.1 to 27.0) and 3 fast ones (32.1 to 34.3). The two slowest share a cluster with probability 0.96. Finer cuts split off two galaxies at 16.1 to 16.2, and then divide the middle group near 21. The six or seven clusters of the posterior come mostly from the broad middle group, which several normals describe better than one. Read the number of clusters as a description of the density's shape, not as a count of physical groups: it depends on α and Ψ.
+
+The count of small clusters changes slowly from sweep to sweep. Its R-hat is 1.02, and its bulk effective sample size 160 of 4000 draws, so run more draws for final numbers.
+
+**Finite mixtures by LOO.** PSIS-LOO of finite mixtures with 2 to 6 components, against the Dirichlet process (elpd -209.0, se 9.4, p_loo 11.0):
+
+| components | elpd_loo (se) | difference to the DP (se) | p_loo | R-hat of the log-likelihood |
+|---|---|---|---|---|
+| 2 | -232.8 (12.9) | -23.8 (7.4) | 16.6 | 1.18 |
+| 3 | -218.2 (9.6) | -9.2 (2.9) | 13.8 | 1.43 |
+| 4 | -208.7 (9.5) | 0.4 (1.7) | 9.1 | 1.00 |
+| 5 | -208.8 (9.5) | 0.3 (1.0) | 12.0 | 1.02 |
+| 6 | -209.0 (9.4) | 0.0 (1.2) | 13.6 | 1.00 |
+
+Two or three components are clearly too few. From four on, the predictions are as good as the Dirichlet process's. With too few components, the chains also disagree (R-hat 1.18 and 1.43): several ways of merging the groups fit about equally badly, and each chain settles in one of them. Check the R-hat of `log_likelihood` before you trust a finite mixture.
+
+### Mixtures in your own models: `lp_mixture`
+
+`lp_mixture(log_weights, terms)` is the log density Σ_i log Σ_k w_k p_k(y_i) for any components:
+- **`log_weights`:** a 1 x K row, such as the log of a `Simplex` parameter.
+- **`terms[k]`:** a 1 x n row with each observation's log density under component k, from an `lp_X_pointwise` (section 19).
+
+The sum over components is a log-sum-exp per observation (the tensor package's `tensor_logsumexp_dim1`), exact and with a GPU kernel. An `Ordered` parameter for the means removes label switching. The Old Faithful waiting times with two components and the prior of `bayes_mixture`:
+
+```odin
+Mix :: struct {
+    y:               []f64,
+    m0, kappa, a, b: f64,   // from res.prior of bayes_mixture: m, κ, ν/2, Ψ/2
+}
+
+mix_model :: proc(p: ^tn.Tensor, data: rawptr) -> ^tn.Tensor {
+    d := (^Mix)(data)
+    k :: by.const_fill
+    w := tn.tensor_slice_cols(p, 0, 2)
+    terms: [2]^tn.Tensor
+    lp := k(p, 0)
+    for j in 0 ..< 2 {
+        mu := tn.tensor_slice_cols(p, 2 + j, 1)
+        s2 := tn.tensor_slice_cols(p, 4 + j, 1)
+        sd := tn.tensor_sqrt(s2)
+        // μ | σ² ~ N(m0, σ² / κ), σ² ~ Inverse-Gamma(a, b)
+        lp = tn.tensor_add(lp, by.lp_normal(mu, k(p, d.m0), tn.tensor_scale(sd, 1 / math.sqrt(d.kappa))))
+        lp = tn.tensor_add(lp, tn.tensor_scale(tn.tensor_log(s2), -(d.a + 1)))
+        lp = tn.tensor_sub(lp, tn.tensor_scale(tn.tensor_div(k(p, 1), s2), d.b))
+        terms[j] = by.lp_normal_pointwise(by.const_row(p, d.y), mu, sd)
+    }
+    return tn.tensor_add(lp, by.lp_mixture(tn.tensor_log(w), terms[:]))
+}
+
+layout, _ := by.param_layout([]by.Param {
+    {name = "w", constraint = .Simplex, size = 2},
+    {name = "mu", constraint = .Ordered, size = 2},
+    {name = "s2", constraint = .Positive, size = 2},
+})
+defer by.param_layout_destroy(&layout)
+prob := by.Tensor_Problem{mix_model, &data, &layout}
+// start near the two groups: w, μ_1, log(μ_2 - μ_1), log σ_1², log σ_2²
+init := []f64{0, 55, math.ln(f64(25)), math.ln(f64(30)), math.ln(f64(30))}
+res, ok := by.sample(by.tensor_log_density, &prob, layout.dim, {has_gradient = true, init = init})
+```
+
+| | weight of the short waits | mean waits | time |
+|---|---|---|---|
+| NUTS with `lp_mixture` | 0.361 | 54.60, 80.07 | 1.43 s |
+| `bayes_mixture` | 0.362 | 54.60, 80.07 | 0.22 s |
+
+There were no divergences, and both agree with importance sampling of the exact posterior (section 24). The starting point matters: from random starts a chain can put both means in one group, a poor local mode. Use `lp_mixture` where `bayes_mixture` does not reach:
+- components that are not normal (Poisson counts with `lp_poisson_log_pointwise`, heavy tails with `lp_student_t_pointwise`);
+- regressions with coefficients per component;
+- mixtures inside larger models.
+
+**What it costs.** A sweep of `bayes_mixture` costs O(n K p²), plus O(p³) whenever an observation moves. Thousands of observations in a few dimensions take seconds. The components always have full covariance matrices.
+
+## 24. Accuracy and validation
 
 Everything was compared with mpmath at 40 digits, using the closed forms of the models (Murphy's "Conjugate Bayesian analysis of the Gaussian distribution", Gelman et al.'s *Bayesian Data Analysis*). The data were the series of this guide.
 
@@ -2307,7 +2501,7 @@ The interval integrals evaluate the noncentral t density far in its tails, where
 `bayes_glm2_test` checks these, the horseshoe and Pastes without sampler warnings at target acceptance 0.99, and `ok = false` for invalid input.
 
 **Log densities as tensor graphs and constrained parameters:**
-- **The `lp_*` log densities:** their values match the `stats` package's within 1e-15, with broadcast scalars and over rows. Their gradients from `tensor_backward` match central differences within 1.4e-9. Log odds of ±25 are included, where softplus is now exact.
+- **The `lp_*` log densities:** their values match the `stats` package's within 1e-15, with broadcast scalars and over rows. Their gradients from `tensor_backward` match central differences within 1.4e-9. Log odds of ±25 are included, where softplus must be exact.
 - **Against hand-written code:** a Student t regression (stackloss) and Pastes' crossed intercepts, written as tensor models with `gather` and with a one-hot product, reproduce `bayes_glm_log_density` and its hand-written gradient at B10's reference points within 2e-15. A multivariate normal model of three Swiss variables with LKJ correlations matches the `stats` densities within 4e-16.
 - **Every constraint:**
   - values → x → values round trips within 1e-15;
@@ -2393,7 +2587,17 @@ The interval integrals evaluate the noncentral t density far in its tails, where
 
 `bayes_vi_test` checks these, the funnel's k̂ and unconverged L-BFGS, Pathfinder's independence from the number of threads, `sample` and `bayes_glm` with the `Variational` sampler, and `ok = false` for invalid input.
 
-## 24. Quick reference
+**Mixture models:**
+- **Exact posteriors:** 10-observation subsets of the galaxies (1-D) and of Old Faithful (2-D) were checked for four models: finite mixtures of 2 and 3 components, and Dirichlet processes with α = 1 and with α ~ Gamma(2, 4).
+  - **The reference:** enumerating all 115,975 partitions of the 10 observations gives the exact posterior, from 30-digit marginal likelihoods and, for the gamma prior on α, mpmath quadrature over α.
+  - **The result:** the Gibbs sampler's probabilities of the number of occupied components, posterior predictive densities and E[α] are within 1.7 Monte Carlo standard errors of it. The co-clustering probabilities are within 0.006, and the default prior equals the reference's.
+- **Old Faithful waiting times, 2 components:** the Gibbs sampler, and NUTS on the `lp_mixture` model of section 23, agree with importance sampling with 1,000,000 draws (effective sample size 608,000) within 1.2 Monte Carlo standard errors. The quantities compared are the weights, means, standard deviations and densities at three points.
+- **`lp_mixture`:** its value is within 2e-16 of a scalar log-sum-exp, and its gradient within 5e-9 of central differences.
+- **Relabeling:** on 300 draws of a 3-component mixture of the galaxies with randomly permuted labels, `mixture_relabel` gives the same permutations as a Python port of Stephens' algorithm and puts all 300 draws in one order.
+
+`bayes_mixture_test` checks these, the independence from the number of threads, and `ok = false` for invalid input. The EM fits, the adjusted Rand index and the linear assignment are checked in `ml_mixture_reference_test` (see the [ML guide](ml_guide.md#gaussian-mixtures)).
+
+## 25. Quick reference
 
 ### Conjugate models
 
@@ -2602,6 +2806,8 @@ The `plot` package draws them: `trace_png` and `rank_png` (one coordinate of a `
 | `lp_normal`, `lp_lognormal`, `lp_student_t`, `lp_cauchy`, `lp_exponential`, `lp_gamma`, `lp_beta` | log densities summed over a row (y, then the parameters) |
 | `lp_poisson_log(k, eta)`, `lp_binomial_logit(k, trials, eta)`, `lp_neg_binomial_2_log(k, eta, phi)` | log probabilities of counts |
 | `lp_multi_normal_cholesky(y, d, mu, L)`, `lp_lkj_cholesky(L, d, eta)` | multivariate normal rows, LKJ prior |
+| `lp_X_pointwise` (all of the above but `lp_lkj_cholesky`) | the 1 x n row of the observations' terms |
+| `lp_mixture(log_weights, terms)` | the log density of a mixture (section 23) |
 
 | Type | Fields |
 |---|---|
@@ -2685,6 +2891,33 @@ The `plot` package draws them: `trace_png` and `rank_png` (one coordinate of a `
 | `elbo`, `k_hat`, `converged` | the ELBO estimate, the Pareto k̂, the convergence test |
 | `iterations`, `evaluations`, `eta` | work done; stochastic ADVI's step size |
 | `path_elbo`, `path_iteration` | Pathfinder: per path, -Inf where a path failed |
+
+### Mixture models
+
+| Procedure | Returns |
+|---|---|
+| `bayes_mixture(x, dim, options = Mixture_Options{}, allocator)` | `(Mixture_Result, ok)`; free with `mixture_destroy` |
+| `mixture_density(r, points, prob = 0.9, allocator)` | `(Mixture_Density{mean, lower, upper}, ok)`: the posterior predictive density and the central band at the rows of points; free with `mixture_density_destroy` |
+| `mixture_density_draws(r, points, allocator)` | `(dens, ok)`: every draw's density, S x m |
+| `mixture_relabel(r, max_iter = 100)` | `(passes, ok)`: Stephens' relabeling of a finite mixture, in place |
+| `mixture_classify(r, allocator)` | `(probs, ok)`: P(z_i = k), n x K, the mean over draws |
+| `lp_mixture(log_weights, terms)`, `lp_mixture_pointwise` | Σ_i log Σ_k w_k p_k(y_i), or its 1 x n terms |
+
+| `Mixture_Options` field | Meaning (zero value) |
+|---|---|
+| `kind` | `.Finite` or `.Dirichlet_Process` (finite) |
+| `components` | K of a finite mixture (required) |
+| `prior` | `Mixture_Prior{mean, kappa, nu, psi, alpha, alpha_shape, alpha_rate}` (mclust's default prior; α = 1; α fixed) |
+| `chains`, `warmup`, `draws` | 4, 1000 (-1: none), 1000 per chain |
+| `co_clustering`, `serial` | accumulate the n x n co-clustering matrix; one thread |
+
+| `Mixture_Result` field | Meaning |
+|---|---|
+| `offsets` | S + 1: draw s has the components `offsets[s] ..< offsets[s+1]` |
+| `weights`, `means`, `covariances` | per component: w, μ (dim values), Σ (dim x dim) |
+| `rest_weight`, `occupied`, `alpha` | per draw: the DP's unoccupied mass, the occupied components, α |
+| `log_lik`, `log_likelihood` | S x n pointwise log-likelihoods and their sums per draw |
+| `co_clustering`, `prior`, `data` | P(z_i = z_j); the prior used; a copy of x |
 
 ### MCMC diagnostics
 

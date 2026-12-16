@@ -138,6 +138,7 @@ _init_centroids_kmeanspp :: proc(
 	k: int,
 	seed: int,
 	allocator: mem.Allocator,
+	indices: []int = nil, // optional: receives the row of every centre
 ) -> l.Matrix(f64) {
 	n_samples := X.rows
 	n_features := X.cols
@@ -148,6 +149,7 @@ _init_centroids_kmeanspp :: proc(
 
 	// Pick first centroid uniformly at random
 	first := int(rand.int63(gen) % i64(n_samples))
+	if indices != nil {indices[0] = first}
 	for f in 0 ..< n_features {
 		centroids.data[0 * n_features + f] = X.data[first * n_features + f]
 	}
@@ -173,6 +175,7 @@ _init_centroids_kmeanspp :: proc(
 		total := 0.0
 		for d in dists {total += d}
 
+		if indices != nil {indices[c] = 0} 	// all points already centres: any row
 		if !(total > 0) {
 			// Fallback: pick any point not already chosen
 			for i in 0 ..< n_samples {
@@ -194,6 +197,7 @@ _init_centroids_kmeanspp :: proc(
 					for f in 0 ..< n_features {
 						centroids.data[c * n_features + f] = X.data[i * n_features + f]
 					}
+					if indices != nil {indices[c] = i}
 					break
 				}
 			}
@@ -211,6 +215,7 @@ _init_centroids_kmeanspp :: proc(
 			for f in 0 ..< n_features {
 				centroids.data[c * n_features + f] = X.data[pick * n_features + f]
 			}
+			if indices != nil {indices[c] = pick}
 		}
 
 		delete(dists, context.temp_allocator)

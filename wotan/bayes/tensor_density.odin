@@ -296,28 +296,35 @@ _ones_upper :: proc(like: ^tn.Tensor, rows, cols: int, inclusive: bool) -> ^tn.T
 }
 
 // ---------------------------------------------------------------------------
-// log densities, summed over a row; 1 x 1 arguments are broadcast
+// log densities. lp_X is the sum over a row of observations; lp_X_pointwise
+// gives the 1 x n row of the observations' terms (for mixtures, lp_mixture,
+// or pointwise log-likelihoods). 1 x 1 arguments are broadcast.
 
 LOG_SQRT_2PI :: 0.91893853320467274178
 
-lp_normal :: proc(y, mu, sigma: ^tn.Tensor) -> ^tn.Tensor {
+lp_normal_pointwise :: proc(y, mu, sigma: ^tn.Tensor) -> ^tn.Tensor {
 	n := _cols(y, mu, sigma)
 	s := broadcast(sigma, n)
 	z := tn.tensor_div(tn.tensor_sub(broadcast(y, n), broadcast(mu, n)), s)
-	lp := tn.tensor_add(
-		tn.tensor_sum(tn.tensor_log(s)),
-		tn.tensor_scale(tn.tensor_sum(_sq(z)), 0.5),
-	)
-	return _add_c(tn.tensor_neg(lp), -f64(n) * LOG_SQRT_2PI)
+	t := tn.tensor_add(tn.tensor_log(s), tn.tensor_scale(_sq(z), 0.5))
+	return _add_c(tn.tensor_neg(t), -LOG_SQRT_2PI)
+}
+
+lp_normal :: proc(y, mu, sigma: ^tn.Tensor) -> ^tn.Tensor {
+	return tn.tensor_sum(lp_normal_pointwise(y, mu, sigma))
+}
+
+lp_lognormal_pointwise :: proc(y, mu, sigma: ^tn.Tensor) -> ^tn.Tensor {
+	n := _cols(y, mu, sigma)
+	ly := tn.tensor_log(broadcast(y, n))
+	return tn.tensor_sub(lp_normal_pointwise(ly, mu, sigma), ly)
 }
 
 lp_lognormal :: proc(y, mu, sigma: ^tn.Tensor) -> ^tn.Tensor {
-	n := _cols(y, mu, sigma)
-	ly := tn.tensor_log(broadcast(y, n))
-	return tn.tensor_sub(lp_normal(ly, mu, sigma), tn.tensor_sum(ly))
+	return tn.tensor_sum(lp_lognormal_pointwise(y, mu, sigma))
 }
 
-lp_student_t :: proc(y, nu, mu, sigma: ^tn.Tensor) -> ^tn.Tensor {
+lp_student_t_pointwise :: proc(y, nu, mu, sigma: ^tn.Tensor) -> ^tn.Tensor {
 	n := _cols(y, nu, mu, sigma)
 	v, s := broadcast(nu, n), broadcast(sigma, n)
 	z := tn.tensor_div(tn.tensor_sub(broadcast(y, n), broadcast(mu, n)), s)
@@ -328,11 +335,14 @@ lp_student_t :: proc(y, nu, mu, sigma: ^tn.Tensor) -> ^tn.Tensor {
 	)
 	t = tn.tensor_sub(t, tn.tensor_scale(tn.tensor_log(tn.tensor_scale(v, math.PI)), 0.5))
 	t = tn.tensor_sub(t, tn.tensor_log(s))
-	t = tn.tensor_sub(t, tn.tensor_mul(tn.tensor_scale(_add_c(v, 1), 0.5), tn.tensor_log(q)))
-	return tn.tensor_sum(t)
+	return tn.tensor_sub(t, tn.tensor_mul(tn.tensor_scale(_add_c(v, 1), 0.5), tn.tensor_log(q)))
 }
 
-lp_cauchy :: proc(y, mu, sigma: ^tn.Tensor) -> ^tn.Tensor {
+lp_student_t :: proc(y, nu, mu, sigma: ^tn.Tensor) -> ^tn.Tensor {
+	return tn.tensor_sum(lp_student_t_pointwise(y, nu, mu, sigma))
+}
+
+lp_cauchy_pointwise :: proc(y, mu, sigma: ^tn.Tensor) -> ^tn.Tensor {
 	n := _cols(y, mu, sigma)
 	s := broadcast(sigma, n)
 	z := tn.tensor_div(tn.tensor_sub(broadcast(y, n), broadcast(mu, n)), s)
@@ -340,26 +350,38 @@ lp_cauchy :: proc(y, mu, sigma: ^tn.Tensor) -> ^tn.Tensor {
 		tn.tensor_log(tn.tensor_scale(s, math.PI)),
 		tn.tensor_log(_add_c(_sq(z), 1)),
 	)
-	return tn.tensor_neg(tn.tensor_sum(t))
+	return tn.tensor_neg(t)
+}
+
+lp_cauchy :: proc(y, mu, sigma: ^tn.Tensor) -> ^tn.Tensor {
+	return tn.tensor_sum(lp_cauchy_pointwise(y, mu, sigma))
 }
 
 // rate λ: λ e^(-λ y)
-lp_exponential :: proc(y, rate: ^tn.Tensor) -> ^tn.Tensor {
+lp_exponential_pointwise :: proc(y, rate: ^tn.Tensor) -> ^tn.Tensor {
 	n := _cols(y, rate)
 	r := broadcast(rate, n)
-	return tn.tensor_sum(tn.tensor_sub(tn.tensor_log(r), tn.tensor_mul(r, broadcast(y, n))))
+	return tn.tensor_sub(tn.tensor_log(r), tn.tensor_mul(r, broadcast(y, n)))
+}
+
+lp_exponential :: proc(y, rate: ^tn.Tensor) -> ^tn.Tensor {
+	return tn.tensor_sum(lp_exponential_pointwise(y, rate))
 }
 
 // shape a, rate b
-lp_gamma :: proc(y, shape, rate: ^tn.Tensor) -> ^tn.Tensor {
+lp_gamma_pointwise :: proc(y, shape, rate: ^tn.Tensor) -> ^tn.Tensor {
 	n := _cols(y, shape, rate)
 	a, b, x := broadcast(shape, n), broadcast(rate, n), broadcast(y, n)
 	t := tn.tensor_sub(tn.tensor_mul(a, tn.tensor_log(b)), tn.tensor_lgamma(a))
 	t = tn.tensor_add(t, tn.tensor_mul(_add_c(a, -1), tn.tensor_log(x)))
-	return tn.tensor_sum(tn.tensor_sub(t, tn.tensor_mul(b, x)))
+	return tn.tensor_sub(t, tn.tensor_mul(b, x))
 }
 
-lp_beta :: proc(y, a, b: ^tn.Tensor) -> ^tn.Tensor {
+lp_gamma :: proc(y, shape, rate: ^tn.Tensor) -> ^tn.Tensor {
+	return tn.tensor_sum(lp_gamma_pointwise(y, shape, rate))
+}
+
+lp_beta_pointwise :: proc(y, a, b: ^tn.Tensor) -> ^tn.Tensor {
 	n := _cols(y, a, b)
 	p, q, x := broadcast(a, n), broadcast(b, n), broadcast(y, n)
 	t := tn.tensor_mul(_add_c(p, -1), tn.tensor_log(x))
@@ -368,40 +390,52 @@ lp_beta :: proc(y, a, b: ^tn.Tensor) -> ^tn.Tensor {
 		tn.tensor_mul(_add_c(q, -1), tn.tensor_log(tn.tensor_sub(const_fill(x, 1, n), x))),
 	)
 	t = tn.tensor_add(t, tn.tensor_lgamma(tn.tensor_add(p, q)))
-	return tn.tensor_sum(tn.tensor_sub(t, tn.tensor_add(tn.tensor_lgamma(p), tn.tensor_lgamma(q))))
+	return tn.tensor_sub(t, tn.tensor_add(tn.tensor_lgamma(p), tn.tensor_lgamma(q)))
+}
+
+lp_beta :: proc(y, a, b: ^tn.Tensor) -> ^tn.Tensor {
+	return tn.tensor_sum(lp_beta_pointwise(y, a, b))
 }
 
 // Poisson counts k at log rates eta
-lp_poisson_log :: proc(k: []f64, eta: ^tn.Tensor) -> ^tn.Tensor {
+lp_poisson_log_pointwise :: proc(k: []f64, eta: ^tn.Tensor) -> ^tn.Tensor {
 	n := len(k)
 	e := broadcast(eta, n)
-	c := 0.0
-	for v in k {c -= st.log_gamma(v + 1)}
+	c := make([]f64, n, context.temp_allocator)
+	for v, i in k {c[i] = -st.log_gamma(v + 1)}
 	t := tn.tensor_sub(tn.tensor_mul(const_row(e, k), e), tn.tensor_exp(e))
-	return _add_c(tn.tensor_sum(t), c)
+	return tn.tensor_add(t, const_row(e, c))
+}
+
+lp_poisson_log :: proc(k: []f64, eta: ^tn.Tensor) -> ^tn.Tensor {
+	return tn.tensor_sum(lp_poisson_log_pointwise(k, eta))
 }
 
 // k successes in trials at log odds eta
-lp_binomial_logit :: proc(k, trials: []f64, eta: ^tn.Tensor) -> ^tn.Tensor {
+lp_binomial_logit_pointwise :: proc(k, trials: []f64, eta: ^tn.Tensor) -> ^tn.Tensor {
 	n := len(k)
 	e := broadcast(eta, n)
-	c := 0.0
-	for v, i in k {c += st.log_gamma(trials[i] + 1) - st.log_gamma(v + 1) - st.log_gamma(trials[i] - v + 1)}
+	c := make([]f64, n, context.temp_allocator)
+	for v, i in k {c[i] = st.log_gamma(trials[i] + 1) - st.log_gamma(v + 1) - st.log_gamma(trials[i] - v + 1)}
 	t := tn.tensor_sub(
 		tn.tensor_mul(const_row(e, k), e),
 		tn.tensor_mul(const_row(e, trials), tn.tensor_softplus(e)),
 	)
-	return _add_c(tn.tensor_sum(t), c)
+	return tn.tensor_add(t, const_row(e, c))
+}
+
+lp_binomial_logit :: proc(k, trials: []f64, eta: ^tn.Tensor) -> ^tn.Tensor {
+	return tn.tensor_sum(lp_binomial_logit_pointwise(k, trials, eta))
 }
 
 // negative binomial counts k with log means eta and dispersion phi (NB2:
 // variance μ + μ²/φ)
-lp_neg_binomial_2_log :: proc(k: []f64, eta, phi: ^tn.Tensor) -> ^tn.Tensor {
+lp_neg_binomial_2_log_pointwise :: proc(k: []f64, eta, phi: ^tn.Tensor) -> ^tn.Tensor {
 	n := len(k)
 	e, f := broadcast(eta, n), broadcast(phi, n)
 	kk := const_row(e, k)
-	c := 0.0
-	for v in k {c -= st.log_gamma(v + 1)}
+	c := make([]f64, n, context.temp_allocator)
+	for v, i in k {c[i] = -st.log_gamma(v + 1)}
 	t := tn.tensor_sub(tn.tensor_lgamma(tn.tensor_add(kk, f)), tn.tensor_lgamma(f))
 	t = tn.tensor_add(t, tn.tensor_mul(f, tn.tensor_log(f)))
 	t = tn.tensor_sub(
@@ -409,13 +443,17 @@ lp_neg_binomial_2_log :: proc(k: []f64, eta, phi: ^tn.Tensor) -> ^tn.Tensor {
 		tn.tensor_mul(tn.tensor_add(f, kk), tn.tensor_log(tn.tensor_add(f, tn.tensor_exp(e)))),
 	)
 	t = tn.tensor_add(t, tn.tensor_mul(kk, e))
-	return _add_c(tn.tensor_sum(t), c)
+	return tn.tensor_add(t, const_row(e, c))
+}
+
+lp_neg_binomial_2_log :: proc(k: []f64, eta, phi: ^tn.Tensor) -> ^tn.Tensor {
+	return tn.tensor_sum(lp_neg_binomial_2_log_pointwise(k, eta, phi))
 }
 
 // The multivariate normal density of the rows of y (n x d, row-major) with
 // mean mu (1 x d) and covariance L Lᵀ, L (1 x d², row-major) lower
-// triangular; vectorized over the n rows
-lp_multi_normal_cholesky :: proc(y: []f64, d: int, mu, L: ^tn.Tensor) -> ^tn.Tensor {
+// triangular; vectorized over the n rows (pointwise: a 1 x n row)
+lp_multi_normal_cholesky_pointwise :: proc(y: []f64, d: int, mu, L: ^tn.Tensor) -> ^tn.Tensor {
 	n := len(y) / d
 	assert(
 		n * d == len(y) && mu.data.cols == d && L.data.cols == d * d,
@@ -423,7 +461,7 @@ lp_multi_normal_cholesky :: proc(y: []f64, d: int, mu, L: ^tn.Tensor) -> ^tn.Ten
 	)
 	zs := make([]^tn.Tensor, d, context.temp_allocator)
 	col := make([]f64, n, context.temp_allocator)
-	lp := const_fill(mu, -f64(n * d) * LOG_SQRT_2PI)
+	lp := const_fill(mu, -f64(d) * LOG_SQRT_2PI, n)
 	for i in 0 ..< d {
 		for r in 0 ..< n {col[r] = y[r * d + i]}
 		res := tn.tensor_sub(const_row(mu, col), broadcast(tn.tensor_slice_cols(mu, i, 1), n))
@@ -437,13 +475,50 @@ lp_multi_normal_cholesky :: proc(y: []f64, d: int, mu, L: ^tn.Tensor) -> ^tn.Ten
 		zs[i] = tn.tensor_div(res, broadcast(lii, n))
 		lp = tn.tensor_sub(
 			lp,
-			tn.tensor_add(
-				tn.tensor_scale(tn.tensor_sum(_sq(zs[i])), 0.5),
-				tn.tensor_scale(tn.tensor_log(lii), f64(n)),
-			),
+			tn.tensor_add(tn.tensor_scale(_sq(zs[i]), 0.5), broadcast(tn.tensor_log(lii), n)),
 		)
 	}
 	return lp
+}
+
+lp_multi_normal_cholesky :: proc(y: []f64, d: int, mu, L: ^tn.Tensor) -> ^tn.Tensor {
+	return tn.tensor_sum(lp_multi_normal_cholesky_pointwise(y, d, mu, L))
+}
+
+// The log density of a finite mixture, Σ_i log Σ_k w_k p_k(y_i), from the
+// log weights (1 x K, such as tensor_log of a Simplex parameter) and every
+// component's pointwise log densities terms[k] (1 x n each, an
+// lp_*_pointwise of the observations under component k). The sum over
+// components is a log-sum-exp per observation (exact gradients, no
+// overflow). The component parameters are not identified by the likelihood
+// alone (label switching): order them, for instance by an Ordered mean.
+lp_mixture :: proc(log_weights: ^tn.Tensor, terms: []^tn.Tensor) -> ^tn.Tensor {
+	return tn.tensor_sum(lp_mixture_pointwise(log_weights, terms))
+}
+
+// log Σ_k w_k p_k(y_i) for every observation: a 1 x n row
+lp_mixture_pointwise :: proc(log_weights: ^tn.Tensor, terms: []^tn.Tensor) -> ^tn.Tensor {
+	k := len(terms)
+	assert(
+		k >= 1 && log_weights.data.rows == 1 && log_weights.data.cols == k,
+		"lp_mixture: one row of terms per weight",
+	)
+	n := terms[0].data.cols
+	for t in terms {
+		assert(
+			t.data.rows == 1 && t.data.cols == n,
+			"lp_mixture: terms must be rows of equal length",
+		)
+	}
+	// columns log w_k + terms[k] (n x 1), side by side as an n x K block
+	cols := make([]^tn.Tensor, k, context.temp_allocator)
+	for t, j in terms {
+		wj := broadcast(tn.tensor_slice_cols(log_weights, j, 1), n)
+		cols[j] = tn.tensor_transpose(tn.tensor_add(t, wj))
+	}
+	block := cols[0] if k == 1 else tn.tensor_concat(cols, 1)
+	lse := tn.tensor_logsumexp_dim1(block, k) // n x 1
+	return tn.tensor_reshape(lse, {1, n, 1, 1})
 }
 
 // The LKJ(eta) density of the Cholesky factor L (1 x d², row-major) of a

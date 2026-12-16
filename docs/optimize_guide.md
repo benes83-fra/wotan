@@ -1,6 +1,6 @@
 # The `optimize` package: a user guide
 
-`wotan/optimize` holds Wotan's numerical solvers. It finds roots and minima of functions of one variable, runs Newton's method on smooth objectives with known derivatives, computes Hessians by finite differences, and minimises without derivatives by Nelder–Mead. It also contains L-BFGS, nonlinear least squares and calibration, and the optimisers that train neural networks. The other packages are built on it: the statistics package fits its maximum-likelihood models with `newton_maximize` and finds the noncentrality limits of its effect-size intervals with `find_root_monotone`, and the ARIMA-type and Holt–Winters fits use `nelder_mead`.
+`wotan/optimize` holds Wotan's numerical solvers. It finds roots and minima of functions of one variable, runs Newton's method on smooth objectives with known derivatives, computes Hessians by finite differences, minimises without derivatives by Nelder–Mead, and solves assignment problems. It also contains L-BFGS, nonlinear least squares and calibration, and the optimisers that train neural networks. The other packages are built on it: the statistics package fits its maximum-likelihood models with `newton_maximize` and finds the noncentrality limits of its effect-size intervals with `find_root_monotone`, and the ARIMA-type and Holt–Winters fits use `nelder_mead`.
 
 This guide covers the general-purpose solvers, with one worked problem: whether the temperature at launch affected O-ring damage on the space shuttle. It assumes you know basic Odin and have read the [core user guide](core_guide.md). Every example was compiled and run against the current code, and the output shown is the real output.
 
@@ -12,9 +12,10 @@ This guide covers the general-purpose solvers, with one worked problem: whether 
 4. [Hessians from a gradient](#4-hessians-from-a-gradient)
 5. [Functions of one variable: roots and minima](#5-functions-of-one-variable-roots-and-minima)
 6. [Nelder–Mead](#6-neldermead)
-7. [Memory management](#7-memory-management)
-8. [Accuracy and validation](#8-accuracy-and-validation)
-9. [Quick reference](#9-quick-reference)
+7. [Linear assignment](#7-linear-assignment)
+8. [Memory management](#8-memory-management)
+9. [Accuracy and validation](#9-accuracy-and-validation)
+10. [Quick reference](#10-quick-reference)
 
 ## 1. Setup
 
@@ -221,11 +222,34 @@ difference to Newton: 2.4e-07, 3.5e-09
 
 It returns the best vertex (allocated in `allocator`), f there, and whether it converged: the values at the vertices differ by less than `tol` (default 1e-8) and, with `xtol > 0`, every vertex is within `xtol` of the best one in every coordinate. Without `xtol`, a flat spread of values can stop the search on a ridge far from the minimum. `tol` is absolute: scale it to the size of f, because a spread below f's rounding error (about 2e-16 · |f|) is never reached and the run then uses all `max_iter` iterations (default 1000). At the end of the budget it still returns its best vertex. As above, Nelder–Mead reaches the minimum less precisely than Newton's method; restarting from its result with a fresh simplex often gains a few digits, and the ARIMA fits do so.
 
-## 7. Memory management
+## 7. Linear assignment
 
-Only `nelder_mead` returns memory: free its point with `delete`. The other solvers write into slices you pass (`x`, `hess`) and use `context.temp_allocator` for their work space, which they give back before returning. Your procedures can use the temporary allocator too; in a long loop, clear it with `free_all(context.temp_allocator)` between solves. Results of `lbfgs_minimize`, `least_squares` and `calibrate` are covered in the [ML guide](ml_guide.md#minimising-your-own-function-with-l-bfgs).
+`linear_sum_assignment(cost, rows, cols, maximize, allocator)` solves the assignment problem, as SciPy's function of the same name: given a `rows x cols` cost matrix (row-major), pair rows with columns, each at most once, so that the total cost of the `min(rows, cols)` pairs is smallest (largest with `maximize = true`). It returns `col_for_row`, the column of every row, with -1 for the rows left out when there are more rows than columns. The algorithm is the shortest augmenting path method that SciPy uses (Crouse 2016), O(n³) for an n x n matrix.
 
-## 8. Accuracy and validation
+A common use is to match the labels of a clustering to known classes. A Gaussian mixture fitted to the iris measurements (see the [ML guide](ml_guide.md#gaussian-mixtures)) numbers its three clusters arbitrarily. Which cluster is which species? Count the points of every cluster and species, and choose the pairing with the most points in agreement:
+
+```odin
+// counts[c * 3 + s]: points of cluster c and species s
+counts: [9]f64
+for c, i in g.labels {counts[c * 3 + species_of[i]] += 1}
+species, ok := optim.linear_sum_assignment(counts[:], 3, 3, maximize = true)
+defer delete(species)
+matched := 0.0
+for s, c in species {matched += counts[c * 3 + s]}
+fmt.printfln("cluster -> species %v, %v of 150 points agree", species, matched)
+```
+
+```
+cluster -> species [0, 2, 1], 145 of 150 points agree
+```
+
+A cost of +Inf (-Inf when maximizing) forbids a pair. `ok` is false when the sizes do not match, for a NaN, or when no complete assignment avoids the forbidden pairs. The Bayesian mixtures use it to relabel their components (see the [Bayesian statistics guide](bayes_guide.md#label-switching)).
+
+## 8. Memory management
+
+`nelder_mead` and `linear_sum_assignment` return memory: free the point or the assignment with `delete`. The other solvers write into slices you pass (`x`, `hess`) and use `context.temp_allocator` for their work space, which they give back before returning. Your procedures can use the temporary allocator too; in a long loop, clear it with `free_all(context.temp_allocator)` between solves. Results of `lbfgs_minimize`, `least_squares` and `calibrate` are covered in the [ML guide](ml_guide.md#minimising-your-own-function-with-l-bfgs).
+
+## 9. Accuracy and validation
 
 The test [`optimize_toolkit_test.odin`](../tests/optimize_toolkit_test.odin) checks the solvers of this guide:
 - **Roots** against 40-digit mpmath: Kepler's equation, a cubic, cos x = x (a decreasing function), ln x from −Inf at 0, eˣ = 10¹⁰ and the decreasing 1.2 − atan x, all to within 4.5e-16. It also checks `x_tol`, the number of evaluations (eˣ = 2 from [−10, 10]), the bisection safeguard on x^(1/9), where plain regula falsi stalls, and every failure case.
@@ -233,9 +257,11 @@ The test [`optimize_toolkit_test.odin`](../tests/optimize_toolkit_test.odin) che
 - **Newton:** Rosenbrock's function from (−1.2, 1) to (1, 1) exactly; logistic and Poisson regressions on a binary covariate against their closed forms (to 2e-16); a step out of the domain; damping where the Hessian is indefinite; the stop procedure; maximising −f gives the same steps as minimising f.
 - **Hessians:** exp(x) sin y + x² y³ against the exact Hessian, 9e-14 with Richardson extrapolation and 1e-11 without.
 
+[`ml_mixture_reference_test.odin`](../tests/ml_mixture_reference_test.odin) checks `linear_sum_assignment` against SciPy and against brute force over every assignment: square, rectangular and maximizing problems from real data, forbidden pairs and an infeasible one. The optimal totals agree to 1.4e-16, and the assignments equal SciPy's wherever the optimum is unique.
+
 The examples above match statsmodels' `Logit` (estimates, standard errors, log-likelihood) and a separate SciPy computation of the profile-likelihood interval. The solvers are also tested through the models built on them: the statistics package's maximum-likelihood regressions, noncentral confidence intervals and meta-analysis estimators (see the [statistics guide](stats_guide.md#43-accuracy-and-validation)), and the ARIMA and Holt–Winters fits ([analytics guide](analytics_guide.md)).
 
-## 9. Quick reference
+## 10. Quick reference
 
 | Task | Procedure |
 |---|---|
@@ -246,6 +272,7 @@ The examples above match statsmodels' `Logit` (estimates, standard errors, log-l
 | Newton's method | `newton_minimize(f, x, user_data, options)`, `newton_maximize(...)` → `Newton_Result{f, iterations, converged, ok}`; `Newton_Options{max_iter, stop}` |
 | Hessian by differences | `hessian_from_gradient(g, x, steps, hess, user_data, richardson = true) -> ok` |
 | derivative-free minimum | `nelder_mead(f, x0, user_data, max_iter = 1000, tol = 1e-8, xtol = 0, allocator) -> (x, f, converged)` |
+| assignment problem | `linear_sum_assignment(cost, rows, cols, maximize = false, allocator) -> (col_for_row, ok)` |
 | L-BFGS, least squares, calibration | `lbfgs_minimize`, `least_squares`, `calibrate` ([ML guide](ml_guide.md#minimising-your-own-function-with-l-bfgs)) |
 | training optimisers | `optimizer_init`, `optimizer_step`, `adam_update`, `lr_cosine`, ... ([neural networks guide](nn_guide.md#6-optimisers-and-training-loops)) |
 | procedure types | `Scalar_Func`, `Newton_Func`, `Newton_Stop`, `Gradient_Func`, `ObjectiveFunc`, `ValueGradFunc` |

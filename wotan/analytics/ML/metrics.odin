@@ -635,3 +635,58 @@ metrics_silhouette_samples :: proc(
 	}
 	return out
 }
+
+// Adjusted Rand index of two clusterings of the same points (sklearn
+// adjusted_rand_score): the Rand index (share of point pairs the two put
+// together or apart alike) corrected for chance, 1 for identical partitions
+// (whatever the label numbers), about 0 for unrelated ones. Labels may be any
+// integers. 1 when both put every point in one cluster or every point alone.
+metrics_adjusted_rand :: proc(labels_true, labels_pred: []int) -> f64 {
+	n := len(labels_true)
+	if len(labels_pred) != n do panic("metrics_adjusted_rand: labels length mismatch")
+	if n < 2 do return 1
+	// contingency table over the distinct labels of each side
+	codes :: proc(v: []int, allocator: mem.Allocator) -> (c: []int, k: int) {
+		m := make(map[int]int, allocator = allocator)
+		defer delete(m)
+		c = make([]int, len(v), allocator)
+		for x, i in v {
+			id, found := m[x]
+			if !found {id = len(m); m[x] = id}
+			c[i] = id
+		}
+		return c, len(m)
+	}
+	a, ka := codes(labels_true, context.temp_allocator)
+	b, kb := codes(labels_pred, context.temp_allocator)
+	table := make([]i64, ka * kb, context.temp_allocator)
+	rows := make([]i64, ka, context.temp_allocator)
+	cols := make([]i64, kb, context.temp_allocator)
+	defer {
+		delete(a, context.temp_allocator)
+		delete(b, context.temp_allocator)
+		delete(table, context.temp_allocator)
+		delete(rows, context.temp_allocator)
+		delete(cols, context.temp_allocator)
+	}
+	for i in 0 ..< n {
+		table[a[i] * kb + b[i]] += 1
+		rows[a[i]] += 1
+		cols[b[i]] += 1
+	}
+	// pair confusion matrix (sklearn pair_confusion_matrix), in exact integers
+	nn := i64(n)
+	sum_sq := i64(0)
+	for v in table {sum_sq += v * v}
+	row_sq, col_sq := i64(0), i64(0)
+	for v in rows {row_sq += v * v}
+	for v in cols {col_sq += v * v}
+	tp := sum_sq - nn
+	fp := col_sq - sum_sq
+	fn := row_sq - sum_sq
+	tn := nn * nn - fp - fn - sum_sq
+	if fn == 0 && fp == 0 do return 1
+	num := 2 * (f64(tp) * f64(tn) - f64(fn) * f64(fp))
+	den := f64(tp + fn) * f64(fn + tn) + f64(tp + fp) * f64(fp + tn)
+	return num / den
+}
