@@ -55,7 +55,9 @@ Vi_Method :: enum {
 Vi_Options :: struct {
 	method:           Vi_Method,
 	draws:            int, // draws returned; 0 = 1000 (Pathfinder without resampling: paths x path_draws)
-	init:             []f64, // the start (ADVI: the first mean); nil = Pathfinder uniform(-2, 2) per path, ADVI zeros
+	init:             []f64, // the start (ADVI: the first mean); nil = Pathfinder uniform(-init_radius, init_radius) per path, ADVI zeros
+	inits:            []f64, // Pathfinder: one start per path instead, paths x dim, row-major
+	init_radius:      f64, // Pathfinder's random starts; 0 = 2
 	has_gradient:     bool, // the log density fills grad; otherwise central differences
 	iterations:       int, // the most L-BFGS iterations (Pathfinder, deterministic ADVI: 0 = 1000) or gradient steps (stochastic: 0 = 10000)
 	serial:           bool, // Pathfinder paths one after another; ADVI draws on the calling thread
@@ -110,9 +112,10 @@ vi_destroy :: proc(r: ^Vi_Result) {
 
 // The normal approximation of the distribution with log density f (up to a
 // constant) over dim coordinates, and draws from it. ok = false for dim < 1,
-// an init or base_draws of the wrong length, a log density that is not
-// finite at the start, or when no Pathfinder path succeeds / the ADVI
-// optimization fails (stochastic: no step size raises the ELBO).
+// an init, inits or base_draws of the wrong length, a negative
+// init_radius, a log density that is not finite at the start, or when no
+// Pathfinder path succeeds / the ADVI optimization fails (stochastic: no
+// step size raises the ELBO).
 variational :: proc(
 	f: Log_Density,
 	data: rawptr,
@@ -126,8 +129,14 @@ variational :: proc(
 	o := options
 	if dim < 1 || f == nil {return {}, false}
 	if o.init != nil && len(o.init) != dim {return {}, false}
+	if !(o.init_radius >= 0) || math.is_inf(o.init_radius) {return {}, false}
+	if o.init_radius == 0 {o.init_radius = 2}
 	if o.draws <= 0 {o.draws = 1000}
 	if o.paths <= 0 {o.paths = 4}
+	if o.inits != nil {
+		if len(o.inits) != o.paths * dim {return {}, false}
+		for v in o.inits {if !_finite1(v) {return {}, false}}
+	}
 	if o.history <= 0 {o.history = 5}
 	if o.elbo_draws <= 0 {o.elbo_draws = 25}
 	if o.path_draws <= 0 {o.path_draws = 1000}
@@ -518,19 +527,11 @@ _pf_iterate :: proc(x, g: []f64, fval: f64, data: rawptr) {
 }
 
 @(private = "file")
-_pf_run :: proc(p: ^_Path, init: []f64) {
+_pf_run :: proc(p: ^_Path, init: []f64, radius: f64) {
 	d := p.d
 	x := make([]f64, d, context.temp_allocator)
 	g := make([]f64, d, context.temp_allocator)
-	start_ok := false
-	for _ in 0 ..< 100 {
-		if init != nil {copy(x, init)} else {for &v in x {v = 4 * rand.float64() - 2}}
-		lp := _logp(p.t, x, g)
-		p.evals += 1
-		if !math.is_nan(lp) && !math.is_inf(lp) && _vi_finite(g) {start_ok = true; break}
-		if init != nil {break}
-	}
-	if !start_ok {p.failed = true; return}
+	if _, ok := _initial(p.t, init, radius, 0, x, g, &p.evals); !ok {p.failed = true; return}
 	neg :: proc(x, grad: []f64, data: rawptr) -> f64 {
 		p := (^_Path)(data)
 		p.evals += 1
@@ -610,11 +611,13 @@ _pathfinder :: proc(
 		slice.fill(p.alpha, 1)
 	}
 	Job :: struct {
-		paths: []_Path,
-		seeds: []u64,
-		init:  []f64,
+		paths:  []_Path,
+		seeds:  []u64,
+		init:   []f64,
+		inits:  []f64,
+		radius: f64,
 	}
-	job := Job{paths, make([]u64, np, context.temp_allocator), o.init}
+	job := Job{paths, make([]u64, np, context.temp_allocator), o.init, o.inits, o.init_radius}
 	for &s in job.seeds {s = rand.uint64()}
 	body :: proc(data: rawptr, begin, end: int) {
 		jb := (^Job)(data)
@@ -622,7 +625,12 @@ _pathfinder :: proc(
 			state := rand.create(jb.seeds[c])
 			context.random_generator = rand.default_random_generator(&state)
 			w.TEMP_GUARD()
-			_pf_run(&jb.paths[c], jb.init)
+			d := jb.paths[c].d
+			_pf_run(
+				&jb.paths[c],
+				jb.inits[c * d:(c + 1) * d] if jb.inits != nil else jb.init,
+				jb.radius,
+			)
 		}
 	}
 	util.parallel_for(np, &job, body, 1 if o.serial else np)

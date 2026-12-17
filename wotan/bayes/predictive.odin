@@ -33,12 +33,13 @@ Glm_New_Data :: struct {
 	more_groups: [][]int, // the same for the further terms, one slice per term (nil = new groups)
 	trials:      []f64, // binomial: trials per row (nil = 1)
 	offset:      []f64, // added to η (nil = 0)
+	zi_x:        []f64, // zero-inflated and hurdle families with predictors of π: m x zi_p, row-major (needed then)
 }
 
 // Draws from the posterior predictive distribution at the m x p row-major
 // predictors x_new: one new observation per row and posterior draw, S x m,
-// row-major. ok = false for sizes that do not match, values not finite or
-// trials below 1. Allocated; delete y_rep.
+// row-major. ok = false for sizes that do not match (zi_x is needed for a
+// model with predictors of π), values not finite or trials below 1. Allocated; delete y_rep.
 bayes_glm_predict :: proc(
 	fit: Bayes_Glm,
 	x_new: []f64,
@@ -61,6 +62,9 @@ bayes_glm_predict :: proc(
 	for v in x_new {if !_finite1(v) {return}}
 	for v in new.offset {if !_finite1(v) {return}}
 	for v in new.trials {if !(v >= 1) || !_finite1(v) {return}}
+	zp := fit.model.zi_p
+	if len(new.zi_x) != m * zp {return}
+	for v in new.zi_x {if !_finite1(v) {return}}
 	return _glm_simulate(fit, x_new, m, new, false, allocator), true
 }
 
@@ -77,12 +81,13 @@ bayes_glm_replicate :: proc(fit: Bayes_Glm, allocator := context.allocator) -> [
 		more_groups = more,
 		trials      = m.trials,
 		offset      = m.offset,
+		zi_x        = m.zi_x,
 	}
 	return _glm_simulate(fit, m.x, m.n, new, true, allocator)
 }
 
-// one draw of y per posterior draw and row; centred: x holds the model's
-// centred predictors
+// one draw of y per posterior draw and row; centred: x (and new.zi_x) hold
+// the model's centred predictors
 @(private = "file")
 _glm_simulate :: proc(
 	fit: Bayes_Glm,
@@ -125,6 +130,8 @@ _glm_simulate :: proc(
 		u_new[ti] = make([]f64, n_new[ti] * t.d, ta)
 	}
 	xr := make([]f64, p, ta)
+	zp := mod.zi_p
+	zr := make([]f64, zp, ta)
 	for s in 0 ..< S {
 		d := fit.draws[s * fit.q:(s + 1) * fit.q]
 		for &t, ti in fit.terms {
@@ -186,7 +193,8 @@ _glm_simulate :: proc(
 					mod.family == .Zero_Inflated_Negative_Binomial ||
 					mod.family == .Hurdle_Negative_Binomial
 				phi := d[fit.aux_index] if nb else 0
-				if rand.float64() < d[fit.zi_index] {
+				for j in 0 ..< zp {zr[j] = new.zi_x[i * zp + j] + (mod.zi_x_mean[j] if centred else 0)}
+				if rand.float64() < _glm_zi_natural(&fit, d, zr) {
 					y = 0
 				} else if mod.family == .Hurdle_Poisson ||
 				   mod.family == .Hurdle_Negative_Binomial {
@@ -221,17 +229,8 @@ bayes_glm_prior :: proc(
 	ok: bool,
 ) {
 	if draws < 2 {return}
-	if options.prior.kind == .Flat && p > 0 {return}
-	if options.prior_intercept.kind == .Flat {return}
 	m := bayes_glm_model(x, y, p, family, options, allocator) or_return
-	improper :: proc(s: Scale_Prior) -> bool {return(
-			s.kind == .Improper_Uniform ||
-			s.kind == .Jeffreys \
-		)}
-	aux_prior := m.prior_sigma if _glm_has_sigma(family) else m.prior_aux
-	if (m.aux_first >= 0 && improper(aux_prior)) ||
-	   (m.nu_first >= 0 && improper(m.prior_df)) ||
-	   (len(m.terms) > 0 && improper(m.prior_tau)) {
+	if !_glm_proper(&m) {
 		bayes_glm_model_destroy(&m)
 		return {}, false
 	}
@@ -245,63 +244,68 @@ bayes_glm_prior :: proc(
 		samples   = make([]f64, draws * dim, allocator),
 		allocator = allocator,
 	}
-	w.TEMP_GUARD(ignore = w.is_temp_allocator(allocator))
-	cuts := make([]f64, m.n_icpt, context.temp_allocator)
-	for s in 0 ..< draws {
-		th := r.samples[s * dim:(s + 1) * dim]
-		if family == .Ordinal {
-			// iid draws, ordered: the prior restricted to ordered cutpoints
-			for &c in cuts {c = _coef_prior_random(m.prior_intercept, 0)}
-			_sort_f64(cuts)
-			th[0] = cuts[0]
-			for k in 1 ..< len(cuts) {th[k] = math.ln(cuts[k] - cuts[k - 1])}
-		} else {
-			th[0] = _coef_prior_random(m.prior_intercept, 0)
-		}
-		b := m.slope_first
-		if m.prior.kind == .Horseshoe {
-			h := m.prior
-			for j in 0 ..< p {
-				th[b + j] = st.normal_random(st.STANDARD_NORMAL)
-				th[b + p + j] = math.ln(
-					_scale_prior_random({kind = .Half_T, scale = 1, df = h.df}),
-				)
-			}
-			th[b + 2 * p] = math.ln(
-				_scale_prior_random({kind = .Half_T, scale = h.scale, df = h.global_df}),
-			)
-			// c² ~ inverse gamma(ν/2, ν s²/2)
-			ia, ib := 0.5 * h.slab_df, 0.5 * h.slab_df * h.slab_scale * h.slab_scale
-			th[b + 2 * p + 1] = -math.ln(st.gamma_random(st.Gamma{ia, 1 / ib}))
-		} else {
-			for j in 0 ..< p {th[b + j] = _coef_prior_random(m.prior, m.slope_scale[j])}
-		}
-		if m.aux_first >= 0 {th[m.aux_first] = math.ln(_scale_prior_random(aux_prior))}
-		if m.nu_first >= 0 {th[m.nu_first] = math.ln(_scale_prior_random(m.prior_df))}
-		if m.zi_first >= 0 {
-			pi := clamp(st.beta_random(m.prior_zi), 1e-300, 1 - 1e-16)
-			th[m.zi_first] = math.ln(pi) - math.log1p(-pi)
-		}
-		for t in m.terms {
-			d := t.d
-			for a in 0 ..< d {th[t.first + a] = math.ln(_scale_prior_random(m.prior_tau))}
-			// the canonical partial correlations of LKJ(η) are independent:
-			// (z + 1)/2 ~ beta(η + (d - 2 - j)/2) for the column j
-			kk := t.first + d
-			for i in 1 ..< d {
-				for j in 0 ..< i {
-					bb := m.lkj + f64(d - 2 - j) / 2
-					z := 2 * st.beta_random(st.Beta{bb, bb}) - 1
-					th[kk] = math.atanh(clamp(z, -1 + 1e-16, 1 - 1e-16))
-					kk += 1
-				}
-			}
-			for q in 0 ..< t.n_groups * d {th[kk + q] = st.normal_random(st.STANDARD_NORMAL)}
-		}
-	}
+	for s in 0 ..< draws {_glm_prior_draw(&fit.model, r.samples[s * dim:(s + 1) * dim])}
 	fit.sample = r
 	_glm_finish(&fit)
 	return fit, true
+}
+
+// one draw of the model's parameters (on the sampled scale) from the priors
+@(private)
+_glm_prior_draw :: proc(m: ^Bayes_Glm_Model, th: []f64) {
+	p := m.p
+	family := m.family
+	aux_prior := m.prior_sigma if _glm_has_sigma(family) else m.prior_aux
+	w.TEMP_GUARD()
+	cuts := make([]f64, m.n_icpt, context.temp_allocator)
+	if family == .Ordinal {
+		// iid draws, ordered: the prior restricted to ordered cutpoints
+		for &c in cuts {c = _coef_prior_random(m.prior_intercept, 0)}
+		_sort_f64(cuts)
+		th[0] = cuts[0]
+		for k in 1 ..< len(cuts) {th[k] = math.ln(cuts[k] - cuts[k - 1])}
+	} else {
+		th[0] = _coef_prior_random(m.prior_intercept, 0)
+	}
+	b := m.slope_first
+	if m.prior.kind == .Horseshoe {
+		h := m.prior
+		for j in 0 ..< p {
+			th[b + j] = st.normal_random(st.STANDARD_NORMAL)
+			th[b + p + j] = math.ln(_scale_prior_random({kind = .Half_T, scale = 1, df = h.df}))
+		}
+		th[b + 2 * p] = math.ln(
+			_scale_prior_random({kind = .Half_T, scale = h.scale, df = h.global_df}),
+		)
+		// c² ~ inverse gamma(ν/2, ν s²/2)
+		ia, ib := 0.5 * h.slab_df, 0.5 * h.slab_df * h.slab_scale * h.slab_scale
+		th[b + 2 * p + 1] = -math.ln(st.gamma_random(st.Gamma{ia, 1 / ib}))
+	} else {
+		for j in 0 ..< p {th[b + j] = _coef_prior_random(m.prior, m.slope_scale[j])}
+	}
+	if m.aux_first >= 0 {th[m.aux_first] = math.ln(_scale_prior_random(aux_prior))}
+	if m.nu_first >= 0 {th[m.nu_first] = math.ln(_scale_prior_random(m.prior_df))}
+	if m.zi_first >= 0 {
+		pi := clamp(st.beta_random(m.prior_zi), 1e-300, 1 - 1e-16)
+		th[m.zi_first] = math.ln(pi) - math.log1p(-pi)
+		for j in 0 ..< m.zi_p {th[m.zi_first + 1 + j] = _coef_prior_random(m.prior_zi_coef, m.zi_scale[j])}
+	}
+	for t in m.terms {
+		d := t.d
+		for a in 0 ..< d {th[t.first + a] = math.ln(_scale_prior_random(m.prior_tau))}
+		// the canonical partial correlations of LKJ(η) are independent:
+		// (z + 1)/2 ~ beta(η + (d - 2 - j)/2) for the column j
+		kk := t.first + d
+		for i in 1 ..< d {
+			for j in 0 ..< i {
+				bb := m.lkj + f64(d - 2 - j) / 2
+				z := 2 * st.beta_random(st.Beta{bb, bb}) - 1
+				th[kk] = math.atanh(clamp(z, -1 + 1e-16, 1 - 1e-16))
+				kk += 1
+			}
+		}
+		for q in 0 ..< t.n_groups * d {th[kk + q] = st.normal_random(st.STANDARD_NORMAL)}
+	}
 }
 
 // a Poisson (nb = false) or negative binomial (mean mu, dispersion phi) draw

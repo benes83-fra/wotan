@@ -4,12 +4,12 @@ The `bayes` package holds Bayesian inference in closed form:
 - **Conjugate models:** the posterior, the predictive distribution of new data and the evidence (marginal likelihood) for binomial, Poisson, exponential, normal, multivariate normal and multinomial data.
 - **Credible intervals:** equal-tailed and highest-density intervals of distributions, and summaries of posterior draws.
 - **MCMC diagnostics:** the rank-normalized R-hat, bulk and tail effective sample sizes and Monte Carlo standard errors of chains of draws, as in R's posterior package and ArviZ.
-- **MCMC sampling** from any posterior given by its log density: the no-U-turn sampler (NUTS) with Stan's adaptation and a diagonal or dense metric, adaptive random-walk Metropolis and slice sampling, with chains in parallel.
+- **MCMC sampling** from any posterior given by its log density: the no-U-turn sampler (NUTS) with Stan's adaptation and a diagonal or dense metric, adaptive random-walk Metropolis and slice sampling, with chains in parallel. Sequential Monte Carlo with adaptive tempering, for posteriors with several modes and for the evidence.
 - **Approximation and model comparison:** the Laplace approximation, Pareto-smoothed importance sampling (PSIS), leave-one-out cross-validation (PSIS-LOO) and WAIC, as in R's loo package.
 - **Bayes factors:** the default Bayes factors of the t-test, correlation, proportion, contingency tables and linear regression, as in R's BayesFactor package, and bridge sampling of the evidence of any model from its posterior draws.
 - **Linear regression:** the conjugate normal-inverse-gamma linear model, and Bayesian model averaging over all subsets of predictors with g-priors, as in R's BAS package.
 - **Hierarchical models:** random-effects meta-analysis in closed form up to one integral, as R's bayesmeta. Bayesian GLMs sampled by NUTS, as R's rstanarm and brms:
-  - Gaussian, Student t, binomial, Poisson, negative binomial, gamma, ordinal and beta families, survival times (exponential, Weibull, lognormal) with right-, left- and interval-censored observations, and zero-inflated and hurdle counts;
+  - Gaussian, Student t, binomial, Poisson, negative binomial, gamma, ordinal and beta families, survival times (exponential, Weibull, lognormal) with right-, left- and interval-censored observations, and zero-inflated and hurdle counts whose zero probability can depend on predictors;
   - varying intercepts and slopes with LKJ-correlated effects, for crossed and nested groupings;
   - the regularized horseshoe for many predictors.
 - **Your own models:** constrained parameters (positive, bounded, simplexes, ordered vectors, Cholesky factors of correlation and covariance matrices), and log densities written with the tensor package's operations, whose gradients come from its automatic differentiation, for `sample`, `laplace` and `bridge_sampling`.
@@ -523,13 +523,21 @@ How NUTS works:
 
 **Options** (`Sample_Options`, zero values in brackets):
 - `chains` (4), `warmup` (1000) and `draws` (1000);
-- `init` (each coordinate uniform in (-2, 2), as Stan);
+- `init` (each coordinate uniform in (-2, 2), as Stan), `inits`, `init_radius` and `init_jitter`: where the chains start, below;
 - `has_gradient`;
 - `target_accept` (0.8 for NUTS);
 - `max_depth` (10 doublings);
 - `step_size` (1, the first guess);
 - `metric` (`.Diagonal`) and `inv_metric`, the metric to start from (the identity);
 - `serial`, to run the chains one after another.
+
+**Where the chains start.** Without `init`, every coordinate of every chain starts uniform in (-`init_radius`, `init_radius`), (-2, 2) by default as in Stan. `init` starts every chain at the same point; `init_jitter` adds uniform(-j, j) noise to each coordinate of each chain. `inits` gives one start per chain, chains × dim values row by row: for example far-apart points you chose, or draws of a pilot fit or of `variational` (section 22).
+
+Chains that start apart are what makes R-hat useful. A posterior with two equal modes at ±4 (sd 0.4), which NUTS cannot cross:
+- **One start for all chains** (`init = {-4}`): every chain stays at -4, R-hat is 1.002, and nothing hints at the second mode.
+- **Starts in both modes** (`inits = {-4, 4, -4, 4}`): each chain stays in its own mode, and R-hat is 1.74. Rank-normalized R-hat cannot grow much beyond that for chains that never mix.
+
+The models' own starts (`bayes_glm`, `gp`, `dlm`) put every chain at the same point near the data. Give them `init_jitter` (or your own `inits`) to start the chains apart.
 
 **Chains run in parallel.** Each chain has its own generator, seeded from `context.random_generator`. So a seeded generator reproduces the draws exactly, with any number of threads.
 
@@ -677,6 +685,55 @@ Both agree with the exact posterior: their means and standard deviations are wit
 ![UScrime: standardized slopes with their medians, 50% and 90% intervals](images/bayes_intervals_uscrime.png)
 
 For the horseshoe of section 17 the dense metric is slower, 236 against 391 effective draws per second. Its posterior is a set of funnels whose shape changes with the global scale, which no single metric fits.
+
+### Several modes and the evidence: sequential Monte Carlo
+
+`smc` (sequential Monte Carlo with adaptive tempering, as PyMC's `sample_smc`) moves a cloud of particles from the prior to the posterior through the distributions prior × likelihood^β, with β rising from 0 to 1. Each stage does three things:
+- **The next β:** chosen so that the weights likelihood^(β_new - β) keep half the particles' effective sample size (`ess_threshold`).
+- **Resampling:** the particles are resampled by those weights. The mean weight multiplies the estimate of the evidence.
+- **Moves:** each particle takes Metropolis steps that leave the stage's distribution unchanged: independent proposals from a multivariate t with 5 degrees of freedom and the particles' mean and covariance (`.Independent`, the default), or a random walk with their covariance (`.Random_Walk`). The particles step until 99% of them have accepted a move since the resampling and no coordinate's rank correlation with where it started the stage exceeds 0.1 (`correlation`), at most 100 times (`max_steps`).
+
+It needs the prior and the likelihood apart, and draws from the prior:
+
+```odin
+model := by.Smc_Model {
+    log_prior  = my_log_prior,   // normalized, with the Jacobian of the sampled scale
+    log_lik    = my_log_lik,     // with its constants
+    prior_draw = my_prior_draw,  // proc(x: []f64, data: rawptr): a draw on the sampled scale
+    data       = &data,
+}
+res, ok := by.smc(model, dim)     // 4 runs of 2000 particles
+defer by.smc_destroy(&res)
+// res.draws (runs as chains), res.log_evidence ± res.log_evidence_se, res.betas, res.steps
+```
+
+The runs are independent. Their spread gives the evidence's standard error and R-hat between runs. The particles of a run are not a Markov chain, so effective sample sizes computed from them as if they were (`ess_bulk`) do not apply. The particles of a run move in parallel; the procedures must allow calls from several threads.
+
+**Several modes.** The two equal-width modes at ±4 from above, now holding 30% and 70% of the posterior (a N(0, 10²) prior):
+- **NUTS from random starts:** each chain stays in the mode it finds. Here three chains of four settled in the mode at -4, so the draws give it 75% instead of 30%. R-hat is 1.53, which flags the problem but cannot fix it.
+- **SMC** (33 ms): the particles spread over both modes while β is small, and resampling keeps each mode's share. The mode at +4 gets 71.4% of the draws, R-hat is 1.000, and the log evidence is -3.306 ± 0.008 (exact -3.302).
+
+**The evidence.** `bayes_glm` takes `sampler = .SMC` (settings in `sample.smc`; runs default to `chains`, particles to `draws`), when every prior is proper. The fit then has `log_evidence` and `log_evidence_se`. `bayes_glm_smc_model` gives the model's prior, likelihood and prior draws for calling `smc` directly. On the bioChemists articles of section 17:
+
+| model | SMC log evidence | time | bridge sampling of NUTS | time |
+|---|---|---|---|---|
+| Poisson | -1678.68 ± 0.02 | 3.7 s | -1678.66 | 0.7 s |
+| negative binomial | -1589.33 ± 0.05 | 11.2 s | -1589.19 | 3.7 s |
+| zero-inflated NB | -1593.37 ± 0.09 | 20.1 s | -1593.32 | 6.1 s |
+| hurdle NB | -1615.60 ± 0.04 | 28.0 s | -1615.57 | 6.1 s |
+| hurdle NB, π on the 5 predictors | -1598.46 ± 0.04 | 63.8 s | -1598.45 | 8.4 s |
+
+What the table shows:
+- **Agreement:** the two estimators agree within 0.05, except for the negative binomial (0.14, 2.8 standard errors; a run with 8 instead of 4 gives -1589.25 ± 0.03).
+- **The Bayes factors** favour the plain negative binomial: e^4.0 ≈ 57 over the zero-inflated NB and e^9.1 ≈ 9,200 over the hurdle model with predictors of π (bridge sampling: e^4.1 and e^9.3). LOO put that hurdle model level with the negative binomial (+2.0 ± 4.4). The evidence averages the likelihood over the prior, so the zero part's six extra parameters cost it what their prior spreads over values the data rule out. LOO judges the fitted model's predictions.
+- **Cost:** SMC takes 3 to 8 times as long as NUTS with bridge sampling. Its strengths are posteriors with several modes, where NUTS and the normal proposal of bridge sampling both fail, and the evidence without a separate fit.
+
+**How it can go wrong.** Resampling duplicates particles. If the moves do not separate the copies, the cloud is too narrow: the evidence comes out low, and its standard error too small. Both parts of the stopping rule matter:
+- **Every copy must move.** With independent proposals, an accepted step replaces the particle by a fresh draw. The correlation with the start then measures the share of particles that have not moved yet, and 0.1 leaves 6 to 10% of them as copies. Stopping on the correlation alone, the bioChemists models' log evidences come out 0.1 to 0.5 low, several standard errors.
+- **The cloud must move away from its start.** A random walk accepts often but moves little: most particles moving once is not enough.
+- **The proposal's tails:** with normal instead of t proposals, the particles of early, prior-like stages miss the heavy tails of a normal-inverse-gamma prior, and the Swiss regression's log evidence comes out 0.03 too high on average, about one standard error of the estimate from 8 runs.
+
+`res.steps` shows the steps per stage: stages at `max_steps` did not reach the rule, and need more steps or the other kernel.
 
 ## 13. The Laplace approximation and importance sampling
 
@@ -1028,7 +1085,7 @@ two means: -633.035 (± 3.6e-03, 2.7e-03), exact -633.043
 Bayes factor 1.33e+11 (exact 1.32e+11)
 ```
 
-The bridge estimates are within their estimated errors of the exact evidences, and the Bayes factor for a new mean from 1899 is section 9's. The normal proposal suits posteriors that are roughly normal on the sampling scale. For heavy tails, many modes or hundreds of parameters, check the estimate with a second run or another seed.
+The bridge estimates are within their estimated errors of the exact evidences, and the Bayes factor for a new mean from 1899 is section 9's. The normal proposal suits posteriors that are roughly normal on the sampling scale. For heavy tails, many modes or hundreds of parameters, check the estimate with a second run or another seed, or with sequential Monte Carlo (section 12), which estimates the evidence in another way.
 
 ## 16. Linear regression and model averaging
 
@@ -1255,12 +1312,20 @@ m, _ := by.bayes_meta(log_rr, se, {kind = .Half_Normal, scale = 0.5}, {0, 4})
 | `.Exponential` | survival times with mean e^η | `censoring` |
 | `.Weibull` | survival times with mean e^η and shape k (scale e^η / Γ(1 + 1/k), as brms) | `censoring`; k's prior `prior_aux` |
 | `.Lognormal` | log y ~ N(η, σ²) | `censoring`; `prior_sigma` |
-| `.Zero_Inflated_Poisson`, `.Zero_Inflated_Negative_Binomial` | a zero with probability π, otherwise a Poisson or NB count (possibly zero too) | π's prior `prior_zi`; NB: `prior_aux` |
-| `.Hurdle_Poisson`, `.Hurdle_Negative_Binomial` | a zero with probability π, otherwise a count from the zero-truncated Poisson or NB | `prior_zi`; NB: `prior_aux` |
+| `.Zero_Inflated_Poisson`, `.Zero_Inflated_Negative_Binomial` | a zero with probability π, otherwise a Poisson or NB count (possibly zero too) | π's prior `prior_zi`, its predictors `zi_x`; NB: `prior_aux` |
+| `.Hurdle_Poisson`, `.Hurdle_Negative_Binomial` | a zero with probability π, otherwise a count from the zero-truncated Poisson or NB | `prior_zi`, `zi_x`; NB: `prior_aux` |
 
 η = α + xβ + offset, plus the group-level terms. The ordinal model has the K-1 ordered cutpoints c_0 < ... < c_{K-2} in place of the intercept.
 
-π is one probability for all rows, as brms's `zi` and `hu` without predictors, with a beta(1, 1) prior by default (`prior_zi`, an `st.Beta`). The beta precision and the Weibull shape have brms's vague default, gamma(0.01, rate 0.01). The intercept's default prior of the survival families is centred at the log of the mean of y (lognormal: the mean of log y), as brms centres it on the data.
+π is one probability for all rows, with a beta(1, 1) prior by default (`prior_zi`, an `st.Beta`). Or π depends on predictors of its own, as brms's `zi ~ ...` and `hu ~ ...` and pscl's `y ~ x | z`:
+- **The model:** logit π_i = ζ + Σ_j γ_j z_ij, with the n × `zi_p` predictors in `zi_x`. They may be the columns of x, others, or a few of them.
+- **The priors:** `prior_zi` is then the prior of π at the predictors' means. The slopes γ_j have `prior_zi_coef`, by default N(0, (2.5 / sd(z_j))²), the default of a logistic regression's slopes.
+- **The draws:** `zi_index` holds the intercept of logit π for the uncentred predictors, followed by the slopes from `zi_slope_index`. Without predictors, `zi_index` holds π itself.
+- **Predictions:** `bayes_glm_mean(fit, x_new, zi_new = z)` takes π's predictors for the new row, and `Glm_New_Data.zi_x` gives them for `bayes_glm_predict`.
+
+In a hurdle model π is the probability of a zero, so the slopes have the opposite signs of pscl's zero hurdle, which models crossing the hurdle (a positive count).
+
+The beta precision and the Weibull shape have brms's vague default, gamma(0.01, rate 0.01). The intercept's default prior of the survival families is centred at the log of the mean of y (lognormal: the mean of log y), as brms centres it on the data.
 
 **Censoring.** `censoring` (one `Censoring` per row, nil for none) marks rows whose value is only partly known:
 - `.Right`: the value exceeds y, such as the survival time of a patient still alive at the end of the study;
@@ -1309,7 +1374,7 @@ Other parts of the result:
 - **`draws`:** every draw of these parameters.
 - **`log_lik`:** the pointwise log likelihood, for `loo` and `waic` (section 14).
 - **`sample`:** the sampler's statistics.
-- **`bayes_glm_mean(fit, x_new, group, more_groups)`:** draws of the mean response at x_new (ordinal: the expected category). The groups of the terms can be fitted groups or new ones (-1), whose effects are drawn from N(0, Σ).
+- **`bayes_glm_mean(fit, x_new, group, more_groups, zi_new)`:** draws of the mean response at x_new (ordinal: the expected category). The groups of the terms can be fitted groups or new ones (-1), whose effects are drawn from N(0, Σ).
 - **`bayes_glm_model` with `bayes_glm_log_density`:** the model as a log density, for `laplace` and `bridge_sampling`. `bayes_glm_natural(&model, x)` turns its parameters, such as a Laplace mode, into the natural ones above.
 
 **Challenger.** The O-rings of the 23 shuttle flights before 1986 failed more often in the cold. The night before the Challenger launch the forecast was 31 °F, far below any earlier launch:
@@ -1482,6 +1547,23 @@ What the models say:
 - **The hurdle models** reproduce the share of zeros exactly by construction (π is the share of zeros), but with one π for everyone they cannot say who has none.
 - **Cost:** the count families with π take 1.6 to 5 s here (915 observations, 7 to 8 parameters).
 
+**Who has none: predictors of π.** The same five predictors for the probability of no articles (6.9 s):
+
+```odin
+fit, _ := by.bayes_glm(x, articles, 5, .Hurdle_Negative_Binomial, {zi_x = x, zi_p = 5})
+```
+
+What the model says:
+- **The fit:** elpd -1566.1, 28.9 (se 7.9) above the hurdle model with one π, and level with the plain negative binomial (+2.0, se 4.4).
+- **The mentor:** each of the mentor's articles lowers the log odds of no articles by 0.081 [0.057, 0.106]. For a married woman with one young child in a programme of prestige 3, P(no articles) is 0.48 [0.40, 0.55] with a mentor without articles, 0.36 [0.30, 0.43] with 6 and 0.16 [0.10, 0.21] with 20.
+- **Children:** each child under 6 raises the log odds of no articles by 0.29 [0.08, 0.51].
+- **The zero-inflated NB** with the same predictors fits as well (elpd -1566.6) but separates its two kinds of zeros poorly: its π slopes have wide intervals, the sampler's ESS is lower (about 1,500 of 4,000) and it takes 19.5 s.
+
+**Doctor visits.** AER's NMES1988, the example of pscl's paper (Zeileis, Kleiber and Jackman 2008): office visits of 4406 people aged 66 and over, 15.5% of them none. The count part uses hospital stays, self-rated health (poor, excellent), chronic conditions, sex, years of school and private insurance. The hurdle uses hospital stays, chronic conditions, insurance, school and sex (25.7 s):
+- **Against pscl's maximum-likelihood fit:** the posterior medians are within 0.007 of its published estimates (the priors and the median against the mode make the difference), for example the hurdle's chronic conditions -0.548 (pscl's +0.548 for crossing it).
+- **Against simpler models:** elpd -12107.3. That is 73.7 (se 14.0) above the plain negative binomial, whose replications have too few zeros (posterior predictive p-value 0.008). It is 173.2 (se 20.4) above the hurdle model with one π.
+- **The hurdle:** chronic conditions and private insurance lower the probability of no visit the most (log odds -0.55 per condition, -0.74 with insurance), and men are more likely to have none (+0.42).
+
 ### Varying slopes, crossed and nested groups
 
 **Varying slopes.** In lme4's sleepstudy, 18 subjects' reaction times were measured on 10 days of sleep deprivation. Each subject gets an intercept and a slope, with a correlation:
@@ -1574,7 +1656,7 @@ A posterior predictive check simulates replicated data sets y_rep from the fitte
 
 For `bayes_glm` fits:
 - **`bayes_glm_replicate(fit)`:** replicated data sets at the observed predictors, groups, trials and offsets. The result is S x n, row-major.
-- **`bayes_glm_predict(fit, x_new, new)`:** new observations at new predictors. `Glm_New_Data` gives their groups, trials and offsets. A group of the fit uses its estimated intercept. A group index of G or more is a new group, shared by the rows with that index; -1 gives each row a new group of its own.
+- **`bayes_glm_predict(fit, x_new, new)`:** new observations at new predictors. `Glm_New_Data` gives their groups, trials and offsets. A group of the fit uses its estimated intercept. A group index of G or more is a new group, shared by the rows with that index; -1 gives each row a new group of its own. A model with predictors of π needs them for the new rows too (`zi_x`).
 - **`bayes_glm_prior(x, y, p, family, options, draws)`:** a `Bayes_Glm` whose draws come from the priors alone. The same procedures then give the prior predictive distribution: what the model expects before it sees the data. Improper priors are refused.
 
 `ppc_stat(y, y_rep, stat, data)` evaluates the statistic on the data and on every replication. It returns a `Ppc_Result` with `observed`, `replicated` and `p_value`. `ppc_mean`, `ppc_sd`, `ppc_min`, `ppc_max` and `ppc_zeros` (the share of zeros) are ready-made. Any `proc(y: []f64, data: rawptr) -> f64` works, with `data` passed through.
@@ -2359,6 +2441,16 @@ k̂ only sees where q puts its draws. A posterior with mass where q has none can
 
 ### In the models
 
+**Starting MCMC from Pathfinder.** Pathfinder's paths start uniform in (-`init_radius`, `init_radius`), or at `inits`, one row per path. Its draws in turn make good starts for MCMC, near the posterior's bulk and spread over it:
+
+```odin
+vi, _ := by.variational(f, data, dim, {has_gradient = true})
+defer by.vi_destroy(&vi)
+inits := make([]f64, 4 * dim)
+for c in 0 ..< 4 {copy(inits[c * dim:], vi.draws.samples[c * 250 * dim:][:dim])}
+res, _ := by.sample(f, data, dim, {has_gradient = true, inits = inits})
+```
+
 `Sampler.Variational` makes `sample` call `variational`, with the method and its settings in `Sample_Options.vi`. It returns the draws as one chain of chains × draws (4000 by default). So every model that takes `Sample_Options` can use it: `bayes_glm`, `gp`, `dlm` and tensor models:
 
 ```odin
@@ -2886,6 +2978,29 @@ The interval integrals evaluate the noncentral t density far in its tails, where
 
 `bayes_families_test` checks these and `ok = false` for invalid input.
 
+**Predictors of the zero probability:**
+- **Likelihoods:** 7 zero-inflated and hurdle models with 2 to 8 predictors of π (NMES1988 doctor visits, bioChemists articles) at the maximum-likelihood estimates and two other points. They agree within 3e-14 (relative) with statsmodels' `ZeroInflatedPoisson` and `ZeroInflatedNegativeBinomialP` with inflation predictors and with an independent scipy likelihood. The gradients agree with central differences within 1e-5.
+- **Maximum likelihood:** the references are statsmodels' fits and, for hurdles, the factorized likelihood: statsmodels' `Logit` of 1[y = 0] for π, and a zero-truncated count fit. At their estimates the score is below 4e-7 posterior standard deviations (g_j / √|H_jj|), and L-BFGS reaches their maximum log likelihood within 1e-9.
+- **Published fits:** pscl's NMES hurdle model with all predictors matches within 2e-6 (the published 6 digits), and the reduced hurdle and zero-inflated models match their 3 published digits and log likelihoods (-12090.1 and -12090.7).
+- **NUTS:** with the default priors, the bioChemists hurdle model's coefficient medians lie within 0.17 posterior standard deviations of the maximum-likelihood estimates.
+- **Simulation:** with π varying by row, the replications have the means of `bayes_glm_mean` and the shares of zeros of P(0), row by row.
+- **Where P(0) rounds to 1:** the hurdle likelihoods at η = -40, -20 and -800 (μ/φ below 1e-16, μ underflowing) agree with 50-digit arithmetic within 5e-16, with finite gradients. They take log(1 + μ/φ) directly and log(1 - P(0)) from its logarithm.
+
+`bayes_zero_models_test` checks these and `ok = false` for invalid input.
+
+**Sequential Monte Carlo:** the tolerances are statistical, z = (estimate - exact) / standard error with the standard error from the spread of 8 runs:
+- **Swiss fertility** as a normal-inverse-gamma conjugate regression (7 parameters): the log evidence is within 0.5 standard errors of the closed form, with both kernels, and the posterior means of the coefficients and of log σ² within 1.9.
+- **The eight schools** (10 parameters): the log evidence is within 1.3 standard errors of quadrature over τ (30-digit mpmath).
+- **Two separated modes** with masses 0.3 and 0.7: each mode's share is within 0.6 standard errors, the evidence within 0.8.
+- **`bayes_glm`:** Challenger's log evidence is within 0.02 standard errors of quadrature, and P(failure at 31 °F) within 0.0004. Dyestuff's evidence is within 0.7 combined standard errors of bridge sampling of NUTS draws.
+- **Threads:** the draws and the evidence are the same with the particles moved in parallel or on one thread.
+- **Calibration:** over 20 seeds, for the Swiss and eight-schools evidences, z has mean -0.08 to 0.42 and mean square 1.47 to 1.52 with independent proposals, as expected for t with 7 degrees of freedom (1.4); with the random walk 0.92 to 2.05. Each run's log evidence is within 0.01 of the exact one on average, against a spread of about 0.09 between runs.
+- **Larger models:** on bioChemists, the evidences of five count models (8 to 13 parameters) agree with bridge sampling within 0.05, except the negative binomial's (0.06 to 0.14 low, 2 to 3 standard errors).
+
+`bayes_smc_test` checks these and `ok = false` for invalid input.
+
+**Starting points:** `inits` with identical rows give exactly the draws of `init` for NUTS, Metropolis and the slice sampler. Each chain's and each Pathfinder path's first evaluation is its own row. Jittered and random starts stay in their boxes. `bayes_inits_test` checks these, the two-mode example of section 12 and `ok = false` for invalid input.
+
 ## 25. Quick reference
 
 ### Conjugate models
@@ -2941,15 +3056,19 @@ The interval integrals evaluate the noncentral t density far in its tails, where
 
 | `Sample_Options` field | Meaning (zero value) |
 |---|---|
-| `sampler` | `.NUTS`, `.Metropolis`, `.Slice`, `.Variational` (NUTS) |
+| `sampler` | `.NUTS`, `.Metropolis`, `.Slice`, `.Variational`, `.SMC` (NUTS) |
 | `chains`, `warmup`, `draws` | 4, 1000, 1000; `warmup = -1` for none |
-| `init` | the start of every chain (uniform(-2, 2) per coordinate) |
+| `init` | the start of every chain (uniform(-`init_radius`, `init_radius`) per coordinate) |
+| `inits` | one start per chain instead, chains x dim, row-major (nil) |
+| `init_radius` | random starts: uniform(-r, r) per coordinate (2) |
+| `init_jitter` | with `init` or `inits`: adds uniform(-j, j) to every coordinate of every chain (0) |
 | `has_gradient` | the log density fills `grad` (central differences) |
 | `target_accept` | 0.8 for NUTS, 0.234 for Metropolis (0.44 in one dimension) |
 | `max_depth`, `step_size` | NUTS: 10 doublings, first step 1 |
 | `metric`, `inv_metric` | NUTS: `.Diagonal` or `.Dense`; the metric to start from, dim variances or dim x dim (identity) |
 | `serial` | run the chains on the calling thread (in parallel) |
 | `vi` | `.Variational`: a `Vi_Options` (draws 0 = chains x draws) |
+| `smc` | `.SMC` (in `bayes_glm`; `sample` itself returns false): an `Smc_Options` (runs 0 = chains, particles 0 = draws) |
 
 | `Sample_Result` field | Meaning |
 |---|---|
@@ -2958,6 +3077,13 @@ The interval integrals evaluate the noncentral t density far in its tails, where
 | `step_size`, `inv_metric` | per chain: NUTS step size and metric (dim values, dim x dim when dense), Metropolis scale and proposal variances, slice widths |
 | `divergences` | over all chains |
 | `sampler`, `max_depth`, `metric` | the sampler, NUTS's tree-depth limit and metric |
+
+| Sequential Monte Carlo | Returns |
+|---|---|
+| `smc(model: Smc_Model, dim, options = Smc_Options{}, allocator)` | `(Smc_Result, ok)`: `draws` (a `Sample_Result`: runs as chains), `log_evidence`, `log_evidence_se`, `run_log_evidence`, per run `betas`, `acceptance`, `steps`; free with `smc_destroy` |
+| `Smc_Model` | `log_prior` (normalized, with the Jacobian), `log_lik`, `prior_draw: proc(x, data)`, `data` |
+| `Smc_Options` | `particles` (2000), `runs` (4), `ess_threshold` (0.5), `kernel` (`.Independent` or `.Random_Walk`), `max_steps` (100), `correlation` (0.1), `serial` |
+| `bayes_glm_smc_model(&model)` | `(Smc_Model, ok)` of a `bayes_glm` model with proper priors |
 
 ### Laplace approximation, PSIS, LOO and WAIC
 
@@ -3028,8 +3154,8 @@ Each returns `(log_bf, ok)`: the natural log of BF₁₀, the alternative over t
 | `bayes_meta_mu_pdf/_cdf/_quantile`, `bayes_meta_predictive_pdf/_cdf/_quantile` | μ's posterior, a new study's effect |
 | `bayes_meta_theta_pdf/_cdf/_quantile(m, i, x or p)` | study i's effect |
 | `bayes_meta_destroy(&m)` | frees it |
-| `bayes_glm(x, y, p, family: Glm_Family, options = Bayes_Glm_Options{}, allocator)` | `(Bayes_Glm, ok)`: `summary` and `draws` of the natural parameters (intercept or cutpoints, slopes from `slope_index`, `sigma_index`, `aux_index`, `nu_index`, `zi_index`, `hs_index`, per term `terms[t]`), `log_lik` (S x n), `sample` |
-| `bayes_glm_mean(fit, x_new, group = -1, more_groups = nil, allocator)` | draws of the mean response; -1 is a new group, its effects drawn from N(0, Σ) |
+| `bayes_glm(x, y, p, family: Glm_Family, options = Bayes_Glm_Options{}, allocator)` | `(Bayes_Glm, ok)`: `summary` and `draws` of the natural parameters (intercept or cutpoints, slopes from `slope_index`, `sigma_index`, `aux_index`, `nu_index`, `zi_index` and `zi_slope_index`, `hs_index`, per term `terms[t]`), `log_lik` (S x n), `sample`; with `.SMC` `log_evidence` and `log_evidence_se` |
+| `bayes_glm_mean(fit, x_new, group = -1, more_groups = nil, zi_new = nil, allocator)` | draws of the mean response; -1 is a new group, its effects drawn from N(0, Σ); `zi_new`: π's predictors (with `zi_x`) |
 | `bayes_glm_destroy(&fit)` | frees it |
 | `bayes_glm_model(x, y, p, family, options, allocator)` | `(Bayes_Glm_Model, ok)`: the model alone; free with `bayes_glm_model_destroy` |
 | `bayes_glm_log_density` | its `Log_Density` (data: `^Bayes_Glm_Model`), for `sample`, `laplace`, `bridge_sampling` |
@@ -3044,7 +3170,7 @@ Each returns `(log_bf, ok)`: the natural log of BF₁₀, the alternative over t
 | `Coef_Prior` | `kind` (`.Default`, `.Normal`, `.Student_T`, `.Flat`, `.Horseshoe`), `loc`, `scale`, `df`; horseshoe also `global_df`, `slab_df`, `slab_scale` |
 | `Glm_Group_Term` | `groups` (0 .. G-1 per row), `no_intercept`, `slopes` (predictor columns) |
 | `Glm_Term_Index` | `tau`, `cor` (-1 for one coefficient), `u` (group-major), `d`, `n_groups`, `intercept`, `slopes` |
-| `Bayes_Glm_Options` | `trials`, `offset`, `groups`, `terms`, `prior`, `prior_intercept`, `prior_sigma`, `prior_aux`, `prior_zi` (`st.Beta`), `censoring`, `y_upper`, `prior_df`, `prior_tau`, `lkj`, `categories`, `sample` (`Sample_Options`) |
+| `Bayes_Glm_Options` | `trials`, `offset`, `groups`, `terms`, `prior`, `prior_intercept`, `prior_sigma`, `prior_aux`, `prior_zi` (`st.Beta`), `zi_x`, `zi_p`, `prior_zi_coef`, `censoring`, `y_upper`, `prior_df`, `prior_tau`, `lkj`, `categories`, `sample` (`Sample_Options`) |
 
 ### Predictive checks, model weights and decisions
 
@@ -3071,7 +3197,7 @@ Each returns `(log_bf, ok)`: the natural log of BF₁₀, the alternative over t
 
 | Type | Fields |
 |---|---|
-| `Glm_New_Data` | `groups` (the first term's: a fitted group, ≥ G a new shared group, -1 a new group per row; nil = -1), `more_groups` (the further terms'), `trials`, `offset` |
+| `Glm_New_Data` | `groups` (the first term's: a fitted group, ≥ G a new shared group, -1 a new group per row; nil = -1), `more_groups` (the further terms'), `trials`, `offset`, `zi_x` (π's predictors, needed with them) |
 | `Ppc_Stat` | `proc(y: []f64, data: rawptr) -> f64` |
 | `Sbc_Model` | `dim`, `n`, `data`, `prior(theta, data)`, `simulate(theta, y, data)`, `posterior(y, data, allocator) -> (draws S x dim, ok)` |
 | `Kfold_Fit` | `proc(train, test: []int, data: rawptr, allocator) -> (log_lik S x len(test), ok)` |
@@ -3187,7 +3313,8 @@ The `plot` package draws them:
 |---|---|
 | `method` | `.Pathfinder`, `.Meanfield`, `.Fullrank` (Pathfinder) |
 | `draws` | draws returned (1000) |
-| `init`, `has_gradient`, `serial` | as for `sample` (Pathfinder: uniform(-2, 2) per path; ADVI: zeros) |
+| `init`, `has_gradient`, `serial` | as for `sample` (Pathfinder: uniform(-`init_radius`, `init_radius`) per path; ADVI: zeros) |
+| `inits`, `init_radius` | Pathfinder: one start per path, paths x dim (nil); the random starts' radius (2) |
 | `iterations` | L-BFGS iterations (1000); stochastic ADVI: gradient steps (10,000) |
 | `paths`, `history`, `elbo_draws`, `path_draws`, `no_resample` | Pathfinder: 4, 5, 25, 1000, resampling on |
 | `stochastic` | ADVI: Stan's stochastic gradient ascent instead of fixed draws |

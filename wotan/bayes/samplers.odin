@@ -41,6 +41,7 @@ Sampler :: enum {
 	Metropolis,
 	Slice,
 	Variational, // not MCMC: independent draws from a normal approximation (vi.odin, options.vi)
+	SMC, // sequential Monte Carlo (smc.odin): needs the prior and the likelihood apart, so not for sample; models that have them (bayes_glm) take it with options.smc
 }
 
 // The metric of NUTS: the momentum's covariance is its inverse, and warmup
@@ -60,7 +61,10 @@ Sample_Options :: struct {
 	chains:        int, // 0 = 4
 	warmup:        int, // iterations of adaptation, discarded; 0 = 1000 (use -1 for none)
 	draws:         int, // 0 = 1000
-	init:          []f64, // the start of every chain; nil = each coordinate uniform in (-2, 2), as Stan
+	init:          []f64, // the start of every chain; nil = each coordinate uniform in (-init_radius, init_radius), as Stan
+	inits:         []f64, // one start per chain instead, chains x dim, row-major (for example draws of a pilot fit or of variational)
+	init_radius:   f64, // random starts: uniform(-r, r) per coordinate; 0 = 2
+	init_jitter:   f64, // with init or inits: add uniform(-j, j) to every coordinate of every chain (0 = start exactly there)
 	has_gradient:  bool, // the log density fills grad (NUTS); otherwise central differences
 	target_accept: f64, // 0 = 0.8 (NUTS), 0.234 (Metropolis; 0.44 in one dimension)
 	max_depth:     int, // NUTS: the most doublings of a trajectory; 0 = 10
@@ -69,6 +73,7 @@ Sample_Options :: struct {
 	inv_metric:    []f64, // NUTS: the metric to start from, dim variances (Diagonal) or a dim x dim covariance, row-major (Dense); nil = identity. Warmup replaces it, unless it is shorter than 20 iterations
 	serial:        bool, // run the chains one after another on the calling thread
 	vi:            Vi_Options, // Variational: the method and its settings (draws 0 = chains x draws)
+	smc:           Smc_Options, // SMC in bayes_glm: its settings (runs 0 = chains, particles 0 = draws)
 }
 
 // The draws and the sampler's statistics, chain by chain. Free with
@@ -106,10 +111,13 @@ sample_result_destroy :: proc(r: ^Sample_Result) {
 }
 
 // Draws from the distribution with log density f (up to a constant) over
-// dim coordinates. ok = false for dim < 1, an init of the wrong length or
-// where the log density (or its gradient) is not finite, an inv_metric of
-// the wrong length or not positive definite, or when no chain finds a
-// finite starting point in 100 tries.
+// dim coordinates. Chains that start apart make R-hat meaningful: with a
+// common init, init_jitter spreads them. ok = false for dim < 1, the SMC
+// sampler (smc needs the prior and the likelihood apart), an init (or
+// inits) of the wrong length or where the log density (or its gradient) is
+// not finite, a negative init_radius or init_jitter, an inv_metric of the
+// wrong length or not positive definite, or when no chain finds a finite
+// starting point in 100 tries.
 sample :: proc(
 	f: Log_Density,
 	data: rawptr,
@@ -121,8 +129,13 @@ sample :: proc(
 	ok: bool,
 ) {
 	o := options
-	if dim < 1 || f == nil {return {}, false}
+	if dim < 1 || f == nil || o.sampler == .SMC {return {}, false}
 	if o.init != nil && len(o.init) != dim {return {}, false}
+	if !(o.init_radius >= 0) ||
+	   !(o.init_jitter >= 0) ||
+	   math.is_inf(o.init_radius) ||
+	   math.is_inf(o.init_jitter) {return {}, false}
+	if o.init_radius == 0 {o.init_radius = 2}
 	dense := o.sampler == .NUTS && o.metric == .Dense
 	if o.sampler == .NUTS && o.inv_metric != nil {
 		if len(o.inv_metric) != (dim * dim if dense else dim) {return {}, false}
@@ -142,6 +155,10 @@ sample :: proc(
 	if o.warmup == 0 {o.warmup = 1000}
 	if o.warmup < 0 {o.warmup = 0}
 	if o.draws <= 0 {o.draws = 1000}
+	if o.inits != nil {
+		if len(o.inits) != o.chains * dim {return {}, false}
+		for v in o.inits {if !_finite1(v) {return {}, false}}
+	}
 	if o.max_depth <= 0 {o.max_depth = 10}
 	if !(o.step_size > 0) {o.step_size = 1}
 	if !(o.target_accept > 0 && o.target_accept < 1) {
@@ -150,6 +167,13 @@ sample :: proc(
 	if o.sampler == .Variational {
 		vo := o.vi
 		if vo.init == nil {vo.init = o.init}
+		if vo.inits == nil && o.inits != nil && vo.method == .Pathfinder {
+			// one start per path
+			if vo.paths <= 0 {vo.paths = o.chains}
+			if vo.paths != o.chains {return {}, false}
+			vo.inits = o.inits
+		}
+		if vo.init_radius == 0 {vo.init_radius = o.init_radius}
 		vo.has_gradient = vo.has_gradient || o.has_gradient
 		vo.serial = vo.serial || o.serial
 		if vo.draws <= 0 {vo.draws = o.chains * o.draws}
@@ -197,7 +221,9 @@ sample :: proc(
 		for c in begin ..< end {
 			state := rand.create(jb.seeds[c])
 			context.random_generator = rand.default_random_generator(&state)
-			jb.ok[c] = _run_chain(jb.f, jb.data, jb.dim, jb.o, jb.res, c)
+			oc := jb.o
+			if oc.inits != nil {oc.init = oc.inits[c * jb.dim:(c + 1) * jb.dim]}
+			jb.ok[c] = _run_chain(jb.f, jb.data, jb.dim, oc, jb.res, c)
 		}
 	}
 	util.parallel_for(m, &job, body, 1 if o.serial else m)
@@ -337,15 +363,32 @@ _finite :: proc(x: []f64) -> bool {
 	return true
 }
 
-// a starting point: the given init, or uniform(-2, 2) coordinates until the
-// log density (and gradient) is finite, up to 100 tries
-@(private = "file")
-_initial :: proc(t: ^_Target, init: []f64, x, g: []f64) -> (lp: f64, ok: bool) {
+// a starting point: init (plus uniform(-jitter, jitter) per coordinate) or
+// uniform(-radius, radius) coordinates, drawn again until the log density
+// (and gradient) is finite, up to 100 tries; an init without jitter is
+// tried once. evals counts the log density's evaluations.
+@(private)
+_initial :: proc(
+	t: ^_Target,
+	init: []f64,
+	radius, jitter: f64,
+	x, g: []f64,
+	evals: ^int = nil,
+) -> (
+	lp: f64,
+	ok: bool,
+) {
 	for _ in 0 ..< 100 {
-		if init != nil {copy(x, init)} else {for &v in x {v = 4 * rand.float64() - 2}}
+		if init != nil {
+			copy(x, init)
+			if jitter > 0 {for &v in x {v += jitter * (2 * rand.float64() - 1)}}
+		} else {
+			for &v in x {v = 2 * radius * rand.float64() - radius}
+		}
 		lp = _logp(t, x, g)
+		if evals != nil {evals^ += 1}
 		if !math.is_nan(lp) && !math.is_inf(lp) && (g == nil || _finite(g)) {return lp, true}
-		if init != nil {return 0, false}
+		if init != nil && !(jitter > 0) {return 0, false}
 	}
 	return 0, false
 }
@@ -368,7 +411,7 @@ _run_chain :: proc(
 		return _run_metropolis(&t, o, res, c)
 	case .Slice:
 		return _run_slice(&t, o, res, c)
-	case .Variational:
+	case .Variational, .SMC:
 	}
 	return false
 }
@@ -918,7 +961,7 @@ _run_nuts :: proc(t: ^_Target, o: Sample_Options, res: ^Sample_Result, c: int) -
 		rho_bck         = _vec(d),
 		rho_ext         = _vec(d),
 	}
-	lp, ok := _initial(t, o.init, s.z.q, s.z.g)
+	lp, ok := _initial(t, o.init, o.init_radius, o.init_jitter, s.z.q, s.z.g)
 	if !ok {return false}
 	s.z.lp = lp
 	da := _da_init(o.target_accept)
@@ -987,7 +1030,7 @@ _run_metropolis :: proc(t: ^_Target, o: Sample_Options, res: ^Sample_Result, c: 
 	cov := _vec(d * d) // the proposal covariance and, in l, its Cholesky factor
 	l := _vec(d * d)
 	for j in 0 ..< d {cov[j * d + j], l[j * d + j] = 1, 1}
-	lp, ok := _initial(t, o.init, x, nil)
+	lp, ok := _initial(t, o.init, o.init_radius, o.init_jitter, x, nil)
 	if !ok {return false}
 	eps0 := 2.38 / math.sqrt(f64(d))
 	eps := eps0
@@ -1041,7 +1084,7 @@ _run_metropolis :: proc(t: ^_Target, o: Sample_Options, res: ^Sample_Result, c: 
 }
 
 // Cholesky factor in place (lower triangle, upper zeroed)
-@(private = "file")
+@(private)
 _chol :: proc(a: []f64, n: int) -> bool {
 	for j in 0 ..< n {
 		s := a[j * n + j]
@@ -1068,7 +1111,7 @@ _run_slice :: proc(t: ^_Target, o: Sample_Options, res: ^Sample_Result, c: int) 
 	x := _vec(d)
 	width := _vec(d)
 	for &v in width {v = 1}
-	lp, ok := _initial(t, o.init, x, nil)
+	lp, ok := _initial(t, o.init, o.init_radius, o.init_jitter, x, nil)
 	if !ok {return false}
 	wd := _windows_init(o.warmup)
 	est := _welford_make(d, false)
