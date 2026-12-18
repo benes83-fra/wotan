@@ -14,7 +14,7 @@ The `bayes` package holds Bayesian inference in closed form:
   - the regularized horseshoe for many predictors.
 - **Your own models:** constrained parameters (positive, bounded, simplexes, ordered vectors, Cholesky factors of correlation and covariance matrices), and log densities written with the tensor package's operations, whose gradients come from its automatic differentiation, for `sample`, `laplace` and `bridge_sampling`.
 - **Model checking and decisions:** posterior and prior predictive checks, LOO-PIT with simultaneous bands, the sampler's warnings (divergences, E-BFMI) and plots of the draws (intervals, pairs with divergences, energy, autocorrelation, Pareto k), prior and likelihood sensitivity by power-scaling (as R's priorsense), simulation-based calibration, K-fold cross-validation, stacking and pseudo-BMA+ model weights, regions of practical equivalence, exact A/B comparisons of proportions and rates, and the Bayesian bootstrap.
-- **Gaussian processes:** regression with the exact marginal likelihood (squared exponential, Matérn, rational quadratic, periodic, linear and ARD kernels, sums of them, mean functions), type-II maximum likelihood or NUTS over the hyperparameters, binary classification by the Laplace approximation, and latent GPs in tensor models through the tensor package's Cholesky factor.
+- **Gaussian processes:** regression with the exact marginal likelihood (squared exponential, Matérn, rational quadratic, periodic, linear and ARD kernels, sums of them, mean functions), type-II maximum likelihood or NUTS over the hyperparameters, binary classification by the Laplace approximation, sparse regression for many data points through inducing inputs (VFE and FITC), and latent GPs in tensor models through the tensor package's Cholesky factor.
 - **Variational inference:** Pathfinder and ADVI (mean-field and full-rank, deterministic or Stan's stochastic algorithm), normal approximations found by optimization, with their draws and the Pareto k̂ diagnostic; any model can use them as the `Variational` sampler.
 - **Mixture models:** finite and Dirichlet process mixtures of multivariate normals, sampled by collapsed Gibbs sampling, with summaries that do not depend on the labels (density, number of clusters, co-clustering), relabeling by Stephens' algorithm, and `lp_mixture` for mixtures in tensor models.
 - **Time series:** dynamic linear models (structural time series: trends, seasonals, regression effects) with the exact diffuse likelihood, sampled by NUTS with the states drawn by the simulation smoother; Bayesian change points, online (BOCPD) and as the exact offline posterior; stochastic volatility as a tensor model.
@@ -2251,7 +2251,7 @@ With normal noise the computations are exact matrix algebra (Rasmussen and Willi
 - the marginal likelihood of the kernel's hyperparameters;
 - the predictions with their uncertainty.
 
-The hyperparameters can be fitted by type-II maximum likelihood (empirical Bayes) or sampled by NUTS. Binary classification uses the Laplace approximation. For other likelihoods, such as counts, write the GP as a tensor model.
+The hyperparameters can be fitted by type-II maximum likelihood (empirical Bayes) or sampled by NUTS. For many data points, inducing inputs make regression cost O(n M²) instead of O(n³). Binary classification uses the Laplace approximation. For other likelihoods, such as counts, write the GP as a tensor model.
 
 ### Kernels and models
 
@@ -2374,6 +2374,85 @@ The rate's length scale is 19 [8, 43] years. The rate falls over about 20 years 
 
 A note on the jitter: the squared exponential's K over 112 years is nearly singular. A jitter of 1e-8 on the diagonal keeps it positive definite, but then the log density is good to only about 1e-8, in wotan as in PyTorch (both checked against 40 digits). That is harmless for sampling. A Matérn kernel or a larger jitter is better conditioned.
 
+### Many data points: inducing inputs
+
+An exact GP factors the n x n kernel matrix, which costs O(n³). On the 2225 weekly CO₂ readings, one evaluation of the likelihood and its gradient takes 9.8 s. Sparse GPs summarize f by its values u = f(z_1), ..., f(z_M) at M inducing inputs. The kernel matrix is replaced by Q = K_fu K_uu⁻¹ K_uf, and the cost falls to O(n M²): 57 ms for the weekly CO₂ readings with M = 200.
+
+There are two approximations, set by `Gp_Options.approx`:
+- **`.VFE`** (variational free energy; Titsias 2009). Its likelihood is a lower bound on the exact log marginal likelihood:
+
+  log N(y | 0, Q + σ²I) - tr(K - Q) / (2σ²)
+
+  More or better-placed inducing inputs can only raise the bound, so maximizing it moves the hyperparameters and the inducing inputs towards the exact GP. The predictions are those of the fitted distribution of u.
+- **`.FITC`** (fully independent training conditional; Snelson and Ghahramani 2006). A model of its own, with covariance Q + diag(K - Q) + σ²I: every point keeps its exact variance. Its likelihood is not a bound and can exceed the exact one. When its inducing inputs are fitted too, it tends to shrink the noise and explain the data through the inducing inputs instead (Bauer, van der Wilk and Rasmussen 2016).
+
+VFE is the safer default. Both give the exact GP when the inducing inputs are all the distinct inputs.
+
+The other options:
+- **`inducing`:** your own M x d inducing inputs.
+- **`n_inducing`:** without `inducing`, M inducing inputs are chosen by k-means on the inputs scaled by their sds (default M = min(n, 100)). The choice uses a fixed seed, so the model does not depend on the random state. M is at most the number of distinct inputs; at that number they are the distinct inputs themselves.
+- **`jitter`:** added to the diagonal of K_uu so that close inducing inputs do not break its Cholesky factor (default 1e-8 var(y)).
+- **`optimize_inducing`:** `gp_fit_ml` moves the inducing inputs along with the hyperparameters, and so does the start of `gp`. Their gradient comes from the kernels' derivatives by the inputs.
+
+Everything else works as before:
+- **`gp_log_likelihood(&m, th, grad, grad_inducing)`:** the bound (VFE) or FITC's likelihood, with the gradients by the hyperparameters and by the inducing inputs (`m.inducing`, M x d).
+- **`gp_fit_ml`, `gp_predict`, `gp_predict_draws`:** unchanged.
+- **`gp`:** NUTS samples the hyperparameters with the sparse likelihood in place of the exact one. The inducing inputs stay fixed while it samples.
+
+Classification is exact only.
+
+**Motorcycle crash.** The squared exponential model of mcycle (133 readings), fitted by type-II maximum likelihood with M k-means inducing inputs, fixed or optimized. The table shows the sparse objective at its maximum, with the exact log likelihood at the same hyperparameters in brackets:
+
+| M | VFE, fixed | VFE, optimized | FITC, fixed | FITC, optimized |
+|---|---|---|---|---|
+| 10 | -622.84 (-621.45) | -621.67 (-621.25) | -621.78 (-621.16) | -581.74 (-254651) |
+| 15 | -621.15 (-621.137) | -621.140 (-621.1366) | -621.12 (-621.137) | -611.76 (-630.27) |
+| 20 | -621.1367 (-621.1366) | -621.1366 (-621.1366) | -621.1365 (-621.1366) | -611.77 (-630.27) |
+| 30 | -621.1366 (-621.1366) | -621.1366 (-621.1366) | -621.1366 (-621.1366) | -611.89 (-631.09) |
+
+The exact maximum is -621.1366. What the table shows:
+- **VFE:** the bound stays below the exact likelihood and closes on it. With 20 inducing inputs it reaches the exact maximum to four decimals.
+- **FITC with fixed inducing inputs:** close to the exact GP as well.
+- **FITC with optimized inducing inputs:** it "beats" the exact likelihood by shrinking the noise from 22.6 g to 17.6 g, or to 0.34 g with M = 10. These are poor hyperparameters for the exact GP.
+
+A fit takes 3 to 8 ms with fixed inducing inputs, and 25 ms to 1.2 s when they move too.
+
+NUTS on the VFE model with 20 optimized inducing inputs (`gp(times, accel, 1, terms, {approx = .VFE, n_inducing = 20, optimize_inducing = true})`) takes 5.1 s. The exact model takes 15.7 s:
+
+| | VFE, M = 20 | exact | FITC, M = 20 |
+|---|---|---|---|
+| noise | 22.7 [20.1, 25.7] g | 22.8 [20.2, 25.8] | 17.8 [15.3, 20.6] |
+| sd | 48.0 [29.4, 81.1] g | 48.0 [28.9, 85.2] | 54.4 [37.0, 82.4] |
+| length | 5.04 [3.49, 6.66] ms | 5.05 [3.48, 6.72] | 5.59 [4.40, 6.74] |
+| f at 20 ms | -114.3 g | -114.0 | -116.5 |
+| f at 30 ms | 30.6 g | 31 | 19.6 |
+
+VFE's posterior is the exact one to within the Monte Carlo error. FITC's is not: its smaller noise moves the curve, here most at the rebound at 30 ms.
+
+**Weekly CO₂.** The 2225 weekly Mauna Loa readings, 1958 to 2001 (statsmodels' `co2` data, missing weeks dropped), with Rasmussen and Williams' kernel and a constant mean. Type-II maximum likelihood from the monthly estimates above, with M k-means inducing inputs held fixed:
+
+```odin
+m, _ := by.gp_model(year, ppm, 1, terms, {mean = .Constant, approx = .VFE, n_inducing = 400})
+th, bound, _ := by.gp_fit_ml(&m, init)      // 28 s
+```
+
+| | objective | exact log likelihood at its estimates | time | forecast 2002 | 2005 | 2010 |
+|---|---|---|---|---|---|---|
+| VFE, M = 100 | -1044.33 | -1033.61 | 1.9 s | 372.05 ± 0.19 | 376.85 ± 0.89 | 384.67 ± 1.56 |
+| VFE, M = 200 | -980.91 | -973.59 | 5.7 s | 372.02 ± 0.21 | 376.36 ± 0.86 | 383.62 ± 1.37 |
+| VFE, M = 400 | -945.53 | -938.97 | 28.0 s | 372.08 ± 0.22 | 376.52 ± 0.88 | 383.87 ± 1.44 |
+| FITC, M = 100 | -1022.27 | -1014.53 | 3.6 s | 372.11 ± 0.26 | 376.90 ± 0.93 | 384.80 ± 1.59 |
+| FITC, M = 200 | -969.10 | -955.89 | 8.1 s | 371.97 ± 0.25 | 376.41 ± 0.88 | 383.72 ± 1.43 |
+| FITC, M = 400 | -929.68 | -907.10 | 21.7 s | 372.06 ± 0.28 | 376.83 ± 0.90 | 384.62 ± 1.63 |
+| exact | -878.69 | -878.69 | 23 min | 372.07 ± 0.40 | 376.69 ± 0.84 | 384.29 ± 1.43 |
+
+(± is the sd of f.) What the table shows:
+- **The forecasts:** every model agrees within half a ppm, well inside the uncertainty. The long-term trend and the yearly cycle are smooth, and a few hundred inducing inputs capture them.
+- **The likelihood:** the sparse fits fall short of the exact maximum, by 50 to 170. The exact fit explains the week-to-week scatter by a short-term term with a length of 4 days (0.012 years) and almost no noise. Inducing inputs 40 to 160 days apart cannot carry a term that short, so the sparse fits put that scatter into the noise (0.30 to 0.36 ppm).
+- **The cost:** the exact fit took 23 minutes, 50 to 700 times longer than the sparse ones.
+
+A sparse GP describes structure on the scale of the spacing of its inducing inputs or longer. Shorter structure becomes noise.
+
 ### How fast
 
 One evaluation of the likelihood and its gradient costs O(n³) for the Cholesky factor and the inverse, plus O(n²) per hyperparameter:
@@ -2383,7 +2462,18 @@ One evaluation of the likelihood and its gradient costs O(n³) for the Cholesky 
 | mcycle, n = 133, 3 hyperparameters | 0.31 ms | 1.05 ms |
 | Pima classification (Laplace), n = 200, 2 hyperparameters | 4.2 ms | 8.2 ms |
 
-NUTS needs tens of thousands of evaluations: 16 s for mcycle and under 2 minutes for the Pima classifier. Type-II maximum likelihood needs a few hundred, about 9 s for the 521 CO₂ months. For thousands of points, exact GPs become slow: the cost grows with n³.
+NUTS needs tens of thousands of evaluations: 16 s for mcycle and under 2 minutes for the Pima classifier. Type-II maximum likelihood needs a few hundred, about 9 s for the 521 CO₂ months.
+
+For thousands of points, exact GPs become slow: the cost grows with n³. A sparse model costs O(n M²), and its work is spread over the threads; the results do not depend on their number. On the 2225 weekly CO₂ readings with Rasmussen and Williams' kernel (11 hyperparameters):
+
+| | likelihood | with gradient |
+|---|---|---|
+| exact | 1.02 s | 9.75 s |
+| VFE, M = 50 | 4.4 ms | 10.2 ms |
+| VFE, M = 100 | 8.5 ms | 24.8 ms |
+| VFE, M = 200 | 17.6 ms | 57.3 ms |
+
+Within NUTS the chains already use the threads, so each evaluation runs on one. With M close to n a sparse model is slower than the exact one.
 
 ## 22. Variational inference
 
@@ -2922,6 +3012,16 @@ The interval integrals evaluate the noncentral t density far in its tails, where
 
 `bayes_gp_test` checks these and `ok = false` for invalid input.
 
+**Sparse Gaussian processes:**
+- **VFE and FITC, 14 models:** squared exponential, Matérn 1/2, 3/2 and 5/2, rational quadratic, periodic with decay, linear and ARD kernels, sums of terms with restricted dims, and zero, constant and linear means, on mcycle, every fourth CO₂ month and the diabetes data of Efron et al. (442 patients, 4 predictors). The reference is an independent dense n x n computation in PyTorch float64, with gradients by autograd. The log likelihoods agree within 1.3e-15 relative, the gradients by the hyperparameters and by the inducing inputs within 9e-12, and the predictive means, variances and covariances within 4e-11.
+- **CO₂:** K_uu of the 67-year trend is ill conditioned. Against 30-digit mpmath, wotan's VFE bound is within 9e-11 relative (2e-7 absolute) and PyTorch's within 2e-12; wotan's predictive variances are within 2e-8, and PyTorch's are 4e-6 off.
+- **Exactness:** with the 94 distinct mcycle times as inducing inputs, VFE and FITC give the exact likelihood, gradient and predictions within 1.1e-11. VFE's bound lies below the exact likelihood in every case.
+- **Fitting:** with the inducing inputs optimized, `gp_fit_ml` reaches scipy's L-BFGS-B optimum of the dense objective from the same start (1e-12 higher). With 30 fixed k-means inducing inputs, it matches the exact maximum to four decimals.
+- **NUTS:** with 15 inducing inputs, NUTS agrees with Simpson quadrature of that model's posterior (numpy, GPflow's form of the bound) within 1.6 Monte Carlo errors.
+- **Threads:** the likelihood and gradients are the same, bit for bit, on one thread and on all.
+
+`bayes_gp_sparse_test` checks these, the k-means inducing inputs and `ok = false` for invalid input.
+
 **Variational inference:**
 - **Pathfinder's normal (`lbfgs_normal`):** seven approximations from real L-BFGS trajectories (eight schools, Pima; two in the dense form, five low-rank), against two references:
   - a port of Stan's formulas;
@@ -3283,10 +3383,10 @@ The `plot` package draws them:
 |---|---|
 | `gp_model(x, y, d, terms: []Gp_Term, options = Gp_Options{}, classification = false, allocator)` | `(Gp_Model, ok)`; free with `gp_model_destroy` |
 | `gp_param_names(&m)` | the hyperparameters' names, in order (temp) |
-| `gp_log_likelihood(&m, th, grad = nil)` | the exact (REML with a mean basis) log marginal likelihood; grad by log hyperparameters |
+| `gp_log_likelihood(&m, th, grad = nil, grad_inducing = nil)` | the exact (REML with a mean basis) log marginal likelihood, VFE's bound or FITC's likelihood; grad by log hyperparameters, grad_inducing (M x d) by the inducing inputs |
 | `gp_classify_log_likelihood(&m, th, grad = nil)` | its Laplace approximation for classification |
 | `gp_log_density` | the `Log_Density` of the log hyperparameters (data: `^Gp_Model`) |
-| `gp_fit_ml(&m, init = nil, map_ = false, allocator)` | `(th, loglik, ok)`: type-II maximum likelihood (or the posterior mode) |
+| `gp_fit_ml(&m, init = nil, map_ = false, allocator)` | `(th, loglik, ok)`: type-II maximum likelihood (or the posterior mode); with `optimize_inducing` it also moves `m.inducing` |
 | `gp_predict(&m, th, xs, basis_new = nil, full_cov = false, allocator)` | `(Gp_Prediction, ok)`: `mean`, `var_f`, `var_y`, `prob` (classification), `cov`; free with `gp_prediction_destroy` |
 | `gp(x, y, d, terms, options, classification, allocator)` | `(Gp_Fit, ok)`: `params` (S x dim), `summary`, `sample`; free with `gp_destroy` |
 | `gp_predict_draws(&fit, xs, basis_new = nil, allocator)` | S x k draws of f (classification: of P(y = 1)); `delete` them |
@@ -3295,7 +3395,8 @@ The `plot` package draws them:
 | Type | Fields |
 |---|---|
 | `Gp_Term` | `kernel` (`.Squared_Exponential`, `.Matern12`, `.Matern32`, `.Matern52`, `.Rational_Quadratic`, `.Periodic`, `.Linear`), `ard`, `decay`, `period`, `dims` |
-| `Gp_Options` | `mean` (`.Zero`, `.Constant`, `.Linear`, `.Basis`), `basis`, `m`, `priors`, `sample`, `prob` |
+| `Gp_Options` | `mean` (`.Zero`, `.Constant`, `.Linear`, `.Basis`), `basis`, `m`, `priors`, `sample`, `prob`; sparse regression: `approx` (`Gp_Approx`: `.Exact`, `.VFE`, `.FITC`), `inducing` (M x d), `n_inducing` (0 = min(n, 100), by k-means), `jitter` (0 = 1e-8 var(y)), `optimize_inducing` |
+| `Gp_Model` (sparse) | `approx`, `inducing` (M x d), `n_inducing`, `jitter` |
 
 `Scale_Prior` also has `.Inverse_Gamma` (shape `df`, scale `scale`).
 

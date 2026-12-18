@@ -55,12 +55,17 @@ Gp_Mean :: enum {
 }
 
 Gp_Options :: struct {
-	mean:   Gp_Mean,
-	basis:  []f64, // .Basis: n x m, row-major
-	m:      int,
-	priors: []Scale_Prior, // per hyperparameter (natural scale), nil or scale 0 = default
-	sample: Sample_Options, // gp: NUTS (has_gradient is set)
-	prob:   f64, // the summaries' interval; 0 = 0.95
+	mean:              Gp_Mean,
+	basis:             []f64, // .Basis: n x m, row-major
+	m:                 int,
+	priors:            []Scale_Prior, // per hyperparameter (natural scale), nil or scale 0 = default
+	sample:            Sample_Options, // gp: NUTS (has_gradient is set)
+	prob:              f64, // the summaries' interval; 0 = 0.95
+	approx:            Gp_Approx, // regression: exact or through inducing points (gp_sparse.odin)
+	inducing:          []f64, // VFE, FITC: the M x d inducing inputs (nil = chosen by k-means)
+	n_inducing:        int, // VFE, FITC without inducing: M (0 = min(n, 100))
+	jitter:            f64, // VFE, FITC: added to the diagonal of K_uu (0 = 1e-8 var(y))
+	optimize_inducing: bool, // VFE, FITC: gp_fit_ml (and gp's start) moves the inducing inputs too
 }
 
 // A GP model: data, kernel, mean basis, priors. Built by gp_model; free
@@ -76,6 +81,11 @@ Gp_Model :: struct {
 	dim:            int, // hyperparameters
 	classification: bool,
 	priors:         []Scale_Prior,
+	approx:         Gp_Approx,
+	inducing:       []f64, // VFE, FITC: M x d inducing inputs
+	n_inducing:     int, // M
+	jitter:         f64, // added to the diagonal of K_uu
+	opt_inducing:   bool, // gp_fit_ml moves the inducing inputs
 	_first:         []int, // per term: its first hyperparameter
 	_dims:          []int, // all terms' dims, concatenated
 	_dim_off:       []int, // per term: offset and count into _dims
@@ -89,6 +99,7 @@ gp_model_destroy :: proc(m: ^Gp_Model) {
 	delete(m.terms, a)
 	delete(m.h, a)
 	delete(m.priors, a)
+	delete(m.inducing, a)
 	delete(m._first, a)
 	delete(m._dims, a)
 	delete(m._dim_off, a)
@@ -117,7 +128,9 @@ _gp_term_size :: proc(t: Gp_Term, nd: int) -> int {
 // false for invalid input: no data, x not n x d or not finite, y not finite
 // (or not 0/1), no terms, a term's dims out of range, ard with Periodic or
 // Linear, a Periodic term without a period, a basis that is not n x m, a
-// prior that is invalid (Jeffreys) or a wrong number of priors.
+// prior that is invalid (Jeffreys) or a wrong number of priors; with
+// approx VFE or FITC also for classification, inducing inputs that are not
+// M x d or not finite, n_inducing < 0 or a negative jitter.
 gp_model :: proc(
 	x: []f64,
 	y: []f64,
@@ -152,6 +165,14 @@ gp_model :: proc(
 		for v in options.basis {if !_finite1(v) {return}}
 	}
 	if mb >= n {return}
+	if options.approx != .Exact {
+		if classification || options.n_inducing < 0 {return}
+		if !(options.jitter >= 0) || !_finite1(options.jitter) {return}
+		if options.inducing != nil {
+			if len(options.inducing) % d != 0 {return}
+			for v in options.inducing {if !_finite1(v) {return}}
+		}
+	}
 	w.TEMP_GUARD(ignore = w.is_temp_allocator(allocator))
 	first := make([]int, len(terms), context.temp_allocator)
 	off := make([]int, 2 * len(terms), context.temp_allocator)
@@ -286,11 +307,25 @@ gp_model :: proc(
 	copy(m._dim_off, off)
 	m.h = make([]f64, n * mb, allocator)
 	_gp_basis(&m, x, n, options.basis, m.h)
+	if options.approx != .Exact {
+		m.approx = options.approx
+		m.opt_inducing = options.optimize_inducing
+		m.jitter = options.jitter if options.jitter > 0 else 1e-8 * sy * sy
+		if options.inducing != nil {
+			m.n_inducing = len(options.inducing) / d
+			m.inducing = make([]f64, len(options.inducing), allocator)
+			copy(m.inducing, options.inducing)
+		} else {
+			M := options.n_inducing if options.n_inducing > 0 else min(n, 100)
+			m.inducing = _gp_kmeans(m.x, n, d, M, allocator)
+			m.n_inducing = len(m.inducing) / d
+		}
+	}
 	return m, true
 }
 
 // the mean basis at n inputs x (n x d) into out (n x m); basis: the user's
-@(private = "file")
+@(private)
 _gp_basis :: proc(m: ^Gp_Model, x: []f64, n: int, basis: []f64, out: []f64) {
 	mb, d := m.m, m.d
 	switch m.mean {
@@ -350,9 +385,10 @@ gp_param_names :: proc(m: ^Gp_Model) -> []string {
 
 // k(a, b) for inputs a, b (d values each) at the hyperparameters ev = exp(θ), and
 // its derivatives by every hyperparameter into dk (dim values) when dk is
-// not nil. The noise is not included.
-@(private = "file")
-_gp_k :: proc(m: ^Gp_Model, ev: []f64, a, b: []f64, dk: []f64) -> f64 {
+// not nil, and by the inputs a into da (d values, added to) when da is not
+// nil. The noise is not included.
+@(private)
+_gp_k :: proc(m: ^Gp_Model, ev: []f64, a, b: []f64, dk: []f64, da: []f64 = nil) -> f64 {
 	total := 0.0
 	if dk != nil {for &v in dk {v = 0}}
 	for t, ti in m.terms {
@@ -424,6 +460,44 @@ _gp_k :: proc(m: ^Gp_Model, ev: []f64, a, b: []f64, dk: []f64) -> f64 {
 		}
 		kv := s2 * g * hd
 		total += kv
+		if da != nil {
+			// ∂k/∂a_k = s2 (∂g/∂a_k hd + g ∂hd/∂a_k), with ∂g/∂r² = -coef/2
+			// for the kernels of r
+			ld2 := 0.0
+			if t.decay {
+				ld := ev[j + _gp_term_size(t, len(td)) - 1]
+				ld2 = ld * ld
+			}
+			pg := 0.0 // Periodic: ∂g/∂d / d
+			if t.kernel == .Periodic && d2 > 0 {
+				l := ev[lj]
+				dd := math.sqrt(d2)
+				pg =
+					-g *
+					2 *
+					math.PI /
+					(t.period * l * l) *
+					math.sin(2 * math.PI * dd / t.period) /
+					dd
+			}
+			for k, q in td {
+				e := a[k] - b[k]
+				dg := 0.0
+				switch t.kernel {
+				case .Squared_Exponential, .Matern12, .Matern32, .Matern52, .Rational_Quadratic:
+					l := ev[lj]
+					if t.ard {l = ev[lj + q]}
+					dg = -coef * e / (l * l)
+				case .Periodic:
+					dg = pg * e
+				case .Linear:
+					dg = b[k]
+				}
+				v := dg * hd
+				if t.decay {v -= g * hd * e / ld2}
+				da[k] += s2 * v
+			}
+		}
 		if dk != nil {
 			dk[j] += 2 * kv
 			if own_at >= 0 {dk[own_at] += s2 * hd * dg_own}
@@ -446,7 +520,7 @@ _gp_k :: proc(m: ^Gp_Model, ev: []f64, a, b: []f64, dk: []f64) -> f64 {
 }
 
 // the hyperparameters exp(θ) (temp)
-@(private = "file")
+@(private)
 _gp_ev :: proc(th: []f64) -> []f64 {
 	ev := make([]f64, len(th), context.temp_allocator)
 	for v, i in th {ev[i] = math.exp(v)}
@@ -561,7 +635,7 @@ _gp_gradient :: proc(m: ^Gp_Model, th: []f64, s: ^_Gp_Fit_State, grad: []f64) {
 	}
 }
 
-@(private = "file")
+@(private)
 _gp_th_ok :: proc(m: ^Gp_Model, th: []f64) -> bool {
 	if len(th) != m.dim {return false}
 	for v in th {if !_finite1(v) {return false}}
@@ -571,12 +645,26 @@ _gp_th_ok :: proc(m: ^Gp_Model, th: []f64) -> bool {
 // The log marginal likelihood log p(y | θ) of a regression model at the log
 // hyperparameters th (gp_param_names order), with its gradient by th when
 // grad is not nil. With a mean basis it is the REML likelihood (β
-// integrated out under a flat prior). -Inf when K is not positive definite;
-// NaN for invalid input.
-gp_log_likelihood :: proc(m: ^Gp_Model, th: []f64, grad: []f64 = nil) -> f64 {
+// integrated out under a flat prior). For VFE it is Titsias' lower bound,
+// for FITC the likelihood of the FITC model (gp_sparse.odin); grad_inducing
+// (M x d) then receives the gradient by the inducing inputs. -Inf when K is
+// not positive definite; NaN for invalid input (grad_inducing for an exact
+// model, or of the wrong size).
+gp_log_likelihood :: proc(
+	m: ^Gp_Model,
+	th: []f64,
+	grad: []f64 = nil,
+	grad_inducing: []f64 = nil,
+) -> f64 {
 	if m.classification ||
 	   !_gp_th_ok(m, th) ||
 	   (grad != nil && len(grad) != m.dim) {return math.nan_f64()}
+	if m.approx != .Exact {
+		if grad_inducing != nil && len(grad_inducing) != len(m.inducing) {return math.nan_f64()}
+		w.TEMP_GUARD()
+		return _gps_loglik(m, th, m.inducing, grad, grad_inducing)
+	}
+	if grad_inducing != nil {return math.nan_f64()}
 	w.TEMP_GUARD()
 	s := _gp_state(m, th)
 	if !s.ok {
@@ -601,6 +689,14 @@ gp_log_density :: proc(x: []f64, grad: []f64, data: rawptr) -> f64 {
 		lp = gp_log_likelihood(m, x, grad)
 	}
 	if !_finite1(lp) {return math.NEG_INF_F64}
+	return _gp_add_priors(m, x, lp, grad)
+}
+
+// lp plus the log priors of the log hyperparameters x with the Jacobian;
+// their gradient added to grad
+@(private)
+_gp_add_priors :: proc(m: ^Gp_Model, x: []f64, lp: f64, grad: []f64) -> f64 {
+	lp := lp
 	for i in 0 ..< m.dim {
 		v := math.exp(x[i])
 		pl, dpl := _scale_prior_log(m.priors[i], v)
@@ -651,6 +747,7 @@ gp_predict :: proc(
 	for v in xs {if !_finite1(v) {return}}
 	k := len(xs) / m.d
 	if m.mean == .Basis && len(basis_new) != k * m.m {return}
+	if m.approx != .Exact {return _gps_predict(m, th, xs, basis_new, full_cov, allocator)}
 	w.TEMP_GUARD(ignore = w.is_temp_allocator(allocator))
 	n, d, mb := m.n, m.d, m.m
 	ta := context.temp_allocator
@@ -945,7 +1042,9 @@ gp_classify_log_likelihood :: proc(m: ^Gp_Model, th: []f64, grad: []f64 = nil) -
 // maximizing the (Laplace) marginal likelihood, from init (nil: the priors'
 // medians, noise at sd(y) / 4); with map = true the posterior mode of the
 // log hyperparameters (gp_log_density) instead. Returns them in th (temp
-// unless allocator is given) with the log likelihood at the optimum.
+// unless allocator is given) with the log likelihood at the optimum. A
+// sparse model built with optimize_inducing moves its inducing inputs
+// (m.inducing) to the optimum too.
 gp_fit_ml :: proc(
 	m: ^Gp_Model,
 	init: []f64 = nil,
@@ -964,6 +1063,32 @@ gp_fit_ml :: proc(
 		map_: bool,
 	}
 	dd := D{m, map_}
+	if m.approx != .Exact && m.opt_inducing {
+		// the hyperparameters and the inducing inputs together
+		fz :: proc(x, g: []f64, data: rawptr) -> f64 {
+			d := (^D)(data)
+			dim := d.m.dim
+			for v in x {if !_finite1(v) {for &e in g {e = 0}; return math.INF_F64}}
+			w.TEMP_GUARD()
+			v := _gps_loglik(d.m, x[:dim], x[dim:], g[:dim], g[dim:])
+			if d.map_ && _finite1(v) {v = _gp_add_priors(d.m, x[:dim], v, g[:dim])}
+			if !_finite1(v) {for &e in g {e = 0}; return math.INF_F64}
+			for &e in g {e = -e}
+			return -v
+		}
+		w.TEMP_GUARD(ignore = w.is_temp_allocator(allocator))
+		x := make([]f64, m.dim + len(m.inducing), context.temp_allocator)
+		copy(x, th)
+		copy(x[m.dim:], m.inducing)
+		res := opt.lbfgs_minimize(fz, x, &dd, 2000, 1e-7)
+		if !_finite1(res.f) {
+			delete(th, allocator)
+			return nil, math.nan_f64(), false
+		}
+		copy(th, x[:m.dim])
+		copy(m.inducing, x[m.dim:])
+		return th, gp_log_likelihood(m, th), true
+	}
 	f :: proc(x, g: []f64, data: rawptr) -> f64 {
 		d := (^D)(data)
 		v: f64
@@ -988,7 +1113,7 @@ gp_fit_ml :: proc(
 
 // a start: sds at sd(y) (noise at a quarter of it), length scales and decays
 // at their prior's scale, α 1
-@(private = "file")
+@(private)
 _gp_init :: proc(m: ^Gp_Model, th: []f64) {
 	for p, i in m.priors {
 		v := 1.0
