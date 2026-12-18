@@ -35,12 +35,14 @@ Glm_New_Data :: struct {
 	offset:      []f64, // added to η (nil = 0)
 	zi_x:        []f64, // zero-inflated and hurdle families with predictors of π: m x zi_p, row-major (needed then)
 	smooth_x:    []f64, // the covariates of the smooth terms: m x (number of smooth terms), row-major (needed with smooth terms)
+	aux_x:       []f64, // with predictors of the auxiliary parameter: m x aux_p, row-major (needed then)
 }
 
 // Draws from the posterior predictive distribution at the m x p row-major
 // predictors x_new: one new observation per row and posterior draw, S x m,
 // row-major. ok = false for sizes that do not match (zi_x is needed for a
-// model with predictors of π, smooth_x for one with smooth terms), values
+// model with predictors of π, aux_x for one with predictors of the
+// auxiliary parameter, smooth_x for one with smooth terms), values
 // not finite, trials below 1 or a Gp smooth term's covariate outside its
 // domain. Allocated; delete y_rep.
 bayes_glm_predict :: proc(
@@ -61,6 +63,8 @@ bayes_glm_predict :: proc(
 		len(x_new) / p if p > 0 else max(len(new.groups), len(new.trials), len(new.offset), len(new.smooth_x) / max(ns, 1))
 	if m < 1 {return}
 	if len(new.smooth_x) != m * ns {return}
+	if len(new.aux_x) != m * fit.model.aux_p {return}
+	for v in new.aux_x {if !_finite1(v) {return}}
 	w.TEMP_GUARD(ignore = w.is_temp_allocator(allocator))
 	{
 		row := make([]f64, 64, context.temp_allocator)
@@ -98,6 +102,7 @@ bayes_glm_replicate :: proc(fit: Bayes_Glm, allocator := context.allocator) -> [
 		trials      = m.trials,
 		offset      = m.offset,
 		zi_x        = m.zi_x,
+		aux_x       = m.aux_x,
 	}
 	return _glm_simulate(fit, m.x, m.n, new, true, allocator)
 }
@@ -146,6 +151,9 @@ _glm_simulate :: proc(
 		u_new[ti] = make([]f64, n_new[ti] * t.d, ta)
 	}
 	xr := make([]f64, p, ta)
+	ap := mod.aux_p
+	ar := make([]f64, ap, ta)
+	dr := make([]f64, fit.q, ta)
 	zp := mod.zi_p
 	zr := make([]f64, zp, ta)
 	// the smooth terms' basis rows: the model's at the observed rows, else
@@ -161,12 +169,15 @@ _glm_simulate :: proc(
 		}
 	}
 	for s in 0 ..< S {
-		d := fit.draws[s * fit.q:(s + 1) * fit.q]
+		d0 := fit.draws[s * fit.q:(s + 1) * fit.q]
 		for &t, ti in fit.terms {
-			for g in 0 ..< n_new[ti] {_term_new_effect(&t, d, u_new[ti][g * t.d:(g + 1) * t.d])}
+			for g in 0 ..< n_new[ti] {_term_new_effect(&t, d0, u_new[ti][g * t.d:(g + 1) * t.d])}
 		}
 		for i in 0 ..< m {
 			for j in 0 ..< p {xr[j] = x[i * p + j] + (mod.x_mean[j] if centred else 0)}
+			// the draw with row i's σ or auxiliary parameter
+			for j in 0 ..< ap {ar[j] = new.aux_x[i * ap + j] + (mod.aux_x_mean[j] if centred else 0)}
+			d := _glm_aux_draw(&fit, d0, ar, dr)
 			eta := _glm_eta_natural(&fit, d, xr)
 			if new.offset != nil {eta += new.offset[i]}
 			for &t, k in mod.smooths {
@@ -346,6 +357,7 @@ _glm_prior_draw :: proc(m: ^Bayes_Glm_Model, th: []f64) {
 		for q in 0 ..< t.n_groups * d {th[kk + q] = st.normal_random(st.STANDARD_NORMAL)}
 	}
 	for &t in m.smooths {_glm_smooth_prior_draw(m, &t, th)}
+	for j in 0 ..< m.aux_p {th[m.aux_first + 1 + j] = _coef_prior_random(m.prior_aux_coef, m.aux_scale[j])}
 }
 
 // a Poisson (nb = false) or negative binomial (mean mu, dispersion phi) draw

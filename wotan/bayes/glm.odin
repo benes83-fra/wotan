@@ -35,6 +35,12 @@ import "core:mem"
 //   predictors' means, and the slopes γ_j have the slopes' default prior of
 //   a logistic regression, N(0, (2.5 / sd(z_j))²).
 //
+// Distributional regression: the auxiliary parameter (σ, φ, a or k) can
+// depend on predictors of its own (options.aux_x, as brms's sigma ~ ...,
+// phi ~ ..., shape ~ ...): log σ_i = log σ̄ + Σ_j γ_j (w_ij - w̄_j), with
+// the family's prior on σ̄, its value at the predictors' means, and the
+// slopes γ_j N(0, (2.5 / sd(w_j))²) by default.
+//
 // Censored observations (Gaussian, Lognormal, Weibull, Exponential):
 // options.censoring marks rows as right-censored (the value is only known
 // to exceed y: survival times of subjects still alive), left-censored (at
@@ -135,6 +141,9 @@ Bayes_Glm_Options :: struct {
 	zi_x:              []f64, // zero-inflated and hurdle families: n x zi_p row-major predictors of logit π (nil = one π for all rows)
 	zi_p:              int, // the columns of zi_x
 	prior_zi_coef:     Coef_Prior, // the slopes of logit π (Default: N(0, (2.5 / sd(z_j))²); not Horseshoe)
+	aux_x:             []f64, // n x aux_p row-major predictors of log σ, log φ, log a or log k (nil = one value for all rows); not for the families without one
+	aux_p:             int, // the columns of aux_x
+	prior_aux_coef:    Coef_Prior, // the slopes of the log auxiliary parameter (Default: N(0, (2.5 / sd(w_j))²); not Horseshoe)
 	censoring:         []Censoring, // per row (nil = none): Gaussian, Lognormal, Weibull, Exponential
 	y_upper:           []f64, // per row, the upper bounds of the Interval rows (others ignored)
 	prior_df:          Scale_Prior, // Student t ν (gamma(2, rate 0.1): {kind = .Gamma, df = 2, scale = 10})
@@ -165,7 +174,8 @@ Glm_Term :: struct {
 //   and log c²);
 // - log σ (Gaussian, Student t, Lognormal), log φ (negative binomial and
 //   its zero-inflated and hurdle forms, beta), log a (gamma) or log k
-//   (Weibull), then log ν (Student t), then logit π (zero-inflated and
+//   (Weibull), at the centred aux_x, followed by its aux_p slopes; then
+//   log ν (Student t), then logit π (zero-inflated and
 //   hurdle families; with zi_x, at the centred predictors, followed by the
 //   zi_p slopes γ);
 // - per group-level term: log τ (d), the correlations' Cholesky factor
@@ -193,6 +203,11 @@ Bayes_Glm_Model :: struct {
 	zi_x_mean:              []f64,
 	prior_zi_coef:          Coef_Prior, // Default: N(0, zi_scale²)
 	zi_scale:               []f64, // per slope of logit π, for the default: 2.5 / sd(z_j)
+	aux_p:                  int, // predictors of the log auxiliary parameter
+	aux_x:                  []f64, // centred, n x aux_p
+	aux_x_mean:             []f64,
+	prior_aux_coef:         Coef_Prior, // Default: N(0, aux_scale²)
+	aux_scale:              []f64, // per slope: 2.5 / sd(w_j)
 	censoring:              []Censoring, // nil when no row is censored
 	y_upper:                []f64, // with censoring: the upper bounds of Interval rows
 	lkj:                    f64,
@@ -219,6 +234,9 @@ bayes_glm_model_destroy :: proc(m: ^Bayes_Glm_Model) {
 	delete(m.zi_x, a)
 	delete(m.zi_x_mean, a)
 	delete(m.zi_scale, a)
+	delete(m.aux_x, a)
+	delete(m.aux_x_mean, a)
+	delete(m.aux_scale, a)
 	for t in m.terms {
 		delete(t.groups, a)
 		delete(t.slopes, a)
@@ -314,6 +332,15 @@ bayes_glm_model :: proc(
 		if !zi_family || len(o.zi_x) != n * o.zi_p {return}
 		for v in o.zi_x {if !_finite1(v) {return}}
 	}
+	if o.aux_p < 0 || (o.aux_p > 0) != (o.aux_x != nil) {return}
+	if o.aux_p > 0 {
+		#partial switch family {
+		case .Binomial, .Poisson, .Ordinal, .Exponential, .Zero_Inflated_Poisson, .Hurdle_Poisson:
+			return
+		}
+		if len(o.aux_x) != n * o.aux_p {return}
+		for v in o.aux_x {if !_finite1(v) {return}}
+	}
 	// the terms: options.groups first
 	n_terms := (1 if o.groups != nil else 0) + len(o.terms)
 	term_spec := make([]Glm_Group_Term, n_terms, context.temp_allocator)
@@ -380,7 +407,7 @@ bayes_glm_model :: proc(
 		return false
 	}
 	if !coef_ok(o.prior, p > 0) || !coef_ok(o.prior_intercept, false) {return}
-	if !coef_ok(o.prior_zi_coef, false) {return}
+	if !coef_ok(o.prior_zi_coef, false) || !coef_ok(o.prior_aux_coef, false) {return}
 	scale_prior :: proc(s: Scale_Prior, default_: Scale_Prior) -> (Scale_Prior, bool) {
 		if s.scale == 0 &&
 		   s.kind != .Improper_Uniform &&
@@ -472,6 +499,30 @@ bayes_glm_model :: proc(
 		for c, i in o.censoring {if c == .Interval {m.y_upper[i] = o.y_upper[i]}}
 	}
 	m.prior_zi_coef = o.prior_zi_coef
+	m.prior_aux_coef = o.prior_aux_coef
+	if o.aux_p > 0 {
+		ap := o.aux_p
+		m.aux_p = ap
+		m.aux_x = make([]f64, n * ap, allocator)
+		m.aux_x_mean = make([]f64, ap, allocator)
+		m.aux_scale = make([]f64, ap, allocator)
+		for j in 0 ..< ap {
+			s := 0.0
+			for i in 0 ..< n {s += o.aux_x[i * ap + j]}
+			m.aux_x_mean[j] = s / f64(n)
+			v := 0.0
+			for i in 0 ..< n {
+				d := o.aux_x[i * ap + j] - m.aux_x_mean[j]
+				m.aux_x[i * ap + j] = d
+				v += d * d
+			}
+			if !(v > 0) {
+				bayes_glm_model_destroy(&m)
+				return {}, false
+			}
+			m.aux_scale[j] = 2.5 / math.sqrt(v / f64(max(n - 1, 1)))
+		}
+	}
 	if o.zi_p > 0 {
 		zp := o.zi_p
 		m.zi_p = zp
@@ -511,7 +562,7 @@ bayes_glm_model :: proc(
 	     .Zero_Inflated_Negative_Binomial,
 	     .Hurdle_Negative_Binomial:
 		m.aux_first = k
-		k += 1
+		k += 1 + m.aux_p
 	}
 	if family == .Student_T {
 		m.nu_first = k
@@ -730,6 +781,7 @@ _Glm_State :: struct {
 	lzi, lzi1:     f64, // log π, log(1 - π)
 	zeta:          f64, // logit π (with predictors: at their means)
 	zi_coef:       []f64, // the slopes of logit π (a view of x)
+	aux_coef:      []f64, // the slopes of the log auxiliary parameter (a view of x)
 	hs_tau, hs_c2: f64,
 	lambda_t:      []f64, // horseshoe: the regularized λ̃_j
 	tau, L, U:     [][]f64, // per term: d, d x d, G x d (U_g = diag(τ) L z_g)
@@ -770,6 +822,7 @@ _glm_state :: proc(m: ^Bayes_Glm_Model, x: []f64, allocator: mem.Allocator) -> (
 		if _glm_has_sigma(m.family) {s.sigma = v} else {s.aux = v}
 	}
 	if m.family == .Exponential {s.aux = 1}
+	if m.aux_p > 0 {s.aux_coef = x[m.aux_first + 1:m.aux_first + 1 + m.aux_p]}
 	if m.nu_first >= 0 {s.nu = math.exp(x[m.nu_first])}
 	if m.zi_first >= 0 {
 		z := x[m.zi_first]
@@ -862,13 +915,24 @@ _glm_zi_row :: proc(m: ^Bayes_Glm_Model, s: ^_Glm_State, i: int) -> (zi, lzi, lz
 @(private)
 _glm_row :: proc(
 	m: ^Bayes_Glm_Model,
-	s: ^_Glm_State,
+	s_in: ^_Glm_State,
 	i: int,
 	eta: f64,
 	values_only := false, // skip the derivatives' special functions (they are not 0 then)
 ) -> (
 	ll, de, daux, dnu, dlo, dhi, dzi: f64,
 ) {
+	// with predictors of the auxiliary parameter: row i's value
+	s := s_in
+	sr: _Glm_State
+	if m.aux_p > 0 {
+		sr = s_in^
+		row := m.aux_x[i * m.aux_p:(i + 1) * m.aux_p]
+		e := 0.0
+		for j in 0 ..< m.aux_p {e += s_in.aux_coef[j] * row[j]}
+		if _glm_has_sigma(m.family) {sr.sigma *= math.exp(e)} else {sr.aux *= math.exp(e)}
+		s = &sr
+	}
 	y := m.y[i]
 	cens := m.censoring[i] if m.censoring != nil else .None
 	zi, lzi, lzi1: f64
@@ -1186,6 +1250,7 @@ bayes_glm_log_prior :: proc(m: ^Bayes_Glm_Model, x: []f64) -> f64 {
 		gs := _glm_has_sigma(m.family)
 		lp += sp(m.prior_sigma if gs else m.prior_aux, s.sigma if gs else s.aux)
 	}
+	for j in 0 ..< m.aux_p {lp += cp(m.prior_aux_coef, m.aux_scale[j], s.aux_coef[j])}
 	if m.nu_first >= 0 {lp += sp(m.prior_df, s.nu)}
 	if m.zi_first >= 0 {
 		bz := m.prior_zi
@@ -1287,6 +1352,11 @@ _glm_log_density :: proc(
 		l, dl := _scale_prior_log(pr, v)
 		lp += l + x[m.aux_first] // the Jacobian of v = e^x
 		if grad != nil {grad[m.aux_first] += dl * v + 1}
+		for j in 0 ..< m.aux_p {
+			la, dla := _coef_prior_log(m.prior_aux_coef, m.aux_scale[j], s.aux_coef[j])
+			lp += la
+			if grad != nil {grad[m.aux_first + 1 + j] += dla}
+		}
 	}
 	if m.nu_first >= 0 {
 		l, dl := _scale_prior_log(m.prior_df, s.nu)
@@ -1367,7 +1437,13 @@ _glm_log_density :: proc(
 		}
 		row := m.x[i * p:(i + 1) * p]
 		for j in 0 ..< p {gbeta[j] += de * row[j]}
-		if m.aux_first >= 0 {grad[m.aux_first] += daux}
+		if m.aux_first >= 0 {
+			grad[m.aux_first] += daux
+			if m.aux_p > 0 {
+				arow := m.aux_x[i * m.aux_p:(i + 1) * m.aux_p]
+				for j in 0 ..< m.aux_p {grad[m.aux_first + 1 + j] += daux * arow[j]}
+			}
+		}
 		if m.nu_first >= 0 {grad[m.nu_first] += dnu}
 		for &t, ti in m.terms {
 			g := t.groups[i]
@@ -1465,6 +1541,7 @@ _glm_proper :: proc(m: ^Bayes_Glm_Model) -> bool {
 	   (m.nu_first >= 0 && improper(m.prior_df)) ||
 	   (len(m.terms) > 0 && improper(m.prior_tau)) {return false}
 	if len(m.smooths) > 0 && improper(m.prior_smooth_sd) {return false}
+	if m.aux_p > 0 && m.prior_aux_coef.kind == .Flat {return false}
 	for t in m.smooths {if t.kind == .Gp && improper(t.ls_prior) {return false}}
 	if len(m.smooths) > 0 &&
 	   _glm_smooth_lin_prior(m).kind ==
@@ -1513,7 +1590,9 @@ Glm_Term_Index :: struct {
 // - the intercept for the uncentred predictors (ordinal: the K-1
 //   cutpoints instead), then the p slopes from slope_index;
 // - σ (sigma_index: Gaussian, Student t, lognormal), φ, a or k
-//   (aux_index: negative binomial, gamma, beta, Weibull), ν (nu_index:
+//   (aux_index: negative binomial, gamma, beta, Weibull), with aux_x at
+//   the predictors' means and followed by the aux_p slopes of its log
+//   (aux_slope_index); ν (nu_index:
 //   Student t), π (zi_index: zero-inflated and hurdle families; with
 //   predictors of π instead the intercept of logit π for the uncentred
 //   zi_x, and its zi_p slopes from zi_slope_index);
@@ -1536,6 +1615,7 @@ Bayes_Glm :: struct {
 	slope_index:     int,
 	sigma_index:     int,
 	aux_index:       int,
+	aux_slope_index: int, // the slopes of the log auxiliary parameter (with aux_x); -1 otherwise
 	nu_index:        int,
 	zi_index:        int,
 	zi_slope_index:  int,
@@ -1716,13 +1796,17 @@ _glm_layout :: proc(fit: ^Bayes_Glm, allocator: mem.Allocator) {
 	q := m.n_icpt + m.p
 	fit.slope_index = m.n_icpt
 	fit.sigma_index, fit.aux_index, fit.nu_index, fit.hs_index, fit.zi_index = -1, -1, -1, -1, -1
-	fit.zi_slope_index = -1
+	fit.zi_slope_index, fit.aux_slope_index = -1, -1
 	if _glm_has_sigma(m.family) {
 		fit.sigma_index = q
 		q += 1
 	} else if m.aux_first >= 0 {
 		fit.aux_index = q
 		q += 1
+	}
+	if m.aux_p > 0 {
+		fit.aux_slope_index = q
+		q += m.aux_p
 	}
 	if m.nu_first >= 0 {
 		fit.nu_index = q
@@ -1799,6 +1883,7 @@ _glm_natural :: proc(
 	}
 	if fit.sigma_index >= 0 {out[fit.sigma_index] = s.sigma}
 	if fit.aux_index >= 0 {out[fit.aux_index] = s.aux}
+	for j in 0 ..< m.aux_p {out[fit.aux_slope_index + j] = s.aux_coef[j]}
 	if fit.nu_index >= 0 {out[fit.nu_index] = s.nu}
 	if fit.zi_index >= 0 {
 		if m.zi_p == 0 {
@@ -1965,6 +2050,21 @@ _term_new_effect :: proc(t: ^Glm_Term_Index, d: []f64, u: []f64) {
 	}
 }
 
+// a draw d of the natural parameters with σ or the auxiliary parameter at
+// the uncentred predictors w_new (aux_p values), in dr (q values); d itself
+// without aux_x
+@(private)
+_glm_aux_draw :: proc(fit: ^Bayes_Glm, d: []f64, w_new: []f64, dr: []f64) -> []f64 {
+	m := &fit.model
+	if m.aux_p == 0 {return d}
+	copy(dr, d)
+	e := 0.0
+	for j in 0 ..< m.aux_p {e += d[fit.aux_slope_index + j] * (w_new[j] - m.aux_x_mean[j])}
+	idx := fit.sigma_index if fit.sigma_index >= 0 else fit.aux_index
+	dr[idx] = d[idx] * math.exp(e)
+	return dr
+}
+
 // π of a draw d of the natural parameters at the uncentred predictors of π
 // z_new (zi_p values; nil without them)
 @(private)
@@ -2019,8 +2119,10 @@ _glm_mean_at :: proc(fit: ^Bayes_Glm, d: []f64, eta: f64, zi: f64 = 0) -> f64 {
 // context's generator); more_groups gives the groups of the further terms
 // (nil: new groups); zi_new the uncentred predictors of π (zi_p values,
 // with zi_x); smooth_new the covariate of every smooth term (one value
-// each; needed with smooth terms; a Gp term outside its domain gives NaN).
-// Allocated; delete it.
+// each; needed with smooth terms; a Gp term outside its domain gives NaN);
+// aux_new the uncentred predictors of the auxiliary parameter (aux_p
+// values, with aux_x; they matter for the lognormal and hurdle negative
+// binomial means). Allocated; delete it.
 bayes_glm_mean :: proc(
 	fit: Bayes_Glm,
 	x_new: []f64,
@@ -2028,6 +2130,7 @@ bayes_glm_mean :: proc(
 	more_groups: []int = nil,
 	zi_new: []f64 = nil,
 	smooth_new: []f64 = nil,
+	aux_new: []f64 = nil,
 	allocator := context.allocator,
 ) -> []f64 {
 	fit := fit
@@ -2036,6 +2139,10 @@ bayes_glm_mean :: proc(
 	assert(
 		len(zi_new) == fit.model.zi_p,
 		"bayes_glm_mean: zi_new needs one value per predictor of π",
+	)
+	assert(
+		len(aux_new) == fit.model.aux_p,
+		"bayes_glm_mean: aux_new needs one value per predictor of the auxiliary parameter",
 	)
 	assert(
 		len(smooth_new) == len(fit.smooths),
@@ -2051,6 +2158,7 @@ bayes_glm_mean :: proc(
 		if !_glm_smooth_row(&t, smooth_new[k], rows[k]) {defined = false}
 	}
 	scratch: [64]f64
+	dr := make([]f64, fit.q, context.temp_allocator)
 	for s in 0 ..< S {
 		d := fit.draws[s * fit.q:(s + 1) * fit.q]
 		eta := _glm_eta_natural(&fit, d, x_new)
@@ -2062,7 +2170,7 @@ bayes_glm_mean :: proc(
 		if !defined {out[s] = math.nan_f64(); continue}
 		for &t, k in fit.model.smooths {eta += _glm_smooth_value(&t, fit.smooths[k], d, rows[k], smooth_new[k])}
 		zi := _glm_zi_natural(&fit, d, zi_new) if fit.zi_index >= 0 else 0
-		out[s] = _glm_mean_at(&fit, d, eta, zi)
+		out[s] = _glm_mean_at(&fit, _glm_aux_draw(&fit, d, aux_new, dr), eta, zi)
 	}
 	return out
 }
