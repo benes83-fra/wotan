@@ -53,6 +53,7 @@ Powerscale_Sensitivity :: struct {
 	diagnosis:   []Powerscale_Diagnosis,
 	k_hat:       [2][2]f64,
 	k_threshold: f64, // min(1 - 1/log₁₀ S, 0.7)
+	matched:     [2][2]bool, // powerscale_sensitivity_model: the draws were moved by moment matching (k_hat is then after it)
 	allocator:   mem.Allocator,
 }
 
@@ -247,6 +248,7 @@ Powerscale_Sequence :: struct {
 	cjs:                        [2][]f64,
 	k_hat:                      [2][]f64,
 	k_threshold:                f64,
+	matched:                    [2][]bool, // powerscale_sequence_model: per alpha, moved by moment matching
 	allocator:                  mem.Allocator,
 }
 
@@ -261,6 +263,7 @@ powerscale_sequence_destroy :: proc(r: ^Powerscale_Sequence) {
 		delete(r.q95[c], a)
 		delete(r.cjs[c], a)
 		delete(r.k_hat[c], a)
+		delete(r.matched[c], a)
 	}
 	r^ = {}
 }
@@ -346,18 +349,55 @@ bayes_glm_log_priors :: proc(fit: ^Bayes_Glm, allocator := context.allocator) ->
 }
 
 // powerscale_sensitivity of every natural parameter of a bayes_glm fit (in
-// the order of fit.summary)
+// the order of fit.summary). With moment_match, weightings whose k̂ is above
+// the threshold are moment matched (powerscale_sensitivity_model with
+// bayes_glm_powerscale_model); the model's functions then run in parallel
+// over the draws.
 bayes_glm_powerscale :: proc(
 	fit: ^Bayes_Glm,
 	options := Powerscale_Options{},
 	allocator := context.allocator,
+	moment_match := false,
+	mm := Powerscale_Mm_Options{},
 ) -> (
 	res: Powerscale_Sensitivity,
 	ok: bool,
 ) {
+	if moment_match {
+		return powerscale_sensitivity_model(
+			bayes_glm_powerscale_model(fit),
+			fit.sample.samples,
+			fit.model.dim,
+			options,
+			mm,
+			allocator,
+		)
+	}
 	w.TEMP_GUARD(ignore = w.is_temp_allocator(allocator))
 	lp := bayes_glm_log_priors(fit, context.temp_allocator)
 	return powerscale_sensitivity(fit.draws, fit.q, lp, fit.log_lik, options, allocator)
+}
+
+// The Powerscale_Model of a bayes_glm fit, for moment matching from
+// fit.sample.samples: the model's log density (bayes_glm_log_density), log
+// prior (bayes_glm_log_prior), log likelihood, and the natural parameters
+// in the layout of fit.draws as the reported quantities. data is fit, which
+// must outlive the model.
+bayes_glm_powerscale_model :: proc(fit: ^Bayes_Glm) -> Powerscale_Model {
+	ld :: proc(x, grad: []f64, data: rawptr) -> f64 {
+		return bayes_glm_log_density(x, grad, &(^Bayes_Glm)(data).model)
+	}
+	lp :: proc(x: []f64, data: rawptr) -> f64 {
+		return bayes_glm_log_prior(&(^Bayes_Glm)(data).model, x)
+	}
+	ll :: proc(x: []f64, data: rawptr) -> f64 {
+		return _glm_log_lik(&(^Bayes_Glm)(data).model, x)
+	}
+	tr :: proc(x: []f64, out: []f64, data: rawptr) {
+		w.TEMP_GUARD()
+		_glm_natural((^Bayes_Glm)(data), x, out, context.temp_allocator)
+	}
+	return Powerscale_Model{ld, lp, ll, tr, fit.q, fit}
 }
 
 // checks the inputs and returns the number of draws and the components
@@ -392,7 +432,7 @@ _ps_inputs :: proc(
 	return S, comps, true
 }
 
-@(private = "file")
+@(private)
 _ps_constant :: proc(x: []f64) -> bool {
 	for v in x {if v != x[0] {return false}}
 	return true
@@ -400,7 +440,7 @@ _ps_constant :: proc(x: []f64) -> bool {
 
 // weighted mean, sd (cov.wt), and the 5%, 50%, 95% quantiles of x with
 // normalized weights wts
-@(private = "file")
+@(private)
 _ps_weighted_summary :: proc(x, wts: []f64, order: []int) -> (mean, sd, q05, q50, q95: f64) {
 	n := len(x)
 	sw2 := 0.0

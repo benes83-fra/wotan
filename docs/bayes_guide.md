@@ -13,7 +13,7 @@ The `bayes` package holds Bayesian inference in closed form:
   - varying intercepts and slopes with LKJ-correlated effects, for crossed and nested groupings;
   - the regularized horseshoe for many predictors.
 - **Your own models:** constrained parameters (positive, bounded, simplexes, ordered vectors, Cholesky factors of correlation and covariance matrices), and log densities written with the tensor package's operations, whose gradients come from its automatic differentiation, for `sample`, `laplace` and `bridge_sampling`.
-- **Model checking and decisions:** posterior and prior predictive checks, LOO-PIT with simultaneous bands, the sampler's warnings (divergences, E-BFMI) and plots of the draws (intervals, pairs with divergences, energy, autocorrelation, Pareto k), prior and likelihood sensitivity by power-scaling (as R's priorsense), simulation-based calibration, K-fold cross-validation, stacking and pseudo-BMA+ model weights, regions of practical equivalence, exact A/B comparisons of proportions and rates, and the Bayesian bootstrap.
+- **Model checking and decisions:** posterior and prior predictive checks, LOO-PIT with simultaneous bands, the sampler's warnings (divergences, E-BFMI) and plots of the draws (intervals, pairs with divergences, energy, autocorrelation, Pareto k), prior and likelihood sensitivity by power-scaling (as R's priorsense, with moment matching), simulation-based calibration, K-fold cross-validation, stacking and pseudo-BMA+ model weights, regions of practical equivalence, exact A/B comparisons of proportions and rates, and the Bayesian bootstrap.
 - **Gaussian processes:** regression with the exact marginal likelihood (squared exponential, Matérn, rational quadratic, periodic, linear and ARD kernels, sums of them, mean functions), type-II maximum likelihood or NUTS over the hyperparameters, binary classification by the Laplace approximation, sparse regression for many data points through inducing inputs (VFE and FITC), and latent GPs in tensor models through the tensor package's Cholesky factor.
 - **Variational inference:** Pathfinder and ADVI (mean-field and full-rank, deterministic or Stan's stochastic algorithm), normal approximations found by optimization, with their draws and the Pareto k̂ diagnostic; any model can use them as the `Variational` sampler.
 - **Mixture models:** finite and Dirichlet process mixtures of multivariate normals, sampled by collapsed Gibbs sampling, with summaries that do not depend on the labels (density, number of clusters, co-clustering), relabeling by Stephens' algorithm, and `lp_mixture` for mixtures in tensor models.
@@ -1846,8 +1846,40 @@ Eight estimates say little about their spread τ, so its posterior is mostly the
 - **Default priors:** no flags. Every prior sensitivity is below 0.05 (the largest are the police spendings, 0.049 and 0.048); the likelihood sensitivities are 0.10 to 0.50. The data dominate.
 - **The horseshoe:** it is a strong prior by design, and it shows. The clear predictors are flagged as prior-data conflicts, for example education (0.115, 0.588), inequality (0.080, 0.491) and the probability of prison (0.114, 0.400). So are the global scale τ (0.380, 0.658) and the slab c (0.551, 0.138). The predictors shrunk to near zero are not flagged. Their estimates depend on the choices of global scale and slab, so report those choices, and compare with the default priors as in section 17.
 
+**When k̂ is too high: moment matching.** Reweighting works while the power-scaled posterior stays close to the base one. Far from it, or in many dimensions, a few draws carry all the weight: k̂ rises above `k_threshold` and the estimates are wrong, often without looking wrong. Importance weighted moment matching (Paananen, Piironen, Bürkner and Vehtari 2021; R's iwmm, which priorsense uses) then moves the draws as well as reweighting them:
+- **The maps:** affine maps of the draws on the unconstrained scale give them the weighted mean, then also the weighted marginal variances, then the weighted covariance. A map is kept when it lowers k̂.
+- **The new weights:** each moved draw u' is weighted by the target over the density it came from, log p(u') + (α - 1) log c(u') - log p(u). The maps' constant Jacobian cancels.
+- **When it stops:** matching starts when the plain weights' k̂ is above the threshold. It goes on while a map lowers k̂, at most 10 maps (`max_iter`). iwmm stops as soon as k̂ is below the threshold (`stop_at_threshold = true`). The weights are then usable but still uneven, and going on makes the estimates considerably more accurate.
+
+Moving draws needs the model itself, not only its values at the draws. A `Powerscale_Model` holds:
+- **`log_density`:** the posterior's log density on the unconstrained scale (the one you sample, with its Jacobians);
+- **`log_prior`, `log_lik`:** the components, as for `powerscale_sensitivity`;
+- **`transform`:** optionally, the reported quantities at a draw.
+
+The functions run in parallel over the draws, so they must be safe to call from several threads.
+
+```odin
+model := by.Powerscale_Model{log_density, log_prior, log_lik, transform, out_dim, &data}
+r, _ := by.powerscale_sensitivity_model(model, fit.samples, dim)   // r.matched[c][a]: moved draws
+q, _ := by.powerscale_sequence_model(model, fit.samples, dim, lower_alpha = 0.2)
+mm, _ := by.powerscale_moment_match(model, fit.samples, dim, component = 0, alpha = 10)  // one weighting
+```
+
+Where the plain weights' k̂ is below the threshold, the results are those of `powerscale_sensitivity` and `powerscale_sequence`. Where draws were moved, the CJS distance compares the base draws with the moved, weighted ones (`cjs_distance_between`, priorsense's `cjs_dist`). For `bayes_glm`, `bayes_glm_powerscale(&fit, moment_match = true)` does it all, and `bayes_glm_powerscale_model(&fit)` gives the model.
+
+**Swiss fertility with tight priors.** A Gaussian GLM of fertility on five predictors, with priors that matter: slopes N(0, 0.1²), the intercept N(70, 5²) and σ exponential with mean 5. Power-scaling the prior by α gives the same model with the priors' variances divided by α (σ's mean too), so refits give the truth to compare with. Base posterior means: education -0.222, infant mortality 0.059.
+
+| prior ^ α | k̂: plain, moment matched | education: refit, plain, matched | infant mortality: refit, plain, matched |
+|---|---|---|---|
+| 0.1 | 1.31, 0.30 (5 maps, 30 ms) | -0.729, -0.465, -0.735 | 0.452, 0.159, 0.453 |
+| 10 | 2.40, 0.19 (3 maps, 25 ms) | -0.036, 0.021, -0.035 | 0.007, -0.011, 0.007 |
+
+(The refits used 20,000 draws, the base fit 8000.) Plain reweighting is off by up to 1.8 posterior sds, and nothing but k̂ says so. Moment matching is within 0.04 sds of the refits everywhere.
+
+It has limits. In 66 dimensions (the diabetes data with all 64 of Efron et al.'s predictors) and at k̂ near 1 or above, the weighted moments it starts from rest on a dozen effective draws. Hardly any map then lowers k̂, and the result stays that of plain reweighting. Between k̂ = 0.7 and about 0.95 it still helps: the effective sample size rises 2 to 3 times and the errors halve.
+
 **Cautions:**
-- **k̂:** the importance weights must be reliable. `r.k_hat` holds the Pareto k̂ of the four weightings (prior and likelihood, α below and above 1); above `r.k_threshold` the sensitivities are unreliable. For α near 1 this is rare; in all the examples above k̂ ≤ 0.11. Longer sequences (`lower_alpha` far from 1) reach it sooner.
+- **k̂:** the importance weights must be reliable. `r.k_hat` holds the Pareto k̂ of the four weightings (prior and likelihood, α below and above 1); above `r.k_threshold` the sensitivities are unreliable. For α near 1 this is rare; in all the examples above k̂ ≤ 0.11. Longer sequences (`lower_alpha` far from 1) reach it sooner; moment matching then helps.
 - **Constant components:** a component that is constant over the draws, such as a flat prior, cannot be power-scaled. Its sensitivities are NaN.
 - **The number of draws:** the CJS distance is normalized over the range of the draws, so the values shift slightly with their number. For the Nile model over all 100 years with a N(1200, 50²) prior, the prior sensitivity is 0.241 from 4000 draws and 0.220 from 100,000.
 - **Cost:** a few milliseconds per parameter, without any new fits: 20 ms for eight schools and 35 ms for the 17 parameters of UScrime.
@@ -3067,6 +3099,13 @@ The interval integrals evaluate the noncentral t density far in its tails, where
 
 `bayes_powerscale_test` checks these, the diagnoses, `powerscale_png`, and `ok = false` for invalid input.
 
+**Moment matching for power-scaling:**
+- **An independent port:** a Python port of iwmm's `moment_match` (its three maps and its loop, ArviZ's PSIS) and of priorsense's `cjs_dist`. It ran on 4000 exact posterior draws of a normal-inverse-gamma regression of the diabetes data (10 standardized predictors), for 14 weightings of the prior and the likelihood, with both stopping rules. The numbers of maps agree, and so do k̂ before and after (3e-9), the moved draws' weighted means and standard deviations (4e-10 sds) and the CJS distances (4e-11).
+- **Exact:** that model's family is closed under power-scaling of the prior or the likelihood, so the power-scaled posteriors have closed forms. Where plain weighting has k̂ above the threshold, the moment-matched means are within 1.8 Monte Carlo errors of them, also along a sequence from α = 0.2 to 5.
+- **Refits:** Swiss fertility with tight priors (`bayes_glm`). Moment matching of the prior at α = 0.1 and 10 agrees with refits that use the power-scaled priors, within 2.5 Monte Carlo errors. Plain reweighting is up to 1.9 posterior sds off.
+
+`bayes_powerscale_mm_test` checks these, that low k̂ gives the plain results, the same results on one thread and on all, and `ok = false` for invalid input.
+
 **More GLM families, censoring and log densities:**
 - **Likelihoods:** 11 models on real data (veteran survival times right-censored and coarsened to months, Affairs left-censored at 0, bioChemists' counts, GasolineYield's proportions) at the maximum-likelihood estimates and two other points. They agree within 3e-11 with scipy's densities and tail probabilities, and statsmodels' `ZeroInflatedPoisson`, `ZeroInflatedNegativeBinomialP` and `BetaModel` agree with those. The gradients agree with Richardson-extrapolated central differences within 2e-6.
 - **Maximum likelihood:** L-BFGS on these likelihoods finds the references' estimates within 3e-6 and their maximum log likelihood within 9e-10. Affairs' tobit model matches the published `AER::tobit` estimates to their 4 digits, and GasolineYield's φ and temperature effect betareg's.
@@ -3318,9 +3357,14 @@ The `plot` package draws them:
 | `powerscale_weights(log_component, alpha, allocator)` | `(weights, k_hat, ok)`: normalized PSIS weights; `delete` them |
 | `cjs_distance(x, weights)` | the cumulative Jensen-Shannon distance between x and x weighted, in [0, 1] |
 | `bayes_glm_log_prior(&fit.model, x)`, `bayes_glm_log_priors(&fit, allocator)` | the log prior of one sampled draw, of every draw |
-| `bayes_glm_powerscale(&fit, options = {}, allocator)` | `powerscale_sensitivity` of every natural parameter |
+| `bayes_glm_powerscale(&fit, options = {}, allocator, moment_match = false, mm = {})` | `powerscale_sensitivity` of every natural parameter; with `moment_match`, `powerscale_sensitivity_model` |
+| `powerscale_moment_match(model, upars, dim, component, alpha, options = {}, allocator)` | `(Powerscale_Mm, ok)`: `upars`, `draws` (moved), `weights`, `k_hat`, `k_hat_start`, `steps`; free with `powerscale_mm_destroy` |
+| `powerscale_sensitivity_model(model, upars, dim, options = {}, mm = {}, allocator)` | as `powerscale_sensitivity`, moment matched where k̂ is too high; `matched[c][a]` |
+| `powerscale_sequence_model(model, upars, dim, lower_alpha = 0.8, steps = 4, mm = {}, allocator)` | as `powerscale_sequence`, moment matched where k̂ is too high; `matched[c][a]` |
+| `cjs_distance_between(x, y, y_weights = nil)` | the CJS distance between x and y weighted (priorsense's `cjs_dist`) |
+| `bayes_glm_powerscale_model(&fit)` | the `Powerscale_Model` of a fit (data: the fit) |
 
-`Powerscale_Options`: `lower_alpha` (0.99), `upper_alpha` (1.01), `threshold` (0.05). `Powerscale_Diagnosis`: `.None`, `.Prior_Data_Conflict`, `.Strong_Prior_Weak_Likelihood`. `plot.powerscale_png(alphas, prior, likelihood: Powerscale_Series, path, k_threshold)` draws one coordinate of a sequence.
+`Powerscale_Options`: `lower_alpha` (0.99), `upper_alpha` (1.01), `threshold` (0.05). `Powerscale_Model`: `log_density`, `log_prior`, `log_lik`, `transform` (nil = the draws), `out_dim`, `data`. `Powerscale_Mm_Options`: `max_iter` (10), `no_cov`, `k_threshold` (0 = `pareto_k_threshold(S)`), `stop_at_threshold`. `Powerscale_Diagnosis`: `.None`, `.Prior_Data_Conflict`, `.Strong_Prior_Weak_Likelihood`. `plot.powerscale_png(alphas, prior, likelihood: Powerscale_Series, path, k_threshold)` draws one coordinate of a sequence.
 
 ### Constrained parameters and tensor log densities
 
