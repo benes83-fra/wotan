@@ -40,11 +40,12 @@ _prel :: proc(got, want: f64) -> f64 {
 	return abs(got - want) / abs(want)
 }
 
-// rows of p values over a flat row-major array (views, no copies)
+// rows of p values over a flat row-major array (views, no copies), in the
+// temp allocator, which the runner frees after the test
 @(private = "file")
 _rows :: proc(flat: []f64, p: int) -> [][]f64 {
 	n := len(flat) / p
-	r := make([][]f64, n)
+	r := make([][]f64, n, context.temp_allocator)
 	for i in 0 ..< n {r[i] = flat[i * p:(i + 1) * p]}
 	return r
 }
@@ -7558,6 +7559,7 @@ stats_multivariate_test :: proc(allocator: mem.Allocator) {
 			"Henze-Zirkler: statistic and log-normal p-value",
 		)
 		col := make([]f64, len(n1))
+		defer delete(col)
 		esw := 0.0
 		for j in 0 ..< 2 {
 			for i in 0 ..< len(n1) {col[i] = n1[i][j]}
@@ -7587,6 +7589,7 @@ stats_multivariate_test :: proc(allocator: mem.Allocator) {
 			),
 		)
 		c2 := make([]f64, len(n2))
+		defer delete(c2)
 		for i in 0 ..< len(n2) {c2[i] = n2[i][0]}
 		sf, ok7 := st.shapiro_francia(c2)
 		b1, ok8 := st.bartlett_sphericity(n1)
@@ -7617,6 +7620,7 @@ stats_multivariate_test :: proc(allocator: mem.Allocator) {
 		_, b2 := st.henze_zirkler(x[:3])
 		_, b3 := st.royston(x[:3])
 		big := make([][]f64, 2001)
+		defer delete(big)
 		for i in 0 ..< 2001 {big[i] = x[i % len(x)]}
 		_, b4 := st.royston(big)
 		konst := [][]f64{{1, 0}, {1, 2}, {1, 1}, {1, 5}, {1, 3}}

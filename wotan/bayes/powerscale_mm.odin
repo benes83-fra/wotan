@@ -116,24 +116,25 @@ _mm_out_dim :: proc(m: Powerscale_Model, dim: int) -> int {
 
 // PSIS of the log ratios: normalized log weights into lw and k̂; +Inf when
 // the ratios cannot be smoothed (NaN, +Inf, all -Inf)
-@(private = "file")
-_mm_psis :: proc(lr: []f64, lw: []f64) -> f64 {
+@(private)
+_mm_psis :: proc(lr: []f64, lw: []f64, r_eff := 1.0) -> f64 {
 	finite := false
 	for v in lr {
 		if math.is_nan(v) || math.is_inf(v, 1) {return math.INF_F64}
 		if !math.is_inf(v) {finite = true}
 	}
 	if !finite {return math.INF_F64}
-	res, ok := psis(lr, 1, context.temp_allocator)
+	res, ok := psis(lr, r_eff, context.temp_allocator)
 	if !ok || math.is_nan(res.k_hat) {return math.INF_F64}
 	copy(lw, res.log_weights)
 	return res.k_hat
 }
 
 // the three maps of iwmm (shift, shift_and_scale, shift_and_cov) applied to
-// the S x d draws u with normalized log weights lw, into out
-@(private = "file")
-_mm_map :: proc(kind: int, u: []f64, S, d: int, lw: []f64, out: []f64) {
+// the S x d draws u with normalized log weights lw, into out. With affine
+// (d x d + d values, zeroed), the map as out = A u + c: A row-major, then c.
+@(private)
+_mm_map :: proc(kind: int, u: []f64, S, d: int, lw: []f64, out: []f64, affine: []f64 = nil) {
 	ta := context.temp_allocator
 	wt := make([]f64, S, ta)
 	for v, s in lw {wt[s] = math.exp(v)}
@@ -152,6 +153,12 @@ _mm_map :: proc(kind: int, u: []f64, S, d: int, lw: []f64, out: []f64) {
 	switch kind {
 	case 0:
 		for s in 0 ..< S {for j in 0 ..< d {out[s * d + j] = u[s * d + j] - mo[j] + mw[j]}}
+		if affine != nil {
+			for j in 0 ..< d {
+				affine[j * d + j] = 1
+				affine[d * d + j] = mw[j] - mo[j]
+			}
+		}
 	case 1:
 		// iwmm: the plain variances with divisor S - 1, the weighted ones as
 		// E_w[x²] - E_w[x]²
@@ -165,6 +172,10 @@ _mm_map :: proc(kind: int, u: []f64, S, d: int, lw: []f64, out: []f64) {
 			vo /= f64(S - 1)
 			sc := math.sqrt((ew2 - mw[j] * mw[j]) / vo)
 			for s in 0 ..< S {out[s * d + j] = (u[s * d + j] - mo[j]) * sc + mw[j]}
+			if affine != nil {
+				affine[j * d + j] = sc
+				affine[d * d + j] = mw[j] - sc * mo[j]
+			}
 		}
 	case 2:
 		// x' = L_w L⁻¹ (x - mean) + weighted mean, L L ᵀ the plain covariance
@@ -213,6 +224,14 @@ _mm_map :: proc(kind: int, u: []f64, S, d: int, lw: []f64, out: []f64) {
 				acc := mw[a]
 				for b in 0 ..< d {acc += M[a * d + b] * (x[b] - mo[b])}
 				out[s * d + a] = acc
+			}
+		}
+		if affine != nil {
+			copy(affine, M)
+			for a in 0 ..< d {
+				acc := mw[a]
+				for b in 0 ..< d {acc -= M[a * d + b] * mo[b]}
+				affine[d * d + a] = acc
 			}
 		}
 	}

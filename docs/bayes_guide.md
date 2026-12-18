@@ -5,7 +5,7 @@ The `bayes` package holds Bayesian inference in closed form:
 - **Credible intervals:** equal-tailed and highest-density intervals of distributions, and summaries of posterior draws.
 - **MCMC diagnostics:** the rank-normalized R-hat, bulk and tail effective sample sizes and Monte Carlo standard errors of chains of draws, as in R's posterior package and ArviZ.
 - **MCMC sampling** from any posterior given by its log density: the no-U-turn sampler (NUTS) with Stan's adaptation and a diagonal or dense metric, adaptive random-walk Metropolis and slice sampling, with chains in parallel. Sequential Monte Carlo with adaptive tempering, for posteriors with several modes and for the evidence.
-- **Approximation and model comparison:** the Laplace approximation, Pareto-smoothed importance sampling (PSIS), leave-one-out cross-validation (PSIS-LOO) and WAIC, as in R's loo package.
+- **Approximation and model comparison:** the Laplace approximation, Pareto-smoothed importance sampling (PSIS), leave-one-out cross-validation (PSIS-LOO, with moment matching where the importance weights fail) and WAIC, as in R's loo package.
 - **Bayes factors:** the default Bayes factors of the t-test, correlation, proportion, contingency tables and linear regression, as in R's BayesFactor package, and bridge sampling of the evidence of any model from its posterior draws.
 - **Linear regression:** the conjugate normal-inverse-gamma linear model, and Bayesian model averaging over all subsets of predictors with g-priors, as in R's BAS package.
 - **Hierarchical models:** random-effects meta-analysis in closed form up to one integral, as R's bayesmeta. Bayesian GLMs sampled by NUTS, as R's rstanarm and brms:
@@ -892,6 +892,63 @@ The two-rate model predicts better, by 3.5, but with a standard error of 5.7 the
 A single year's count varies so much that knowing the rate better helps little.
 
 There is a second finding: p_loo is 3.2 for a model with one parameter, and 5.6 for one with two. The years vary more than a Poisson model allows (overdispersion); a negative binomial model would fit them better.
+
+### When k̂ is high: moment matching
+
+An observation with a high k̂ is one the fit depends on: without it, the posterior moves so far that reweighting the draws by 1 / p(y_i | θ) no longer works. Its elpd_i is then unreliable, and so is the total. Usually only a few observations are affected, and refitting the model once per observation would fix them, at the cost of one fit each.
+
+Moment matching (Paananen, Piironen, Bürkner and Vehtari 2021; R's `loo_moment_match`) fixes them without refitting:
+- **Moving the draws:** the draws are moved towards the posterior without observation i by affine maps on the unconstrained scale. The maps match the weighted mean, then also the marginal variances, then the covariance, as in power-scaling's moment matching (section 18). A map is kept when it lowers k̂, until k̂ is at or below the threshold.
+- **The split step:** half of the draws are then moved by the combined map and half are kept. Weighting them against the mixture of the two makes the estimate consistent, even where the maps cannot reach the leave-one-out posterior exactly.
+
+Moving draws needs the model itself, not only its log likelihood at the draws. A `Loo_Model` holds the posterior's log density on the unconstrained scale (as for `sample`) and `log_lik_i(x, i, data)`, the log likelihood of one observation. For a `bayes_glm` fit, `bayes_glm_loo(&fit, moment_match = true)` does everything.
+
+Seizure counts of 59 epilepsy patients (MASS's epil: four two-week visits each, with treatment, log baseline count and log age as predictors and an indicator of the fourth visit) are far more variable than a Poisson model allows. One visit is extreme: patient 49 had 102 seizures in the first two weeks.
+
+```odin
+o := by.Bayes_Glm_Options {
+    prior           = {kind = .Normal, scale = 1},
+    prior_intercept = {kind = .Normal, loc = 2, scale = 2.5},
+}
+pois, _ := by.bayes_glm(x, seizures, 4, .Poisson, o)
+nb, _ := by.bayes_glm(x, seizures, 4, .Negative_Binomial, o)
+plain, _ := by.bayes_glm_loo(&pois)
+mm, _ := by.bayes_glm_loo(&pois, moment_match = true)     // 0.19 s
+nbl, _ := by.bayes_glm_loo(&nb, moment_match = true)
+names := [3]string{"Poisson:          ", "moment matched:   ", "negative binomial:"}
+for r, k in ([3]by.Loo_Result{plain, mm, nbl}) {
+    fmt.printf("%s elpd_loo %.2f ± %.2f, p_loo %.2f, max k %.2f (%d above %.2f)\n", names[k], r.elpd, r.se, r.p,
+        slice.max(r.k_hat), r.n_flagged, r.k_threshold)
+}
+for i in 0 ..< len(seizures) {
+    if mm.mm_steps[i] > 0 {
+        fmt.printf("visit %d: k %.2f -> %.2f after %d map(s), elpd_i %.2f -> %.2f\n", i, plain.k_hat[i], mm.k_hat[i],
+            mm.mm_steps[i], plain.pointwise[i], mm.pointwise[i])
+    }
+}
+diff, se, _ := by.loo_compare(nbl, mm)
+fmt.printf("negative binomial - Poisson: %.1f ± %.1f\n", diff, se)
+```
+
+```
+Poisson:           elpd_loo -876.35 ± 75.59, p_loo 33.13, max k 1.16 (1 above 0.70)
+moment matched:    elpd_loo -875.97 ± 75.45, p_loo 32.74, max k 0.63 (0 above 0.70)
+negative binomial: elpd_loo -657.15 ± 17.73, p_loo 6.22, max k 0.36 (0 above 0.70)
+visit 192: k 1.16 -> 0.29 after 1 map(s), elpd_i -30.68 -> -30.30
+negative binomial - Poisson: 218.8 ± 62.1
+```
+
+What the results show:
+- **The flagged visit:** its k̂ of 1.16 drops to 0.29 after one map. The exact value, from the ratio of two evidences (with and without the visit), is -30.284, so moment matching is 0.02 off where plain PSIS was 0.4 off.
+- **The comparison:** here the correction is small next to the standard error. The negative binomial model predicts far better, by 219 ± 62, and needs no matching: its largest k̂ is 0.36.
+- **What p_loo says:** 33 effective parameters for a Poisson model with 5 is the sign of misspecification noted at the start of this section. Moment matching makes the estimate right; it does not make the model right.
+
+For your own models, call `loo_moment_match(model, upars, dim, n_obs)` with the sampler's draws (`Sample_Result.samples`). `Loo_Result.mm_steps` holds the maps kept per observation (0: not moved), and `k_hat` holds k̂ after matching.
+
+Things to know:
+- **Thread safety:** the model's functions run in parallel over the draws, so they must be safe to call from several threads.
+- **Cost:** each map costs one evaluation of the log density and of one observation's log likelihood per draw. If you already have the log likelihood matrix, pass it as `log_lik` (`bayes_glm_loo` passes `fit.log_lik`); otherwise it is evaluated from the model.
+- **Options:** `Loo_Mm_Options` sets the most maps per observation (`max_iter`, 30), the threshold (`k_threshold`, 0 = `pareto_k_threshold(S)`), and `no_cov` and `no_split` to skip the covariance map and the split step. Without the split step, the estimate is biased where the maps fall short. On the stack loss data of section 24 it was about 4 times further from the exact values.
 
 ## 15. Bayes factors for common tests
 
@@ -3106,6 +3163,13 @@ The interval integrals evaluate the noncentral t density far in its tails, where
 
 `bayes_powerscale_mm_test` checks these, that low k̂ gives the plain results, the same results on one thread and on all, and `ok = false` for invalid input.
 
+**Moment matching for PSIS-LOO:**
+- **An independent port:** a Python port of R loo's `loo_moment_match` (the three maps, the loop, the split step; ArviZ's PSIS). It ran on 4000 exact posterior draws of a normal-inverse-gamma regression of R's stackloss (21 days, three standardized predictors), for three draw sets at thresholds 0.7, 0.5 and 0.3, with and without the split step and the covariance map. In 36 matched observations (up to 30 maps, one with all three kinds) the numbers of maps agree, elpd_i within 4e-14 and k̂ within 4e-12. The split step uses the exact inverse of the combined map.
+- **Exact:** that model's leave-one-out predictive densities are Student t. Day 21 has k̂ of 0.73 to 0.88; plain PSIS misses its elpd_i by 0.20 to 0.43, and moment matching is within 0.022 of it (0.083 without the split step).
+- **A GLM:** a Poisson regression of MASS's epil counts (`bayes_glm`, NUTS). The reference is log p(y) - log p(y_-i), two evidences by importance sampling from a multivariate t at the mode, with 4 million draws each (±0.0005). The matched observations are within 0.022 of it.
+
+`bayes_loo_mm_test` checks these, that the GLM's model reproduces `fit.log_lik`, that nothing above the threshold gives the plain `loo`, the same results on one thread and on all, and `ok = false` for invalid input.
+
 **More GLM families, censoring and log densities:**
 - **Likelihoods:** 11 models on real data (veteran survival times right-censored and coarsened to months, Affairs left-censored at 0, bioChemists' counts, GasolineYield's proportions) at the maximum-likelihood estimates and two other points. They agree within 3e-11 with scipy's densities and tail probabilities, and statsmodels' `ZeroInflatedPoisson`, `ZeroInflatedNegativeBinomialP` and `BetaModel` agree with those. The gradients agree with Richardson-extrapolated central differences within 2e-6.
 - **Maximum likelihood:** L-BFGS on these likelihoods finds the references' estimates within 3e-6 and their maximum log likelihood within 9e-10. Affairs' tobit model matches the published `AER::tobit` estimates to their 4 digits, and GasolineYield's φ and temperature effect betareg's.
@@ -3236,8 +3300,11 @@ The interval integrals evaluate the noncentral t density far in its tails, where
 | `waic(log_lik, n_obs, allocator)` | `(Loo_Result, ok)` (no `k_hat`) |
 | `loo_compare(a, b)` | `(diff, se, ok)`: elpd(a) - elpd(b) and its standard error |
 | `loo_relative_eff(log_lik, n_obs, chains, allocator)` | ESS / S per observation from chains of draws; `delete` it |
+| `loo_moment_match(model, upars, dim, n_obs, log_lik = nil, r_eff = nil, options = {}, allocator)` | `(Loo_Result, ok)`, moment matched where k̂ is above the threshold; `mm_steps` per observation |
+| `bayes_glm_loo(&fit, moment_match = false, mm = {}, allocator)` | `loo` of `fit.log_lik` with the chains' `r_eff`; with `moment_match`, `loo_moment_match` |
+| `bayes_glm_loo_model(&fit)` | the `Loo_Model` of a fit (data: the fit) |
 
-`log_lik[s * n_obs + i] = log p(y_i | θ_s)`.
+`log_lik[s * n_obs + i] = log p(y_i | θ_s)`. `Loo_Model`: `log_density`, `log_lik_i(x, i, data)`, `data`. `Loo_Mm_Options`: `max_iter` (30), `k_threshold` (0 = `pareto_k_threshold(S)`), `no_cov`, `no_split`.
 
 ### Bayes factors
 

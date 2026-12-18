@@ -534,7 +534,7 @@ bayes_glm_model :: proc(
 }
 
 // the constant of observation i's log likelihood
-@(private = "file")
+@(private)
 _glm_log_const :: proc(m: ^Bayes_Glm_Model, i: int) -> f64 {
 	y := m.y[i]
 	censored := m.censoring != nil && m.censoring[i] != .None

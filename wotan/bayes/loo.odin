@@ -73,12 +73,14 @@ Loo_Result :: struct {
 	n_draws:     int,
 	k_threshold: f64, // loo: min(1 - 1/log10(S), 0.7)
 	n_flagged:   int, // loo: observations with k̂ above the threshold; waic: with a log likelihood variance above 0.4
+	mm_steps:    []int, // loo_moment_match: the maps kept per observation (0: not moved); nil otherwise
 	allocator:   mem.Allocator,
 }
 
 loo_destroy :: proc(r: ^Loo_Result) {
 	delete(r.pointwise, r.allocator)
 	delete(r.k_hat, r.allocator)
+	delete(r.mm_steps, r.allocator)
 	r^ = {}
 }
 

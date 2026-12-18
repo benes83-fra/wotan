@@ -701,6 +701,8 @@ main :: proc() {
 	free_all(context.temp_allocator)
 	test.bayes_powerscale_mm_test(context.temp_allocator)
 	free_all(context.temp_allocator)
+	test.bayes_loo_mm_test(context.temp_allocator)
+	free_all(context.temp_allocator)
 	test.matrix_test(context.temp_allocator)
 	free_all(context.temp_allocator)
 	test.simd_linalg_test(context.temp_allocator)
