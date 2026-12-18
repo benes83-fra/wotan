@@ -11,7 +11,8 @@ The `bayes` package holds Bayesian inference in closed form:
 - **Hierarchical models:** random-effects meta-analysis in closed form up to one integral, as R's bayesmeta. Bayesian GLMs sampled by NUTS, as R's rstanarm and brms:
   - Gaussian, Student t, binomial, Poisson, negative binomial, gamma, ordinal and beta families, survival times (exponential, Weibull, lognormal) with right-, left- and interval-censored observations, and zero-inflated and hurdle counts whose zero probability can depend on predictors;
   - varying intercepts and slopes with LKJ-correlated effects, for crossed and nested groupings;
-  - the regularized horseshoe for many predictors.
+  - the regularized horseshoe for many predictors;
+  - smooth terms of a covariate: penalized splines and Hilbert-space approximate Gaussian processes, as brms's `s()` and `gp()`.
 - **Your own models:** constrained parameters (positive, bounded, simplexes, ordered vectors, Cholesky factors of correlation and covariance matrices), and log densities written with the tensor package's operations, whose gradients come from its automatic differentiation, for `sample`, `laplace` and `bridge_sampling`.
 - **Model checking and decisions:** posterior and prior predictive checks, LOO-PIT with simultaneous bands, the sampler's warnings (divergences, E-BFMI) and plots of the draws (intervals, pairs with divergences, energy, autocorrelation, Pareto k), prior and likelihood sensitivity by power-scaling (as R's priorsense, with moment matching), simulation-based calibration, K-fold cross-validation, stacking and pseudo-BMA+ model weights, regions of practical equivalence, exact A/B comparisons of proportions and rates, and the Bayesian bootstrap.
 - **Gaussian processes:** regression with the exact marginal likelihood (squared exponential, Matérn, rational quadratic, periodic, linear and ARD kernels, sums of them, mean functions), type-II maximum likelihood or NUTS over the hyperparameters, binary classification by the Laplace approximation, sparse regression for many data points through inducing inputs (VFE and FITC), and latent GPs in tensor models through the tensor package's Cholesky factor.
@@ -1431,7 +1432,7 @@ Other parts of the result:
 - **`draws`:** every draw of these parameters.
 - **`log_lik`:** the pointwise log likelihood, for `loo` and `waic` (section 14).
 - **`sample`:** the sampler's statistics.
-- **`bayes_glm_mean(fit, x_new, group, more_groups, zi_new)`:** draws of the mean response at x_new (ordinal: the expected category). The groups of the terms can be fitted groups or new ones (-1), whose effects are drawn from N(0, Σ).
+- **`bayes_glm_mean(fit, x_new, group, more_groups, zi_new, smooth_new)`:** draws of the mean response at x_new (ordinal: the expected category). The groups of the terms can be fitted groups or new ones (-1), whose effects are drawn from N(0, Σ).
 - **`bayes_glm_model` with `bayes_glm_log_density`:** the model as a log density, for `laplace` and `bridge_sampling`. `bayes_glm_natural(&model, x)` turns its parameters, such as a Laplace mode, into the natural ones above.
 
 **Challenger.** The O-rings of the 23 shuttle flights before 1986 failed more often in the cold. The night before the Challenger launch the forecast was 31 °F, far below any earlier launch:
@@ -1694,6 +1695,86 @@ Standardized slopes (per sd of the predictor, in sd of log crime):
 What the shrinkage does:
 - **The nearly collinear police spendings:** under the default priors they have estimates of opposite signs. The horseshoe gives both the same sign, most of the weight on 1960's.
 - **Prediction:** LOO is the same for both (-0.4 ± 4.3). With 12.2 effective parameters against 17.9 the horseshoe says it more simply.
+
+
+### Smooth terms: splines and approximate GPs
+
+When a covariate acts nonlinearly, a smooth term adds a function f(x) of it to the linear predictor, as brms's `s(x)` and `gp(x)` do. `Bayes_Glm_Options.smooths` takes one `Glm_Smooth` per term, with its covariate `x` (one value per row) and its `kind`:
+- **`.Spline`: a penalized cubic spline.** It is written in mixed-model form, the form brms and gamm4 use (O'Sullivan splines; Wand and Ormerod 2008):
+  - **The basis:** `k` B-spline functions (default 10) on x scaled to [0, 1], with interior knots at quantiles of the distinct values.
+  - **The two parts:** the penalty on roughness, ∫ f''², splits the basis into a straight line, β (x - x̄) with the slopes' prior, and k - 2 wiggly functions Z b with b ~ N(0, σ_s² I). The prior on σ_s then sets the smoothness, and the data choose it.
+  - **Scaling:** Z is centred, so f has mean 0 over the data, and scaled so that σ_s is f's typical departure from a line, in units of the linear predictor.
+  - **Beyond the data:** the spline continues as a straight line.
+- **`.Gp`: a Gaussian process, approximated in a Hilbert space (HSGP).** The method is Solin and Särkkä's, with Riutort-Mayol et al.'s 2023 recommendations:
+  - **The basis:** f(x) is a sum of `k` sine functions on [c_x - L, c_x + L], where c_x is the centre of the range of x and L is `c` times half the range (default 1.5). Their coefficients are N(0, S(ω_j)), with S the kernel's spectral density at the functions' frequencies ω_j.
+  - **Kernels:** `kernel` is the squared exponential (the default) or a Matérn kernel (1/2, 3/2, 5/2), each with an sd σ_f and a length scale ℓ.
+  - **Cost:** it costs O(n k) per evaluation instead of the exact GP's O(n³).
+  - **Where it is defined:** only inside [c_x - L, c_x + L], so predictions beyond it are NaN.
+
+The priors:
+- **σ_s and σ_f:** `prior_smooth_sd`, by default exponential with mean s_y, as the group-level τ.
+- **ℓ:** `prior_lengthscale`, by default inverse gamma(2, range / 10), as in section 21.
+
+All the coefficients are sampled non-centred, as standard normals.
+
+**Motorcycle crash, again.** The head accelerations of section 21, as a spline and as an approximate GP:
+
+```odin
+spline, _ := by.bayes_glm(nil, accel, 0, .Gaussian, {smooths = []by.Glm_Smooth{{kind = .Spline, x = times, k = 20}}})
+gp, _ := by.bayes_glm(nil, accel, 0, .Gaussian,
+    {smooths = []by.Glm_Smooth{{kind = .Gp, x = times, k = 30}}, sample = {target_accept = 0.95}})
+eta := by.bayes_glm_mean(gp, nil, smooth_new = []f64{20})      // draws of α + f(20 ms)
+f := by.bayes_glm_smooth(gp, 0, []f64{14, 20, 30, 40, 50})     // draws of f alone, S x 5
+```
+
+| | spline, k = 20 (0.76 s) | HSGP, m = 30 (3.0 s) | exact GP (section 21, 15.7 s) |
+|---|---|---|---|
+| noise σ | 22.8 [20.1, 26.0] | 22.8 [20.2, 25.9] | 22.8 [20.2, 25.8] |
+| σ_s or σ_f | 124 [84, 182] | 50.4 [29.6, 92.4] | 48.0 [28.9, 85.2] |
+| length ℓ | | 5.12 [3.46, 6.88] ms | 5.05 [3.48, 6.72] ms |
+| 14 ms | -11.0 [-23.0, 1.0] | -11.1 [-21.8, 0.2] | |
+| 20 ms | -112 [-126, -100] | -114 [-126, -102] | -114 [-126, -102] |
+| 30 ms | 29.1 [13.8, 44.4] | 30.7 [16.8, 44.8] | 31 [17, 45] |
+| 50 ms | -8.3 [-28.5, 12.1] | -8.4 [-29.4, 11.9] | |
+| 60 ms (beyond the data) | 15 [-60, 91] | 4 [-51, 61] | |
+
+What the comparison shows:
+- **The approximation:** the HSGP's posterior is the exact GP's. With m = 30 basis functions it differs from it by 0.001 posterior sds; section 24 has the check. It takes a fifth of the time, and the gap grows with n.
+- **The spline:** it finds the same dip and rebound. Its σ_s is on its own scale, a different quantity from the GP's σ_f.
+- **Beyond the data:** the spline goes on as a line, with an interval of ±75 g at 60 ms. The GP returns towards the intercept with its prior's spread.
+- **Prediction:** LOO cannot tell the two apart (GP - spline 0.8 ± 0.7).
+
+**Coal mining disasters, again.** Section 21 wrote the log-Gaussian Cox process as a tensor model with an exact latent GP; it took 5 minutes. As a Poisson GLM with a GP term:
+
+```odin
+fit, _ := by.bayes_glm(nil, coal, 0, .Poisson,
+    {smooths = []by.Glm_Smooth{{kind = .Gp, x = years, k = 40}}, sample = {target_accept = 0.99}})
+rate := by.bayes_glm_mean(fit, nil, smooth_new = []f64{1891})    // disasters per year
+```
+
+| year | GP term, m = 40 (4.1 s) | exact latent GP, same priors (6 min 40 s) |
+|---|---|---|
+| 1851 | 2.90 [1.68, 4.71] | 2.93 [1.69, 4.73] |
+| 1871 | 3.50 [2.56, 4.58] | 3.49 [2.55, 4.59] |
+| 1886 | 2.38 [1.67, 3.32] | 2.39 [1.69, 3.32] |
+| 1891 | 1.69 [1.06, 2.38] | 1.69 [1.08, 2.38] |
+| 1901 | 1.03 [0.58, 1.56] | 1.04 [0.59, 1.58] |
+| 1921 | 0.80 [0.37, 1.27] | 0.80 [0.37, 1.29] |
+| 1962 | 0.56 [0.17, 1.20] | 0.57 [0.17, 1.23] |
+| length ℓ | 15.0 [6.8, 30.2] years | 15.4 [6.6, 31.7] years |
+
+The two agree within 0.06 posterior sds, and the GP term is about 100 times faster. The GP term had no divergences at target acceptance 0.99; the exact GP had 5. (These are the default priors, inverse gamma(2, 11.1) for ℓ; section 21 used a lognormal one around 20 years, hence its slightly different rates.)
+
+Choosing the settings:
+- **The number of functions:** a GP term needs more of them for shorter length scales. Riutort-Mayol et al. recommend m ≥ 1.75 c / (ℓ / half the range) for the squared exponential (more for Matérn kernels), and c ≥ 1.2. If the posterior of ℓ sits near the shortest length m can represent, raise m.
+- **The spline's k:** k sets only the most wiggliness the term can have, because the penalty chooses the actual smoothness. 10 is mgcv's default; give a wiggly curve such as this one 20.
+- **The sampler:** GP terms can produce a few divergences where the length scale meets the coefficients' scales: 9 on mcycle at the default target acceptance of 0.8, 1 at 0.95, none at 0.99. Raise `sample.target_accept` until they go. Spline terms had none.
+
+For predictions, `bayes_glm_mean` takes the covariates of the smooth terms in `smooth_new` (one per term) and `bayes_glm_predict` in `Glm_New_Data.smooth_x` (rows x terms). `bayes_glm_smooth(fit, term, x_grid)` gives the draws of one term's f, to plot it. In `fit.draws`, each term's parameters are indexed by `fit.smooths[t]`:
+- **`.lin`:** the spline's slope per unit of x;
+- **`.sd`:** σ_s or σ_f;
+- **`.ls`:** ℓ;
+- **`.coef`:** the k coefficients.
 
 
 ## 18. Checking models and making decisions
@@ -2340,7 +2421,7 @@ With normal noise the computations are exact matrix algebra (Rasmussen and Willi
 - the marginal likelihood of the kernel's hyperparameters;
 - the predictions with their uncertainty.
 
-The hyperparameters can be fitted by type-II maximum likelihood (empirical Bayes) or sampled by NUTS. For many data points, inducing inputs make regression cost O(n M²) instead of O(n³). Binary classification uses the Laplace approximation. For other likelihoods, such as counts, write the GP as a tensor model.
+The hyperparameters can be fitted by type-II maximum likelihood (empirical Bayes) or sampled by NUTS. For many data points, inducing inputs make regression cost O(n M²) instead of O(n³). Binary classification uses the Laplace approximation. For other likelihoods, such as counts, write the GP as a tensor model, or, for a GP of one covariate, use a GLM's approximate GP term ([section 17](#smooth-terms-splines-and-approximate-gps)), which is much faster.
 
 ### Kernels and models
 
@@ -3170,6 +3251,15 @@ The interval integrals evaluate the noncentral t density far in its tails, where
 
 `bayes_loo_mm_test` checks these, that the GLM's model reproduces `fit.log_lik`, that nothing above the threshold gives the plain `loo`, the same results on one thread and on all, and `ok = false` for invalid input.
 
+**Smooth terms in GLMs:**
+- **Log densities:** HSGP models of mcycle (Gaussian, squared exponential, m = 30) and of the coal disasters (Poisson, Matérn 3/2, m = 25) at six points agree within 7e-16 with mpmath at 30 digits, computed from the formulas. Gradients of models with a slope, a group-level intercept, a spline and a GP term of each of the four kernels agree with Richardson-extrapolated differences within 3e-7.
+- **Exact posteriors:** for a Gaussian likelihood the coefficients can be integrated analytically. The posterior then reduces to a quadrature over the hyperparameters: σ and σ_s for the spline, σ, σ_f and ℓ for the HSGP. For this the spline basis was built independently with scipy, its penalty integrated by Gauss-Legendre.
+  - **NUTS against the quadrature:** on mcycle, the spline (k = 20) and the HSGP (m = 30) fits are within 1.9 Monte Carlo errors of it, for the curve at 14 points (beyond the data too) and for the hyperparameters.
+  - **The HSGP against the exact GP:** the same quadrature with the exact squared exponential kernel puts the HSGP's posterior of the curve within 0.001 posterior sds of the exact GP's.
+- **A non-Gaussian likelihood:** the coal disasters with a GP term (m = 40), against the exact latent GP written as a tensor model with the same priors and sampled by NUTS. Their rates at seven years agree within 0.06 posterior sds; the GP term takes 4.1 s, the exact GP 6 min 40 s.
+
+`bayes_glm_smooth_test` checks these, that `bayes_glm_mean`, `bayes_glm_smooth`, `bayes_glm_predict` and `bayes_glm_replicate` agree, the spline's straight continuation and the GP's NaN outside its domain, the priors of prior draws, and `ok = false` for invalid input.
+
 **More GLM families, censoring and log densities:**
 - **Likelihoods:** 11 models on real data (veteran survival times right-censored and coarsened to months, Affairs left-censored at 0, bioChemists' counts, GasolineYield's proportions) at the maximum-likelihood estimates and two other points. They agree within 3e-11 with scipy's densities and tail probabilities, and statsmodels' `ZeroInflatedPoisson`, `ZeroInflatedNegativeBinomialP` and `BetaModel` agree with those. The gradients agree with Richardson-extrapolated central differences within 2e-6.
 - **Maximum likelihood:** L-BFGS on these likelihoods finds the references' estimates within 3e-6 and their maximum log likelihood within 9e-10. Affairs' tobit model matches the published `AER::tobit` estimates to their 4 digits, and GasolineYield's φ and temperature effect betareg's.
@@ -3360,8 +3450,9 @@ Each returns `(log_bf, ok)`: the natural log of BF₁₀, the alternative over t
 | `bayes_meta_mu_pdf/_cdf/_quantile`, `bayes_meta_predictive_pdf/_cdf/_quantile` | μ's posterior, a new study's effect |
 | `bayes_meta_theta_pdf/_cdf/_quantile(m, i, x or p)` | study i's effect |
 | `bayes_meta_destroy(&m)` | frees it |
-| `bayes_glm(x, y, p, family: Glm_Family, options = Bayes_Glm_Options{}, allocator)` | `(Bayes_Glm, ok)`: `summary` and `draws` of the natural parameters (intercept or cutpoints, slopes from `slope_index`, `sigma_index`, `aux_index`, `nu_index`, `zi_index` and `zi_slope_index`, `hs_index`, per term `terms[t]`), `log_lik` (S x n), `sample`; with `.SMC` `log_evidence` and `log_evidence_se` |
-| `bayes_glm_mean(fit, x_new, group = -1, more_groups = nil, zi_new = nil, allocator)` | draws of the mean response; -1 is a new group, its effects drawn from N(0, Σ); `zi_new`: π's predictors (with `zi_x`) |
+| `bayes_glm(x, y, p, family: Glm_Family, options = Bayes_Glm_Options{}, allocator)` | `(Bayes_Glm, ok)`: `summary` and `draws` of the natural parameters (intercept or cutpoints, slopes from `slope_index`, `sigma_index`, `aux_index`, `nu_index`, `zi_index` and `zi_slope_index`, `hs_index`, per term `terms[t]`, per smooth term `smooths[t]`), `log_lik` (S x n), `sample`; with `.SMC` `log_evidence` and `log_evidence_se` |
+| `bayes_glm_mean(fit, x_new, group = -1, more_groups = nil, zi_new = nil, smooth_new = nil, allocator)` | draws of the mean response; -1 is a new group, its effects drawn from N(0, Σ); `zi_new`: π's predictors (with `zi_x`); `smooth_new`: one covariate value per smooth term |
+| `bayes_glm_smooth(fit, term, x_grid, allocator)` | draws of one smooth term's f at x_grid, S x len(x_grid) |
 | `bayes_glm_destroy(&fit)` | frees it |
 | `bayes_glm_model(x, y, p, family, options, allocator)` | `(Bayes_Glm_Model, ok)`: the model alone; free with `bayes_glm_model_destroy` |
 | `bayes_glm_log_density` | its `Log_Density` (data: `^Bayes_Glm_Model`), for `sample`, `laplace`, `bridge_sampling` |
@@ -3375,8 +3466,10 @@ Each returns `(log_bf, ok)`: the natural log of BF₁₀, the alternative over t
 | `Mu_Prior` | `mean`, `sd`; sd = 0 is flat |
 | `Coef_Prior` | `kind` (`.Default`, `.Normal`, `.Student_T`, `.Flat`, `.Horseshoe`), `loc`, `scale`, `df`; horseshoe also `global_df`, `slab_df`, `slab_scale` |
 | `Glm_Group_Term` | `groups` (0 .. G-1 per row), `no_intercept`, `slopes` (predictor columns) |
+| `Glm_Smooth` | `kind` (`.Spline`, `.Gp`), `x` (per row), `k` (Spline: basis dimension, 10; Gp: functions, 20), `c` (Gp: boundary factor, 1.5), `kernel` (Gp: `.Squared_Exponential`, `.Matern12`, `.Matern32`, `.Matern52`) |
+| `Glm_Smooth_Index` | `kind`, `lin` (Spline's slope), `sd`, `ls` (Gp's ℓ), `coef`, `k`: positions in `fit.draws` |
 | `Glm_Term_Index` | `tau`, `cor` (-1 for one coefficient), `u` (group-major), `d`, `n_groups`, `intercept`, `slopes` |
-| `Bayes_Glm_Options` | `trials`, `offset`, `groups`, `terms`, `prior`, `prior_intercept`, `prior_sigma`, `prior_aux`, `prior_zi` (`st.Beta`), `zi_x`, `zi_p`, `prior_zi_coef`, `censoring`, `y_upper`, `prior_df`, `prior_tau`, `lkj`, `categories`, `sample` (`Sample_Options`) |
+| `Bayes_Glm_Options` | `trials`, `offset`, `groups`, `terms`, `prior`, `prior_intercept`, `prior_sigma`, `prior_aux`, `prior_zi` (`st.Beta`), `zi_x`, `zi_p`, `prior_zi_coef`, `censoring`, `y_upper`, `prior_df`, `prior_tau`, `lkj`, `smooths`, `prior_smooth_sd`, `prior_lengthscale`, `categories`, `sample` (`Sample_Options`) |
 
 ### Predictive checks, model weights and decisions
 

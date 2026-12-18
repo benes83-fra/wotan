@@ -123,25 +123,28 @@ Glm_Group_Term :: struct {
 // The model's options. A Scale_Prior with scale 0 (the zero value) is the
 // family's default.
 Bayes_Glm_Options :: struct {
-	trials:          []f64, // binomial: trials per row (nil = 1, y in {0, 1}); y counts successes
-	offset:          []f64, // added to η (nil = 0); log exposure for Poisson rates
-	groups:          []int, // shorthand for a first term with a varying intercept: the group 0 .. G-1 of every row
-	terms:           []Glm_Group_Term, // group-level terms (after the one of groups)
-	prior:           Coef_Prior, // every slope
-	prior_intercept: Coef_Prior, // the intercept; ordinal: every cutpoint
-	prior_sigma:     Scale_Prior, // Gaussian, Student t, Lognormal
-	prior_aux:       Scale_Prior, // negative binomial φ, gamma shape (exponential with mean 1); beta φ, Weibull shape (gamma(0.01, rate 0.01), as brms)
-	prior_zi:        st.Beta, // zero-inflated and hurdle families: π (zero value = beta(1, 1), uniform); with zi_x, π at the predictors' means
-	zi_x:            []f64, // zero-inflated and hurdle families: n x zi_p row-major predictors of logit π (nil = one π for all rows)
-	zi_p:            int, // the columns of zi_x
-	prior_zi_coef:   Coef_Prior, // the slopes of logit π (Default: N(0, (2.5 / sd(z_j))²); not Horseshoe)
-	censoring:       []Censoring, // per row (nil = none): Gaussian, Lognormal, Weibull, Exponential
-	y_upper:         []f64, // per row, the upper bounds of the Interval rows (others ignored)
-	prior_df:        Scale_Prior, // Student t ν (gamma(2, rate 0.1): {kind = .Gamma, df = 2, scale = 10})
-	prior_tau:       Scale_Prior, // every group-level standard deviation
-	lkj:             f64, // the LKJ shape η of the group-level correlations (0 = 1, uniform)
-	categories:      int, // ordinal: K (0 = max(y) + 1)
-	sample:          Sample_Options, // chains, warmup, draws, ...; has_gradient is set
+	trials:            []f64, // binomial: trials per row (nil = 1, y in {0, 1}); y counts successes
+	offset:            []f64, // added to η (nil = 0); log exposure for Poisson rates
+	groups:            []int, // shorthand for a first term with a varying intercept: the group 0 .. G-1 of every row
+	terms:             []Glm_Group_Term, // group-level terms (after the one of groups)
+	prior:             Coef_Prior, // every slope
+	prior_intercept:   Coef_Prior, // the intercept; ordinal: every cutpoint
+	prior_sigma:       Scale_Prior, // Gaussian, Student t, Lognormal
+	prior_aux:         Scale_Prior, // negative binomial φ, gamma shape (exponential with mean 1); beta φ, Weibull shape (gamma(0.01, rate 0.01), as brms)
+	prior_zi:          st.Beta, // zero-inflated and hurdle families: π (zero value = beta(1, 1), uniform); with zi_x, π at the predictors' means
+	zi_x:              []f64, // zero-inflated and hurdle families: n x zi_p row-major predictors of logit π (nil = one π for all rows)
+	zi_p:              int, // the columns of zi_x
+	prior_zi_coef:     Coef_Prior, // the slopes of logit π (Default: N(0, (2.5 / sd(z_j))²); not Horseshoe)
+	censoring:         []Censoring, // per row (nil = none): Gaussian, Lognormal, Weibull, Exponential
+	y_upper:           []f64, // per row, the upper bounds of the Interval rows (others ignored)
+	prior_df:          Scale_Prior, // Student t ν (gamma(2, rate 0.1): {kind = .Gamma, df = 2, scale = 10})
+	prior_tau:         Scale_Prior, // every group-level standard deviation
+	lkj:               f64, // the LKJ shape η of the group-level correlations (0 = 1, uniform)
+	smooths:           []Glm_Smooth, // smooth terms: penalized splines and approximate GPs of one covariate each (glm_smooth.odin)
+	prior_smooth_sd:   Scale_Prior, // every smooth term's σ_s or σ_f (default: exponential with mean s_y)
+	prior_lengthscale: Scale_Prior, // every Gp smooth term's length scale (default: inverse gamma(2, range of x / 10))
+	categories:        int, // ordinal: K (0 = max(y) + 1)
+	sample:            Sample_Options, // chains, warmup, draws, ...; has_gradient is set
 }
 
 // A resolved group-level term of the model
@@ -166,7 +169,9 @@ Glm_Term :: struct {
 //   hurdle families; with zi_x, at the centred predictors, followed by the
 //   zi_p slopes γ);
 // - per group-level term: log τ (d), the correlations' Cholesky factor
-//   (d(d-1)/2 values, as Stan) and the standardized effects z (G x d).
+//   (d(d-1)/2 values, as Stan) and the standardized effects z (G x d);
+// - per smooth term: Spline its linear slope and log σ_s, Gp log σ_f and
+//   log ℓ; then its k standardized coefficients z.
 // Free with bayes_glm_model_destroy.
 Bayes_Glm_Model :: struct {
 	n, p, dim:              int,
@@ -191,6 +196,8 @@ Bayes_Glm_Model :: struct {
 	censoring:              []Censoring, // nil when no row is censored
 	y_upper:                []f64, // with censoring: the upper bounds of Interval rows
 	lkj:                    f64,
+	smooths:                []Glm_Smooth_Term,
+	prior_smooth_sd:        Scale_Prior,
 	n_icpt:                 int, // 1, or K-1 cutpoints
 	slope_first:            int, // the first slope parameter
 	aux_first:              int, // log σ, log φ or log a; -1 for none
@@ -217,6 +224,8 @@ bayes_glm_model_destroy :: proc(m: ^Bayes_Glm_Model) {
 		delete(t.slopes, a)
 	}
 	delete(m.terms, a)
+	for &t in m.smooths {_glm_smooth_destroy(&t, a)}
+	delete(m.smooths, a)
 	delete(m.slope_scale, a)
 	m^ = {}
 }
@@ -387,7 +396,11 @@ bayes_glm_model :: proc(
 		Scale_Prior{kind = .Gamma, df = 0.01, scale = 100} if vague else Scale_Prior{kind = .Exponential, scale = 1},
 	)
 	pd, okd := scale_prior(o.prior_df, {kind = .Gamma, df = 2, scale = 10})
-	if !oks || !okt || !oka || !okd {return}
+	psm, oksm := scale_prior(o.prior_smooth_sd, {kind = .Exponential, scale = sy})
+	if !oks || !okt || !oka || !okd || !oksm {return}
+	pls := o.prior_lengthscale
+	if pls.kind == .Jeffreys {return}
+	if (pls.scale != 0 || pls.kind == .Improper_Uniform) && !_scale_prior_ok(pls, false) {return}
 	lkj := o.lkj if o.lkj != 0 else 1
 	if !(lkj > 0) || !_finite1(lkj) {return}
 
@@ -396,6 +409,7 @@ bayes_glm_model :: proc(
 	m.prior_sigma, m.prior_tau, m.prior_aux, m.prior_df = ps, pt, pa, pd
 	m.prior_zi = pz
 	m.lkj = lkj
+	m.prior_smooth_sd = psm
 	m.prior, m.prior_intercept = o.prior, o.prior_intercept
 	if m.prior.kind == .Horseshoe {
 		hs := &m.prior
@@ -524,6 +538,16 @@ bayes_glm_model :: proc(
 		copy(m.terms[i].slopes, t.slopes)
 		k += d + d * (d - 1) / 2 + G * d
 	}
+	m.smooths = make([]Glm_Smooth_Term, len(o.smooths), allocator)
+	for sp, i in o.smooths {
+		t, sok := _glm_smooth_build(sp, n, k, sy, pls, allocator)
+		if !sok {
+			bayes_glm_model_destroy(&m)
+			return {}, false
+		}
+		m.smooths[i] = t
+		k += 2 + t.k
+	}
 	m.dim = k
 	if n_terms > 0 {
 		m.groups = m.terms[0].groups
@@ -563,7 +587,7 @@ _glm_log_const :: proc(m: ^Bayes_Glm_Model, i: int) -> f64 {
 }
 
 // log density and its derivative of a coefficient prior
-@(private = "file")
+@(private)
 _coef_prior_log :: proc(c: Coef_Prior, scale: f64, b: f64) -> (lp, d: f64) {
 	switch c.kind {
 	case .Flat, .Horseshoe:
@@ -709,6 +733,7 @@ _Glm_State :: struct {
 	hs_tau, hs_c2: f64,
 	lambda_t:      []f64, // horseshoe: the regularized λ̃_j
 	tau, L, U:     [][]f64, // per term: d, d x d, G x d (U_g = diag(τ) L z_g)
+	sm:            []_Glm_Smooth_State, // per smooth term
 }
 
 @(private)
@@ -774,6 +799,8 @@ _glm_state :: proc(m: ^Bayes_Glm_Model, x: []f64, allocator: mem.Allocator) -> (
 			}
 		}
 	}
+	s.sm = make([]_Glm_Smooth_State, len(m.smooths), allocator)
+	for &t, k in m.smooths {s.sm[k] = _glm_smooth_state(&t, x, allocator)}
 	return s
 }
 
@@ -802,6 +829,7 @@ _glm_eta :: proc(m: ^Bayes_Glm_Model, s: ^_Glm_State, i: int) -> f64 {
 		g := t.groups[i]
 		for a in 0 ..< t.d {eta += _term_weight(m, &t, i, a) * s.U[ti][g * t.d + a]}
 	}
+	for &t, k in m.smooths {eta += _glm_smooth_eta(&t, &s.sm[k], i)}
 	return eta
 }
 
@@ -1168,6 +1196,7 @@ bayes_glm_log_prior :: proc(m: ^Bayes_Glm_Model, x: []f64) -> f64 {
 		for a in 0 ..< t.d {lp += sp(m.prior_tau, s.tau[ti][a])}
 		if t.d > 1 {lp += lkj_cholesky_log_density(s.L[ti], t.d, m.lkj)}
 	}
+	for &t, k in m.smooths {lp += _glm_smooth_natural_prior(m, &t, &s.sm[k])}
 	return lp
 }
 
@@ -1307,12 +1336,16 @@ _glm_log_density :: proc(
 			if grad != nil {grad[z0 + q] -= z}
 		}
 	}
+	for &t, k in m.smooths {lp += _glm_smooth_log_prior(m, &t, &s.sm[k], x, grad)}
 	if math.is_inf(lp, -1) || math.is_nan(lp) || prior_only {return lp, 0}
 
 	// the likelihood
 	ll := m.log_const
 	sums := make([][]f64, len(m.terms), ta) // per term and group: Σ_i dℓ/dη_i z_ia
 	for t, ti in m.terms {sums[ti] = make([]f64, t.n_groups * t.d, ta)}
+	sg := make([][]f64, len(m.smooths), ta) // per smooth term: Σ_i dℓ/dη_i basis_ij
+	sglin := make([]f64, len(m.smooths), ta) // and Σ_i dℓ/dη_i (x_i - x̄)
+	for t, k in m.smooths {sg[k] = make([]f64, t.k, ta)}
 	for i in 0 ..< m.n {
 		eta := _glm_eta(m, &s, i)
 		l, de, daux, dnu, dlo, dhi, dzi := _glm_row(m, &s, i, eta)
@@ -1339,6 +1372,11 @@ _glm_log_density :: proc(
 		for &t, ti in m.terms {
 			g := t.groups[i]
 			for a in 0 ..< t.d {sums[ti][g * t.d + a] += de * _term_weight(m, &t, i, a)}
+		}
+		for t, k in m.smooths {
+			row := t.basis[i * t.k:(i + 1) * t.k]
+			for j in 0 ..< t.k {sg[k][j] += de * row[j]}
+			if t.kind == .Spline {sglin[k] += de * t.xc[i]}
 		}
 	}
 	if grad == nil {return lp, ll}
@@ -1394,6 +1432,7 @@ _glm_log_density :: proc(
 			grad[t.first + d + q] += v
 		}
 	}
+	for &t, k in m.smooths {_glm_smooth_grad(&t, &s.sm[k], sg[k], sglin[k], grad)}
 	return lp, ll
 }
 
@@ -1425,6 +1464,11 @@ _glm_proper :: proc(m: ^Bayes_Glm_Model) -> bool {
 	if (m.aux_first >= 0 && improper(aux_prior)) ||
 	   (m.nu_first >= 0 && improper(m.prior_df)) ||
 	   (len(m.terms) > 0 && improper(m.prior_tau)) {return false}
+	if len(m.smooths) > 0 && improper(m.prior_smooth_sd) {return false}
+	for t in m.smooths {if t.kind == .Gp && improper(t.ls_prior) {return false}}
+	if len(m.smooths) > 0 &&
+	   _glm_smooth_lin_prior(m).kind ==
+		   .Flat {for t in m.smooths {if t.kind == .Spline {return false}}}
 	return true
 }
 
@@ -1476,7 +1520,9 @@ Glm_Term_Index :: struct {
 // - horseshoe: the global τ and the slab c (hs_index, hs_index + 1);
 // - per group-level term (terms): its τ, correlations and effects u_g =
 //   diag(τ) L z_g, for the uncentred predictors. tau_index and u_index are
-//   the first term's.
+//   the first term's;
+// - per smooth term (smooths): Spline its linear slope, σ_s and the
+//   coefficients b; Gp σ_f, ℓ and the coefficients √S(√λ_j) z_j.
 // An index is -1 when absent. Free with bayes_glm_destroy.
 Bayes_Glm :: struct {
 	model:           Bayes_Glm_Model,
@@ -1497,6 +1543,7 @@ Bayes_Glm :: struct {
 	terms:           []Glm_Term_Index,
 	tau_index:       int,
 	u_index:         int,
+	smooths:         []Glm_Smooth_Index, // per smooth term
 	allocator:       mem.Allocator,
 }
 
@@ -1508,6 +1555,7 @@ bayes_glm_destroy :: proc(f: ^Bayes_Glm) {
 	delete(f.summary, a)
 	delete(f.log_lik, a)
 	delete(f.terms, a)
+	delete(f.smooths, a)
 	f^ = {}
 }
 
@@ -1648,6 +1696,16 @@ _glm_init :: proc(m: ^Bayes_Glm_Model, allocator: mem.Allocator) -> []f64 {
 		init[b + 2 * p] = math.ln(m.prior.scale)
 		init[b + 2 * p + 1] = 2 * math.ln(m.prior.slab_scale)
 	}
+	// smooth terms: σ at the prior's scale, ℓ at a quarter of the range
+	for t in m.smooths {
+		sd := m.prior_smooth_sd.scale
+		if t.kind == .Spline {
+			init[t.first + 1] = math.ln(sd) if sd > 0 else 0
+		} else {
+			init[t.first] = math.ln(sd) if sd > 0 else 0
+			init[t.first + 1] = math.ln((t.hi - t.lo) / 4)
+		}
+	}
 	return init
 }
 
@@ -1699,6 +1757,21 @@ _glm_layout :: proc(fit: ^Bayes_Glm, allocator: mem.Allocator) {
 	}
 	fit.tau_index, fit.u_index = -1, -1
 	if len(fit.terms) > 0 {fit.tau_index, fit.u_index = fit.terms[0].tau, fit.terms[0].u}
+	fit.smooths = make([]Glm_Smooth_Index, len(m.smooths), allocator)
+	for t, k in m.smooths {
+		ix := Glm_Smooth_Index {
+			kind = t.kind,
+			k    = t.k,
+		}
+		if t.kind == .Spline {
+			ix.lin, ix.sd, ix.ls = q, q + 1, -1
+		} else {
+			ix.lin, ix.sd, ix.ls = -1, q, q + 1
+		}
+		ix.coef = q + 2
+		fit.smooths[k] = ix
+		q += 2 + t.k
+	}
 	fit.q = q
 }
 
@@ -1758,6 +1831,13 @@ _glm_natural :: proc(
 			}
 		}
 		copy(out[t.u:t.u + t.n_groups * d], s.U[ti])
+	}
+	for ix, k in fit.smooths {
+		ss := s.sm[k]
+		if ix.lin >= 0 {out[ix.lin] = ss.lin}
+		out[ix.sd] = ss.sd
+		if ix.ls >= 0 {out[ix.ls] = ss.ls}
+		copy(out[ix.coef:ix.coef + ix.k], ss.coef)
 	}
 	return s
 }
@@ -1938,13 +2018,16 @@ _glm_mean_at :: proc(fit: ^Bayes_Glm, d: []f64, eta: f64, zi: f64 = 0) -> f64 {
 // (0 .. G-1) or a new group (-1: its effects drawn from N(0, Σ) with the
 // context's generator); more_groups gives the groups of the further terms
 // (nil: new groups); zi_new the uncentred predictors of π (zi_p values,
-// with zi_x). Allocated; delete it.
+// with zi_x); smooth_new the covariate of every smooth term (one value
+// each; needed with smooth terms; a Gp term outside its domain gives NaN).
+// Allocated; delete it.
 bayes_glm_mean :: proc(
 	fit: Bayes_Glm,
 	x_new: []f64,
 	group := -1,
 	more_groups: []int = nil,
 	zi_new: []f64 = nil,
+	smooth_new: []f64 = nil,
 	allocator := context.allocator,
 ) -> []f64 {
 	fit := fit
@@ -1954,8 +2037,19 @@ bayes_glm_mean :: proc(
 		len(zi_new) == fit.model.zi_p,
 		"bayes_glm_mean: zi_new needs one value per predictor of π",
 	)
+	assert(
+		len(smooth_new) == len(fit.smooths),
+		"bayes_glm_mean: smooth_new needs one value per smooth term",
+	)
 	S := fit.sample.chains * fit.sample.draws
 	out := make([]f64, S, allocator)
+	w.TEMP_GUARD(ignore = w.is_temp_allocator(allocator))
+	rows := make([][]f64, len(fit.smooths), context.temp_allocator)
+	defined := true
+	for &t, k in fit.model.smooths {
+		rows[k] = make([]f64, t.k, context.temp_allocator)
+		if !_glm_smooth_row(&t, smooth_new[k], rows[k]) {defined = false}
+	}
 	scratch: [64]f64
 	for s in 0 ..< S {
 		d := fit.draws[s * fit.q:(s + 1) * fit.q]
@@ -1965,6 +2059,8 @@ bayes_glm_mean :: proc(
 				group if ti == 0 else (more_groups[ti - 1] if more_groups != nil && ti - 1 < len(more_groups) else -1)
 			eta += _glm_term_natural(&t, d, x_new, g, scratch[:])
 		}
+		if !defined {out[s] = math.nan_f64(); continue}
+		for &t, k in fit.model.smooths {eta += _glm_smooth_value(&t, fit.smooths[k], d, rows[k], smooth_new[k])}
 		zi := _glm_zi_natural(&fit, d, zi_new) if fit.zi_index >= 0 else 0
 		out[s] = _glm_mean_at(&fit, d, eta, zi)
 	}
