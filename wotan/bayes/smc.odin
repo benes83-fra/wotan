@@ -1,6 +1,7 @@
 package bayes
 
 import w "../core"
+import la "../linalg"
 import st_ "../stats"
 import "../util"
 import "core:math"
@@ -441,7 +442,7 @@ _smc_run :: proc(
 		for a in 0 ..< d {ridge = max(ridge, C[a * d + a])}
 		ridge = max(ridge, 1e-300) * 1e-10
 		copy(L, C)
-		for !_chol(L, d) {
+		for !la.chol_factor(L, d) {
 			// singular (particles on a lower-dimensional set): a growing ridge
 			copy(L, C)
 			for a in 0 ..< d {L[a * d + a] += ridge}

@@ -365,20 +365,14 @@ _logit :: proc(p: f64) -> f64 {
 	return math.ln(p) - math.log1p(-p)
 }
 
-// ln(1 + e^x) without overflow
-@(private)
-_log1pexp :: proc(x: f64) -> f64 {
-	return x + math.log1p(math.exp(-x)) if x > 0 else math.log1p(math.exp(x))
-}
-
 // the binomial log likelihood at log odds θ (without the binomial
 // coefficient) plus the log prior density
 @(private = "file")
 _prop_log :: proc(data: rawptr, theta: f64) -> f64 {
 	pr := (^_Prop)(data)
 	return(
-		-pr.y * _log1pexp(-theta) -
-		(pr.n - pr.y) * _log1pexp(theta) +
+		-pr.y * st.log1pexp(-theta) -
+		(pr.n - pr.y) * st.log1pexp(theta) +
 		st.logistic_logpdf(pr.prior, theta) \
 	)
 }
@@ -668,7 +662,7 @@ _Reg :: struct {
 // g(1-R²)))/2
 @(private = "file")
 _reg_lik :: proc(rg: ^_Reg, u: f64) -> f64 {
-	return 0.5 * ((rg.n - rg.p - 1) * _log1pexp(u) - (rg.n - 1) * _log1pexp(u + rg.l1mr2))
+	return 0.5 * ((rg.n - rg.p - 1) * st.log1pexp(u) - (rg.n - 1) * st.log1pexp(u + rg.l1mr2))
 }
 
 // over u = ln g: the likelihood ratio times the prior density of g and the
@@ -681,10 +675,10 @@ _reg_log :: proc(data: rawptr, u: f64) -> f64 {
 	case .Zellner_Siow:
 		lp = rg.lc - 0.5 * u - rg.s * math.exp(-u)
 	case .Hyper_g:
-		lp = rg.lc - 0.5 * rg.prior.a * _log1pexp(u) + u
+		lp = rg.lc - 0.5 * rg.prior.a * st.log1pexp(u) + u
 	case .Hyper_g_n:
-		lp = rg.lc - 0.5 * rg.prior.a * _log1pexp(u - math.ln(rg.n)) + u
+		lp = rg.lc - 0.5 * rg.prior.a * st.log1pexp(u - math.ln(rg.n)) + u
 	}
-	if rg.moment != 0 {lp += rg.moment * (u - _log1pexp(u))}
+	if rg.moment != 0 {lp += rg.moment * (u - st.log1pexp(u))}
 	return _reg_lik(rg, u) + lp
 }

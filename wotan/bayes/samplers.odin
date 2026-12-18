@@ -1,6 +1,7 @@
 package bayes
 
 import w "../core"
+import la "../linalg"
 import "../util"
 import "core:math"
 import "core:math/rand"
@@ -146,7 +147,7 @@ sample :: proc(
 			for i in 0 ..< dim {
 				for j in 0 ..< i {if o.inv_metric[i * dim + j] != o.inv_metric[j * dim + i] {return {}, false}}
 			}
-			if !_chol(l, dim) {return {}, false}
+			if !la.chol_factor(l, dim) {return {}, false}
 		} else {
 			for v in o.inv_metric {if !(v > 0) || math.is_inf(v) {return {}, false}}
 		}
@@ -927,7 +928,7 @@ _run_nuts :: proc(t: ^_Target, o: Sample_Options, res: ^Sample_Result, c: int) -
 	if dense {
 		s.lchol = make([]f64, d * d, context.temp_allocator)
 		copy(s.lchol, s.minv)
-		_chol(s.lchol, d) // checked in sample
+		la.chol_factor(s.lchol, d) // checked in sample
 		minv_new = make([]f64, d * d, context.temp_allocator)
 	}
 	s.levels = make([]_Level, o.max_depth + 1, context.temp_allocator)
@@ -984,11 +985,11 @@ _run_nuts :: proc(t: ^_Target, o: Sample_Options, res: ^Sample_Result, c: int) -
 					// keep the old metric if the estimate is not positive definite
 					_welford_take(&est, minv_new)
 					copy(s.lchol, minv_new)
-					if _chol(s.lchol, d) {
+					if la.chol_factor(s.lchol, d) {
 						copy(s.minv, minv_new)
 					} else {
 						copy(s.lchol, s.minv)
-						_chol(s.lchol, d)
+						la.chol_factor(s.lchol, d)
 					}
 				} else {
 					_welford_take(&est, s.minv)
@@ -1060,7 +1061,7 @@ _run_metropolis :: proc(t: ^_Target, o: Sample_Options, res: ^Sample_Result, c: 
 				_next_window(&wd)
 				_welford_take(&est, cov)
 				copy(l, cov)
-				if !_chol(l, d) {
+				if !la.chol_factor(l, d) {
 					for &v in cov {v = 0}
 					for &v in l {v = 0}
 					for j in 0 ..< d {cov[j * d + j], l[j * d + j] = 1, 1}
@@ -1080,25 +1081,6 @@ _run_metropolis :: proc(t: ^_Target, o: Sample_Options, res: ^Sample_Result, c: 
 	}
 	res.step_size[c] = eps
 	for j in 0 ..< d {res.inv_metric[c * d + j] = cov[j * d + j]}
-	return true
-}
-
-// Cholesky factor in place (lower triangle, upper zeroed)
-@(private)
-_chol :: proc(a: []f64, n: int) -> bool {
-	for j in 0 ..< n {
-		s := a[j * n + j]
-		for k in 0 ..< j {s -= a[j * n + k] * a[j * n + k]}
-		if !(s > 0) {return false}
-		dj := math.sqrt(s)
-		a[j * n + j] = dj
-		for i in j + 1 ..< n {
-			v := a[i * n + j]
-			for k in 0 ..< j {v -= a[i * n + k] * a[j * n + k]}
-			a[i * n + j] = v / dj
-		}
-	}
-	for i in 0 ..< n {for j in i + 1 ..< n {a[i * n + j] = 0}}
 	return true
 }
 

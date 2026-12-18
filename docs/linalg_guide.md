@@ -935,7 +935,21 @@ The tolerances decide what counts as singular:
 
 The QR kernels store the factorization in LINPACK's compact form: R in the upper triangle, the Householder vectors below it and in `qraux`. The signs follow LINPACK and R, so the diagonal of R is −sign(a_kk) times the column norm. `qr_qty` and `qr_qy` apply Qᵀ and Q to a vector without forming Q. `qr_r_solve` solves R·b = y. `qr_r_inverse_cross` gives (RᵀR)⁻¹, the unscaled covariance of a least-squares fit.
 
-None of the kernels allocate, except `chol_inverse` and `qr_r_inverse_cross`, which use the temp allocator for one work buffer, and `svd_jacobi_inplace` without a `work` buffer. The `Matrix` procedures `cholesky_try`, `forward_substitute_simd`, `backward_substitute_simd` and `svd_jacobi` call these kernels, and so does `qr_decompose_thin` for tall matrices.
+**Large matrices.** From n = 256 (`CHOL_BLOCKED_MIN`), `chol_factor` and `chol_inverse` switch algorithms:
+- **`chol_factor`:** works in blocks of 128 columns (`CHOL_BLOCK`). It factors the diagonal block column by column, solves the panel below it one row per task, and updates the rest of the matrix through `matmul_nt_acc_simd`, in strips of rows.
+- **`chol_inverse`:** forms the rows of L⁻¹ᵀ in parallel, then multiplies it with its transpose in strips through the same kernel.
+
+Each value is computed by one task in a fixed order, so the results do not depend on the number of threads. Below 256, and so for the many small matrices of the `stats` package, nothing changes. Against the column-by-column versions, on 16 threads:
+
+| n | `chol_factor` | `chol_inverse` |
+|---|---|---|
+| 1000 | 46 → 7.7 ms | 300 → 17 ms |
+| 2225 | 650 → 61 ms | 8.1 s → 0.24 s |
+| 4000 | 5.6 s → 0.34 s | 59 s → 1.8 s |
+
+The factors agree with the column-by-column ones to rounding (6e-14 relative at n = 2225), and with LAPACK's (numpy) to 1e-15.
+
+None of the kernels allocate, except `chol_inverse` and `qr_r_inverse_cross`, which use the temp allocator for one work buffer, `chol_factor` from n = 256 on (a copy of the panel and the strip's product), and `svd_jacobi_inplace` without a `work` buffer. The `Matrix` procedures `cholesky_try`, `forward_substitute_simd`, `backward_substitute_simd` and `svd_jacobi` call these kernels, and so does `qr_decompose_thin` for tall matrices.
 
 **Banded matrices.** A symmetric positive definite matrix with m bands above the diagonal (a smoothing spline's system has m = 3) is stored as its upper band, column by column, as LINPACK's `dpbfa` stores it. Entry (i, j) with j − m ≤ i ≤ j sits at `abd[j*(m+1) + m + i - j]`, so the diagonal is `abd[j*(m+1) + m]`. Factoring, solving and the band of the inverse then take O(n m²) time and no extra memory. The band of the inverse holds the entries of (RᵀR)⁻¹ inside the band, without forming the rest of the inverse.
 

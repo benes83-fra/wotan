@@ -187,20 +187,6 @@ anderson_darling :: proc(x: []f64) -> (res: Anderson_Result, ok: bool) {
 	return res, true
 }
 
-// log Φ(z), also far in the lower tail
-@(private)
-_log_ndtr :: proc(z: f64) -> f64 {
-	if z > -30 {return math.ln(normal_cdf(STANDARD_NORMAL, z))}
-	// asymptotic series of the Mills ratio
-	z2 := z * z
-	s, t := 1.0, 1.0
-	for k in 1 ..= 12 {
-		t *= -f64(2 * k - 1) / z2
-		s += t
-	}
-	return -0.5 * z2 - math.ln(-z) - 0.5 * math.ln(2 * math.PI) + math.ln(s)
-}
-
 @(private)
 _round_half_even :: proc(x: f64) -> f64 {
 	r := math.round(x)

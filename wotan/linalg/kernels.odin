@@ -1,5 +1,6 @@
 package wotan_linalg
 
+import "../util"
 import "core:math"
 
 // Slice kernels: the factorizations behind the Matrix procedures, working in
@@ -14,8 +15,13 @@ import "core:math"
 
 // A = L Lᵀ in place: L in the lower triangle, the upper triangle zeroed.
 // False (a left partly factored) unless every pivot d is positive and
-// d > rel_tol * a_jj, the diagonal entry before factoring.
+// d > rel_tol * a_jj, the diagonal entry before factoring. From n =
+// CHOL_BLOCKED_MIN on it works in blocks of CHOL_BLOCK columns, with the
+// panels and the trailing updates spread over the threads (see
+// _chol_blocked); below that, and within each diagonal block, column by
+// column. The results do not depend on the number of threads.
 chol_factor :: proc(a: []f64, n: int, rel_tol := 0.0) -> bool {
+	if n >= CHOL_BLOCKED_MIN {return _chol_blocked(a, n, rel_tol)}
 	for j in 0 ..< n {
 		ajj := a[j * n + j]
 		sum := ajj
@@ -31,6 +37,102 @@ chol_factor :: proc(a: []f64, n: int, rel_tol := 0.0) -> bool {
 			if j > 0 {s -= dot_simd(a[i * n:i * n + j], a[j * n:j * n + j])}
 			a[i * n + j] = s / d
 		}
+	}
+	for i in 0 ..< n {for j in i + 1 ..< n {a[i * n + j] = 0}}
+	return true
+}
+
+// The size from which chol_factor and chol_inverse work in blocks and threads
+CHOL_BLOCKED_MIN :: 256
+// The columns of a block of the blocked Cholesky factorization
+CHOL_BLOCK :: 128
+
+// Right-looking blocked Cholesky: for each block of columns k ..< k + b,
+// (1) the diagonal block column by column as chol_factor, (2) the panel
+// below it, L21 = A21 L11⁻ᵀ, one row per task, (3) the trailing matrix,
+// A22 -= L21 L21ᵀ (lower triangle), in strips of rows through
+// matmul_nt_acc_simd. Every value is computed by one task in a fixed order.
+@(private = "file")
+_chol_blocked :: proc(a: []f64, n: int, rel_tol: f64) -> bool {
+	ta := context.temp_allocator
+	diag := make([]f64, n, ta)
+	defer delete(diag, ta)
+	for j in 0 ..< n {diag[j] = a[j * n + j]}
+	Job :: struct {
+		a:    []f64,
+		n:    int,
+		k, b: int,
+	}
+	panel :: proc(data: rawptr, begin, end: int) {
+		jb := (^Job)(data)
+		a, n, k, b := jb.a, jb.n, jb.k, jb.b
+		for r in k + b + begin ..< k + b + end {
+			x := a[r * n + k:][:b]
+			for j in 0 ..< b {
+				s := x[j]
+				if j > 0 {s -= dot_simd(a[(k + j) * n + k:][:j], x[:j])}
+				x[j] = s / a[(k + j) * n + k + j]
+			}
+		}
+	}
+	STRIP :: 256
+	for k := 0; k < n; k += CHOL_BLOCK {
+		b := min(CHOL_BLOCK, n - k)
+		// (1) the diagonal block
+		for j in k ..< k + b {
+			ajj := diag[j]
+			sum := a[j * n + j]
+			if j > k {
+				row := a[j * n + k:j * n + j]
+				sum -= dot_simd(row, row)
+			}
+			if !(sum > 0) || !(sum > rel_tol * abs(ajj)) {return false}
+			d := math.sqrt(sum)
+			a[j * n + j] = d
+			for i in j + 1 ..< k + b {
+				s := a[i * n + j]
+				if j > k {s -= dot_simd(a[i * n + k:i * n + j], a[j * n + k:j * n + j])}
+				a[i * n + j] = s / d
+			}
+		}
+		m := n - k - b
+		if m == 0 {break}
+		// (2) the panel
+		jb := Job{a, n, k, b}
+		util.parallel_for(m, &jb, panel)
+		// (3) the trailing update, strip by strip: T = P[s0 ..< s1] P[0 ..< s1]ᵀ
+		P := make([]f64, m * b, ta)
+		for r in 0 ..< m {copy(P[r * b:][:b], a[(k + b + r) * n + k:][:b])}
+		T := make([]f64, min(STRIP, m) * m, ta)
+		for s0 := 0; s0 < m; s0 += STRIP {
+			s1 := min(s0 + STRIP, m)
+			h := s1 - s0
+			t := T[:h * s1]
+			for &v in t {v = 0}
+			ma := Matrix(f64) {
+				rows = h,
+				cols = b,
+				data = P[s0 * b:s1 * b],
+			}
+			mb := Matrix(f64) {
+				rows = s1,
+				cols = b,
+				data = P[:s1 * b],
+			}
+			mo := Matrix(f64) {
+				rows = h,
+				cols = s1,
+				data = t,
+			}
+			matmul_nt_acc_simd(&ma, &mb, &mo)
+			for i in 0 ..< h {
+				r := k + b + s0 + i
+				row := a[r * n + k + b:][:s0 + i + 1]
+				for c in 0 ..= s0 + i {row[c] -= t[i * s1 + c]}
+			}
+		}
+		delete(T, ta)
+		delete(P, ta)
 	}
 	for i in 0 ..< n {for j in i + 1 ..< n {a[i * n + j] = 0}}
 	return true
@@ -97,6 +199,7 @@ chol_solve :: proc(l: []f64, n: int, b: []f64) {
 // then inv = Wᵀ W over the lower triangle, about n³/3 multiply-adds. Temp
 // allocator for W.
 chol_inverse :: proc(l: []f64, n: int, inv: []f64) {
+	if n >= CHOL_BLOCKED_MIN {_chol_inverse_rows(l, n, inv); return}
 	w := make([]f64, n * n, context.temp_allocator)
 	for j in 0 ..< n {
 		w[j * n + j] = 1 / l[j * n + j]
@@ -114,6 +217,70 @@ chol_inverse :: proc(l: []f64, n: int, inv: []f64) {
 		}
 	}
 	delete(w, context.temp_allocator)
+}
+
+// chol_inverse for large n, in two passes:
+// (1) the rows of Wᵀ, W = L⁻¹, by contiguous dot products, the rows in a
+//     zigzag order so that the tasks get similar work:
+//     Wᵀ[j, i] = -L[i, j ..< i] · Wᵀ[j, j ..< i] / L[i, i];
+// (2) inv = Wᵀ (Wᵀ)ᵀ (Wᵀ is zero left of its diagonal), in strips of rows
+//     s0 ..< s1 through matmul_nt_acc_simd on the columns s0 ..< n, the
+//     lower triangle kept and mirrored.
+@(private = "file")
+_chol_inverse_rows :: proc(l: []f64, n: int, inv: []f64) {
+	Job :: struct {
+		l, inv, wt: []f64,
+		n:          int,
+	}
+	zig :: #force_inline proc(t, n: int) -> int {return t / 2 if t % 2 == 0 else n - 1 - t / 2}
+	pass1 :: proc(data: rawptr, begin, end: int) {
+		jb := (^Job)(data)
+		l, wt, n := jb.l, jb.wt, jb.n
+		for t in begin ..< end {
+			j := zig(t, jb.n)
+			row := wt[j * n:][:n]
+			row[j] = 1 / l[j * n + j]
+			for i in j + 1 ..< n {
+				row[i] = -dot_simd(l[i * n + j:i * n + i], row[j:i]) / l[i * n + i]
+			}
+		}
+	}
+	ta := context.temp_allocator
+	wt := make([]f64, n * n, ta) // zeroed: Wᵀ is upper triangular
+	jb := Job{l, inv, wt, n}
+	util.parallel_for(n, &jb, pass1)
+	STRIP :: 256
+	for s0 := 0; s0 < n; s0 += STRIP {
+		s1 := min(s0 + STRIP, n)
+		h, w := s1 - s0, n - s0
+		A := make([]f64, h * w, ta)
+		B := make([]f64, s1 * w, ta)
+		T := make([]f64, h * s1, ta)
+		for r in 0 ..< s1 {copy(B[r * w:][:w], wt[r * n + s0:][:w])}
+		copy(A, B[s0 * w:])
+		ma := Matrix(f64) {
+			rows = h,
+			cols = w,
+			data = A,
+		}
+		mb := Matrix(f64) {
+			rows = s1,
+			cols = w,
+			data = B,
+		}
+		mo := Matrix(f64) {
+			rows = h,
+			cols = s1,
+			data = T,
+		}
+		matmul_nt_acc_simd(&ma, &mb, &mo)
+		for i in 0 ..< h {copy(inv[(s0 + i) * n:][:s0 + i + 1], T[i * s1:][:s0 + i + 1])}
+		delete(T, ta)
+		delete(B, ta)
+		delete(A, ta)
+	}
+	for i in 0 ..< n {for j in 0 ..< i {inv[j * n + i] = inv[i * n + j]}}
+	delete(wt, ta)
 }
 
 // ---------------------------------------------------------------------------

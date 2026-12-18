@@ -136,7 +136,7 @@ _Beta_Pair :: struct {
 @(private = "file")
 _beta_pair_log :: proc(data: rawptr, u: f64) -> f64 {
 	d := (^_Beta_Pair)(data)
-	lx, ly := -_log1pexp(-u), -_log1pexp(u) // log x, log(1 - x)
+	lx, ly := -st.log1pexp(-u), -st.log1pexp(u) // log x, log(1 - x)
 	x, y := math.exp(lx), math.exp(ly)
 	cdf, sf := st.beta_inc_pair(d.b.a, d.b.b, x, y)
 	t := sf if d.greater else cdf

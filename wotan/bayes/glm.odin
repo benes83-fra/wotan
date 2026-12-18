@@ -749,7 +749,7 @@ _glm_state :: proc(m: ^Bayes_Glm_Model, x: []f64, allocator: mem.Allocator) -> (
 	if m.zi_first >= 0 {
 		z := x[m.zi_first]
 		s.zi = _sigmoid(z)
-		s.lzi, s.lzi1 = -_log1pexp(-z), -_log1pexp(z)
+		s.lzi, s.lzi1 = -st.log1pexp(-z), -st.log1pexp(z)
 		s.zeta = z
 		s.zi_coef = x[m.zi_first + 1:m.zi_first + 1 + m.zi_p]
 	}
@@ -825,7 +825,7 @@ _glm_zi_row :: proc(m: ^Bayes_Glm_Model, s: ^_Glm_State, i: int) -> (zi, lzi, lz
 	z := s.zeta // logit π at the centred predictors
 	row := m.zi_x[i * m.zi_p:(i + 1) * m.zi_p]
 	for j in 0 ..< m.zi_p {z += s.zi_coef[j] * row[j]}
-	return _sigmoid(z), -_log1pexp(-z), -_log1pexp(z)
+	return _sigmoid(z), -st.log1pexp(-z), -st.log1pexp(z)
 }
 
 // The log likelihood of row i at η without its constant, and its
@@ -956,7 +956,7 @@ _glm_row :: proc(
 		}
 	case .Binomial:
 		t := m.trials[i] if m.trials != nil else 1
-		ll = y * eta - t * _log1pexp(eta)
+		ll = y * eta - t * st.log1pexp(eta)
 		de = y - t * _sigmoid(eta)
 	case .Poisson:
 		mu := math.exp(eta)
@@ -1005,11 +1005,11 @@ _glm_row :: proc(
 		K1 := m.n_icpt
 		if k == 0 {
 			a := s.cut[0] - eta
-			ll = -_log1pexp(-a)
+			ll = -st.log1pexp(-a)
 			dhi = _sigmoid(-a)
 		} else if k == K1 {
 			b := s.cut[K1 - 1] - eta
-			ll = -_log1pexp(b)
+			ll = -st.log1pexp(b)
 			dlo = -_sigmoid(b)
 		} else {
 			a, b := s.cut[k] - eta, s.cut[k - 1] - eta
@@ -1033,21 +1033,6 @@ _logaddexp :: proc(a, b: f64) -> f64 {
 	return m + math.log1p(math.exp(-abs(a - b)))
 }
 
-// log Φ(z), accurate in both tails
-@(private)
-_log_ndtr :: proc(z: f64) -> f64 {
-	if z > 5 {return math.log1p(-0.5 * math.erfc(z / math.SQRT_TWO))}
-	if z > -37 {return math.ln(0.5 * math.erfc(-z / math.SQRT_TWO))}
-	// the asymptotic series of the Mills ratio
-	z2 := 1 / (z * z)
-	return(
-		-0.5 * z * z -
-		math.ln(-z) -
-		0.5 * math.ln(2 * math.PI) +
-		math.ln(1 - z2 + 3 * z2 * z2 - 15 * z2 * z2 * z2) \
-	)
-}
-
 // log φ(z)
 @(private = "file")
 _log_npdf :: proc(z: f64) -> f64 {return -0.5 * z * z - 0.5 * math.ln(2 * math.PI)}
@@ -1060,20 +1045,23 @@ _normal_censored :: proc(c: Censoring, zl, zu, sg: f64) -> (ll, de, dls: f64) {
 	#partial switch c {
 	case .Right:
 		// log Φ(-z): d/dμ = φ(z)/Φ(-z)/σ, d/dlog σ = z φ(z)/Φ(-z)
-		ll = _log_ndtr(-zl)
+		ll = st.normal_logcdf(st.STANDARD_NORMAL, -zl)
 		h := math.exp(_log_npdf(zl) - ll)
 		return ll, h / sg, zl * h
 	case .Left:
-		ll = _log_ndtr(zl)
+		ll = st.normal_logcdf(st.STANDARD_NORMAL, zl)
 		h := math.exp(_log_npdf(zl) - ll)
 		return ll, -h / sg, -zl * h
 	case .Interval:
 		// log(Φ(zu) - Φ(zl)), from the tail where both are small
 		if zl > 0 {
-			a, b := _log_ndtr(-zl), _log_ndtr(-zu)
+			a, b :=
+				st.normal_logcdf(st.STANDARD_NORMAL, -zl),
+				st.normal_logcdf(st.STANDARD_NORMAL, -zu)
 			ll = a + math.log1p(-math.exp(b - a))
 		} else {
-			a, b := _log_ndtr(zu), _log_ndtr(zl)
+			a, b :=
+				st.normal_logcdf(st.STANDARD_NORMAL, zu), st.normal_logcdf(st.STANDARD_NORMAL, zl)
 			ll = a + math.log1p(-math.exp(b - a))
 		}
 		pu, pl := math.exp(_log_npdf(zu) - ll), math.exp(_log_npdf(zl) - ll)

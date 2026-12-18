@@ -2325,7 +2325,7 @@ The default priors are on the natural scale, set in `Gp_Options.priors`:
 terms := []by.Gp_Term{{kernel = .Squared_Exponential}, {kernel = .Periodic, period = 1, decay = true},
                       {kernel = .Rational_Quadratic}, {kernel = .Squared_Exponential}}
 m, _ := by.gp_model(year, ppm, 1, terms, {mean = .Constant})
-th, loglik, _ := by.gp_fit_ml(&m, init)       // 9.3 s for 521 months and 11 hyperparameters
+th, loglik, _ := by.gp_fit_ml(&m, init)       // 1.2 s for 521 months and 11 hyperparameters
 p, _ := by.gp_predict(&m, th, []f64{2002.04, 2005.04, 2010.04})
 ```
 
@@ -2408,7 +2408,7 @@ A note on the jitter: the squared exponential's K over 112 years is nearly singu
 
 ### Many data points: inducing inputs
 
-An exact GP factors the n x n kernel matrix, which costs O(n³). On the 2225 weekly CO₂ readings, one evaluation of the likelihood and its gradient takes 9.8 s. Sparse GPs summarize f by its values u = f(z_1), ..., f(z_M) at M inducing inputs. The kernel matrix is replaced by Q = K_fu K_uu⁻¹ K_uf, and the cost falls to O(n M²): 57 ms for the weekly CO₂ readings with M = 200.
+An exact GP factors the n x n kernel matrix, which costs O(n³). On the 2225 weekly CO₂ readings, one evaluation of the likelihood and its gradient takes 0.35 s, and the cost grows eightfold with every doubling of n. Sparse GPs summarize f by its values u = f(z_1), ..., f(z_M) at M inducing inputs. The kernel matrix is replaced by Q = K_fu K_uu⁻¹ K_uf, and the cost falls to O(n M²): 57 ms for the weekly CO₂ readings with M = 200.
 
 There are two approximations, set by `Gp_Options.approx`:
 - **`.VFE`** (variational free energy; Titsias 2009). Its likelihood is a lower bound on the exact log marginal likelihood:
@@ -2476,12 +2476,12 @@ th, bound, _ := by.gp_fit_ml(&m, init)      // 28 s
 | FITC, M = 100 | -1022.27 | -1014.53 | 3.6 s | 372.11 ± 0.26 | 376.90 ± 0.93 | 384.80 ± 1.59 |
 | FITC, M = 200 | -969.10 | -955.89 | 8.1 s | 371.97 ± 0.25 | 376.41 ± 0.88 | 383.72 ± 1.43 |
 | FITC, M = 400 | -929.68 | -907.10 | 21.7 s | 372.06 ± 0.28 | 376.83 ± 0.90 | 384.62 ± 1.63 |
-| exact | -878.69 | -878.69 | 23 min | 372.07 ± 0.40 | 376.69 ± 0.84 | 384.29 ± 1.43 |
+| exact | -878.69 | -878.69 | 49 s | 372.07 ± 0.40 | 376.69 ± 0.84 | 384.29 ± 1.43 |
 
 (± is the sd of f.) What the table shows:
 - **The forecasts:** every model agrees within half a ppm, well inside the uncertainty. The long-term trend and the yearly cycle are smooth, and a few hundred inducing inputs capture them.
 - **The likelihood:** the sparse fits fall short of the exact maximum, by 50 to 170. The exact fit explains the week-to-week scatter by a short-term term with a length of 4 days (0.012 years) and almost no noise. Inducing inputs 40 to 160 days apart cannot carry a term that short, so the sparse fits put that scatter into the noise (0.30 to 0.36 ppm).
-- **The cost:** the exact fit took 23 minutes, 50 to 700 times longer than the sparse ones.
+- **The cost:** the exact fit took 49 s, 2 to 26 times as long as the sparse ones. That ratio grows with n³ / (n M²).
 
 A sparse GP describes structure on the scale of the spacing of its inducing inputs or longer. Shorter structure becomes noise.
 
@@ -2494,13 +2494,13 @@ One evaluation of the likelihood and its gradient costs O(n³) for the Cholesky 
 | mcycle, n = 133, 3 hyperparameters | 0.31 ms | 1.05 ms |
 | Pima classification (Laplace), n = 200, 2 hyperparameters | 4.2 ms | 8.2 ms |
 
-NUTS needs tens of thousands of evaluations: 16 s for mcycle and under 2 minutes for the Pima classifier. Type-II maximum likelihood needs a few hundred, about 9 s for the 521 CO₂ months.
+NUTS needs tens of thousands of evaluations: 16 s for mcycle and under 2 minutes for the Pima classifier. Type-II maximum likelihood needs a few hundred, about 1 s for the 521 CO₂ months.
 
-For thousands of points, exact GPs become slow: the cost grows with n³. A sparse model costs O(n M²), and its work is spread over the threads; the results do not depend on their number. On the 2225 weekly CO₂ readings with Rasmussen and Williams' kernel (11 hyperparameters):
+For thousands of points, exact GPs become slow: the cost grows with n³. From 256 points on, the exact likelihood's Cholesky factor and inverse (the [linalg guide](linalg_guide.md), section 12) and its gradient's sum over pairs run on the threads. A sparse model costs O(n M²), and its work is spread over the threads too. In both cases the results do not depend on the number of threads. On the 2225 weekly CO₂ readings with Rasmussen and Williams' kernel (11 hyperparameters):
 
 | | likelihood | with gradient |
 |---|---|---|
-| exact | 1.02 s | 9.75 s |
+| exact | 106 ms | 349 ms |
 | VFE, M = 50 | 4.4 ms | 10.2 ms |
 | VFE, M = 100 | 8.5 ms | 24.8 ms |
 | VFE, M = 200 | 17.6 ms | 57.3 ms |

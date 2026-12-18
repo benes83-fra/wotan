@@ -118,6 +118,39 @@ normal_sf :: proc(d: Normal, x: f64) -> f64 {
 	return 0.5 * math.erfc((x - d.mu) / (d.sigma * math.SQRT_TWO))
 }
 
+// log P(X ≤ x) and log P(X > x), accurate far into both tails (scipy's
+// norm.logcdf and norm.logsf)
+normal_logcdf :: proc(d: Normal, x: f64) -> f64 {
+	if !_normal_ok(d) || math.is_nan(x) {return math.nan_f64()}
+	return _log_ndtr((x - d.mu) / d.sigma)
+}
+
+normal_logsf :: proc(d: Normal, x: f64) -> f64 {
+	if !_normal_ok(d) || math.is_nan(x) {return math.nan_f64()}
+	return _log_ndtr(-(x - d.mu) / d.sigma)
+}
+
+// log Φ(z): log1p of the upper tail for z > 0 (where Φ is close to 1), log
+// of erfc down to -37, then the asymptotic series of the Mills ratio (erfc
+// underflows below about -37.5)
+@(private)
+_log_ndtr :: proc(z: f64) -> f64 {
+	if z > 0 {return math.log1p(-0.5 * math.erfc(z / math.SQRT_TWO))}
+	if z > -37 {return math.ln(0.5 * math.erfc(-z / math.SQRT_TWO))}
+	z2 := z * z
+	s, t := 1.0, 1.0
+	for k in 1 ..= 12 {
+		t *= -f64(2 * k - 1) / z2
+		s += t
+	}
+	return -0.5 * z2 - math.ln(-z) - 0.5 * math.ln(2 * math.PI) + math.ln(s)
+}
+
+// log(1 + eˣ) without overflow or cancellation (the softplus function)
+log1pexp :: proc(x: f64) -> f64 {
+	return x + math.log1p(math.exp(-x)) if x > 0 else math.log1p(math.exp(x))
+}
+
 normal_ppf :: proc(d: Normal, p: f64) -> f64 {
 	if !_normal_ok(d) {return math.nan_f64()}
 	return d.mu + d.sigma * _std_normal_ppf(p)

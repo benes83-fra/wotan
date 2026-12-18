@@ -552,6 +552,85 @@ stats_distributions_test :: proc(allocator: mem.Allocator) {
 		)
 	}
 
+	// log Φ in both tails, log(1 + eˣ), against 40-digit mpmath
+	{
+		zs := []f64 {
+			-10000.0,
+			-200.0,
+			-40.0,
+			-37.5,
+			-37.0,
+			-36.9,
+			-30.0,
+			-10.0,
+			-1.5,
+			0.0,
+			0.7,
+			5.0,
+			5.01,
+			8.0,
+			20.0,
+			38.0,
+			40.0,
+		}
+		want := []f64 {
+			-50000010.12927891,
+			-20006.21728089819,
+			-804.6084420137538,
+			-707.6689893175072,
+			-689.0305855768906,
+			-685.3328831653506,
+			-454.3212439563432,
+			-53.23128515051247,
+			-2.7059444008238898,
+			-0.6931471805599453,
+			-0.2770239422771313,
+			-2.866516129637636e-07,
+			-2.7215021431844817e-07,
+			-6.220960574271786e-16,
+			-2.7536241186062337e-89,
+			-2.88542835e-316,
+			-0.0,
+		}
+		xs := []f64{-800.0, -40.0, -1.0, -1e-09, 0.0, 1e-09, 0.5, 30.0, 800.0}
+		want2 := []f64 {
+			0.0,
+			4.248354255291589e-18,
+			0.3132616875182228,
+			0.6931471800599454,
+			0.6931471805599453,
+			0.6931471810599453,
+			0.9740769841801067,
+			30.000000000000092,
+			800.0,
+		}
+		worst := 0.0
+		for z, i in zs {
+			v := st.normal_logcdf(st.Normal{0, 1}, z)
+			w := want[i]
+			err := abs(v - w) / abs(w) if abs(w) > 1e-300 else abs(v - w) / 1e-300
+			worst = max(worst, err)
+			// the survival function mirrors it, also for another location and scale
+			worst = max(
+				worst,
+				abs(st.normal_logsf(st.Normal{3, 2}, 3 - 2 * z) - v) / max(abs(w), 1e-300),
+			)
+		}
+		worst2 := 0.0
+		for x, i in xs {worst2 = max(worst2, abs(st.log1pexp(x) - want2[i]) / max(abs(want2[i]), 1e-300))}
+		fmt.printfln(
+			"  normal_logcdf, z from -1e4 to 40: worst relative error %.1e; log1pexp %.1e",
+			worst,
+			worst2,
+		)
+		expect(
+			&passed,
+			&total,
+			worst < 1e-13 && worst2 < 1e-15,
+			"normal_logcdf, normal_logsf and log1pexp against mpmath",
+		)
+	}
+
 	fmt.printf("Distributions: %d/%d passed\n", passed, total)
 	record_failures(total - passed)
 }

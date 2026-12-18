@@ -1,6 +1,7 @@
 package bayes
 
 import w "../core"
+import st "../stats"
 import "core:math"
 import "core:mem"
 
@@ -188,7 +189,7 @@ _tf_slot :: proc(
 			z := _sigmoid(y[k])
 			v[k] = s.lower + wd * z
 			// log(wd z (1 - z)) = log wd - log(1 + e^-y) - log(1 + e^y)
-			lj += math.ln(wd) - _log1pexp(-y[k]) - _log1pexp(y[k])
+			lj += math.ln(wd) - st.log1pexp(-y[k]) - st.log1pexp(y[k])
 			if dlogj != nil {dlogj[k] = 1 - 2 * z}
 			add(entries, k, k, wd * z * (1 - z))
 		}
@@ -224,7 +225,7 @@ _tf_slot :: proc(
 			z := _sigmoid(u)
 			zs[k] = z
 			v[k] = stick * z
-			lj += math.ln(stick) - _log1pexp(-u) - _log1pexp(u)
+			lj += math.ln(stick) - st.log1pexp(-u) - st.log1pexp(u)
 			if entries != nil {
 				add(entries, k, k, stick * z * (1 - z))
 				for j in 0 ..< k {add(entries, k, j, -z * stick * zs[j])}

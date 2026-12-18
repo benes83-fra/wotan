@@ -549,12 +549,23 @@ _gp_state :: proc(m: ^Gp_Model, th: []f64) -> (s: _Gp_Fit_State) {
 	ta := context.temp_allocator
 	s.L = make([]f64, n * n, ta)
 	noise := math.exp(2 * th[0])
-	for i in 0 ..< n {
-		for j in 0 ..= i {
-			s.L[i * n + j] = _gp_k(m, ev, m.x[i * d:][:d], m.x[j * d:][:d], nil)
-		}
-		s.L[i * n + i] += noise
+	// K + σ²I, lower triangle, rows in parallel (each value by one task)
+	Fill :: struct {
+		m:  ^Gp_Model,
+		ev: []f64,
+		L:  []f64,
 	}
+	fill := Fill{m, ev, s.L}
+	fill_rows :: proc(data: rawptr, begin, end: int) {
+		f := (^Fill)(data)
+		n, d := f.m.n, f.m.d
+		for t in begin ..< end {
+			i := _gp_zig(t, n)
+			for j in 0 ..= i {f.L[i * n + j] = _gp_k(f.m, f.ev, f.m.x[i * d:][:d], f.m.x[j * d:][:d], nil)}
+		}
+	}
+	util.parallel_for(n, &fill, fill_rows)
+	for i in 0 ..< n {s.L[i * n + i] += noise}
 	if !la.chol_factor(s.L, n) {s.loglik = math.NEG_INF_F64; return}
 	half_log_det := 0.0
 	for i in 0 ..< n {half_log_det += math.ln(s.L[i * n + i])}
@@ -623,6 +634,10 @@ _gp_gradient :: proc(m: ^Gp_Model, th: []f64, s: ^_Gp_Fit_State, grad: []f64) {
 		}
 	}
 	for &g in grad {g = 0}
+	if n >= GP_PARALLEL_MIN {
+		_gp_gradient_chunks(m, ev, th, s, P, grad)
+		return
+	}
 	dk := make([]f64, m.dim, ta)
 	for i in 0 ..< n {
 		for j in 0 ..= i {
@@ -633,6 +648,67 @@ _gp_gradient :: proc(m: ^Gp_Model, th: []f64, s: ^_Gp_Fit_State, grad: []f64) {
 		// the noise: ∂K/∂ log σ = 2σ² I
 		grad[0] += 0.5 * (s.alpha[i] * s.alpha[i] - P[i * n + i]) * 2 * math.exp(2 * th[0])
 	}
+}
+
+// From this many data points the exact gradient's sum over pairs runs in
+// GP_CHUNKS fixed chunks of rows on the threads, added in chunk order (the
+// result does not depend on the number of threads; below it, the pairs are
+// summed in order on one thread)
+GP_PARALLEL_MIN :: 256
+@(private = "file")
+GP_CHUNKS :: 64
+
+// the t-th row in an order that alternates between the short and the long
+// rows of a triangle, so that contiguous ranges get similar work
+@(private)
+_gp_zig :: #force_inline proc(t, n: int) -> int {return t / 2 if t % 2 == 0 else n - 1 - t / 2}
+
+@(private = "file")
+_gp_gradient_chunks :: proc(
+	m: ^Gp_Model,
+	ev, th: []f64,
+	s: ^_Gp_Fit_State,
+	P: []f64,
+	grad: []f64,
+) {
+	Job :: struct {
+		m:         ^Gp_Model,
+		ev, alpha: []f64,
+		P:         []f64,
+		noise:     f64,
+		part, dk:  []f64, // per chunk: the sums, scratch
+	}
+	dim := m.dim
+	ta := context.temp_allocator
+	jb := Job {
+		m,
+		ev,
+		s.alpha,
+		P,
+		math.exp(2 * th[0]),
+		make([]f64, GP_CHUNKS * dim, ta),
+		make([]f64, GP_CHUNKS * dim, ta),
+	}
+	body :: proc(data: rawptr, begin, end: int) {
+		jb := (^Job)(data)
+		m := jb.m
+		n, d, dim := m.n, m.d, m.dim
+		for c in begin ..< end {
+			g := jb.part[c * dim:][:dim]
+			dk := jb.dk[c * dim:][:dim]
+			for t in c * n / GP_CHUNKS ..< (c + 1) * n / GP_CHUNKS {
+				i := _gp_zig(t, n)
+				for j in 0 ..= i {
+					_gp_k(m, jb.ev, m.x[i * d:][:d], m.x[j * d:][:d], dk)
+					w := (jb.alpha[i] * jb.alpha[j] - jb.P[i * n + j]) * (1 if i == j else 2)
+					for q in 1 ..< dim {g[q] += 0.5 * w * dk[q]}
+				}
+				g[0] += 0.5 * (jb.alpha[i] * jb.alpha[i] - jb.P[i * n + i]) * 2 * jb.noise
+			}
+		}
+	}
+	util.parallel_for(GP_CHUNKS, &jb, body)
+	for c in 0 ..< GP_CHUNKS {for q in 0 ..< dim {grad[q] += jb.part[c * dim + q]}}
 }
 
 @(private)
@@ -847,7 +923,7 @@ _logistic_normal_mean :: proc(mu, v: f64) -> f64 {
 	g :: proc(data: rawptr, f: f64) -> f64 {
 		d := (^D)(data)
 		z := (f - d.mu) / d.sd
-		return -_log1pexp(-f) - 0.5 * z * z - math.ln(d.sd) - 0.5 * math.ln(2 * math.PI)
+		return -st.log1pexp(-f) - 0.5 * z * z - math.ln(d.sd) - 0.5 * math.ln(2 * math.PI)
 	}
 	s := dd.sd
 	return math.exp(st.log_integrate(g, &dd, mu - 40 * s - 40, mu + 40 * s + 40, mu, s))
@@ -917,7 +993,7 @@ _gpc_mode :: proc(m: ^Gp_Model, th: []f64) -> (c: _Gpc_Mode) {
 		// Ψ(f) = -½ aᵀf + Σ log σ((2y - 1) f)
 		new_obj := 0.0
 		for i in 0 ..< n {
-			new_obj += -0.5 * c.a[i] * c.f[i] - _log1pexp(-(2 * m.y[i] - 1) * c.f[i])
+			new_obj += -0.5 * c.a[i] * c.f[i] - st.log1pexp(-(2 * m.y[i] - 1) * c.f[i])
 		}
 		done := abs(new_obj - obj) <= 1e-13 * max(1, abs(new_obj))
 		obj = new_obj
@@ -938,7 +1014,7 @@ _gpc_mode :: proc(m: ^Gp_Model, th: []f64) -> (c: _Gpc_Mode) {
 	for i in 0 ..< n {
 		ll +=
 			-0.5 * c.a[i] * c.f[i] -
-			_log1pexp(-(2 * m.y[i] - 1) * c.f[i]) -
+			st.log1pexp(-(2 * m.y[i] - 1) * c.f[i]) -
 			math.ln(c.L[i * n + i])
 	}
 	c.loglik = ll

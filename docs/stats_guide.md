@@ -136,6 +136,10 @@ The procedures of every distribution:
 
 Invalid parameters, such as a standard deviation of 0, and probabilities outside [0, 1] give NaN, as in scipy. The log densities are `-Inf` outside the support.
 
+For the normal distribution there are also the logarithms of the tails:
+- **`normal_logcdf(d, x)`, `normal_logsf(d, x)`:** log P(X ≤ x) and log P(X > x), as scipy's `norm.logcdf` and `norm.logsf`. They keep full relative accuracy far into both tails: -50,000,010.13 at 10,000 sds below the mean, and -2.75e-89 at 20 sds above, where log(cdf) rounds to 0.
+- **`log1pexp(x)`:** log(1 + eˣ), the softplus function, without overflow for large x or loss of digits for very negative x.
+
 ## 3. Continuous distributions
 
 | Struct | Parameters | Support | scipy.stats equivalent |

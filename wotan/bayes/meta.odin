@@ -1,5 +1,6 @@
 package bayes
 
+import opt "../optimize"
 import st "../stats"
 import "core:math"
 import "core:mem"
@@ -291,7 +292,8 @@ _scale_prior_log :: proc(p: Scale_Prior, x: f64) -> (lp, dlp: f64) {
 			(k - 1) / x - 1 / s
 	case .Inverse_Gamma:
 		k := p.df
-		return k * math.ln(s) - st.log_gamma(k) - (k + 1) * math.ln(x) - s / x, -(k + 1) / x + s / (x * x)
+		return k * math.ln(s) - st.log_gamma(k) - (k + 1) * math.ln(x) - s / x,
+			-(k + 1) / x + s / (x * x)
 	case .Uniform:
 		if x > s {return math.NEG_INF_F64, 0}
 		return -math.ln(s), 0
@@ -500,7 +502,7 @@ _meta_quantile :: proc(m: Bayes_Meta, what: _Meta_What, i: int, p: f64) -> f64 {
 
 @(private = "file")
 _meta_quantile_from :: proc(m: Bayes_Meta, what: _Meta_What, i: int, p, mean, sd: f64) -> f64 {
-	// bracket, then bisection with secant steps (Illinois)
+	// bracket, then the root of the distribution function minus p
 	a, b := mean - 4 * sd, mean + 4 * sd
 	fa := _meta_mix(m, what, i, a, true) - p
 	for fa > 0 {
@@ -512,24 +514,19 @@ _meta_quantile_from :: proc(m: Bayes_Meta, what: _Meta_What, i: int, p, mean, sd
 		b += 4 * sd * 2
 		fb = _meta_mix(m, what, i, b, true) - p
 	}
-	side := 0
-	for _ in 0 ..< 200 {
-		c := (a * fb - b * fa) / (fb - fa)
-		if !(c > a && c < b) {c = 0.5 * (a + b)}
-		fc := _meta_mix(m, what, i, c, true) - p
-		if fc == 0 {return c}
-		if (fc > 0) == (fb > 0) {
-			b, fb = c, fc
-			if side == -1 {fa *= 0.5}
-			side = -1
-		} else {
-			a, fa = c, fc
-			if side == 1 {fb *= 0.5}
-			side = 1
-		}
-		if b - a <= 1e-13 * max(abs(a), abs(b), sd * 1e-3) {break}
+	D :: struct {
+		m:    Bayes_Meta,
+		what: _Meta_What,
+		i:    int,
+		p:    f64,
 	}
-	return 0.5 * (a + b)
+	dd := D{m, what, i, p}
+	f :: proc(x: f64, data: rawptr) -> f64 {
+		d := (^D)(data)
+		return _meta_mix(d.m, d.what, d.i, x, true) - d.p
+	}
+	x, _ := opt.find_root_from(f, a, b, fa, fb, &dd, 1e-16 * sd)
+	return x
 }
 
 @(private = "file")
