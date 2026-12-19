@@ -15,6 +15,7 @@ The `bayes` package holds Bayesian inference in closed form:
   - smooth terms of a covariate: penalized splines and Hilbert-space approximate Gaussian processes, as brms's `s()` and `gp()`;
   - distributional regression: predictors of σ, φ or the shape, as brms's `sigma ~ ...`.
   - average predictions, comparisons and slopes on the scale of the data, as R's marginaleffects;
+  - models from DataFrame columns, with factors, interactions and grouping columns by name;
   - the likelihood on the threads for large data, and fits saved to files and loaded again.
 - **Your own models:** constrained parameters (positive, bounded, simplexes, ordered vectors, Cholesky factors of correlation and covariance matrices), and log densities written with the tensor package's operations, whose gradients come from its automatic differentiation, for `sample`, `laplace` and `bridge_sampling`.
 - **Model checking and decisions:** posterior and prior predictive checks, LOO-PIT with simultaneous bands, the sampler's warnings (divergences, E-BFMI) and plots of the draws (intervals, pairs with divergences, energy, autocorrelation, Pareto k), prior and likelihood sensitivity by power-scaling (as R's priorsense, with moment matching), simulation-based calibration, K-fold cross-validation, stacking and pseudo-BMA+ model weights, regions of practical equivalence, exact A/B comparisons of proportions and rates, and the Bayesian bootstrap.
@@ -1842,6 +1843,27 @@ What the results show:
 
 For predictions, `bayes_glm_mean` takes the predictors of σ in `aux_new`, and `bayes_glm_predict` in `Glm_New_Data.aux_x`. Here those are `st.spline_basis_predict(&basis, new_times)`. They change the mean only for the lognormal and hurdle families, but every simulated observation.
 
+### From a DataFrame
+
+`bayes_glm_from_df` takes the model from the columns of a DataFrame. The predictors are terms of `stats.model_matrix` (the [statistics guide](stats_guide.md), section 24): numeric columns, String columns as treatment contrasts, `"a:b"` and `"a*b"`. Everything else is named by column in `Glm_Df_Options`:
+
+```odin
+d := by.Glm_Df_Options{terms = {{groups = "Subject", slopes = {"Days"}}}}
+fit, design, ok := by.bayes_glm_from_df(&df, "Reaction", {"Days"}, .Gaussian, d)
+defer {by.bayes_glm_destroy(&fit); by.glm_design_destroy(&design)}
+names := by.bayes_glm_param_names(&fit, design = &design)
+// Intercept, b_Days, sigma, sd_Subject[Intercept], sd_Subject[Days],
+// cor_Subject[Days,Intercept], r_Subject[308,Intercept], r_Subject[308,Days], ...
+```
+
+This is the sleepstudy model of "Varying slopes" above, and it gives the same draws as building the arrays by hand. The columns:
+- **The response:** numeric, or a String column. A binomial response then has two labels, and the second is 1 (for example no and yes). Ordinal and categorical responses take the labels as their categories, sorted or in the order of `response_levels`.
+- **Group-level terms:** `groups` for a varying intercept, or `terms` with the grouping column (String, Int or Bool) and the varying slopes named by design column (`"Days"`, `"wc[T.yes]"`).
+- **More columns:** `trials`, `offset`, `censoring` (String none, right, left, interval, or Int 0 to 3) with `y_upper`, `smooths` (a column per smooth term), and `zi` and `aux`: terms for the predictors of π and of σ or φ.
+- **Nulls:** rows with a null in any column used are left out; `design.rows` lists the rows used. `Glm_Df_Options.design` passes `levels` and `factors` to the model matrices, for example `factors = {"period"}` for an Int column of codes.
+
+The `Glm_Design` keeps the model matrices and the labels of the response and of each grouping column. `glm_design_new(&design, &new_df, set)` builds the predictors and the `Glm_New_Data` of other rows for `bayes_glm_predict`: a fitted subject keeps its effects, an unknown label is a new group (rows with the same label share it), and a null is a new group of its own. With `fitted_rows = true` on the fitted DataFrame, it gives one row per fitted row with the variables in `set` held at values. That is the counterfactual design of the `_at` effects below. `bayes_glm_param_names` and `bayes_glm_draws_frame` name the parameters by the columns when given the design.
+
 ### Average predictions, comparisons and slopes
 
 A coefficient on the log-odds or log scale is hard to read, and in a categorical model it compares with the baseline category. On the scale of the data, an effect depends on the other predictors. The procedures below average it over the rows of the data, draw by draw, as R's marginaleffects does with `avg_predictions`, `avg_comparisons` and `avg_slopes` on a brms fit. The draws of the average are the posterior of the effect:
@@ -1888,7 +1910,7 @@ x1, _, _ := st.model_matrix_new(&mm, &df, {{name = "wc", level = "yes"}})
 college, _ := by.bayes_glm_avg_comparison_at(&fit, x0, x1)
 ```
 
-`bayes_glm_avg_prediction_at`, `_comparison_at` and `_slope_at` take designs with one row per row averaged over (all rows, or those of `options.rows`). Each row keeps its group-level effects, smooth terms and offset. With the interaction of young children and the wife's college:
+`bayes_glm_avg_prediction_at`, `_comparison_at` and `_slope_at` take designs with one row per row averaged over (all rows, or those of `options.rows`). For a fit of `bayes_glm_from_df`, `glm_design_new(&design, &df, {{name = "wc", level = "yes"}}, fitted_rows = true)` builds such a design directly. Each row keeps its group-level effects, smooth terms and offset. With the interaction of young children and the wife's college:
 - **The interaction coefficient** is small on the log-odds scale: 0.14 [-0.51, 0.83].
 - **On the probability scale** the effect of young children still differs. Each child lowers the probability of working by 0.336 [0.240, 0.429] for women without college and by 0.248 [0.166, 0.326] for those with it: the latter work more often, nearer the probability's upper end, where the logistic curve is flatter. For these slopes, `model_matrix_new` shifts k5 by ±h/2 and `rows` picks each group.
 - **College** raises the probability of working by 0.219 [0.148, 0.286], close to the model without the interaction.
@@ -3442,6 +3464,13 @@ The interval integrals evaluate the noncentral t density far in its tails, where
 
 `stats_model_matrix_test` also checks a counterfactual comparison with an interaction (Mroz, `k5*wc`): `bayes_glm_avg_comparison_at` with wife's college set for every row agrees with the draws computed by hand within 4e-16.
 
+**DataFrame input:** `bayes_glm_from_df` gives the same draws and pointwise log likelihoods, bit for bit, as `bayes_glm` on arrays built by hand from the same data:
+- lme4's sleepstudy (a varying slope by a String column) and cbpp (trials, an Int column as a factor, an Int grouping column);
+- survival's veteran (Weibull, censoring from a String column) and pscl's bioChemists with added nulls (a hurdle negative binomial with predictors of π and φ);
+- MASS's mcycle (a spline term), carData's Chile (a categorical String response in a given order, a region term, nulls) and Mroz (a String binomial response, `k5*wc`).
+
+The predictions for new rows with fitted, unknown and null subjects are the same as by hand. The counterfactual design of `glm_design_new` is the hand-built one. `bayes_glm_df_test` checks these, the names by columns and `ok = false` for invalid input.
+
 **More GLM families, censoring and log densities:**
 - **Likelihoods:** 11 models on real data (veteran survival times right-censored and coarsened to months, Affairs left-censored at 0, bioChemists' counts, GasolineYield's proportions) at the maximum-likelihood estimates and two other points. They agree within 3e-11 with scipy's densities and tail probabilities, and statsmodels' `ZeroInflatedPoisson`, `ZeroInflatedNegativeBinomialP` and `BetaModel` agree with those. The gradients agree with Richardson-extrapolated central differences within 2e-6.
 - **Maximum likelihood:** L-BFGS on these likelihoods finds the references' estimates within 3e-6 and their maximum log likelihood within 9e-10. Affairs' tobit model matches the published `AER::tobit` estimates to their 4 digits, and GasolineYield's φ and temperature effect betareg's.
@@ -3650,6 +3679,8 @@ Each returns `(log_bf, ok)`: the natural log of BF₁₀, the alternative over t
 | `bayes_glm_model(x, y, p, family, options, allocator)` | `(Bayes_Glm_Model, ok)`: the model alone; free with `bayes_glm_model_destroy` |
 | `bayes_glm_log_density` | its `Log_Density` (data: `^Bayes_Glm_Model`), for `sample`, `laplace`, `bridge_sampling` |
 | `bayes_glm_natural(&model, x, allocator)` | the natural parameters at internal parameters x, in the layout of `draws`; `delete` them |
+| `bayes_glm_from_df(&df, response, predictors, family, df_options = {}, options = {}, allocator)` | `(Bayes_Glm, Glm_Design, ok)`: the model from columns; free the design with `glm_design_destroy` |
+| `glm_design_new(&design, &df, set = nil, fitted_rows = false, allocator)` | `(x, Glm_New_Data, rows, ok)`: other rows for predictions, or the fitted rows with variables set; free with `delete`, `glm_new_data_destroy` |
 | `bayes_glm_save(&fit, path)` | `bool`: the sampler's result and the log density at three draws |
 | `bayes_glm_load(path, x, y, p, family, options, allocator)` | `(Bayes_Glm, ok)`: the fit, rebuilt from the same data and options; false for another model or a bad file |
 | `bayes_glm_param_names(&fit, allocator)` | `[]string` after brms (Intercept, b[j], sigma / phi / shape, hu or zi, sd_t[a], cor_t[a,b], r_t[g,a], s_k_...); delete each and the slice |
@@ -3667,6 +3698,8 @@ Each returns `(log_bf, ok)`: the natural log of BF₁₀, the alternative over t
 | `Glm_Smooth` | `kind` (`.Spline`, `.Gp`), `x` (per row), `k` (Spline: basis dimension, 10; Gp: functions, 20), `c` (Gp: boundary factor, 1.5), `kernel` (Gp: `.Squared_Exponential`, `.Matern12`, `.Matern32`, `.Matern52`) |
 | `Glm_Smooth_Index` | `kind`, `lin` (Spline's slope), `sd`, `ls` (Gp's ℓ), `coef`, `k`: positions in `fit.draws` |
 | `Glm_Term_Index` | `tau`, `cor` (-1 for one coefficient), `u` (group-major), `d`, `n_groups`, `intercept`, `slopes`, `category` (categorical: the k of η_k the copy enters) |
+| `Glm_Df_Options` | `groups`, `terms` (`Glm_Df_Term`: `groups`, `no_intercept`, `slopes` by design column name), `trials`, `offset`, `zi`, `aux` (terms), `smooths` (`Glm_Df_Smooth`: `column`, `smooth`), `censoring`, `y_upper`, `response_levels`, `design` (`stats.Model_Matrix_Options`) |
+| `Glm_Design` | `x`, `zi`, `aux` (`stats.Model_Matrix`), `rows`, `response_labels`, `group_columns`, `group_labels`, `smooth_columns` |
 | `Glm_Set` | `column`, `value`, `shift` (add the value to the observed one) |
 | `Glm_Effect_Options` | `rows` (nil: all), `link`, `no_groups`, `ratio`, `step` (slopes; 0: 1e-4 sd), `prob` (0.95) |
 | `Glm_Effect` | `outputs` (1; categorical K, or K-1 on the link scale), `draws` (S x outputs), `summary` (`Draws_Summary` per output) |

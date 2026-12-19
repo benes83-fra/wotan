@@ -1,6 +1,7 @@
 package bayes
 
 import w "../core"
+import st "../stats"
 import "core:encoding/endian"
 import "core:fmt"
 import "core:mem"
@@ -188,10 +189,15 @@ draws_frame :: proc(
 }
 
 // The natural draws of fit (Bayes_Glm.draws) in a DataFrame, named by
-// bayes_glm_param_names. Free it with core.destroy_dataframe.
-bayes_glm_draws_frame :: proc(fit: ^Bayes_Glm, allocator := context.allocator) -> w.DataFrame {
+// bayes_glm_param_names (by columns with the design of
+// bayes_glm_from_df). Free it with core.destroy_dataframe.
+bayes_glm_draws_frame :: proc(
+	fit: ^Bayes_Glm,
+	allocator := context.allocator,
+	design: ^Glm_Design = nil,
+) -> w.DataFrame {
 	w.TEMP_GUARD(ignore = w.is_temp_allocator(allocator))
-	names := bayes_glm_param_names(fit, context.temp_allocator)
+	names := bayes_glm_param_names(fit, context.temp_allocator, design)
 	return _fio_frame(fit.draws, fit.q, fit.sample.chains, fit.sample.draws, names, allocator)
 }
 
@@ -207,10 +213,22 @@ bayes_glm_draws_frame :: proc(fit: ^Bayes_Glm, allocator := context.allocator) -
 // r_t[g,a] (from 1; a = 1 is the intercept if the term has one;
 // categorical: prefixed muk_ per category's copy), per
 // smooth term k (from 1) s_k_lin, s_k_sd and s_k_b[j] (Spline) or s_k_sd,
-// s_k_lscale and s_k_b[j] (Gp). Allocated with allocator (the slice and
-// each string).
-bayes_glm_param_names :: proc(fit: ^Bayes_Glm, allocator := context.allocator) -> []string {
+// s_k_lscale and s_k_b[j] (Gp). With the design of bayes_glm_from_df the
+// names use the columns instead of numbers: b_age, b_wc[T.yes],
+// shape_b_fem[T.Women], sd_Subject[Intercept], sd_Subject[Days],
+// cor_Subject[Days,Intercept], r_Subject[308,Days], s_times_sd.
+// Allocated with allocator (the slice and each string).
+bayes_glm_param_names :: proc(
+	fit: ^Bayes_Glm,
+	allocator := context.allocator,
+	design: ^Glm_Design = nil,
+) -> []string {
 	m := &fit.model
+	dz := design
+	// with a design: names of columns (b_age, sd_Subject[Days], ...)
+	col :: proc(dz: ^Glm_Design, mm: ^st.Model_Matrix, j: int) -> string {
+		return fmt.tprintf("_%s", mm.names[j]) if dz != nil else fmt.tprintf("[%d]", j + 1)
+	}
 	out := make([]string, fit.q, allocator)
 	set :: proc(out: []string, i: int, a: mem.Allocator, format: string, args: ..any) {
 		out[i] = fmt.aprintf(format, ..args, allocator = a)
@@ -225,10 +243,10 @@ bayes_glm_param_names :: proc(fit: ^Bayes_Glm, allocator := context.allocator) -
 	}
 	if cat {
 		for k in 0 ..< m.n_icpt {
-			for j in 0 ..< m.p {set(out, fit.slope_index + k * m.p + j, allocator, "mu%d_b[%d]", k + 1, j + 1)}
+			for j in 0 ..< m.p {set(out, fit.slope_index + k * m.p + j, allocator, "mu%d_b%s", k + 1, col(dz, &dz.x if dz != nil else nil, j))}
 		}
 	} else {
-		for j in 0 ..< m.p {set(out, fit.slope_index + j, allocator, "b[%d]", j + 1)}
+		for j in 0 ..< m.p {set(out, fit.slope_index + j, allocator, "b%s", col(dz, &dz.x if dz != nil else nil, j))}
 	}
 	aux := "sigma"
 	#partial switch m.family {
@@ -243,7 +261,7 @@ bayes_glm_param_names :: proc(fit: ^Bayes_Glm, allocator := context.allocator) -
 	}
 	if fit.sigma_index >= 0 {set(out, fit.sigma_index, allocator, "sigma")}
 	if fit.aux_index >= 0 {set(out, fit.aux_index, allocator, "%s", aux)}
-	for j in 0 ..< m.aux_p {set(out, fit.aux_slope_index + j, allocator, "%s_b[%d]", aux, j + 1)}
+	for j in 0 ..< m.aux_p {set(out, fit.aux_slope_index + j, allocator, "%s_b%s", aux, col(dz, &dz.aux if dz != nil else nil, j))}
 	if fit.nu_index >= 0 {set(out, fit.nu_index, allocator, "nu")}
 	if fit.zi_index >= 0 {
 		zn :=
@@ -252,7 +270,7 @@ bayes_glm_param_names :: proc(fit: ^Bayes_Glm, allocator := context.allocator) -
 			set(out, fit.zi_index, allocator, "%s", zn)
 		} else {
 			set(out, fit.zi_index, allocator, "%s_Intercept", zn)
-			for j in 0 ..< m.zi_p {set(out, fit.zi_slope_index + j, allocator, "%s_b[%d]", zn, j + 1)}
+			for j in 0 ..< m.zi_p {set(out, fit.zi_slope_index + j, allocator, "%s_b%s", zn, col(dz, &dz.zi if dz != nil else nil, j))}
 		}
 	}
 	if fit.hs_index >= 0 {
@@ -263,23 +281,39 @@ bayes_glm_param_names :: proc(fit: ^Bayes_Glm, allocator := context.allocator) -
 		// categorical: one copy per category k, prefixed muk_
 		pre := fmt.tprintf("mu%d_", t.category) if cat else ""
 		tn := ti / max(m.blocks, 1) + 1
-		for a in 0 ..< t.d {set(out, t.tau + a, allocator, "%ssd_%d[%d]", pre, tn, a + 1)}
+		// the term, its coefficients and groups: numbers, or with a design
+		// the grouping column, the coefficients' columns and the labels
+		tname := fmt.tprintf("%d", tn)
+		coef := make([]string, t.d, context.temp_allocator)
+		for a in 0 ..< t.d {
+			coef[a] = fmt.tprintf("%d", a + 1)
+			if dz == nil {continue}
+			if t.intercept {
+				coef[a] = "Intercept" if a == 0 else dz.x.names[t.slopes[a - 1]]
+			} else {
+				coef[a] = dz.x.names[t.slopes[a]]
+			}
+		}
+		if dz != nil {tname = dz.group_columns[tn - 1]}
+		for a in 0 ..< t.d {set(out, t.tau + a, allocator, "%ssd_%s[%s]", pre, tname, coef[a])}
 		kk := 0
 		for a in 1 ..< t.d {
 			for b in 0 ..< a {
-				set(out, t.cor + kk, allocator, "%scor_%d[%d,%d]", pre, tn, a + 1, b + 1)
+				set(out, t.cor + kk, allocator, "%scor_%s[%s,%s]", pre, tname, coef[a], coef[b])
 				kk += 1
 			}
 		}
 		for g in 0 ..< t.n_groups {
-			for a in 0 ..< t.d {set(out, t.u + g * t.d + a, allocator, "%sr_%d[%d,%d]", pre, tn, g + 1, a + 1)}
+			gl := dz.group_labels[tn - 1][g] if dz != nil else fmt.tprintf("%d", g + 1)
+			for a in 0 ..< t.d {set(out, t.u + g * t.d + a, allocator, "%sr_%s[%s,%s]", pre, tname, gl, coef[a])}
 		}
 	}
 	for ix, k in fit.smooths {
-		if ix.lin >= 0 {set(out, ix.lin, allocator, "s_%d_lin", k + 1)}
-		set(out, ix.sd, allocator, "s_%d_sd", k + 1)
-		if ix.ls >= 0 {set(out, ix.ls, allocator, "s_%d_lscale", k + 1)}
-		for j in 0 ..< ix.k {set(out, ix.coef + j, allocator, "s_%d_b[%d]", k + 1, j + 1)}
+		sn := dz.smooth_columns[k] if dz != nil else fmt.tprintf("%d", k + 1)
+		if ix.lin >= 0 {set(out, ix.lin, allocator, "s_%s_lin", sn)}
+		set(out, ix.sd, allocator, "s_%s_sd", sn)
+		if ix.ls >= 0 {set(out, ix.ls, allocator, "s_%s_lscale", sn)}
+		for j in 0 ..< ix.k {set(out, ix.coef + j, allocator, "s_%s_b[%d]", sn, j + 1)}
 	}
 	return out
 }
