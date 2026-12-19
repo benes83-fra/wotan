@@ -2,6 +2,7 @@ package bayes
 
 import w "../core"
 import st "../stats"
+import "../util"
 import "core:math"
 import "core:mem"
 
@@ -1411,50 +1412,24 @@ _glm_log_density :: proc(
 
 	// the likelihood
 	ll := m.log_const
-	sums := make([][]f64, len(m.terms), ta) // per term and group: Σ_i dℓ/dη_i z_ia
-	for t, ti in m.terms {sums[ti] = make([]f64, t.n_groups * t.d, ta)}
-	sg := make([][]f64, len(m.smooths), ta) // per smooth term: Σ_i dℓ/dη_i basis_ij
-	sglin := make([]f64, len(m.smooths), ta) // and Σ_i dℓ/dη_i (x_i - x̄)
-	for t, k in m.smooths {sg[k] = make([]f64, t.k, ta)}
-	for i in 0 ..< m.n {
-		eta := _glm_eta(m, &s, i)
-		l, de, daux, dnu, dlo, dhi, dzi := _glm_row(m, &s, i, eta)
-		ll += l
-		if grad == nil {continue}
-		if m.zi_first >= 0 {
-			grad[m.zi_first] += dzi
-			if m.zi_p > 0 {
-				zrow := m.zi_x[i * m.zi_p:(i + 1) * m.zi_p]
-				for j in 0 ..< m.zi_p {grad[m.zi_first + 1 + j] += dzi * zrow[j]}
-			}
-		}
-		if m.family == .Ordinal {
-			k := int(m.y[i])
-			if k < m.n_icpt {gcut[k] += dhi}
-			if k > 0 {gcut[k - 1] += dlo}
-		} else {
-			grad[0] += de
-		}
-		row := m.x[i * p:(i + 1) * p]
-		for j in 0 ..< p {gbeta[j] += de * row[j]}
-		if m.aux_first >= 0 {
-			grad[m.aux_first] += daux
-			if m.aux_p > 0 {
-				arow := m.aux_x[i * m.aux_p:(i + 1) * m.aux_p]
-				for j in 0 ..< m.aux_p {grad[m.aux_first + 1 + j] += daux * arow[j]}
-			}
-		}
-		if m.nu_first >= 0 {grad[m.nu_first] += dnu}
-		for &t, ti in m.terms {
-			g := t.groups[i]
-			for a in 0 ..< t.d {sums[ti][g * t.d + a] += de * _term_weight(m, &t, i, a)}
-		}
-		for t, k in m.smooths {
-			row := t.basis[i * t.k:(i + 1) * t.k]
-			for j in 0 ..< t.k {sg[k][j] += de * row[j]}
-			if t.kind == .Spline {sglin[k] += de * t.xc[i]}
-		}
+	acc := _Glm_Acc {
+		grad  = grad,
+		gbeta = gbeta,
+		gcut  = gcut,
+		sums  = make([][]f64, len(m.terms), ta), // per term and group: Σ_i dℓ/dη_i z_ia
+		sg    = make([][]f64, len(m.smooths), ta), // per smooth term: Σ_i dℓ/dη_i basis_ij
+		sglin = make([]f64, len(m.smooths), ta), // and Σ_i dℓ/dη_i (x_i - x̄)
 	}
+	for t, ti in m.terms {acc.sums[ti] = make([]f64, t.n_groups * t.d, ta)}
+	for t, k in m.smooths {acc.sg[k] = make([]f64, t.k, ta)}
+	if m.n >= glm_parallel_min {
+		ll += _glm_rows_chunked(m, &s, &acc, grad != nil)
+	} else {
+		acc.ll = ll
+		_glm_rows(m, &s, 0, m.n, &acc, grad != nil)
+		ll = acc.ll
+	}
+	sums, sg, sglin := acc.sums, acc.sg, acc.sglin
 	if grad == nil {return lp, ll}
 
 	// the chain rule into the parameters
@@ -1512,11 +1487,147 @@ _glm_log_density :: proc(
 	return lp, ll
 }
 
+// sums over rows of the log likelihood (without its constant) and of its
+// derivatives, as _glm_log_density adds them
+@(private = "file")
+_Glm_Acc :: struct {
+	ll:          f64,
+	grad:        []f64, // the parameters' gradient (the row-level slots)
+	gbeta, gcut: []f64, // by the slopes, by the cutpoints (ordinal)
+	sums, sg:    [][]f64, // per term: by its group effects; per smooth term: by its basis coefficients
+	sglin:       []f64, // per smooth term: by its linear slope
+}
+
+// rows begin ..< end of the likelihood into acc; with_grad: also the
+// derivatives
+@(private = "file")
+_glm_rows :: proc(
+	m: ^Bayes_Glm_Model,
+	s: ^_Glm_State,
+	begin, end: int,
+	acc: ^_Glm_Acc,
+	with_grad: bool,
+) {
+	p := m.p
+	grad, gbeta, gcut := acc.grad, acc.gbeta, acc.gcut
+	sums, sg, sglin := acc.sums, acc.sg, acc.sglin
+	for i in begin ..< end {
+		eta := _glm_eta(m, s, i)
+		l, de, daux, dnu, dlo, dhi, dzi := _glm_row(m, s, i, eta, !with_grad)
+		acc.ll += l
+		if !with_grad {continue}
+		if m.zi_first >= 0 {
+			grad[m.zi_first] += dzi
+			if m.zi_p > 0 {
+				zrow := m.zi_x[i * m.zi_p:(i + 1) * m.zi_p]
+				for j in 0 ..< m.zi_p {grad[m.zi_first + 1 + j] += dzi * zrow[j]}
+			}
+		}
+		if m.family == .Ordinal {
+			k := int(m.y[i])
+			if k < m.n_icpt {gcut[k] += dhi}
+			if k > 0 {gcut[k - 1] += dlo}
+		} else {
+			grad[0] += de
+		}
+		row := m.x[i * p:(i + 1) * p]
+		for j in 0 ..< p {gbeta[j] += de * row[j]}
+		if m.aux_first >= 0 {
+			grad[m.aux_first] += daux
+			if m.aux_p > 0 {
+				arow := m.aux_x[i * m.aux_p:(i + 1) * m.aux_p]
+				for j in 0 ..< m.aux_p {grad[m.aux_first + 1 + j] += daux * arow[j]}
+			}
+		}
+		if m.nu_first >= 0 {grad[m.nu_first] += dnu}
+		for &t, ti in m.terms {
+			g := t.groups[i]
+			for a in 0 ..< t.d {sums[ti][g * t.d + a] += de * _term_weight(m, &t, i, a)}
+		}
+		for t, k in m.smooths {
+			row := t.basis[i * t.k:(i + 1) * t.k]
+			for j in 0 ..< t.k {sg[k][j] += de * row[j]}
+			if t.kind == .Spline {sglin[k] += de * t.xc[i]}
+		}
+	}
+}
+
+// From this many rows bayes_glm's likelihood runs in GLM_CHUNKS fixed chunks
+// of rows on the threads (inside parallel chains, on each chain's share of
+// them), added in chunk order: the result does not depend on the number of
+// threads. Below it, the rows are added in order on one thread.
+glm_parallel_min := 1024
+@(private = "file")
+GLM_CHUNKS :: 64
+
+// the likelihood's rows in chunks: returns the log likelihood without its
+// constant and adds the derivatives to acc
+@(private = "file")
+_glm_rows_chunked :: proc(
+	m: ^Bayes_Glm_Model,
+	s: ^_Glm_State,
+	acc: ^_Glm_Acc,
+	with_grad: bool,
+) -> f64 {
+	Job :: struct {
+		m:         ^Bayes_Glm_Model,
+		s:         ^_Glm_State,
+		parts:     []_Glm_Acc,
+		with_grad: bool,
+	}
+	ta := context.temp_allocator
+	jb := Job{m, s, make([]_Glm_Acc, GLM_CHUNKS, ta), with_grad}
+	if with_grad {
+		for &a in jb.parts {
+			a.grad = make([]f64, len(acc.grad), ta)
+			a.gbeta = make([]f64, len(acc.gbeta), ta)
+			if acc.gcut != nil {a.gcut = make([]f64, len(acc.gcut), ta)}
+			a.sums = make([][]f64, len(acc.sums), ta)
+			for v, k in acc.sums {a.sums[k] = make([]f64, len(v), ta)}
+			a.sg = make([][]f64, len(acc.sg), ta)
+			for v, k in acc.sg {a.sg[k] = make([]f64, len(v), ta)}
+			a.sglin = make([]f64, len(acc.sglin), ta)
+		}
+	}
+	body :: proc(data: rawptr, begin, end: int) {
+		jb := (^Job)(data)
+		n := jb.m.n
+		for c in begin ..< end {
+			_glm_rows(
+				jb.m,
+				jb.s,
+				c * n / GLM_CHUNKS,
+				(c + 1) * n / GLM_CHUNKS,
+				&jb.parts[c],
+				jb.with_grad,
+			)
+		}
+	}
+	util.parallel_for(GLM_CHUNKS, &jb, body)
+	ll := 0.0
+	for &a in jb.parts {
+		ll += a.ll
+		if !with_grad {continue}
+		add :: proc(to, from: []f64) {for v, k in from {to[k] += v}}
+		add(acc.grad, a.grad)
+		add(acc.gbeta, a.gbeta)
+		if acc.gcut != nil {add(acc.gcut, a.gcut)}
+		for v, k in a.sums {add(acc.sums[k], v)}
+		for v, k in a.sg {add(acc.sg[k], v)}
+		add(acc.sglin, a.sglin)
+	}
+	return ll
+}
+
 // the log likelihood alone, with its constants
 @(private)
 _glm_log_lik :: proc(m: ^Bayes_Glm_Model, x: []f64) -> f64 {
 	w.TEMP_GUARD()
 	s := _glm_state(m, x, context.temp_allocator)
+	if m.n >= glm_parallel_min {
+		acc: _Glm_Acc
+		return m.log_const + _glm_rows_chunked(m, &s, &acc, false)
+	}
 	ll := m.log_const
 	for i in 0 ..< m.n {
 		l, _, _, _, _, _, _ := _glm_row(m, &s, i, _glm_eta(m, &s, i), true)
@@ -1955,17 +2066,23 @@ _glm_finish :: proc(fit: ^Bayes_Glm) {
 	S := sres.chains * sres.draws
 	fit.draws = make([]f64, S * q, allocator)
 	fit.log_lik = make([]f64, S * m.n, allocator)
-	w.TEMP_GUARD(ignore = w.is_temp_allocator(allocator))
-	for sd in 0 ..< S {
-		w.TEMP_GUARD()
-		th := sres.samples[sd * m.dim:(sd + 1) * m.dim]
-		s := _glm_natural(fit, th, fit.draws[sd * q:(sd + 1) * q], context.temp_allocator)
-		ll := fit.log_lik[sd * m.n:(sd + 1) * m.n]
-		for i in 0 ..< m.n {
-			l, _, _, _, _, _, _ := _glm_row(m, &s, i, _glm_eta(m, &s, i), true)
-			ll[i] = l + _glm_log_const(m, i)
+	// each draw on its own: the same values with any number of threads
+	body :: proc(data: rawptr, begin, end: int) {
+		fit := (^Bayes_Glm)(data)
+		m := &fit.model
+		q := fit.q
+		for sd in begin ..< end {
+			w.TEMP_GUARD()
+			th := fit.sample.samples[sd * m.dim:(sd + 1) * m.dim]
+			s := _glm_natural(fit, th, fit.draws[sd * q:(sd + 1) * q], context.temp_allocator)
+			ll := fit.log_lik[sd * m.n:(sd + 1) * m.n]
+			for i in 0 ..< m.n {
+				l, _, _, _, _, _, _ := _glm_row(m, &s, i, _glm_eta(m, &s, i), true)
+				ll[i] = l + _glm_log_const(m, i)
+			}
 		}
 	}
+	util.parallel_for(S, fit, body)
 	view := Sample_Result {
 		dim     = q,
 		chains  = sres.chains,

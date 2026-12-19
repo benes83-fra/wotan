@@ -14,6 +14,7 @@ The `bayes` package holds Bayesian inference in closed form:
   - the regularized horseshoe for many predictors;
   - smooth terms of a covariate: penalized splines and Hilbert-space approximate Gaussian processes, as brms's `s()` and `gp()`;
   - distributional regression: predictors of σ, φ or the shape, as brms's `sigma ~ ...`.
+  - the likelihood on the threads for large data, and fits saved to files and loaded again.
 - **Your own models:** constrained parameters (positive, bounded, simplexes, ordered vectors, Cholesky factors of correlation and covariance matrices), and log densities written with the tensor package's operations, whose gradients come from its automatic differentiation, for `sample`, `laplace` and `bridge_sampling`.
 - **Model checking and decisions:** posterior and prior predictive checks, LOO-PIT with simultaneous bands, the sampler's warnings (divergences, E-BFMI) and plots of the draws (intervals, pairs with divergences, energy, autocorrelation, Pareto k), prior and likelihood sensitivity by power-scaling (as R's priorsense, with moment matching), simulation-based calibration, K-fold cross-validation, stacking and pseudo-BMA+ model weights, regions of practical equivalence, exact A/B comparisons of proportions and rates, and the Bayesian bootstrap.
 - **Gaussian processes:** regression with the exact marginal likelihood (squared exponential, Matérn, rational quadratic, periodic, linear and ARD kernels, sums of them, mean functions), type-II maximum likelihood or NUTS over the hyperparameters, binary classification by the Laplace approximation, sparse regression for many data points through inducing inputs (VFE and FITC), and latent GPs in tensor models through the tensor package's Cholesky factor.
@@ -542,6 +543,8 @@ Chains that start apart are what makes R-hat useful. A posterior with two equal 
 The models' own starts (`bayes_glm`, `gp`, `dlm`) put every chain at the same point near the data. Give them `init_jitter` (or your own `inits`) to start the chains apart.
 
 **Chains run in parallel.** Each chain has its own generator, seeded from `context.random_generator`. So a seeded generator reproduces the draws exactly, with any number of threads.
+
+**Threads inside a chain.** A log density may run its own loops on the threads with `util.parallel_for`. Inside the parallel chains, each chain's loops get a share of the threads: with 16 threads and 4 chains, 4 each. `bayes_glm` does this from 1024 observations (section 17), and so does the exact GP likelihood from 256 points (section 21). `util.parallel_max_threads` caps the threads (1: everything on the calling thread). Such loops add their parts in a fixed order, so the draws stay the same with any number of threads.
 
 **The result.** `Sample_Result` holds:
 - the draws, `samples[(c * draws + i) * dim + j]` for chain c, draw i and coordinate j;
@@ -1618,9 +1621,9 @@ What the model says:
 - **Children:** each child under 6 raises the log odds of no articles by 0.29 [0.08, 0.51].
 - **The zero-inflated NB** with the same predictors fits as well (elpd -1566.6) but separates its two kinds of zeros poorly: its π slopes have wide intervals, the sampler's ESS is lower (about 1,500 of 4,000) and it takes 19.5 s.
 
-**Doctor visits.** AER's NMES1988, the example of pscl's paper (Zeileis, Kleiber and Jackman 2008): office visits of 4406 people aged 66 and over, 15.5% of them none. The count part uses hospital stays, self-rated health (poor, excellent), chronic conditions, sex, years of school and private insurance. The hurdle uses hospital stays, chronic conditions, insurance, school and sex (25.7 s):
-- **Against pscl's maximum-likelihood fit:** the posterior medians are within 0.007 of its published estimates (the priors and the median against the mode make the difference), for example the hurdle's chronic conditions -0.548 (pscl's +0.548 for crossing it).
-- **Against simpler models:** elpd -12107.3. That is 73.7 (se 14.0) above the plain negative binomial, whose replications have too few zeros (posterior predictive p-value 0.008). It is 173.2 (se 20.4) above the hurdle model with one π.
+**Doctor visits.** AER's NMES1988, the example of pscl's paper (Zeileis, Kleiber and Jackman 2008): office visits of 4406 people aged 66 and over, 15.5% of them none. The count part uses hospital stays, self-rated health (poor, excellent), chronic conditions, sex, years of school and private insurance. The hurdle uses hospital stays, chronic conditions, insurance, school and sex (10.2 s):
+- **Against pscl's maximum-likelihood fit:** the posterior medians are within 0.007 of its published estimates (the priors and the median against the mode make the difference), for example the hurdle's chronic conditions -0.547 (pscl's +0.548 for crossing it).
+- **Against simpler models:** elpd -12107.5. That is 73.6 (se 14.0) above the plain negative binomial, whose replications have too few zeros (posterior predictive p-value 0.008). It is 172.8 (se 20.3) above the hurdle model with one π.
 - **The hurdle:** chronic conditions and private insurance lower the probability of no visit the most (log odds -0.55 per condition, -0.74 with insurance), and men are more likely to have none (+0.42).
 
 ### Varying slopes, crossed and nested groups
@@ -1822,6 +1825,39 @@ What the results show:
 - **LOO's diagnostics:** one reading had a plain k̂ of 1.0. Moment matching (section 14) brings it down to 0.62.
 
 For predictions, `bayes_glm_mean` takes the predictors of σ in `aux_new`, and `bayes_glm_predict` in `Glm_New_Data.aux_x`. Here those are `st.spline_basis_predict(&basis, new_times)`. They change the mean only for the lognormal and hurdle families, but every simulated observation.
+
+### Large data and saved fits
+
+**The likelihood on the threads.** From 1024 observations (`by.glm_parallel_min`), `bayes_glm` splits the rows of its likelihood into 64 fixed chunks. The chunks run on the threads, and their sums are added in chunk order. Inside NUTS each chain gets its share of the threads (section 12). The draws are the same with any number of threads. Below 1024 rows the rows are added in order on one thread, as before. Times for 4 x 300 iterations on synthetic data with 5 predictors and 100 groups, on an 8-core machine with 16 threads:
+
+| model | rows | one thread per chain | all threads |
+|---|---|---|---|
+| Gaussian with a spline term | 5,000 | 16.0 s | 8.6 s |
+| Gaussian with a spline term | 50,000 | 190 s | 102 s |
+| Poisson | 50,000 | 71 s | 32 s |
+| negative binomial | 50,000 | 226 s | 90 s |
+
+The four chains used to keep four cores busy; now they use all eight, so the gain is about 2 to 2.5 times. The pointwise log likelihood `fit.log_lik` (S x n) is computed draw by draw on the threads as well. The doctor-visit hurdle model above (4406 rows) takes 10.2 s rather than 23.4 s on one thread per chain.
+
+**Saving a fit.** A fit that took minutes can be kept in a file and loaded in a later program:
+
+```odin
+opts := by.Bayes_Glm_Options{zi_x = Z, zi_p = 5}
+fit, _ := by.bayes_glm(X, visits, 7, .Hurdle_Negative_Binomial, opts)
+by.bayes_glm_save(&fit, "nmes_hurdle.fit")                 // 645 KB, 2 ms
+
+// later: the same data and options
+fit2, ok := by.bayes_glm_load("nmes_hurdle.fit", X, visits, 7, .Hurdle_Negative_Binomial, opts)  // 0.45 s
+defer by.bayes_glm_destroy(&fit2)
+```
+
+How it works:
+- **What the file holds:** the sampler's result exactly: the draws on the internal scale, the per-draw statistics, the step sizes and the metric. With `.SMC` it also holds the evidence. It does not hold the data.
+- **Loading:** `bayes_glm_load` rebuilds the model from the data and options you pass, then recomputes the natural draws, the summary and `fit.log_lik`. The loaded fit is the fitted one, value for value.
+- **The check:** the file stores the log density at three draws. If the rebuilt model gives other values (other data, family, priors or terms), loading fails with a message.
+- **Any sampler's result:** `sample_result_save` and `sample_result_load` keep a `Sample_Result` of your own models the same way.
+
+**Exporting the draws.** `bayes_glm_draws_frame(&fit)` gives the natural draws as a DataFrame: the columns are `chain` and `draw`, then one per parameter, named by `bayes_glm_param_names` after brms. For the hurdle model they are Intercept, b[1] .. b[7], shape, hu_Intercept and hu_b[1] .. hu_b[5]. The [data I/O guide](data_io_guide.md)'s `exporter.csv_save` or `exporter.parquet_save` writes the frame for ArviZ, R or a spreadsheet. `draws_frame(res, names)` does the same for any `Sample_Result`.
 
 
 ## 18. Checking models and making decisions
@@ -2690,7 +2726,7 @@ For thousands of points, exact GPs become slow: the cost grows with n³. From 25
 | VFE, M = 100 | 8.5 ms | 24.8 ms |
 | VFE, M = 200 | 17.6 ms | 57.3 ms |
 
-Within NUTS the chains already use the threads, so each evaluation runs on one. With M close to n a sparse model is slower than the exact one.
+Within NUTS, each chain's evaluations run on its share of the threads (section 12). With M close to n a sparse model is slower than the exact one.
 
 ## 22. Variational inference
 
@@ -3319,6 +3355,14 @@ The interval integrals evaluate the noncentral t density far in its tails, where
 
 `bayes_distreg_test` checks these, the predictions with each row's σ, the slopes' prior in prior draws, and `ok = false` for invalid input.
 
+**Threaded likelihoods and saved fits:**
+- **Chunks against rows in order:** on AER's NMES1988 (4406 rows), a negative binomial model with a region term. At three points the chunked log density agrees with the rows added in order within 8e-15, and its gradient within 2e-15 (relative). With 1, 3 and all threads the bits are the same.
+- **Draws:** NUTS on that data gives the same draws, bit for bit, with 1 thread and with all, the chains in parallel and each likelihood on its share of the threads. Below 1024 rows the draws are those of the rows in order, bit for bit.
+- **Nested loops:** an inner `parallel_for` inside a four-range outer loop runs on several threads and gives the serial result.
+- **Files:** saved and loaded results are the same value for value: the draws and every per-draw statistic, and for a GLM the natural draws, the pointwise log likelihood and the summary.
+
+`bayes_glm_io_test` checks these, that loading refuses other data, priors or family, a truncated file and a file of another kind, the parameter names, and the draws as a DataFrame and a CSV file.
+
 **More GLM families, censoring and log densities:**
 - **Likelihoods:** 11 models on real data (veteran survival times right-censored and coarsened to months, Affairs left-censored at 0, bioChemists' counts, GasolineYield's proportions) at the maximum-likelihood estimates and two other points. They agree within 3e-11 with scipy's densities and tail probabilities, and statsmodels' `ZeroInflatedPoisson`, `ZeroInflatedNegativeBinomialP` and `BetaModel` agree with those. The gradients agree with Richardson-extrapolated central differences within 2e-6.
 - **Maximum likelihood:** L-BFGS on these likelihoods finds the references' estimates within 3e-6 and their maximum log likelihood within 9e-10. Affairs' tobit model matches the published `AER::tobit` estimates to their 4 digits, and GasolineYield's φ and temperature effect betareg's.
@@ -3405,6 +3449,9 @@ The interval integrals evaluate the noncentral t density far in its tails, where
 | `sample(f: Log_Density, data, dim, options = {}, allocator)` | `(Sample_Result, ok)`; free with `sample_result_destroy` |
 | `sample_chains(res, j, allocator)` | coordinate j as `[][]f64` chains; free with `chains_destroy` |
 | `sample_summary(res, prob = 0.95, allocator)` | `[]Chain_Summary`, one per coordinate; `delete` it |
+| `sample_result_save(res, path)` | `bool`: the result in a binary file, exactly |
+| `sample_result_load(path, allocator)` | `(Sample_Result, ok)`; false for a missing, foreign, truncated or inconsistent file |
+| `draws_frame(res, names = nil, allocator)` | a `core.DataFrame`: `chain`, `draw`, one Float column per coordinate (`x[0]`, ... without names); free with `core.destroy_dataframe` |
 
 | `Sample_Options` field | Meaning (zero value) |
 |---|---|
@@ -3516,6 +3563,11 @@ Each returns `(log_bf, ok)`: the natural log of BF₁₀, the alternative over t
 | `bayes_glm_model(x, y, p, family, options, allocator)` | `(Bayes_Glm_Model, ok)`: the model alone; free with `bayes_glm_model_destroy` |
 | `bayes_glm_log_density` | its `Log_Density` (data: `^Bayes_Glm_Model`), for `sample`, `laplace`, `bridge_sampling` |
 | `bayes_glm_natural(&model, x, allocator)` | the natural parameters at internal parameters x, in the layout of `draws`; `delete` them |
+| `bayes_glm_save(&fit, path)` | `bool`: the sampler's result and the log density at three draws |
+| `bayes_glm_load(path, x, y, p, family, options, allocator)` | `(Bayes_Glm, ok)`: the fit, rebuilt from the same data and options; false for another model or a bad file |
+| `bayes_glm_param_names(&fit, allocator)` | `[]string` after brms (Intercept, b[j], sigma / phi / shape, hu or zi, sd_t[a], cor_t[a,b], r_t[g,a], s_k_...); delete each and the slice |
+| `bayes_glm_draws_frame(&fit, allocator)` | the natural draws as a `core.DataFrame` with those names |
+| `glm_parallel_min` | package variable: from this many rows (1024) the likelihood runs in chunks on the threads |
 
 | Type | Fields |
 |---|---|
