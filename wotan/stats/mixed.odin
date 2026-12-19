@@ -318,8 +318,8 @@ mixed_from_df :: proc(
 }
 
 // The columns of a mixed model from a DataFrame (temp): the response,
-// the fixed predictors (String columns as indicators "name[T.label]"
-// against the first sorted label), the group codes 0, 1, ... of the labels
+// the fixed predictors (terms of model_matrix: String columns as
+// indicators "name[T.label]" against the first sorted label), the group codes 0, 1, ... of the labels
 // left after dropping rows (labels[code]), the random-slope columns and the
 // numeric columns `extra` (trials, offset); rows with a null in any of them
 // are left out.
@@ -363,29 +363,9 @@ _mixed_frame :: proc(
 		extras[k] = _numeric_column(df, name) or_return
 		for i in 0 ..< nrow {_, null := w.column_at_numeric(extras[k], i); if null {keep[i] = false}}
 	}
-	Pred :: struct {
-		num:    ^w.Column,
-		codes:  []int,
-		labels: []string,
-	}
-	preds := make([]Pred, len(predictors), ta)
-	for name, j in predictors {
-		idx, found := df.name_to_index[name]
-		if !found {return {}, false}
-		c := &df.columns[idx]
-		if c.type == .String {
-			codes, labels := _group_codes(df, name, ta) or_return
-			preds[j] = {nil, codes, labels}
-			for i in 0 ..< nrow {if codes[i] < 0 {keep[i] = false}}
-		} else {
-			num := _numeric_column(df, name) or_return
-			preds[j] = {num, nil, nil}
-			for i in 0 ..< nrow {_, null := w.column_at_numeric(num, i); if null {keep[i] = false}}
-		}
-	}
-	rows := make([dynamic]int, 0, ta)
-	for k, i in keep {if k {append(&rows, i)}}
-	nr := len(rows)
+	mm := _mm_build(df, predictors, {order = .Formula}, keep, ta) or_return
+	rows := mm.rows
+	nr := mm.n
 	fr.y = make([]f64, nr, ta)
 	fr.groups = make([]int, nr, ta)
 	// codes 0, 1, ... of the labels that remain after leaving out rows
@@ -396,24 +376,7 @@ _mixed_frame :: proc(
 		if v == 1 {v = len(used); append(&used, glabels[l])} else {v = -1}
 	}
 	for r, i in rows {fr.y[i], _ = w.column_at_numeric(yc, r); fr.groups[i] = remap[gcodes[r]]}
-	cols := make([dynamic][]f64, 0, ta)
-	names := make([dynamic]string, 0, ta)
-	for pr, j in preds {
-		if pr.num != nil {
-			c := make([]f64, nr, ta)
-			for r, i in rows {c[i], _ = w.column_at_numeric(pr.num, r)}
-			append(&cols, c)
-			append(&names, predictors[j])
-			continue
-		}
-		for l in 1 ..< len(pr.labels) {
-			c := make([]f64, nr, ta)
-			for r, i in rows {c[i] = 1 if pr.codes[r] == l else 0}
-			append(&cols, c)
-			append(&names, fmt.tprintf("%s[T.%s]", predictors[j], pr.labels[l]))
-		}
-	}
-	fr.x, fr.names = cols[:], names[:]
+	fr.x, fr.names = model_matrix_columns(&mm, ta), mm.names
 	fr.z = make([][]f64, len(slopes), ta)
 	for s, k in slopes {
 		fr.z[k] = make([]f64, nr, ta)

@@ -351,14 +351,13 @@ cox_ph_from_df :: proc(
 			if null {keep[i] = false}
 		}
 	}
-	covs := _df_covariates(df, covariates, keep) or_return
-	rows := make([dynamic]int, 0, ta)
-	for k, i in keep {if k {append(&rows, i)}}
-	nr := len(rows)
+	mm := _mm_build(df, covariates, {order = .Formula}, keep, ta) or_return
+	rows := mm.rows
+	nr := mm.n
 	tt := make([]f64, nr, ta)
 	ee := make([]bool, nr, ta)
 	for r, i in rows {tt[i], ee[i] = t[r], ev[r]}
-	cols, names := _df_design(covs, covariates, rows[:])
+	cols, names := model_matrix_columns(&mm, ta), mm.names
 	opts := options
 	opts.strata, opts.entry, opts.weights, opts.cluster = nil, nil, nil, nil
 	if scodes != nil {

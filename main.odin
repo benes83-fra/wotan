@@ -656,6 +656,7 @@ main :: proc() {
 	test.stats_spectrum_test(context.temp_allocator)
 	free_all(context.temp_allocator)
 	test.stats_parallel_test(context.temp_allocator)
+	test.stats_model_matrix_test(context.temp_allocator)
 	free_all(context.temp_allocator)
 	test.bayes_conjugate_test(context.temp_allocator)
 	free_all(context.temp_allocator)

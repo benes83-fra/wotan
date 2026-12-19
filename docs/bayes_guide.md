@@ -1878,6 +1878,21 @@ defer by.bayes_glm_effect_destroy(&kids)
 
 Each child under 6 lowers the probability of working by about 30 percentage points on average. A college degree raises it by 16 points, or by a factor of 1.31. Each effect takes about 10 ms for the 4000 draws and 753 rows. The effects in the Chile example above come from the same procedures, one output per category.
 
+**Factors and interactions.** A `Glm_Set` changes one column. When a variable enters several columns, as a factor's indicators or a term of an interaction do, build the design with `stats.model_matrix` and give the effects whole counterfactual designs. `stats.model_matrix_new` sets a variable for every row, and the columns that contain it follow:
+
+```odin
+mm, _ := st.model_matrix(&df, {"k5*wc", "age", "inc"}, {required = {"lfp"}})
+fit, _ := by.bayes_glm(mm.x, lfp, mm.p, .Binomial)                // lfp in the rows of mm.rows
+x0, _, _ := st.model_matrix_new(&mm, &df, {{name = "wc", level = "no"}})
+x1, _, _ := st.model_matrix_new(&mm, &df, {{name = "wc", level = "yes"}})
+college, _ := by.bayes_glm_avg_comparison_at(&fit, x0, x1)
+```
+
+`bayes_glm_avg_prediction_at`, `_comparison_at` and `_slope_at` take designs with one row per row averaged over (all rows, or those of `options.rows`). Each row keeps its group-level effects, smooth terms and offset. With the interaction of young children and the wife's college:
+- **The interaction coefficient** is small on the log-odds scale: 0.14 [-0.51, 0.83].
+- **On the probability scale** the effect of young children still differs. Each child lowers the probability of working by 0.336 [0.240, 0.429] for women without college and by 0.248 [0.166, 0.326] for those with it: the latter work more often, nearer the probability's upper end, where the logistic curve is flatter. For these slopes, `model_matrix_new` shifts k5 by ±h/2 and `rows` picks each group.
+- **College** raises the probability of working by 0.219 [0.148, 0.286], close to the model without the interaction.
+
 ### Large data and saved fits
 
 **The likelihood on the threads.** From 1024 observations (`by.glm_parallel_min`), `bayes_glm` splits the rows of its likelihood into 64 fixed chunks. The chunks run on the threads, and their sums are added in chunk order. Inside NUTS each chain gets its share of the threads (section 12). The draws are the same with any number of threads. Below 1024 rows the rows are added in order on one thread, as before. Times for 4 x 300 iterations on synthetic data with 5 predictors and 100 groups, on an 8-core machine with 16 threads:
@@ -3425,6 +3440,8 @@ The interval integrals evaluate the noncentral t density far in its tails, where
 
 `bayes_categorical_test` checks these, the replications, predictions, LOO, saved file, names and prior draws of a categorical fit, and `ok = false` for invalid input.
 
+`stats_model_matrix_test` also checks a counterfactual comparison with an interaction (Mroz, `k5*wc`): `bayes_glm_avg_comparison_at` with wife's college set for every row agrees with the draws computed by hand within 4e-16.
+
 **More GLM families, censoring and log densities:**
 - **Likelihoods:** 11 models on real data (veteran survival times right-censored and coarsened to months, Affairs left-censored at 0, bioChemists' counts, GasolineYield's proportions) at the maximum-likelihood estimates and two other points. They agree within 3e-11 with scipy's densities and tail probabilities, and statsmodels' `ZeroInflatedPoisson`, `ZeroInflatedNegativeBinomialP` and `BetaModel` agree with those. The gradients agree with Richardson-extrapolated central differences within 2e-6.
 - **Maximum likelihood:** L-BFGS on these likelihoods finds the references' estimates within 3e-6 and their maximum log likelihood within 9e-10. Affairs' tobit model matches the published `AER::tobit` estimates to their 4 digits, and GasolineYield's φ and temperature effect betareg's.
@@ -3625,6 +3642,9 @@ Each returns `(log_bf, ok)`: the natural log of BF₁₀, the alternative over t
 | `bayes_glm_avg_prediction(&fit, set = nil, options = {}, allocator)` | `(Glm_Effect, ok)`: the average prediction over the rows, with the predictors in `set` held at values |
 | `bayes_glm_avg_comparison(&fit, from, to, options = {}, allocator)` | `(Glm_Effect, ok)`: the average with `to` minus (`ratio`: over) the average with `from` |
 | `bayes_glm_avg_slope(&fit, column, options = {}, allocator)` | `(Glm_Effect, ok)`: the average derivative by one predictor |
+| `bayes_glm_avg_prediction_at(&fit, x, options = {}, allocator)` | `(Glm_Effect, ok)`: the average with the rows' predictors replaced by x (rows x p, e.g. from `stats.model_matrix_new`) |
+| `bayes_glm_avg_comparison_at(&fit, x_from, x_to, options = {}, allocator)` | `(Glm_Effect, ok)`: the same between two designs |
+| `bayes_glm_avg_slope_at(&fit, x_lo, x_hi, h, options = {}, allocator)` | `(Glm_Effect, ok)`: (average at x_hi - average at x_lo) / h |
 | `bayes_glm_effect_destroy(&e)` | frees a `Glm_Effect` |
 | `bayes_glm_destroy(&fit)` | frees it |
 | `bayes_glm_model(x, y, p, family, options, allocator)` | `(Bayes_Glm_Model, ok)`: the model alone; free with `bayes_glm_model_destroy` |

@@ -243,53 +243,16 @@ meta_regression_from_df :: proc(
 		_, n2 := w.column_at_numeric(vc, i)
 		keep[i] = !n1 && !n2
 	}
-	Mod :: struct {
-		num:    ^w.Column,
-		codes:  []int,
-		labels: []string,
-	}
-	mods := make([]Mod, len(moderators), ta)
-	for name, j in moderators {
-		idx, found := df.name_to_index[name]
-		if !found {return {}, false}
-		c := &df.columns[idx]
-		if c.type == .String {
-			codes, labels := _group_codes(df, name, ta) or_return
-			mods[j] = {nil, codes, labels}
-			for i in 0 ..< nrow {if codes[i] < 0 {keep[i] = false}}
-		} else {
-			num := _numeric_column(df, name) or_return
-			mods[j] = {num, nil, nil}
-			for i in 0 ..< nrow {_, null := w.column_at_numeric(num, i); if null {keep[i] = false}}
-		}
-	}
-	rows := make([dynamic]int, 0, ta)
-	for kp, i in keep {if kp {append(&rows, i)}}
-	nr := len(rows)
+	mm := _mm_build(df, moderators, {order = .Formula}, keep, ta) or_return
+	nr := mm.n
 	y := make([]f64, nr, ta)
 	v := make([]f64, nr, ta)
-	for r, i in rows {
+	for r, i in mm.rows {
 		y[i], _ = w.column_at_numeric(yc, r)
 		v[i], _ = w.column_at_numeric(vc, r)
 	}
-	cols := make([dynamic][]f64, 0, ta)
-	names := make([dynamic]string, 0, ta)
-	for md, j in mods {
-		if md.num != nil {
-			c := make([]f64, nr, ta)
-			for r, i in rows {c[i], _ = w.column_at_numeric(md.num, r)}
-			append(&cols, c)
-			append(&names, moderators[j])
-			continue
-		}
-		for l in 1 ..< len(md.labels) {
-			c := make([]f64, nr, ta)
-			for r, i in rows {c[i] = 1 if md.codes[r] == l else 0}
-			append(&cols, c)
-			append(&names, fmt.tprintf("%s[T.%s]", moderators[j], md.labels[l]))
-		}
-	}
-	return meta_regression(y, v, cols[:], names[:], options, no_intercept, allocator)
+	cols := model_matrix_columns(&mm, ta)
+	return meta_regression(y, v, cols, mm.names, options, no_intercept, allocator)
 }
 
 meta_regression_destroy :: proc(r: ^Meta_Regression_Result, allocator := context.allocator) {

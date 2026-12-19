@@ -761,6 +761,7 @@ _regression_frame :: proc(
 	offset := "",
 	yvals: []f64 = nil,
 	rows_out: ^[]int = nil,
+	factors_out: ^[]Model_Factor = nil,
 ) -> (
 	y: []f64,
 	cols: [][]f64,
@@ -793,58 +794,23 @@ _regression_frame :: proc(
 		extra_cols[e] = c
 		for i in 0 ..< nrow {_, null := w.column_at_numeric(c, i); if null {keep[i] = false}}
 	}
-	Pred :: struct {
-		num:    ^w.Column,
-		codes:  []int,
-		labels: []string,
-	}
-	preds := make([]Pred, len(predictors), ta)
-	for name, j in predictors {
-		idx, found := df.name_to_index[name]
-		if !found {return}
-		c := &df.columns[idx]
-		if c.type == .String {
-			codes, labels := _group_codes(df, name, ta) or_return
-			if len(codes) != nrow {return}
-			preds[j] = {nil, codes, labels}
-			for i in 0 ..< nrow {if codes[i] < 0 {keep[i] = false}}
-		} else {
-			num := _numeric_column(df, name) or_return
-			if num.len != nrow {return}
-			preds[j] = {num, nil, nil}
-			for i in 0 ..< nrow {_, null := w.column_at_numeric(num, i); if null {keep[i] = false}}
-		}
-	}
-	rows := make([dynamic]int, 0, ta)
-	for k, i in keep {if k {append(&rows, i)}}
-	nr := len(rows)
-	if rows_out != nil {rows_out^ = rows[:]}
+	// the predictors' columns: terms of model_matrix in the order given
+	// (factors by treatment contrasts "g[T.x]", interactions "a:b")
+	mm := _mm_build(df, predictors, {order = .Formula}, keep, ta) or_return
+	rows := mm.rows
+	nr := mm.n
+	if rows_out != nil {rows_out^ = rows}
+	if factors_out != nil {factors_out^ = mm.factors}
 	y = make([]f64, nr, ta)
 	for r, i in rows {
 		if yvals != nil {y[i] = yvals[r]} else {y[i], _ = w.column_at_numeric(yc, r)}
 	}
-	cl := make([dynamic][]f64, 0, ta)
-	nm := make([dynamic]string, 0, ta)
-	for pr, j in preds {
-		if pr.num != nil {
-			c := make([]f64, nr, ta)
-			for r, i in rows {c[i], _ = w.column_at_numeric(pr.num, r)}
-			append(&cl, c)
-			append(&nm, predictors[j])
-			continue
-		}
-		for l in 1 ..< len(pr.labels) {
-			c := make([]f64, nr, ta)
-			for r, i in rows {c[i] = 1 if pr.codes[r] == l else 0}
-			append(&cl, c)
-			append(&nm, fmt.tprintf("%s[T.%s]", predictors[j], pr.labels[l]))
-		}
-	}
+	cols = model_matrix_columns(&mm, ta)
 	out: [2][]f64
 	for e in 0 ..< 2 {
 		if extra_cols[e] == nil {continue}
 		out[e] = make([]f64, nr, ta)
 		for r, i in rows {out[e][i], _ = w.column_at_numeric(extra_cols[e], r)}
 	}
-	return y, cl[:], nm[:], out[0], out[1], true
+	return y, cols, mm.names, out[0], out[1], true
 }

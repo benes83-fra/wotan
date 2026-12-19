@@ -81,7 +81,7 @@ import st "wotan/stats"
 import "core:fmt"
 ```
 
-The distributions and special functions allocate nothing except `sample` and the means and covariances of the multivariate distributions, which return slices to `delete`. The tests take slices and return their results by value; their scratch memory comes from `context.temp_allocator` and is released before they return. The fits of section 8 return their results by value, while its probability plots return memory to free. Otherwise only `p_adjust`, the DataFrame helpers of section 17, the ANOVA tables, Tukey's HSD, Games-Howell and Dunnett results (section 18), `paired_table` (section 19), the repeated-measures ANOVA results (section 20), Dunn's test (section 21), the permutation and bootstrap results when they keep their distributions (section 22), the density estimates and the slices from `kde_evaluate`, `kde_grid`, `kde_sample` and `gaussian_kde_sample` (section 23), the GLM results (section 24) and the regressions of sections 34 and 35, the survival results (sections 25 and 36), the mixed model results (section 26) and, in section 31, the effect sizes, meta-regressions, predictions, subgroups, trim-and-fill and leave-one-out results return memory to free. The power calculations of section 32 allocate nothing. Of section 9, `quantiles`, `ecdf`, `ecdf_band` and `describe_from_df` return memory to free; of section 38, the residuals, influence measures, VIF results, `nls` fits and profile limits, term tables and step results; of section 39, the predictions, robust covariances, term tables, contrast results, marginal means and transformed values; of section 41, the seasonal Mann-Kendall and GEV regression results.
+The distributions and special functions allocate nothing except `sample` and the means and covariances of the multivariate distributions, which return slices to `delete`. The tests take slices and return their results by value; their scratch memory comes from `context.temp_allocator` and is released before they return. The fits of section 8 return their results by value, while its probability plots return memory to free. Otherwise only `p_adjust`, the DataFrame helpers of section 17, the ANOVA tables, Tukey's HSD, Games-Howell and Dunnett results (section 18), `paired_table` (section 19), the repeated-measures ANOVA results (section 20), Dunn's test (section 21), the permutation and bootstrap results when they keep their distributions (section 22), the density estimates and the slices from `kde_evaluate`, `kde_grid`, `kde_sample` and `gaussian_kde_sample` (section 23), the GLM results and design matrices (section 24) and the regressions of sections 34 and 35, the survival results (sections 25 and 36), the mixed model results (section 26) and, in section 31, the effect sizes, meta-regressions, predictions, subgroups, trim-and-fill and leave-one-out results return memory to free. The power calculations of section 32 allocate nothing. Of section 9, `quantiles`, `ecdf`, `ecdf_band` and `describe_from_df` return memory to free; of section 38, the residuals, influence measures, VIF results, `nls` fits and profile limits, term tables and step results; of section 39, the predictions, robust covariances, term tables, contrast results, marginal means and transformed values; of section 41, the seasonal Mann-Kendall and GEV regression results.
 
 ## 2. Distributions as values
 
@@ -1789,6 +1789,7 @@ Each unit of log dose multiplies the odds of death by e^1.064 = 2.9. Males have 
 `glm_from_df(&df, response, predictors, family, options, trials = "", offset = "")` takes the columns by name:
 - **Int, Float and Bool predictors** enter as numbers.
 - **A String predictor** with L labels enters as L − 1 indicator columns against its first label in sorted order. They are named `"name[T.label]"`, as in patsy and R's treatment contrasts.
+- **Interactions:** `"a:b"` is the product of a and b, and `"a*b"` stands for a, b and a:b, as in R's and patsy's formulas. The predictors are terms of `model_matrix` (the next subsection), kept in the order given.
 - **`trials` and `offset`** name optional columns.
 - **Nulls:** a row with a null in any column used is left out.
 
@@ -1823,6 +1824,34 @@ tension: LR = 15.211, df = 2, p = 0.0004977
 The Poisson model is overdispersed: Pearson's χ² is four times its degrees of freedom. Its standard errors are too small by about half. The negative binomial absorbs the extra variance with α, and its AIC is much lower. θ = 1/α = 9.944 is R's `glm.nb` result. The labels sort as H, L, M, so high tension is the baseline.
 
 The negative binomial's standard errors are those of the GLM at the estimated α, as in R's `glm.nb`. statsmodels' discrete `NegativeBinomial` reports standard errors from the observed information including α. Its coefficients and α are the same.
+
+### Design matrices: `model_matrix`
+
+Every `*_from_df` fitter of this guide with predictors (`glm_from_df`, `mnlogit_from_df`, `ordinal_from_df`, `cox_ph_from_df`, `mixed_from_df`, `meta_regression_from_df` and the others) builds its columns with `model_matrix`. It is also public, for your own fits and for `bayes_glm`:
+
+```odin
+mm, ok := st.model_matrix(&df, {"k5*wc", "age", "inc"}, {required = {"lfp"}})
+defer st.model_matrix_destroy(&mm)
+// mm.x: n x p row-major; mm.names: "wc[T.yes]", "k5", "k5:wc[T.yes]", "age", "inc"
+// mm.rows: the rows of df used (without nulls)
+```
+
+The terms and their columns are those of patsy's `dmatrix`, the formula engine of statsmodels:
+
+| Term | Columns |
+|---|---|
+| `"age"`, an Int, Float or Bool column | its values |
+| `"wc"`, a String column | treatment contrasts `wc[T.yes]` against the first level in sorted order (`levels` sets another order) |
+| `"k5:wc"` | the products: `k5:wc[T.yes]` |
+| `"k5*wc"`, `"a*b*c"` | every main effect and interaction of the parts, by degree |
+
+How it codes and orders the columns:
+- **Full rank:** a categorical variable gets treatment contrasts where the model already spans its reference level, through the intercept or a lower-order term. Otherwise it gets all its indicators, named `g[level]`. So an interaction without its main effects, or a model with `no_intercept`, stays full rank. This is patsy's rule; for models with all their lower-order terms it agrees with R's.
+- **Order:** by default patsy's. The terms of categorical variables come first, then the terms with numeric variables, grouped by those variables in the order they first appear. `order = .Formula` keeps the order given; the fitters use it.
+- **The intercept:** it is in the coding, but its column is left out by default because the fitters add their own. `intercept_column = true` adds it, as patsy does.
+- **Other options:** `factors` treats Int or Bool columns as categorical. `required` names further columns, such as the response, whose nulls drop a row.
+
+`model_matrix_new(&mm, &new_df, set)` builds the same columns for other rows, with the levels of the fit, for predictions. `set` holds variables at a value for every row: `{name = "wc", level = "yes"}`, or `{name = "age", value = 10, shift = true}` for ten years more. Interactions follow the variables they contain. `bayes_glm` uses such counterfactual designs for its average effects (see the [Bayesian guide](bayes_guide.md), section 17). `model_matrix_columns` copies the columns for fitters that take one slice per predictor. `factor_codes(&df, name)` gives the group index of each row and the sorted labels, for grouping factors.
 
 ### Tests and prediction
 
@@ -5450,6 +5479,8 @@ The largest relative error over coefficients, standard errors, deviances, Pearso
 
 `stats_glm_test` fits the families on published data: Dobson's counts and McCullagh & Nelder's clotting times from R's `?glm`, the budworm data and `warpbreaks`. It checks them against the 40-digit fits, and checks the DataFrame entry, the likelihood-ratio test, prediction, the summary and the conventions.
 
+**Design matrices.** On carData's Chile survey (2700 voters, with nulls in five columns), 15 sets of terms give the same matrices as patsy 0.5.3's `dmatrix`: the names, the rows kept and every value, exactly. They cover main effects, interactions with and without their main effects, numeric by numeric and numeric by categorical terms, three-way terms, models without intercept and repeated terms. `model_matrix_new` on 300 shuffled rows, also with sex set to F and age shifted by 10, gives patsy's `build_design_matrices` exactly. `glm_from_df` with `region*sex` agrees with statsmodels' formula GLM within 3e-9 (coefficients and standard errors in standard errors, log likelihood relative). `stats_model_matrix_test` checks these, the options and `ok = false` for invalid input.
+
 ### Survival analysis
 
 Eight datasets were compared with 50-digit mpmath implementations of the same estimators, written independently of this one:
@@ -5884,12 +5915,16 @@ Types: `Kernel`, `Bandwidth_Rule`, `Kde_Options`, `Kde`, `Kde_Factor`, `Gaussian
 | Procedure | Returns |
 |---|---|
 | `glm(y, x, names, family, options)` | `Glm_Result`; free with `glm_destroy` |
-| `glm_from_df(&df, response, predictors, family, options, trials, offset)` | `Glm_Result` from DataFrame columns, String predictors as indicators |
+| `glm_from_df(&df, response, predictors, family, options, trials, offset)` | `Glm_Result` from DataFrame columns: terms of `model_matrix` (String columns as indicators, `"a:b"`, `"a*b"`) |
+| `model_matrix(&df, terms, options)` | `(Model_Matrix, ok)`: `x` (n x p row-major), `names`, `term_of`, `terms`, `rows`, `factors`; free with `model_matrix_destroy` |
+| `model_matrix_new(&mm, &df, set)` | `(x, rows, ok)`: the same columns for other rows, variables in `set` held at values |
+| `model_matrix_columns(&mm)` | the columns as `[][]f64` |
+| `factor_codes(&df, name)` | `(codes, labels, ok)`: the group index of each row and the sorted labels |
 | `glm_lr_test(&restricted, &full)` | `Test_Result` of the likelihood-ratio test |
 | `glm_predict(&res, x, offset)` | μ for new rows |
 | `glm_summary(&res)` | the summary table as a string |
 
-Types: `Family`, `Link`, `Glm_Options`, `Glm_Result`.
+Types: `Family`, `Link`, `Glm_Options`, `Glm_Result`, `Model_Matrix`, `Model_Matrix_Options` (`no_intercept`, `intercept_column`, `levels`, `factors`, `required`, `order`), `Model_Factor`, `Model_Set` (`name`, `value`, `shift`, `level`), `Model_Order` (`.Patsy`, `.Formula`).
 
 Types: `Alternative`, `Method`, `Test_Result`, `Mean_Test_Result`, `Binomial_Test_Result`, `Fisher_Result`, `Correlation_Result`, `Anderson_Result` and `ANDERSON_LEVELS`, `CI_Method`, `Divergence`, `Zero_Method`, `Levene_Center`, `P_Adjust`, `Groups`, `Table`.
 

@@ -302,12 +302,14 @@ _glm_fit_model :: proc(
 	return res, true
 }
 
-// glm on DataFrame columns. Int, Float and Bool predictors enter as numbers;
-// a String predictor with L labels enters as L - 1 indicator columns named
-// "name[T.label]" against its first label in sorted order (patsy's
-// treatment coding). `trials` and `offset` name optional columns for
-// options.trials and options.offset (any slices in options are ignored).
-// Rows with a null in any column used are left out.
+// glm on DataFrame columns. predictors are terms of model_matrix, in the
+// order given: Int, Float and Bool columns enter as numbers; a String column
+// with L labels enters as L - 1 indicator columns named "name[T.label]"
+// against its first label in sorted order (patsy's treatment coding);
+// "a:b" is an interaction and "a*b" stands for a, b and a:b. `trials` and
+// `offset` name optional columns for options.trials and options.offset (any
+// slices in options are ignored). Rows with a null in any column used are
+// left out.
 glm_from_df :: proc(
 	df: ^w.DataFrame,
 	response: string,
@@ -322,82 +324,25 @@ glm_from_df :: proc(
 	ok: bool,
 ) {
 	w.TEMP_GUARD(ignore = _is_temp(allocator))
-	ta := context.temp_allocator
-	yc := _numeric_column(df, response) or_return
-	nrow := yc.len
-	keep := make([]bool, nrow, ta)
-	for i in 0 ..< nrow {_, null := w.column_at_numeric(yc, i); keep[i] = !null}
-	extra := [2]string{trials, offset}
-	extra_cols: [2]^w.Column
-	for name, e in extra {
-		if name == "" {continue}
-		c := _numeric_column(df, name) or_return
-		extra_cols[e] = c
-		for i in 0 ..< nrow {_, null := w.column_at_numeric(c, i); if null {keep[i] = false}}
-	}
-	Pred :: struct {
-		num:    ^w.Column,
-		codes:  []int,
-		labels: []string,
-	}
-	preds := make([]Pred, len(predictors), ta)
-	for name, j in predictors {
-		idx, found := df.name_to_index[name]
-		if !found {return {}, false}
-		c := &df.columns[idx]
-		if c.type == .String {
-			codes, labels := _group_codes(df, name, ta) or_return
-			preds[j] = {nil, codes, labels}
-			for i in 0 ..< nrow {if codes[i] < 0 {keep[i] = false}}
-		} else {
-			num := _numeric_column(df, name) or_return
-			preds[j] = {num, nil, nil}
-			for i in 0 ..< nrow {_, null := w.column_at_numeric(num, i); if null {keep[i] = false}}
-		}
-	}
-	rows := make([dynamic]int, 0, ta)
-	for k, i in keep {if k {append(&rows, i)}}
-	nr := len(rows)
-	y := make([]f64, nr, ta)
-	for r, i in rows {y[i], _ = w.column_at_numeric(yc, r)}
-	cols := make([dynamic][]f64, 0, ta)
-	names := make([dynamic]string, 0, ta)
-	for pr, j in preds {
-		if pr.num != nil {
-			c := make([]f64, nr, ta)
-			for r, i in rows {c[i], _ = w.column_at_numeric(pr.num, r)}
-			append(&cols, c)
-			append(&names, predictors[j])
-			continue
-		}
-		for l in 1 ..< len(pr.labels) {
-			c := make([]f64, nr, ta)
-			for r, i in rows {c[i] = 1 if pr.codes[r] == l else 0}
-			append(&cols, c)
-			append(&names, fmt.tprintf("%s[T.%s]", predictors[j], pr.labels[l]))
-		}
-	}
+	factors: []Model_Factor
+	y, cols, names, tv, ov := _regression_frame(
+		df,
+		response,
+		predictors,
+		trials,
+		offset,
+		factors_out = &factors,
+	) or_return
 	opts := options
-	opts.trials, opts.offset = nil, nil
-	for e in 0 ..< 2 {
-		if extra_cols[e] == nil {continue}
-		v := make([]f64, nr, ta)
-		for r, i in rows {v[i], _ = w.column_at_numeric(extra_cols[e], r)}
-		if e == 0 {opts.trials = v} else {opts.offset = v}
-	}
-	res = glm(y, cols[:], names[:], family, opts, allocator) or_return
-	nf := 0
-	for pr in preds {if pr.num == nil {nf += 1}}
-	if nf > 0 {
-		res.data.factors = make([]Glm_Factor, nf, allocator)
-		k := 0
-		for pr, j in preds {
-			if pr.num != nil {continue}
-			f := &res.data.factors[k]
-			f.name = strings.clone(predictors[j], allocator)
-			f.levels = make([]string, len(pr.labels), allocator)
-			for l, i in pr.labels {f.levels[i] = strings.clone(l, allocator)}
-			k += 1
+	opts.trials, opts.offset = tv, ov
+	res = glm(y, cols, names, family, opts, allocator) or_return
+	if len(factors) > 0 {
+		res.data.factors = make([]Glm_Factor, len(factors), allocator)
+		for f, k in factors {
+			g := &res.data.factors[k]
+			g.name = strings.clone(f.name, allocator)
+			g.levels = make([]string, len(f.levels), allocator)
+			for l, i in f.levels {g.levels[i] = strings.clone(l, allocator)}
 		}
 	}
 	return res, true

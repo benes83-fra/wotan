@@ -67,7 +67,7 @@ bayes_glm_avg_prediction :: proc(
 	ok: bool,
 ) {
 	_eff_check(fit, set, options) or_return
-	return _eff_run(fit, {set, nil}, .Prediction, -1, options, allocator)
+	return _eff_run(fit, {set, nil}, {}, .Prediction, -1, options, allocator)
 }
 
 // The average of the prediction with the predictors set as in to, minus
@@ -92,6 +92,7 @@ bayes_glm_avg_comparison :: proc(
 	return _eff_run(
 		fit,
 		{from, to},
+		{},
 		.Ratio if options.ratio else .Difference,
 		-1,
 		options,
@@ -126,7 +127,86 @@ bayes_glm_avg_slope :: proc(
 	if !(h > 0) || !_finite1(h) {return}
 	from := []Glm_Set{{column, -h / 2, true}}
 	to := []Glm_Set{{column, h / 2, true}}
-	return _eff_run(fit, {from, to}, .Slope, h, options, allocator)
+	return _eff_run(fit, {from, to}, {}, .Slope, h, options, allocator)
+}
+
+// bayes_glm_avg_prediction with the rows' predictors replaced by the rows of
+// x: len(rows) x p row-major, for the rows of options.rows (nil: all n rows
+// of the fit), such as a counterfactual design of stats.model_matrix_new
+// with a variable set for every row (an interaction then changes with it).
+// Each row keeps its group-level effects, smooth terms, offset and
+// predictors of σ and π. ok = false for x of the wrong size or values not
+// finite, else as bayes_glm_avg_prediction.
+bayes_glm_avg_prediction_at :: proc(
+	fit: ^Bayes_Glm,
+	x: []f64,
+	options := Glm_Effect_Options{},
+	allocator := context.allocator,
+) -> (
+	e: Glm_Effect,
+	ok: bool,
+) {
+	_eff_check(fit, nil, options) or_return
+	_eff_design_ok(fit, x, options) or_return
+	return _eff_run(fit, {}, {x, nil}, .Prediction, -1, options, allocator)
+}
+
+// bayes_glm_avg_comparison between two designs: the average with x_to minus
+// (ratio: over) the average with x_from, each len(rows) x p as in
+// bayes_glm_avg_prediction_at
+bayes_glm_avg_comparison_at :: proc(
+	fit: ^Bayes_Glm,
+	x_from: []f64,
+	x_to: []f64,
+	options := Glm_Effect_Options{},
+	allocator := context.allocator,
+) -> (
+	e: Glm_Effect,
+	ok: bool,
+) {
+	_eff_check(fit, nil, options) or_return
+	_eff_design_ok(fit, x_from, options) or_return
+	_eff_design_ok(fit, x_to, options) or_return
+	if options.ratio && options.link {return}
+	return _eff_run(
+		fit,
+		{},
+		{x_from, x_to},
+		.Ratio if options.ratio else .Difference,
+		-1,
+		options,
+		allocator,
+	)
+}
+
+// bayes_glm_avg_slope between two designs that differ by a variable's step
+// h (x_lo at its value - h/2, x_hi at + h/2, e.g. two model_matrix_new with
+// shifts): (average at x_hi - average at x_lo) / h. ok = false for h not
+// positive, else as bayes_glm_avg_comparison_at.
+bayes_glm_avg_slope_at :: proc(
+	fit: ^Bayes_Glm,
+	x_lo: []f64,
+	x_hi: []f64,
+	h: f64,
+	options := Glm_Effect_Options{},
+	allocator := context.allocator,
+) -> (
+	e: Glm_Effect,
+	ok: bool,
+) {
+	if !(h > 0) || !_finite1(h) {return}
+	_eff_check(fit, nil, options) or_return
+	_eff_design_ok(fit, x_lo, options) or_return
+	_eff_design_ok(fit, x_hi, options) or_return
+	return _eff_run(fit, {}, {x_lo, x_hi}, .Slope, h, options, allocator)
+}
+
+@(private = "file")
+_eff_design_ok :: proc(fit: ^Bayes_Glm, x: []f64, o: Glm_Effect_Options) -> bool {
+	nrows := len(o.rows) if o.rows != nil else fit.model.n
+	if len(x) != nrows * fit.model.p {return false}
+	for v in x {if !_finite1(v) {return false}}
+	return true
 }
 
 @(private = "file")
@@ -150,6 +230,7 @@ _eff_check :: proc(fit: ^Bayes_Glm, set: []Glm_Set, o: Glm_Effect_Options) -> bo
 _eff_run :: proc(
 	fit: ^Bayes_Glm,
 	sets: [2][]Glm_Set,
+	designs: [2][]f64,
 	kind: _Eff_Kind,
 	h: f64,
 	o: Glm_Effect_Options,
@@ -168,15 +249,16 @@ _eff_run :: proc(
 	e.allocator = allocator
 	e.draws = make([]f64, S * nout, allocator)
 	Job :: struct {
-		fit:   ^Bayes_Glm,
-		sets:  [2][]Glm_Set,
-		kind:  _Eff_Kind,
-		h:     f64,
-		o:     Glm_Effect_Options,
-		nout:  int,
-		draws: []f64,
+		fit:     ^Bayes_Glm,
+		sets:    [2][]Glm_Set,
+		designs: [2][]f64,
+		kind:    _Eff_Kind,
+		h:       f64,
+		o:       Glm_Effect_Options,
+		nout:    int,
+		draws:   []f64,
 	}
-	jb := Job{fit, sets, kind, h, o, nout, e.draws}
+	jb := Job{fit, sets, designs, kind, h, o, nout, e.draws}
 	body :: proc(data: rawptr, begin, end: int) {
 		jb := (^Job)(data)
 		fit := jb.fit
@@ -195,7 +277,17 @@ _eff_run :: proc(
 				for &v in avg[side] {v = 0}
 				for r in 0 ..< nrows {
 					i := jb.o.rows[r] if jb.o.rows != nil else r
-					_eff_row(fit, d0, i, jb.sets[side], jb.o, &sc, val)
+					xd := jb.designs[side]
+					_eff_row(
+						fit,
+						d0,
+						i,
+						jb.sets[side],
+						xd[r * m.p:(r + 1) * m.p] if xd != nil else nil,
+						jb.o,
+						&sc,
+						val,
+					)
 					for k in 0 ..< nout {avg[side][k] += val[k]}
 				}
 				for k in 0 ..< nout {avg[side][k] /= f64(nrows)}
@@ -259,6 +351,7 @@ _eff_row :: proc(
 	d0: []f64,
 	i: int,
 	set: []Glm_Set,
+	xd: []f64, // the row's predictors instead of the fit's (nil: the fit's)
 	o: Glm_Effect_Options,
 	sc: ^_Eff_Scratch,
 	out: []f64,
@@ -266,7 +359,7 @@ _eff_row :: proc(
 	m := &fit.model
 	p := m.p
 	xr := sc.xr
-	for j in 0 ..< p {xr[j] = m.x[i * p + j] + m.x_mean[j]}
+	if xd != nil {copy(xr, xd)} else {for j in 0 ..< p {xr[j] = m.x[i * p + j] + m.x_mean[j]}}
 	for st in set {xr[st.column] = xr[st.column] + st.value if st.shift else st.value}
 	for j in 0 ..< m.aux_p {sc.ar[j] = m.aux_x[i * m.aux_p + j] + m.aux_x_mean[j]}
 	d := _glm_aux_draw(fit, d0, sc.ar, sc.dr)

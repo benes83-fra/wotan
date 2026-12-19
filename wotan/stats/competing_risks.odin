@@ -431,14 +431,13 @@ fine_gray_from_df :: proc(
 	w.TEMP_GUARD(ignore = _is_temp(allocator))
 	ta := context.temp_allocator
 	t, c, keep := _cause_columns(df, time, cause) or_return
-	covs := _df_covariates(df, covariates, keep) or_return
-	rows := make([dynamic]int, 0, ta)
-	for k, i in keep {if k {append(&rows, i)}}
-	nr := len(rows)
+	mm := _mm_build(df, covariates, {order = .Formula}, keep, ta) or_return
+	rows := mm.rows
+	nr := mm.n
 	tt := make([]f64, nr, ta)
 	cc := make([]int, nr, ta)
 	for r, i in rows {tt[i], cc[i] = t[r], c[r]}
-	cols, names := _df_design(covs, covariates, rows[:])
+	cols, names := model_matrix_columns(&mm, ta), mm.names
 	return fine_gray(tt, cc, cols, names, options, allocator)
 }
 
@@ -474,73 +473,6 @@ _cause_columns :: proc(
 
 // covariates of a data frame: numeric columns, or String columns as
 // indicators against their first label; clears keep where a value is null
-@(private)
-_Df_Cov :: struct {
-	num:    ^w.Column,
-	codes:  []int,
-	labels: []string,
-}
-
-@(private)
-_df_covariates :: proc(
-	df: ^w.DataFrame,
-	covariates: []string,
-	keep: []bool,
-) -> (
-	covs: []_Df_Cov,
-	ok: bool,
-) {
-	ta := context.temp_allocator
-	covs = make([]_Df_Cov, len(covariates), ta)
-	for name, j in covariates {
-		idx, found := df.name_to_index[name]
-		if !found {return nil, false}
-		c := &df.columns[idx]
-		if c.type == .String {
-			codes, labels := _group_codes(df, name, ta) or_return
-			covs[j] = {nil, codes, labels}
-			for i in 0 ..< len(keep) {if codes[i] < 0 {keep[i] = false}}
-		} else {
-			num := _numeric_column(df, name) or_return
-			covs[j] = {num, nil, nil}
-			for i in 0 ..< len(keep) {_, null := w.column_at_numeric(num, i); if null {keep[i] = false}}
-		}
-	}
-	return covs, true
-}
-
-// the design columns of the kept rows and their names
-@(private)
-_df_design :: proc(
-	covs: []_Df_Cov,
-	covariates: []string,
-	rows: []int,
-) -> (
-	cols: [][]f64,
-	names: []string,
-) {
-	ta := context.temp_allocator
-	nr := len(rows)
-	cl := make([dynamic][]f64, 0, ta)
-	nm := make([dynamic]string, 0, ta)
-	for cv, j in covs {
-		if cv.num != nil {
-			c := make([]f64, nr, ta)
-			for r, i in rows {c[i], _ = w.column_at_numeric(cv.num, r)}
-			append(&cl, c)
-			append(&nm, covariates[j])
-			continue
-		}
-		for l in 1 ..< len(cv.labels) {
-			c := make([]f64, nr, ta)
-			for r, i in rows {c[i] = 1 if cv.codes[r] == l else 0}
-			append(&cl, c)
-			append(&nm, fmt.tprintf("%s[T.%s]", covariates[j], cv.labels[l]))
-		}
-	}
-	return cl[:], nm[:]
-}
-
 // One cumulative incidence curve (cmprsk's cinc) of rows sorted by time;
 // code 1 = the cause, 2 = another cause, 0 = censored.
 @(private)
