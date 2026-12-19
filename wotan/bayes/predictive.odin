@@ -79,6 +79,7 @@ bayes_glm_predict :: proc(
 	for g in new.more_groups {if g != nil && len(g) != m {return}}
 	if new.trials != nil && len(new.trials) != m {return}
 	if new.offset != nil && len(new.offset) != m {return}
+	if fit.model.family == .Categorical && new.offset != nil {return}
 	for v in x_new {if !_finite1(v) {return}}
 	for v in new.offset {if !_finite1(v) {return}}
 	for v in new.trials {if !(v >= 1) || !_finite1(v) {return}}
@@ -94,8 +95,10 @@ bayes_glm_predict :: proc(
 bayes_glm_replicate :: proc(fit: Bayes_Glm, allocator := context.allocator) -> []f64 {
 	m := fit.model
 	w.TEMP_GUARD(ignore = w.is_temp_allocator(allocator))
-	more := make([][]int, max(len(m.terms) - 1, 0), context.temp_allocator)
-	for &g, t in more {g = m.terms[t + 1].groups}
+	// categorical: every term has a copy per linear predictor
+	nb := max(m.blocks, 1)
+	more := make([][]int, max(len(m.terms) / nb - 1, 0), context.temp_allocator)
+	for &g, t in more {g = m.terms[(t + 1) * nb].groups}
 	new := Glm_New_Data {
 		groups      = m.groups,
 		more_groups = more,
@@ -131,9 +134,13 @@ _glm_simulate :: proc(
 	slot := make([][]int, nt, ta)
 	n_new := make([]int, nt, ta)
 	u_new := make([][]f64, nt, ta)
+	nb := max(mod.blocks, 1)
+	K := mod.categories
+	etas := make([]f64, K + 1, ta)
 	for &t, ti in fit.terms {
+		ut := ti / nb // the user's term (categorical: one copy per linear predictor)
 		gs :=
-			new.groups if ti == 0 else (new.more_groups[ti - 1] if ti - 1 < len(new.more_groups) else nil)
+			new.groups if ut == 0 else (new.more_groups[ut - 1] if ut - 1 < len(new.more_groups) else nil)
 		G := t.n_groups
 		slot[ti] = make([]int, m, ta)
 		max_g := G - 1
@@ -178,6 +185,30 @@ _glm_simulate :: proc(
 			// the draw with row i's σ or auxiliary parameter
 			for j in 0 ..< ap {ar[j] = new.aux_x[i * ap + j] + (mod.aux_x_mean[j] if centred else 0)}
 			d := _glm_aux_draw(&fit, d0, ar, dr)
+			if mod.family == .Categorical {
+				// a category from the softmax of the K linear predictors
+				etas[0] = 0
+				for k in 1 ..< K {etas[k] = _glm_eta_natural(&fit, d, xr, k - 1)}
+				for &t, ti in fit.terms {
+					g := slot[ti][i]
+					u :=
+						d[t.u + g * t.d:t.u + (g + 1) * t.d] if g < t.n_groups else u_new[ti][(g - t.n_groups) * t.d:(g - t.n_groups + 1) * t.d]
+					for a in 0 ..< t.d {
+						wv: f64
+						if t.intercept {wv = 1 if a == 0 else xr[t.slopes[a - 1]]} else {wv = xr[t.slopes[a]]}
+						etas[t.category] += wv * u[a]
+					}
+				}
+				lse := _log_sum_exp_slice(etas[:K])
+				r := rand.float64()
+				k := 0
+				for ; k < K - 1; k += 1 {
+					r -= math.exp(etas[k] - lse)
+					if r < 0 {break}
+				}
+				out[s * m + i] = f64(k)
+				continue
+			}
 			eta := _glm_eta_natural(&fit, d, xr)
 			if new.offset != nil {eta += new.offset[i]}
 			for &t, k in mod.smooths {
@@ -225,6 +256,8 @@ _glm_simulate :: proc(
 				k := 0
 				for c in d[:mod.n_icpt] {if c < z {k += 1}}
 				y = f64(k)
+			case .Categorical:
+			// above
 			case .Beta:
 				phi := d[fit.aux_index]
 				y = st.beta_random(st.Beta{_sigmoid(eta) * phi, _sigmoid(-eta) * phi})
@@ -314,6 +347,8 @@ _glm_prior_draw :: proc(m: ^Bayes_Glm_Model, th: []f64) {
 		_sort_f64(cuts)
 		th[0] = cuts[0]
 		for k in 1 ..< len(cuts) {th[k] = math.ln(cuts[k] - cuts[k - 1])}
+	} else if family == .Categorical {
+		for k in 0 ..< m.n_icpt {th[k] = _coef_prior_random(m.prior_intercept, 0)}
 	} else {
 		th[0] = _coef_prior_random(m.prior_intercept, 0)
 	}
@@ -331,7 +366,7 @@ _glm_prior_draw :: proc(m: ^Bayes_Glm_Model, th: []f64) {
 		ia, ib := 0.5 * h.slab_df, 0.5 * h.slab_df * h.slab_scale * h.slab_scale
 		th[b + 2 * p + 1] = -math.ln(st.gamma_random(st.Gamma{ia, 1 / ib}))
 	} else {
-		for j in 0 ..< p {th[b + j] = _coef_prior_random(m.prior, m.slope_scale[j])}
+		for j in 0 ..< p * m.blocks {th[b + j] = _coef_prior_random(m.prior, m.slope_scale[j % max(p, 1)])}
 	}
 	if m.aux_first >= 0 {th[m.aux_first] = math.ln(_scale_prior_random(aux_prior))}
 	if m.nu_first >= 0 {th[m.nu_first] = math.ln(_scale_prior_random(m.prior_df))}

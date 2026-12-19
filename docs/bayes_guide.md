@@ -9,11 +9,12 @@ The `bayes` package holds Bayesian inference in closed form:
 - **Bayes factors:** the default Bayes factors of the t-test, correlation, proportion, contingency tables and linear regression, as in R's BayesFactor package, and bridge sampling of the evidence of any model from its posterior draws.
 - **Linear regression:** the conjugate normal-inverse-gamma linear model, and Bayesian model averaging over all subsets of predictors with g-priors, as in R's BAS package.
 - **Hierarchical models:** random-effects meta-analysis in closed form up to one integral, as R's bayesmeta. Bayesian GLMs sampled by NUTS, as R's rstanarm and brms:
-  - Gaussian, Student t, binomial, Poisson, negative binomial, gamma, ordinal and beta families, survival times (exponential, Weibull, lognormal) with right-, left- and interval-censored observations, and zero-inflated and hurdle counts whose zero probability can depend on predictors;
+  - Gaussian, Student t, binomial, Poisson, negative binomial, gamma, ordinal, categorical and beta families, survival times (exponential, Weibull, lognormal) with right-, left- and interval-censored observations, and zero-inflated and hurdle counts whose zero probability can depend on predictors;
   - varying intercepts and slopes with LKJ-correlated effects, for crossed and nested groupings;
   - the regularized horseshoe for many predictors;
   - smooth terms of a covariate: penalized splines and Hilbert-space approximate Gaussian processes, as brms's `s()` and `gp()`;
   - distributional regression: predictors of σ, φ or the shape, as brms's `sigma ~ ...`.
+  - average predictions, comparisons and slopes on the scale of the data, as R's marginaleffects;
   - the likelihood on the threads for large data, and fits saved to files and loaded again.
 - **Your own models:** constrained parameters (positive, bounded, simplexes, ordered vectors, Cholesky factors of correlation and covariance matrices), and log densities written with the tensor package's operations, whose gradients come from its automatic differentiation, for `sample`, `laplace` and `bridge_sampling`.
 - **Model checking and decisions:** posterior and prior predictive checks, LOO-PIT with simultaneous bands, the sampler's warnings (divergences, E-BFMI) and plots of the draws (intervals, pairs with divergences, energy, autocorrelation, Pareto k), prior and likelihood sensitivity by power-scaling (as R's priorsense, with moment matching), simulation-based calibration, K-fold cross-validation, stacking and pseudo-BMA+ model weights, regions of practical equivalence, exact A/B comparisons of proportions and rates, and the Bayesian bootstrap.
@@ -1370,6 +1371,7 @@ m, _ := by.bayes_meta(log_rr, se, {kind = .Half_Normal, scale = 0.5}, {0, 4})
 | `.Negative_Binomial` | y ~ NB(μ = e^η, φ): variance μ + μ²/φ, for overdispersed counts | `offset`; φ's prior `prior_aux` |
 | `.Gamma` | y ~ Gamma(shape a, mean e^η): variance μ²/a, for positive skewed values | a's prior `prior_aux` |
 | `.Ordinal` | P(y ≤ k) = logit⁻¹(c_k - η) for the categories y = 0 .. K-1 (cumulative logit, as R's `ordinal::clm`) | `categories` (0: max(y) + 1) |
+| `.Categorical` | P(y = k) = e^{η_k} / Σ_l e^{η_l} for unordered categories y = 0 .. K-1, η_0 = 0 (multinomial logit, as brms's `categorical()` and `stats.mnlogit`) | `categories` (0: max(y) + 1) |
 | `.Beta` | y ~ Beta with mean logit⁻¹ η and precision φ: variance μ(1 - μ)/(1 + φ), for proportions in (0, 1) (as R's betareg) | φ's prior `prior_aux` |
 | `.Exponential` | survival times with mean e^η | `censoring` |
 | `.Weibull` | survival times with mean e^η and shape k (scale e^η / Γ(1 + 1/k), as brms) | `censoring`; k's prior `prior_aux` |
@@ -1377,7 +1379,7 @@ m, _ := by.bayes_meta(log_rr, se, {kind = .Half_Normal, scale = 0.5}, {0, 4})
 | `.Zero_Inflated_Poisson`, `.Zero_Inflated_Negative_Binomial` | a zero with probability π, otherwise a Poisson or NB count (possibly zero too) | π's prior `prior_zi`, its predictors `zi_x`; NB: `prior_aux` |
 | `.Hurdle_Poisson`, `.Hurdle_Negative_Binomial` | a zero with probability π, otherwise a count from the zero-truncated Poisson or NB | `prior_zi`, `zi_x`; NB: `prior_aux` |
 
-η = α + xβ + offset, plus the group-level terms. The ordinal model has the K-1 ordered cutpoints c_0 < ... < c_{K-2} in place of the intercept.
+η = α + xβ + offset, plus the group-level terms. The ordinal model has the K-1 ordered cutpoints c_0 < ... < c_{K-2} in place of the intercept. The categorical model has K-1 linear predictors η_1 .. η_{K-1}, each with its own intercept, slopes and copy of every group-level term; it takes no offset, smooth terms or horseshoe.
 
 π is one probability for all rows, with a beta(1, 1) prior by default (`prior_zi`, an `st.Beta`). Or π depends on predictors of its own, as brms's `zi ~ ...` and `hu ~ ...` and pscl's `y ~ x | z`:
 - **The model:** logit π_i = ζ + Σ_j γ_j z_ij, with the n × `zi_p` predictors in `zi_x`. They may be the columns of x, others, or a few of them.
@@ -1426,8 +1428,8 @@ The sampler works on u_g = diag(τ) L z_g:
 A `Scale_Prior` sets σ, φ, a, ν and τ.
 
 The result's `summary` has a `Chain_Summary` per parameter, on the natural scale. In order:
-- the intercept for the uncentred predictors (ordinal: the K-1 cutpoints);
-- the slopes, from `slope_index`;
+- the intercept for the uncentred predictors (ordinal: the K-1 cutpoints; categorical: the K-1 intercepts of η_1 .. η_{K-1});
+- the slopes, from `slope_index` (categorical: p per category, η_1's first);
 - σ (`sigma_index`), φ or a (`aux_index`), ν (`nu_index`);
 - with the horseshoe, its global scale τ and slab c (`hs_index`);
 - per group-level term, at the indices in `terms[t]` (a `Glm_Term_Index`): the d standard deviations (`tau`), the d(d-1)/2 correlations (`cor`) and the effects u_g (`u`, group by group). `tau_index` and `u_index` are the first term's.
@@ -1436,7 +1438,7 @@ Other parts of the result:
 - **`draws`:** every draw of these parameters.
 - **`log_lik`:** the pointwise log likelihood, for `loo` and `waic` (section 14).
 - **`sample`:** the sampler's statistics.
-- **`bayes_glm_mean(fit, x_new, group, more_groups, zi_new, smooth_new)`:** draws of the mean response at x_new (ordinal: the expected category). The groups of the terms can be fitted groups or new ones (-1), whose effects are drawn from N(0, Σ).
+- **`bayes_glm_mean(fit, x_new, group, more_groups, zi_new, smooth_new)`:** draws of the mean response at x_new (ordinal: the expected category). The groups of the terms can be fitted groups or new ones (-1), whose effects are drawn from N(0, Σ). For a categorical fit, `bayes_glm_probs(fit, x_new, group, more_groups)` gives the draws of all K probabilities instead (S x K).
 - **`bayes_glm_model` with `bayes_glm_log_density`:** the model as a log density, for `laplace` and `bridge_sampling`. `bayes_glm_natural(&model, x)` turns its parameters, such as a Laplace mode, into the natural ones above.
 
 **Challenger.** The O-rings of the 23 shuttle flights before 1986 failed more often in the cold. The night before the Challenger launch the forecast was 31 °F, far below any earlier launch:
@@ -1550,6 +1552,20 @@ The category probabilities:
 - **Warm, with contact:** they have 0.01, 0.06, 0.30, 0.36 and 0.28.
 
 The judges differ, so a varying intercept per judge (`terms = {{groups = judge}}`) gives τ = 1.23 [0.50, 2.29]. The effects grow to 2.98 (warm) and 1.79 (contact), as they do in `ordinal::clmm`: the judges' scatter had attenuated them.
+
+**Unordered categories.** In carData's Chile survey, taken before the 1988 plebiscite on Pinochet's rule, 2518 voters said they would abstain (A, coded 0), vote no (N), were undecided (U) or would vote yes (Y). Their support for the status quo is on a standardized scale; age is in years; the five regions get varying intercepts:
+
+```odin
+opts := by.Bayes_Glm_Options{groups = region, sample = {target_accept = 0.99}}
+fit, _ := by.bayes_glm(x, vote, 2, .Categorical, opts)    // statusquo, age; 27 parameters, 42 s
+p := by.bayes_glm_probs(fit, []f64{1, 40}, 4)              // S x 4: P(A, N, U, Y) in region 4
+```
+
+What the model says:
+- **The coefficients** compare each category with abstaining, on the log-odds scale. One unit of support for the status quo raises the log odds of yes against abstaining by 1.90 [1.67, 2.14] and lowers those of no by 1.78 [1.53, 2.03].
+- **On the probability scale** (the next subsection), one unit raises P(yes) by 0.233 [0.228, 0.238] and lowers P(no) by 0.270 [0.262, 0.277], averaged over the voters. `stats.mnlogit` without the regions gives 0.235 and -0.268 at its maximum.
+- **The regions** differ most for yes: averaged over the voters of a region, P(yes) is 0.28 [0.26, 0.30] in the city of Santiago and 0.44 [0.38, 0.50] in the rest of the metropolitan area. LOO prefers the region term by 5.3 ± 3.8.
+- **The sampler:** with only five regions, the region τ near 0 gives NUTS a funnel. There were 12 divergences at the default target acceptance, 3 at 0.95 and none at 0.99. Without the regions the fit takes 4.8 s.
 
 **Survival times.** R's survival package has the veteran data: 137 men with advanced lung cancer, of whom 9 were still alive at the end (right-censored). Survival time against the Karnofsky performance score (0 to 100), age and treatment (standard or test):
 
@@ -1825,6 +1841,42 @@ What the results show:
 - **LOO's diagnostics:** one reading had a plain k̂ of 1.0. Moment matching (section 14) brings it down to 0.62.
 
 For predictions, `bayes_glm_mean` takes the predictors of σ in `aux_new`, and `bayes_glm_predict` in `Glm_New_Data.aux_x`. Here those are `st.spline_basis_predict(&basis, new_times)`. They change the mean only for the lognormal and hurdle families, but every simulated observation.
+
+### Average predictions, comparisons and slopes
+
+A coefficient on the log-odds or log scale is hard to read, and in a categorical model it compares with the baseline category. On the scale of the data, an effect depends on the other predictors. The procedures below average it over the rows of the data, draw by draw, as R's marginaleffects does with `avg_predictions`, `avg_comparisons` and `avg_slopes` on a brms fit. The draws of the average are the posterior of the effect:
+
+| Procedure | The average over the rows of |
+|---|---|
+| `bayes_glm_avg_prediction(&fit, set, options)` | the prediction, with the predictors in `set` held at given values (nil: as observed) |
+| `bayes_glm_avg_comparison(&fit, from, to, options)` | the prediction with the predictors set as in `to`, minus the one with them as in `from`; with `ratio = true`, the ratio of the two averages |
+| `bayes_glm_avg_slope(&fit, column, options)` | the derivative of the prediction by one predictor (central differences, step 1e-4 sd) |
+
+How it works:
+- **Setting predictors:** a `Glm_Set{column, value, shift}` sets column j of x to a value, or with `shift = true` adds the value to the observed one. A comparison of +1 unit is then `to = {{j, 1, true}}` with `from = nil`. A factor coded by several dummy columns takes one `Glm_Set` per column.
+- **The prediction:** the mean response E[y] (with σ for the lognormal family and π for zero-inflated and hurdle ones); for a categorical fit, the probabilities of all K categories. With `link = true`, the linear predictor (categorical: η_1 .. η_{K-1}).
+- **What each row keeps:** its group-level effects, smooth terms, offset and the predictors of σ and π. `no_groups = true` leaves the group-level effects out (brms's `re_formula = NA`).
+- **Which rows:** `rows` limits the average to some rows, such as the treated ones or one region.
+- **The result:** a `Glm_Effect` with the draws (S x outputs) and a `Draws_Summary` per output. Free it with `bayes_glm_effect_destroy`.
+
+**Women's labour force participation.** carData's Mroz data, from the 1975 PSID: whether 753 married women worked, by their number of children under 6 (k5) and from 6 to 18, age, college education of wife and husband, log wage and other family income. A logistic regression:
+
+```odin
+fit, _ := by.bayes_glm(x, lfp, 7, .Binomial)
+kids, _ := by.bayes_glm_avg_slope(&fit, 0)                                        // per child under 6
+college, _ := by.bayes_glm_avg_comparison(&fit, {{3, 0, false}}, {{3, 1, false}})  // wife's college
+defer by.bayes_glm_effect_destroy(&kids)
+```
+
+| | posterior mean [95%] | statsmodels `get_margeff` at the MLE |
+|---|---|---|
+| coefficient of k5 (log odds) | -1.49 [-1.88, -1.09] | -1.46 |
+| average slope of k5 | -0.305 [-0.371, -0.233] | -0.304 |
+| wife's college: difference | 0.163 [0.074, 0.245] | |
+| wife's college: ratio | 1.31 [1.14, 1.50] | |
+| average P(working) | 0.568 [0.537, 0.600] | 0.568 (observed share) |
+
+Each child under 6 lowers the probability of working by about 30 percentage points on average. A college degree raises it by 16 points, or by a factor of 1.31. Each effect takes about 10 ms for the 4000 draws and 753 rows. The effects in the Chile example above come from the same procedures, one output per category.
 
 ### Large data and saved fits
 
@@ -3363,6 +3415,16 @@ The interval integrals evaluate the noncentral t density far in its tails, where
 
 `bayes_glm_io_test` checks these, that loading refuses other data, priors or family, a truncated file and a file of another kind, the parameter names, and the draws as a DataFrame and a CSV file.
 
+**Categorical GLMs and average effects:**
+- **Log densities:** carData's Womenlf (263 women: not working, part time, full time) and Chile (2518 voters, four intentions, a region term) at three points each agree within 2e-15 with an independent numpy implementation. The gradients agree with Richardson-extrapolated differences within 2e-9.
+- **Maximum likelihood:** at statsmodels' `MNLogit` estimates for Womenlf (flat priors) the log likelihood is statsmodels' -211.440963, and the gradient is below 4e-13 per sd of a predictor.
+- **Posteriors:** the reference is importance sampling from a multivariate t at the mode, with 1 million draws (effective sample size about 700 000).
+  - **Womenlf:** NUTS is within 2.1 Monte Carlo errors of it for the 6 coefficients and, per category, the average probability, the comparison of children absent and present, and the average slope of husband's income.
+  - **Mroz (logistic):** NUTS is within 1.2 Monte Carlo errors for the 8 coefficients, the average probability, the average slope of young children, and the difference and ratio for wife's college.
+- **Exact relations:** the average prediction equals the row-by-row mean of `bayes_glm_mean` (Mroz) and of `bayes_glm_probs` with each voter's region (Chile), within 7e-15. On the link scale a +1 comparison equals the coefficient, and so does the slope. A categorical fit's average probabilities sum to 1, and their slopes to 0, in every draw.
+
+`bayes_categorical_test` checks these, the replications, predictions, LOO, saved file, names and prior draws of a categorical fit, and `ok = false` for invalid input.
+
 **More GLM families, censoring and log densities:**
 - **Likelihoods:** 11 models on real data (veteran survival times right-censored and coarsened to months, Affairs left-censored at 0, bioChemists' counts, GasolineYield's proportions) at the maximum-likelihood estimates and two other points. They agree within 3e-11 with scipy's densities and tail probabilities, and statsmodels' `ZeroInflatedPoisson`, `ZeroInflatedNegativeBinomialP` and `BetaModel` agree with those. The gradients agree with Richardson-extrapolated central differences within 2e-6.
 - **Maximum likelihood:** L-BFGS on these likelihoods finds the references' estimates within 3e-6 and their maximum log likelihood within 9e-10. Affairs' tobit model matches the published `AER::tobit` estimates to their 4 digits, and GasolineYield's φ and temperature effect betareg's.
@@ -3559,6 +3621,11 @@ Each returns `(log_bf, ok)`: the natural log of BF₁₀, the alternative over t
 | `bayes_glm(x, y, p, family: Glm_Family, options = Bayes_Glm_Options{}, allocator)` | `(Bayes_Glm, ok)`: `summary` and `draws` of the natural parameters (intercept or cutpoints, slopes from `slope_index`, `sigma_index`, `aux_index`, `aux_slope_index`, `nu_index`, `zi_index` and `zi_slope_index`, `hs_index`, per term `terms[t]`, per smooth term `smooths[t]`), `log_lik` (S x n), `sample`; with `.SMC` `log_evidence` and `log_evidence_se` |
 | `bayes_glm_mean(fit, x_new, group = -1, more_groups = nil, zi_new = nil, smooth_new = nil, aux_new = nil, allocator)` | draws of the mean response; -1 is a new group, its effects drawn from N(0, Σ); `zi_new`: π's predictors (with `zi_x`); `smooth_new`: one covariate value per smooth term; `aux_new`: the predictors of σ or φ (with `aux_x`) |
 | `bayes_glm_smooth(fit, term, x_grid, allocator)` | draws of one smooth term's f at x_grid, S x len(x_grid) |
+| `bayes_glm_probs(fit, x_new, group = -1, more_groups = nil, allocator)` | categorical: draws of the K category probabilities, S x K |
+| `bayes_glm_avg_prediction(&fit, set = nil, options = {}, allocator)` | `(Glm_Effect, ok)`: the average prediction over the rows, with the predictors in `set` held at values |
+| `bayes_glm_avg_comparison(&fit, from, to, options = {}, allocator)` | `(Glm_Effect, ok)`: the average with `to` minus (`ratio`: over) the average with `from` |
+| `bayes_glm_avg_slope(&fit, column, options = {}, allocator)` | `(Glm_Effect, ok)`: the average derivative by one predictor |
+| `bayes_glm_effect_destroy(&e)` | frees a `Glm_Effect` |
 | `bayes_glm_destroy(&fit)` | frees it |
 | `bayes_glm_model(x, y, p, family, options, allocator)` | `(Bayes_Glm_Model, ok)`: the model alone; free with `bayes_glm_model_destroy` |
 | `bayes_glm_log_density` | its `Log_Density` (data: `^Bayes_Glm_Model`), for `sample`, `laplace`, `bridge_sampling` |
@@ -3571,7 +3638,7 @@ Each returns `(log_bf, ok)`: the natural log of BF₁₀, the alternative over t
 
 | Type | Fields |
 |---|---|
-| `Glm_Family` | `.Gaussian`, `.Binomial`, `.Poisson`, `.Negative_Binomial`, `.Gamma`, `.Student_T`, `.Ordinal`, `.Beta`, `.Exponential`, `.Weibull`, `.Lognormal`, `.Zero_Inflated_Poisson`, `.Zero_Inflated_Negative_Binomial`, `.Hurdle_Poisson`, `.Hurdle_Negative_Binomial` |
+| `Glm_Family` | `.Gaussian`, `.Binomial`, `.Poisson`, `.Negative_Binomial`, `.Gamma`, `.Student_T`, `.Ordinal`, `.Beta`, `.Exponential`, `.Weibull`, `.Lognormal`, `.Zero_Inflated_Poisson`, `.Zero_Inflated_Negative_Binomial`, `.Hurdle_Poisson`, `.Hurdle_Negative_Binomial`, `.Categorical` |
 | `Censoring` | `.None`, `.Right`, `.Left`, `.Interval` |
 | `Scale_Prior` | `kind` (`.Half_Normal`, `.Half_Cauchy`, `.Half_T`, `.Exponential`, `.Uniform`, `.Gamma` (shape `df`), `.Inverse_Gamma` (shape `df`), `.Improper_Uniform`, `.Jeffreys`), `scale`, `df`; in `bayes_glm` scale 0 is the family's default |
 | `Mu_Prior` | `mean`, `sd`; sd = 0 is flat |
@@ -3579,7 +3646,10 @@ Each returns `(log_bf, ok)`: the natural log of BF₁₀, the alternative over t
 | `Glm_Group_Term` | `groups` (0 .. G-1 per row), `no_intercept`, `slopes` (predictor columns) |
 | `Glm_Smooth` | `kind` (`.Spline`, `.Gp`), `x` (per row), `k` (Spline: basis dimension, 10; Gp: functions, 20), `c` (Gp: boundary factor, 1.5), `kernel` (Gp: `.Squared_Exponential`, `.Matern12`, `.Matern32`, `.Matern52`) |
 | `Glm_Smooth_Index` | `kind`, `lin` (Spline's slope), `sd`, `ls` (Gp's ℓ), `coef`, `k`: positions in `fit.draws` |
-| `Glm_Term_Index` | `tau`, `cor` (-1 for one coefficient), `u` (group-major), `d`, `n_groups`, `intercept`, `slopes` |
+| `Glm_Term_Index` | `tau`, `cor` (-1 for one coefficient), `u` (group-major), `d`, `n_groups`, `intercept`, `slopes`, `category` (categorical: the k of η_k the copy enters) |
+| `Glm_Set` | `column`, `value`, `shift` (add the value to the observed one) |
+| `Glm_Effect_Options` | `rows` (nil: all), `link`, `no_groups`, `ratio`, `step` (slopes; 0: 1e-4 sd), `prob` (0.95) |
+| `Glm_Effect` | `outputs` (1; categorical K, or K-1 on the link scale), `draws` (S x outputs), `summary` (`Draws_Summary` per output) |
 | `Bayes_Glm_Options` | `trials`, `offset`, `groups`, `terms`, `prior`, `prior_intercept`, `prior_sigma`, `prior_aux`, `prior_zi` (`st.Beta`), `zi_x`, `zi_p`, `prior_zi_coef`, `aux_x`, `aux_p`, `prior_aux_coef`, `censoring`, `y_upper`, `prior_df`, `prior_tau`, `lkj`, `smooths`, `prior_smooth_sd`, `prior_lengthscale`, `categories`, `sample` (`Sample_Options`) |
 
 ### Predictive checks, model weights and decisions

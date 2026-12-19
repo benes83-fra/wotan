@@ -20,6 +20,10 @@ import "core:mem"
 // - Ordinal (cumulative logit: P(y ≤ k) = logistic(c_k - η) for the
 //   categories y = 0 .. K-1, with ordered cutpoints c_0 < ... < c_{K-2} in
 //   place of the intercept);
+// - Categorical (multinomial logit, as brms's categorical() and
+//   stats.mnlogit: P(y = k) = e^{η_k} / Σ_l e^{η_l} for the categories y =
+//   0 .. K-1, with η_0 = 0 for the baseline category 0 and for k ≥ 1 its own
+//   intercept, slopes and group-level effects: K-1 linear predictors);
 // - Beta (logit, precision φ: y in (0, 1) with mean μ and variance
 //   μ(1 - μ)/(1 + φ), as betareg and brms);
 // - survival times: Exponential (log of the mean), Weibull (log of the
@@ -85,6 +89,7 @@ Glm_Family :: enum {
 	Zero_Inflated_Negative_Binomial,
 	Hurdle_Poisson,
 	Hurdle_Negative_Binomial,
+	Categorical,
 }
 
 // How an observation is censored
@@ -153,7 +158,7 @@ Bayes_Glm_Options :: struct {
 	smooths:           []Glm_Smooth, // smooth terms: penalized splines and approximate GPs of one covariate each (glm_smooth.odin)
 	prior_smooth_sd:   Scale_Prior, // every smooth term's σ_s or σ_f (default: exponential with mean s_y)
 	prior_lengthscale: Scale_Prior, // every Gp smooth term's length scale (default: inverse gamma(2, range of x / 10))
-	categories:        int, // ordinal: K (0 = max(y) + 1)
+	categories:        int, // ordinal and categorical: K (0 = max(y) + 1)
 	sample:            Sample_Options, // chains, warmup, draws, ...; has_gradient is set
 }
 
@@ -165,13 +170,16 @@ Glm_Term :: struct {
 	slopes:    []int,
 	d:         int, // coefficients per group
 	first:     int, // its first parameter: d log τ, d(d-1)/2 correlation parameters, G d values z (group-major)
+	block:     int, // categorical: the linear predictor it enters, η_{block+1} (0 otherwise)
 }
 
 // The model as a log density for sample, laplace, bridge_sampling and loo.
 // The parameters, all unconstrained, in this order:
 // - the intercept at the centred predictors (ordinal: the first cutpoint
-//   and the logs of the K-2 gaps to the next ones);
-// - the p slopes (horseshoe: the p values z_j, the p values log λ_j, log τ
+//   and the logs of the K-2 gaps to the next ones; categorical: the K-1
+//   intercepts of η_1 .. η_{K-1});
+// - the p slopes (categorical: p slopes per linear predictor, η_1's
+//   first; horseshoe: the p values z_j, the p values log λ_j, log τ
 //   and log c²);
 // - log σ (Gaussian, Student t, Lognormal), log φ (negative binomial and
 //   its zero-inflated and hurdle forms, beta), log a (gamma) or log k
@@ -181,6 +189,8 @@ Glm_Term :: struct {
 //   zi_p slopes γ);
 // - per group-level term: log τ (d), the correlations' Cholesky factor
 //   (d(d-1)/2 values, as Stan) and the standardized effects z (G x d);
+//   categorical: a copy of every term per linear predictor (terms holds
+//   them term by term, η_1's copy first);
 // - per smooth term: Spline its linear slope and log σ_s, Gp log σ_f and
 //   log ℓ; then its k standardized coefficients z.
 // Free with bayes_glm_model_destroy.
@@ -193,7 +203,8 @@ Bayes_Glm_Model :: struct {
 	groups:                 []int, // the first term's groups (nil without terms)
 	n_groups:               int, // the first term's
 	terms:                  []Glm_Term,
-	categories:             int, // ordinal
+	categories:             int, // ordinal and categorical: K
+	blocks:                 int, // categorical: K-1 linear predictors; 1 otherwise
 	prior, prior_intercept: Coef_Prior, // resolved: no Default
 	slope_scale:            []f64, // per slope, for the default: 2.5 s_y / sd(x_j)
 	prior_sigma, prior_aux: Scale_Prior,
@@ -214,7 +225,7 @@ Bayes_Glm_Model :: struct {
 	lkj:                    f64,
 	smooths:                []Glm_Smooth_Term,
 	prior_smooth_sd:        Scale_Prior,
-	n_icpt:                 int, // 1, or K-1 cutpoints
+	n_icpt:                 int, // 1, or K-1 cutpoints (ordinal) or intercepts (categorical)
 	slope_first:            int, // the first slope parameter
 	aux_first:              int, // log σ, log φ or log a; -1 for none
 	nu_first:               int, // log ν; -1 for none
@@ -279,7 +290,14 @@ bayes_glm_model :: proc(
 	for v in x {if !_finite1(v) {return}}
 	for v in o.offset {if !_finite1(v) {return}}
 	K := 0
-	if family == .Ordinal {
+	categorical := family == .Categorical
+	if categorical &&
+	   (o.offset != nil ||
+			   len(o.smooths) > 0 ||
+			   o.prior.kind == .Horseshoe ||
+			   o.zi_x != nil ||
+			   o.aux_x != nil) {return}
+	if family == .Ordinal || categorical {
 		K = o.categories
 		if K == 0 {for v in y {K = max(K, int(v) + 1)}}
 		if K < 2 {return}
@@ -302,7 +320,7 @@ bayes_glm_model :: proc(
 			if !(v > 0) {return}
 		case .Beta:
 			if !(v > 0 && v < 1) {return}
-		case .Ordinal:
+		case .Ordinal, .Categorical:
 			if v != math.floor(v) || v < 0 || int(v) >= K {return}
 		case .Gaussian, .Student_T:
 		}
@@ -324,7 +342,7 @@ bayes_glm_model :: proc(
 			}
 		}
 	}
-	zi_family := family >= .Zero_Inflated_Poisson
+	zi_family := family >= .Zero_Inflated_Poisson && family <= .Hurdle_Negative_Binomial
 	pz := o.prior_zi
 	if pz == (st.Beta{}) {pz = {1, 1}}
 	if !(pz.a > 0 && pz.b > 0) || !_finite1(pz.a) || !_finite1(pz.b) {return}
@@ -336,7 +354,13 @@ bayes_glm_model :: proc(
 	if o.aux_p < 0 || (o.aux_p > 0) != (o.aux_x != nil) {return}
 	if o.aux_p > 0 {
 		#partial switch family {
-		case .Binomial, .Poisson, .Ordinal, .Exponential, .Zero_Inflated_Poisson, .Hurdle_Poisson:
+		case .Binomial,
+		     .Poisson,
+		     .Ordinal,
+		     .Exponential,
+		     .Zero_Inflated_Poisson,
+		     .Hurdle_Poisson,
+		     .Categorical:
 			return
 		}
 		if len(o.aux_x) != n * o.aux_p {return}
@@ -434,6 +458,7 @@ bayes_glm_model :: proc(
 
 	m.n, m.p, m.family, m.allocator = n, p, family, allocator
 	m.categories = K
+	m.blocks = K - 1 if categorical else 1
 	m.prior_sigma, m.prior_tau, m.prior_aux, m.prior_df = ps, pt, pa, pd
 	m.prior_zi = pz
 	m.lkj = lkj
@@ -448,7 +473,7 @@ bayes_glm_model :: proc(
 		if hs.slab_scale == 0 {hs.slab_scale = 2.5}
 	}
 	if m.prior_intercept.kind == .Default {
-		if family == .Ordinal {
+		if family == .Ordinal || categorical {
 			m.prior_intercept = {
 				kind  = .Student_T,
 				df    = 3,
@@ -548,9 +573,9 @@ bayes_glm_model :: proc(
 		}
 	}
 	// the parameter layout
-	m.n_icpt = K - 1 if family == .Ordinal else 1
+	m.n_icpt = K - 1 if family == .Ordinal || categorical else 1
 	m.slope_first = m.n_icpt
-	k := m.slope_first + (2 * p + 2 if m.prior.kind == .Horseshoe else p)
+	k := m.slope_first + (2 * p + 2 if m.prior.kind == .Horseshoe else p * m.blocks)
 	m.aux_first, m.nu_first, m.zi_first = -1, -1, -1
 	#partial switch family {
 	case .Gaussian,
@@ -573,22 +598,26 @@ bayes_glm_model :: proc(
 		m.zi_first = k
 		k += 1 + m.zi_p
 	}
-	m.terms = make([]Glm_Term, n_terms, allocator)
+	m.terms = make([]Glm_Term, n_terms * m.blocks, allocator)
 	for t, i in term_spec {
 		G := 0
 		for g in t.groups {G = max(G, g + 1)}
 		d := (0 if t.no_intercept else 1) + len(t.slopes)
-		m.terms[i] = Glm_Term {
-			groups    = make([]int, n, allocator),
-			n_groups  = G,
-			intercept = !t.no_intercept,
-			slopes    = make([]int, len(t.slopes), allocator),
-			d         = d,
-			first     = k,
+		for b in 0 ..< m.blocks {
+			ti := i * m.blocks + b
+			m.terms[ti] = Glm_Term {
+				groups    = make([]int, n, allocator),
+				n_groups  = G,
+				intercept = !t.no_intercept,
+				slopes    = make([]int, len(t.slopes), allocator),
+				d         = d,
+				first     = k,
+				block     = b,
+			}
+			copy(m.terms[ti].groups, t.groups)
+			copy(m.terms[ti].slopes, t.slopes)
+			k += d + d * (d - 1) / 2 + G * d
 		}
-		copy(m.terms[i].groups, t.groups)
-		copy(m.terms[i].slopes, t.slopes)
-		k += d + d * (d - 1) / 2 + G * d
 	}
 	m.smooths = make([]Glm_Smooth_Term, len(o.smooths), allocator)
 	for sp, i in o.smooths {
@@ -633,7 +662,7 @@ _glm_log_const :: proc(m: ^Bayes_Glm_Model, i: int) -> f64 {
 		return 0 if censored else -math.ln(y)
 	case .Lognormal:
 		return 0 if censored else -0.5 * math.ln(2 * math.PI) - math.ln(y)
-	case .Student_T, .Ordinal, .Beta:
+	case .Student_T, .Ordinal, .Beta, .Categorical:
 	}
 	return 0
 }
@@ -799,10 +828,13 @@ _glm_state :: proc(m: ^Bayes_Glm_Model, x: []f64, allocator: mem.Allocator) -> (
 			if k > 0 {c += math.exp(x[k])}
 			s.cut[k] = c
 		}
+	} else if m.family == .Categorical {
+		s.cut = make([]f64, m.n_icpt, allocator)
+		copy(s.cut, x[:m.n_icpt])
 	} else {
 		s.alpha = x[0]
 	}
-	s.beta = make([]f64, p, allocator)
+	s.beta = make([]f64, p * m.blocks, allocator)
 	b := m.slope_first
 	if m.prior.kind == .Horseshoe {
 		s.lambda_t = make([]f64, p, allocator)
@@ -815,7 +847,7 @@ _glm_state :: proc(m: ^Bayes_Glm_Model, x: []f64, allocator: mem.Allocator) -> (
 			s.beta[j] = m.slope_scale[j] / 2.5 * s.hs_tau * s.lambda_t[j] * x[b + j]
 		}
 	} else {
-		copy(s.beta, x[b:b + p])
+		copy(s.beta, x[b:b + p * m.blocks])
 	}
 	s.sigma, s.nu = 1, 0
 	if m.aux_first >= 0 {
@@ -939,6 +971,8 @@ _glm_row :: proc(
 	zi, lzi, lzi1: f64
 	if m.zi_first >= 0 {zi, lzi, lzi1 = _glm_zi_row(m, s, i)}
 	switch m.family {
+	case .Categorical:
+	// _glm_cat_rows
 	case .Gaussian, .Lognormal:
 		sg := s.sigma
 		v := y if m.family == .Gaussian else math.ln(y)
@@ -1235,6 +1269,8 @@ bayes_glm_log_prior :: proc(m: ^Bayes_Glm_Model, x: []f64) -> f64 {
 		// (K-1)! Π f(c_k): iid priors restricted to ordered values
 		lp += st.log_gamma(f64(m.n_icpt + 1))
 		for c in s.cut {lp += cp(m.prior_intercept, 0, c)}
+	} else if m.family == .Categorical {
+		for c in s.cut {lp += cp(m.prior_intercept, 0, c)}
 	} else {
 		lp += cp(m.prior_intercept, 0, s.alpha)
 	}
@@ -1245,7 +1281,7 @@ bayes_glm_log_prior :: proc(m: ^Bayes_Glm_Model, x: []f64) -> f64 {
 		ia, ib := 0.5 * h.slab_df, 0.5 * h.slab_df * h.slab_scale * h.slab_scale
 		lp += ia * math.ln(ib) - st.log_gamma(ia) - (ia + 1) * math.ln(s.hs_c2) - ib / s.hs_c2
 	} else {
-		for j in 0 ..< p {lp += cp(m.prior, m.slope_scale[j], s.beta[j])}
+		for j in 0 ..< p * m.blocks {lp += cp(m.prior, m.slope_scale[j % max(p, 1)], s.beta[j])}
 	}
 	if m.aux_first >= 0 {
 		gs := _glm_has_sigma(m.family)
@@ -1308,6 +1344,13 @@ _glm_log_density :: proc(
 			gcut[k] += dl
 			if k > 0 {lp += x[k]}
 		}
+	} else if m.family == .Categorical {
+		gcut = make([]f64, m.n_icpt, ta)
+		for k in 0 ..< m.n_icpt {
+			l, dl := _coef_prior_log(m.prior_intercept, 0, s.cut[k])
+			lp += l
+			gcut[k] += dl
+		}
 	} else {
 		l, dl := _coef_prior_log(m.prior_intercept, 0, s.alpha)
 		lp += l
@@ -1315,7 +1358,7 @@ _glm_log_density :: proc(
 	}
 	// the slopes
 	b := m.slope_first
-	gbeta := make([]f64, p, ta)
+	gbeta := make([]f64, p * m.blocks, ta)
 	hs := m.prior.kind == .Horseshoe
 	if hs {
 		h := m.prior
@@ -1339,8 +1382,8 @@ _glm_log_density :: proc(
 		lp += ia * math.ln(ib) - st.log_gamma(ia) - ia * math.ln(c2) - ib / c2
 		if grad != nil {grad[b + 2 * p + 1] += -ia + ib / c2}
 	} else {
-		for j in 0 ..< p {
-			l, dj := _coef_prior_log(m.prior, m.slope_scale[j], s.beta[j])
+		for j in 0 ..< p * m.blocks {
+			l, dj := _coef_prior_log(m.prior, m.slope_scale[j % max(p, 1)], s.beta[j])
 			lp += l
 			gbeta[j] += dj
 		}
@@ -1440,6 +1483,8 @@ _glm_log_density :: proc(
 			acc += gcut[k]
 			if k > 0 {grad[k] += math.exp(x[k]) * acc + 1} else {grad[0] += acc}
 		}
+	} else if m.family == .Categorical {
+		for k in 0 ..< m.n_icpt {grad[k] += gcut[k]}
 	}
 	if hs {
 		// β_j = u_j τ λ̃_j z_j with λ̃_j = c λ_j / √(c² + τ² λ_j²)
@@ -1456,7 +1501,7 @@ _glm_log_density :: proc(
 			grad[b + 2 * p + 1] += gb * bj * 0.5 * tl2 / D
 		}
 	} else {
-		for j in 0 ..< p {grad[b + j] += gbeta[j]}
+		for j in 0 ..< p * m.blocks {grad[b + j] += gbeta[j]}
 	}
 	for t, ti in m.terms {
 		d := t.d
@@ -1489,7 +1534,7 @@ _glm_log_density :: proc(
 
 // sums over rows of the log likelihood (without its constant) and of its
 // derivatives, as _glm_log_density adds them
-@(private = "file")
+@(private)
 _Glm_Acc :: struct {
 	ll:          f64,
 	grad:        []f64, // the parameters' gradient (the row-level slots)
@@ -1508,6 +1553,10 @@ _glm_rows :: proc(
 	acc: ^_Glm_Acc,
 	with_grad: bool,
 ) {
+	if m.family == .Categorical {
+		_glm_cat_rows(m, s, begin, end, acc, with_grad)
+		return
+	}
 	p := m.p
 	grad, gbeta, gcut := acc.grad, acc.gbeta, acc.gcut
 	sums, sg, sglin := acc.sums, acc.sg, acc.sglin
@@ -1629,11 +1678,20 @@ _glm_log_lik :: proc(m: ^Bayes_Glm_Model, x: []f64) -> f64 {
 		return m.log_const + _glm_rows_chunked(m, &s, &acc, false)
 	}
 	ll := m.log_const
-	for i in 0 ..< m.n {
-		l, _, _, _, _, _, _ := _glm_row(m, &s, i, _glm_eta(m, &s, i), true)
-		ll += l
-	}
+	for i in 0 ..< m.n {ll += _glm_row_value(m, &s, i)}
 	return ll
+}
+
+// row i's log likelihood without its constant
+@(private)
+_glm_row_value :: proc(m: ^Bayes_Glm_Model, s: ^_Glm_State, i: int) -> f64 {
+	if m.family == .Categorical {
+		w.TEMP_GUARD()
+		eta := make([]f64, m.categories, context.temp_allocator)
+		return _glm_cat_eta(m, s, i, eta)
+	}
+	l, _, _, _, _, _, _ := _glm_row(m, s, i, _glm_eta(m, s, i), true)
+	return l
 }
 
 // whether every prior is proper: no flat coefficients and no improper scale
@@ -1694,6 +1752,7 @@ Glm_Term_Index :: struct {
 	n_groups:  int,
 	intercept: bool,
 	slopes:    []int, // a view of the model's term
+	category:  int, // categorical: the category k whose η_k the copy enters (1 .. K-1); 0 otherwise
 }
 
 // A fitted Bayesian GLM. draws holds the parameters on their natural
@@ -1880,6 +1939,12 @@ _glm_init :: proc(m: ^Bayes_Glm_Model, allocator: mem.Allocator) -> []f64 {
 			}
 			prev = cut
 		}
+	case .Categorical:
+		// intercepts at the log odds of the categories against the baseline
+		w.TEMP_GUARD()
+		counts := make([]f64, m.categories, context.temp_allocator)
+		for v in m.y {counts[int(v)] += 1}
+		for k in 1 ..< m.categories {init[k - 1] = math.ln((counts[k] + 0.5) / (counts[0] + 0.5))}
 	}
 	if m.prior.kind == .Horseshoe {
 		b := m.slope_first
@@ -1904,7 +1969,7 @@ _glm_init :: proc(m: ^Bayes_Glm_Model, allocator: mem.Allocator) -> []f64 {
 @(private)
 _glm_layout :: proc(fit: ^Bayes_Glm, allocator: mem.Allocator) {
 	m := &fit.model
-	q := m.n_icpt + m.p
+	q := m.n_icpt + m.p * m.blocks
 	fit.slope_index = m.n_icpt
 	fit.sigma_index, fit.aux_index, fit.nu_index, fit.hs_index, fit.zi_index = -1, -1, -1, -1, -1
 	fit.zi_slope_index, fit.aux_slope_index = -1, -1
@@ -1947,6 +2012,7 @@ _glm_layout :: proc(fit: ^Bayes_Glm, allocator: mem.Allocator) {
 			n_groups  = t.n_groups,
 			intercept = t.intercept,
 			slopes    = t.slopes,
+			category  = t.block + 1 if m.family == .Categorical else 0,
 		}
 		q += d + K + t.n_groups * d
 	}
@@ -1987,7 +2053,16 @@ _glm_natural :: proc(
 		out[fit.slope_index + j] = s.beta[j]
 		shift += s.beta[j] * m.x_mean[j]
 	}
-	if m.family == .Ordinal {
+	if m.family == .Categorical {
+		for k in 0 ..< m.n_icpt {
+			sk := 0.0
+			for j in 0 ..< p {
+				out[fit.slope_index + k * p + j] = s.beta[k * p + j]
+				sk += s.beta[k * p + j] * m.x_mean[j]
+			}
+			out[k] = s.cut[k] - sk
+		}
+	} else if m.family == .Ordinal {
 		for k in 0 ..< m.n_icpt {out[k] = s.cut[k] + shift}
 	} else {
 		out[0] = s.alpha - shift
@@ -2076,10 +2151,7 @@ _glm_finish :: proc(fit: ^Bayes_Glm) {
 			th := fit.sample.samples[sd * m.dim:(sd + 1) * m.dim]
 			s := _glm_natural(fit, th, fit.draws[sd * q:(sd + 1) * q], context.temp_allocator)
 			ll := fit.log_lik[sd * m.n:(sd + 1) * m.n]
-			for i in 0 ..< m.n {
-				l, _, _, _, _, _, _ := _glm_row(m, &s, i, _glm_eta(m, &s, i), true)
-				ll[i] = l + _glm_log_const(m, i)
-			}
+			for i in 0 ..< m.n {ll[i] = _glm_row_value(m, &s, i) + _glm_log_const(m, i)}
 		}
 	}
 	util.parallel_for(S, fit, body)
@@ -2096,9 +2168,10 @@ _glm_finish :: proc(fit: ^Bayes_Glm) {
 // uncentred predictors x_new, without group-level terms; ordinal: without
 // the cutpoints
 @(private)
-_glm_eta_natural :: proc(fit: ^Bayes_Glm, d: []f64, x_new: []f64) -> f64 {
-	eta := d[0] if fit.model.family != .Ordinal else 0
-	for j in 0 ..< fit.model.p {eta += d[fit.slope_index + j] * x_new[j]}
+_glm_eta_natural :: proc(fit: ^Bayes_Glm, d: []f64, x_new: []f64, block := 0) -> f64 {
+	p := fit.model.p
+	eta := d[block] if fit.model.family != .Ordinal else 0
+	for j in 0 ..< p {eta += d[fit.slope_index + block * p + j] * x_new[j]}
 	return eta
 }
 
@@ -2222,6 +2295,7 @@ _glm_mean_at :: proc(fit: ^Bayes_Glm, d: []f64, eta: f64, zi: f64 = 0) -> f64 {
 		e := 0.0
 		for k in 0 ..< fit.model.n_icpt {e += _sigmoid(eta - d[k])}
 		return e
+	case .Categorical:
 	}
 	return eta
 }
@@ -2252,6 +2326,10 @@ bayes_glm_mean :: proc(
 ) -> []f64 {
 	fit := fit
 	p := fit.model.p
+	assert(
+		fit.model.family != .Categorical,
+		"bayes_glm_mean: categorical fits have bayes_glm_probs",
+	)
 	assert(len(x_new) == p, "bayes_glm_mean: x_new needs one value per predictor")
 	assert(
 		len(zi_new) == fit.model.zi_p,

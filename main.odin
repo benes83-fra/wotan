@@ -707,6 +707,7 @@ main :: proc() {
 	free_all(context.temp_allocator)
 	test.bayes_distreg_test(context.temp_allocator)
 	test.bayes_glm_io_test(context.temp_allocator)
+	test.bayes_categorical_test(context.temp_allocator)
 	free_all(context.temp_allocator)
 	test.matrix_test(context.temp_allocator)
 	free_all(context.temp_allocator)

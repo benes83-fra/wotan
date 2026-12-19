@@ -197,12 +197,15 @@ bayes_glm_draws_frame :: proc(fit: ^Bayes_Glm, allocator := context.allocator) -
 
 // Names of the natural parameters of fit, in the order of Bayes_Glm.draws,
 // after brms where it has one: Intercept (ordinal: Intercept[1] ...
-// Intercept[K-1]), b[1] ... b[p], sigma, phi (beta) or shape (negative
+// Intercept[K-1]; categorical: mu1_Intercept ... mu{K-1}_Intercept, for
+// the categories 1 .. K-1 against category 0), b[1] ... b[p] (categorical:
+// mu1_b[1] ... per category), sigma, phi (beta) or shape (negative
 // binomial, gamma, Weibull), sigma_b[j] / phi_b[j] / shape_b[j] (aux_x
 // slopes), nu, zi (zero-inflated) or hu (hurdle), or zi_Intercept and
 // zi_b[j] / hu_Intercept and hu_b[j] with zi_x, hs_tau and hs_c
 // (horseshoe), per group-level term t (from 1) sd_t[a], cor_t[a,b] and
-// r_t[g,a] (from 1; a = 1 is the intercept if the term has one), per
+// r_t[g,a] (from 1; a = 1 is the intercept if the term has one;
+// categorical: prefixed muk_ per category's copy), per
 // smooth term k (from 1) s_k_lin, s_k_sd and s_k_b[j] (Spline) or s_k_sd,
 // s_k_lscale and s_k_b[j] (Gp). Allocated with allocator (the slice and
 // each string).
@@ -212,12 +215,21 @@ bayes_glm_param_names :: proc(fit: ^Bayes_Glm, allocator := context.allocator) -
 	set :: proc(out: []string, i: int, a: mem.Allocator, format: string, args: ..any) {
 		out[i] = fmt.aprintf(format, ..args, allocator = a)
 	}
+	cat := m.family == .Categorical
 	if m.family == .Ordinal {
 		for k in 0 ..< m.n_icpt {set(out, k, allocator, "Intercept[%d]", k + 1)}
+	} else if cat {
+		for k in 0 ..< m.n_icpt {set(out, k, allocator, "mu%d_Intercept", k + 1)}
 	} else {
 		set(out, 0, allocator, "Intercept")
 	}
-	for j in 0 ..< m.p {set(out, fit.slope_index + j, allocator, "b[%d]", j + 1)}
+	if cat {
+		for k in 0 ..< m.n_icpt {
+			for j in 0 ..< m.p {set(out, fit.slope_index + k * m.p + j, allocator, "mu%d_b[%d]", k + 1, j + 1)}
+		}
+	} else {
+		for j in 0 ..< m.p {set(out, fit.slope_index + j, allocator, "b[%d]", j + 1)}
+	}
 	aux := "sigma"
 	#partial switch m.family {
 	case .Beta:
@@ -248,16 +260,19 @@ bayes_glm_param_names :: proc(fit: ^Bayes_Glm, allocator := context.allocator) -
 		set(out, fit.hs_index + 1, allocator, "hs_c")
 	}
 	for t, ti in fit.terms {
-		for a in 0 ..< t.d {set(out, t.tau + a, allocator, "sd_%d[%d]", ti + 1, a + 1)}
+		// categorical: one copy per category k, prefixed muk_
+		pre := fmt.tprintf("mu%d_", t.category) if cat else ""
+		tn := ti / max(m.blocks, 1) + 1
+		for a in 0 ..< t.d {set(out, t.tau + a, allocator, "%ssd_%d[%d]", pre, tn, a + 1)}
 		kk := 0
 		for a in 1 ..< t.d {
 			for b in 0 ..< a {
-				set(out, t.cor + kk, allocator, "cor_%d[%d,%d]", ti + 1, a + 1, b + 1)
+				set(out, t.cor + kk, allocator, "%scor_%d[%d,%d]", pre, tn, a + 1, b + 1)
 				kk += 1
 			}
 		}
 		for g in 0 ..< t.n_groups {
-			for a in 0 ..< t.d {set(out, t.u + g * t.d + a, allocator, "r_%d[%d,%d]", ti + 1, g + 1, a + 1)}
+			for a in 0 ..< t.d {set(out, t.u + g * t.d + a, allocator, "%sr_%d[%d,%d]", pre, tn, g + 1, a + 1)}
 		}
 	}
 	for ix, k in fit.smooths {

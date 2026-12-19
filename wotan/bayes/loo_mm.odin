@@ -125,8 +125,7 @@ bayes_glm_loo_model :: proc(fit: ^Bayes_Glm) -> Loo_Model {
 		w.TEMP_GUARD()
 		m := &(^Bayes_Glm)(data).model
 		s := _glm_state(m, x, context.temp_allocator)
-		l, _, _, _, _, _, _ := _glm_row(m, &s, i, _glm_eta(m, &s, i), true)
-		return l + _glm_log_const(m, i)
+		return _glm_row_value(m, &s, i) + _glm_log_const(m, i)
 	}
 	return Loo_Model{ld, ll, fit}
 }
