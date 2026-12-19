@@ -22,7 +22,7 @@ The `bayes` package holds Bayesian inference in closed form:
 - **Gaussian processes:** regression with the exact marginal likelihood (squared exponential, Matérn, rational quadratic, periodic, linear and ARD kernels, sums of them, mean functions), type-II maximum likelihood or NUTS over the hyperparameters, binary classification by the Laplace approximation, sparse regression for many data points through inducing inputs (VFE and FITC), and latent GPs in tensor models through the tensor package's Cholesky factor.
 - **Variational inference:** Pathfinder and ADVI (mean-field and full-rank, deterministic or Stan's stochastic algorithm), normal approximations found by optimization, with their draws and the Pareto k̂ diagnostic; any model can use them as the `Variational` sampler.
 - **Mixture models:** finite and Dirichlet process mixtures of multivariate normals, sampled by collapsed Gibbs sampling, with summaries that do not depend on the labels (density, number of clusters, co-clustering), relabeling by Stephens' algorithm, and `lp_mixture` for mixtures in tensor models.
-- **Time series:** dynamic linear models (structural time series: trends, seasonals, regression effects) with the exact diffuse likelihood, sampled by NUTS with the states drawn by the simulation smoother; Bayesian change points, online (BOCPD) and as the exact offline posterior; stochastic volatility as a tensor model.
+- **Time series:** dynamic linear models (structural time series: trends, seasonals, regression effects) with the exact diffuse likelihood, sampled by NUTS with the states drawn by the simulation smoother; Bayesian change points, online (BOCPD) and as the exact offline posterior; stochastic volatility as a tensor model; ARIMA models with the exact likelihood and GARCH / GJR-GARCH models with normal or Student t errors, with forecasts.
 
 For the package at work on real data, from download to conclusions, see the [football example](e2e_football_guide.md): twenty Bundesliga seasons with a random-effects meta-analysis, Bayes factors, a hierarchical model sampled by NUTS, PSIS-LOO and posterior predictive simulation.
 
@@ -2430,6 +2430,7 @@ Three kinds of models for series observed over time:
 - **Dynamic linear models:** a level that wanders, a slope, a seasonal pattern and regression effects, all estimated together, with forecasts.
 - **Change points:** a series that jumps between segments, each with its own mean or rate.
 - **Stochastic volatility:** returns whose variance follows its own random process, written as a tensor model (section 19).
+- **ARMA and GARCH models:** autoregressive moving-average models of a series and its differences, and GARCH models of returns whose variance responds to past shocks.
 
 ### Dynamic linear models
 
@@ -2584,6 +2585,78 @@ On the DAX's daily log returns of 1991 to 1998 (R's EuStockMarkets, in %, centre
 | σ | 0.22 [0.17, 0.29] |
 
 The typical daily volatility is exp(μ/2) = 0.89%, about 14% a year. A volatility shock halves in log 0.5 / log 0.957 ≈ 16 trading days. With 500 + 500 iterations, the centred form leaves R-hat at 1.33 for σ, the non-centred one at 1.02.
+
+### ARMA models
+
+`bayes_arma(y, p, q, options)` samples an ARIMA(p, d, q) model of y by NUTS:
+
+x_t − μ = Σ_i φ_i (x_{t−i} − μ) + ε_t + Σ_j θ_j ε_{t−j},  ε_t ~ N(0, σ²),
+
+where x is y differenced `d` times. How it is set up:
+- **The likelihood** is exact: a Kalman filter from the stationary distribution, as statsmodels' `ARIMA` and R's `arima(method = "ML")`. Its gradient comes from the filter's derivatives.
+- **Stationarity and invertibility:** φ is sampled through its partial autocorrelations r_k = tanh(z_k) (Monahan 1984), which keeps the process stationary, and θ the same way, which keeps it invertible.
+- **The priors:** every partial autocorrelation r has (r + 1)/2 ~ beta(a, a), with a = `pacf_shape` (1, uniform on (−1, 1): Jones's reference prior; for an AR(1) this is uniform on the stationary φ). μ ~ N(x̄, (2.5 s_x)²) and σ is exponential with mean s_x, as in `bayes_glm`. `no_mean` fixes μ at 0.
+- **The result:** `fit.draws` holds μ, σ, φ and θ, at `mean_index`, `sigma_index`, `ar_index` and `ma_index`. `fit.log_lik` holds the one-step-ahead predictive log densities; they sum to the log likelihood but are not leave-one-out terms.
+- **Forecasts:** `bayes_arma_forecast(&fit, h)` draws the next h values on the original scale (S x h). Per posterior draw it draws the filtered state after the last observation, runs the model forward with new shocks and undoes the differencing.
+
+**Lake Huron.** R's LakeHuron: the lake's level in feet, 1875 to 1972. An AR(2) with a mean (0.28 s):
+
+```odin
+fit, _ := by.bayes_arma(level, 2, 0)
+defer by.bayes_arma_destroy(&fit)
+fc := by.bayes_arma_forecast(&fit, 5)     // 4000 x 5 draws of 1973 .. 1977
+```
+
+| | posterior mean [95%] | maximum likelihood (statsmodels, R) |
+|---|---|---|
+| μ | 579.07 [578.19, 580.01] | 579.05 |
+| φ_1 | 1.042 [0.838, 1.241] | 1.044 |
+| φ_2 | −0.230 [−0.433, −0.024] | −0.249 |
+| σ | 0.710 [0.617, 0.819] | 0.692 |
+| 1973 | 579.81 [578.47, 581.21] | 579.79 ± 0.69 |
+| 1977 | 579.33 [576.57, 582.20] | 579.23 ± 1.27 |
+
+The forecasts start near the last level, 579.96 ft, and fall back toward μ. Their intervals carry the uncertainty about φ and μ too, so they are a little wider than the maximum-likelihood ones.
+
+### GARCH models
+
+`bayes_garch(y, p, q, options)` samples a GARCH(p, q) model of returns y_t = μ + ε_t, ε_t = σ_t z_t:
+
+σ²_t = ω + Σ_i (α_i + γ 1[ε_{t−i} < 0]) ε²_{t−i} + Σ_j β_j σ²_{t−j}.
+
+The options:
+- **`gjr`:** adds the leverage term γ (Glosten, Jagannathan and Runkle), which lets falling prices raise the variance more than rising ones.
+- **`dist`:** `.Normal` or `.Student_T`, a standardized t with ν > 2 degrees of freedom.
+- **`no_mean`:** fixes μ at 0, for returns that are already demeaned.
+
+How it is set up:
+- **The likelihood** follows analytics' `garch_fit_spec` (the [analytics guide](analytics_guide.md)): σ²_t starts at the mean of ε² for the first max(p, q) values, and the likelihood is conditional on them. NUTS runs on its analytic gradient.
+- **Stationarity:** α, β and γ/2 are sampled together with the slack 1 − persistence as a point of a simplex. So every coefficient is positive and Σα + Σβ + γ/2 < 1.
+- **The priors:** the simplex is Dirichlet(a, ..., a), with a = `dirichlet` (1: uniform over the covariance-stationary region). ω is exponential with mean var(y), ν − 2 exponential with mean 100 (as Ardia's bayesGARCH), and μ ~ N(ȳ, (2.5 s_y)²).
+- **The volatility:** `bayes_garch_volatility(&fit)` gives the draws of σ_t over the sample (S x n).
+- **Forecasts:** `bayes_garch_forecast(&fit, h)` gives the draws of σ_{n+1} .. σ_{n+h} and of the returns, simulated forward per posterior draw. Their quantiles are a value at risk that includes the parameter uncertainty.
+
+**The DAX.** Daily log returns in % of the DAX, 1991 to 1998 (R's EuStockMarkets, 1859 returns). A GARCH(1,1) with Student t errors (8.8 s):
+
+```odin
+fit, _ := by.bayes_garch(returns, 1, 1, {dist = .Student_T})
+defer by.bayes_garch_destroy(&fit)
+sigma, next := by.bayes_garch_forecast(&fit, 10)      // S x 10 each
+```
+
+| | posterior mean [95%] | maximum likelihood (analytics) |
+|---|---|---|
+| ω | 0.027 [0.012, 0.051] | 0.022 |
+| α | 0.088 [0.057, 0.125] | 0.079 |
+| β | 0.891 [0.844, 0.929] | 0.904 |
+| ν | 6.19 [4.70, 8.26] | 6.02 |
+| persistence α + β | 0.978 [0.953, 0.997] | 0.983 |
+
+What the fit says:
+- **Volatility is persistent:** a shock to the variance halves in about 30 days. The persistence has most of its posterior mass near, but below, 1.
+- **The tails are heavy:** ν ≈ 6 puts more mass in the tails than a normal distribution.
+- **The next day:** σ is 1.65% [1.50, 1.81]. The 1% quantile of the predictive draws is a return of −3.94%, and −4.28% ten days out, as volatility drifts back to its long-run level.
+- **Leverage:** with `gjr = true`, γ = 0.071 [0.015, 0.140], and α falls to 0.061. So falling prices raise the variance more than rising ones.
 
 ## 21. Gaussian processes
 
@@ -3471,6 +3544,14 @@ The interval integrals evaluate the noncentral t density far in its tails, where
 
 The predictions for new rows with fitted, unknown and null subjects are the same as by hand. The counterfactual design of `glm_design_new` is the hand-built one. `bayes_glm_df_test` checks these, the names by columns and `ok = false` for invalid input.
 
+**ARMA and GARCH models:**
+- **ARMA likelihood:** 15 points of AR(2), ARMA(2,1), ARMA(1,1), ARIMA(1,1,1) and MA(2) models of R's LakeHuron and lh agree with statsmodels 0.13.5's `ARIMA` (stationary start) within 1.5e-14. The gradients agree with Richardson-extrapolated differences within 5e-10.
+- **GARCH likelihood:** on the DAX's daily log returns, GARCH(1,1), Student t, GJR, GARCH(2,1) and GJR(1,2) models at three points each agree with analytics' GARCH likelihood within 4e-16. The gradients agree within 6e-9. The exception is the derivative by μ in the GJR models, where the indicator 1[y_t − μ < 0] makes the likelihood kink as a residual crosses 0, so finite differences are only first-order accurate there (within 2e-6).
+- **Posteriors:** against importance sampling with 1 million draws in numpy with the same priors (LakeHuron's AR(2) likelihood in closed form, a Kalman filter for lh, the GARCH recursion over draws), NUTS is within 4.5 Monte Carlo errors. That holds for LakeHuron's AR(2), its forecasts 1 to 3 years ahead (with predictive sds within 1%), lh's ARMA(1,1), and the DAX's GARCH(1,1) with Student t errors, including its persistence and σ of the next day. For the GARCH reference, the proposal was adapted in four rounds to an effective sample size of 271 000.
+- **Consistency:** the forecast σ_{n+1} equals the recursion from the volatility draws, the one-step log densities sum to the likelihood, and an ARIMA(1,1,0)'s forecasts undo the differencing.
+
+`bayes_timeseries_more_test` checks these and `ok = false` for invalid input.
+
 **More GLM families, censoring and log densities:**
 - **Likelihoods:** 11 models on real data (veteran survival times right-censored and coarsened to months, Affairs left-censored at 0, bioChemists' counts, GasolineYield's proportions) at the maximum-likelihood estimates and two other points. They agree within 3e-11 with scipy's densities and tail probabilities, and statsmodels' `ZeroInflatedPoisson`, `ZeroInflatedNegativeBinomialP` and `BetaModel` agree with those. The gradients agree with Richardson-extrapolated central differences within 2e-6.
 - **Maximum likelihood:** L-BFGS on these likelihoods finds the references' estimates within 3e-6 and their maximum log likelihood within 9e-10. Affairs' tobit model matches the published `AER::tobit` estimates to their 4 digits, and GasolineYield's φ and temperature effect betareg's.
@@ -3805,6 +3886,13 @@ The `plot` package draws them:
 | `bayes_changepoints(y, model: Cp_Model, options = Changepoint_Options{}, allocator)` | `(Bayes_Changepoints, ok)`: `log_evidence`, `prob`, `expected_count`, `count`, `map_changes`, `mean`, `sd`; free with `bayes_changepoints_destroy` |
 | `bocpd(y, model, options = Bocpd_Options{}, allocator)` | `(Bocpd_Result, ok)`: `p_new`, `map_run`, `mean_run`, `log_predictive`, `forecast_mean`, `forecast_sd`, `log_evidence`; free with `bocpd_destroy` |
 | `bocpd_run_lengths(&res, t)` | P(R_t = r \| y_0..y_t), r = 1, 2, ... (with `keep_run_lengths`) |
+| `bayes_arma(y, p, q, options = Arma_Options{}, allocator)` | `(Bayes_Arma, ok)`: `draws` (μ, σ, φ, θ at `mean_index`, `sigma_index`, `ar_index`, `ma_index`), `summary`, `log_lik` (one-step-ahead), `sample`; free with `bayes_arma_destroy` |
+| `bayes_arma_forecast(&fit, h, allocator)` | S x h draws of the next values on the original scale |
+| `bayes_arma_model`, `bayes_arma_log_density`, `bayes_arma_log_likelihood` | the model alone, its `Log_Density` (data: `^Bayes_Arma_Model`), the exact log likelihood |
+| `bayes_garch(y, p, q, options = Garch_Options{}, allocator)` | `(Bayes_Garch, ok)`: `draws` (μ, ω, α, β, γ, ν at `mean_index`, `omega_index`, `alpha_index`, `beta_index`, `gamma_index`, `nu_index`), `summary`, `log_lik`, `sample`; free with `bayes_garch_destroy` |
+| `bayes_garch_volatility(&fit, allocator)` | S x n draws of σ_t |
+| `bayes_garch_forecast(&fit, h, allocator)` | `(sigma, y)`: S x h draws each |
+| `bayes_garch_model`, `bayes_garch_log_density`, `bayes_garch_log_likelihood` | the model alone, its `Log_Density` (data: `^Bayes_Garch_Model`), the log likelihood |
 
 | Type | Fields |
 |---|---|
@@ -3814,6 +3902,8 @@ The `plot` package draws them:
 | `Cp_Model` | `family` (`.Normal`, `.Poisson`, `.Bernoulli`), `normal` (`Normal_Inverse_Gamma`), `rate` (`st.Gamma`), `prob` (`st.Beta`), `hazard` |
 | `Changepoint_Options` | `max_count` (10; -1 skips the count distribution) |
 | `Bocpd_Options` | `max_run` (0 = exact), `keep_run_lengths` |
+| `Arma_Options` | `d`, `no_mean`, `prior_mean`, `prior_sigma`, `pacf_shape` (1), `sample` |
+| `Garch_Options` | `gjr`, `dist` (`.Normal`, `.Student_T`), `no_mean`, `prior_mean`, `prior_omega`, `prior_df` (of ν − 2), `dirichlet` (1), `sample` |
 
 ### Gaussian processes
 
