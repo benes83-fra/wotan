@@ -14,6 +14,7 @@ The `bayes` package holds Bayesian inference in closed form:
   - the regularized horseshoe for many predictors;
   - smooth terms of a covariate: penalized splines and Hilbert-space approximate Gaussian processes, as brms's `s()` and `gp()`;
   - distributional regression: predictors of σ, φ or the shape, as brms's `sigma ~ ...`.
+  - several continuous responses at once (multivariate regression), with their residual correlations, group-level effects correlated across responses and missing responses, as brms's `mvbind(...)`;
   - average predictions, comparisons and slopes on the scale of the data, as R's marginaleffects;
   - models from DataFrame columns, with factors, interactions and grouping columns by name;
   - the likelihood on the threads for large data, and fits saved to files and loaded again.
@@ -1915,6 +1916,74 @@ college, _ := by.bayes_glm_avg_comparison_at(&fit, x0, x1)
 - **On the probability scale** the effect of young children still differs. Each child lowers the probability of working by 0.336 [0.240, 0.429] for women without college and by 0.248 [0.166, 0.326] for those with it: the latter work more often, nearer the probability's upper end, where the logistic curve is flatter. For these slopes, `model_matrix_new` shifts k5 by ±h/2 and `rows` picks each group.
 - **College** raises the probability of working by 0.219 [0.148, 0.286], close to the model without the interaction.
 
+### Several responses: multivariate regression
+
+Several continuous outcomes of the same units, such as two exam scores of each student, are often correlated beyond what the predictors explain. `bayes_mvreg(y, r, xs, options)` models the r responses jointly, as brms's `mvbind(y1, y2) ~ ...` with residual correlations. y is n x r, row-major:
+
+    y_i = (y_i1 .. y_ir) ~ N_r(μ_i, Σ),   μ_ik = α_k + Σ_j β_kj x_kij + (the group-level effects of response k),   Σ = diag(σ) Ω diag(σ)
+
+The parts of the model:
+- **Each response** has its own intercept, slopes and residual sd σ_k. `xs` holds the predictors: one `Mvreg_X{x, p}` shared by all responses, or one per response (seemingly unrelated regressions).
+- **The residual correlations** Ω have an LKJ(η) prior on their Cholesky factor, as brms (`lkj_rescor`, default 1: uniform over correlation matrices). `no_rescor = true` makes the residuals independent.
+- **`family = .Student_T`** is the multivariate t, with one ν for all responses: a row that is an outlier is one in all its responses.
+- **Group-level terms** (`groups`, `terms` with `Mvreg_Group_Term`) give every response a varying intercept and varying slopes. By default the effects of all responses form one vector per group, with one correlation matrix (brms's `(1 | p | school)` in every formula). The correlation between a school's effects on two scores is then part of the posterior. `separate = true` gives each response its own correlation matrix (brms's `(1 | school)`).
+- **Missing responses** are NaN in y. A row's likelihood is the density of its observed responses, so a row with one score missing still informs the other. `bayes_mvreg_impute(&fit)` draws the missing values from their distribution given the row's observed responses, draw by draw. Every row needs at least one observed response.
+- **The priors** are `bayes_glm`'s Gaussian defaults, response by response: the intercepts N(ȳ_k, (2.5 s_k)²), the slopes N(0, (2.5 s_k / sd(x_kj))²), and σ_k and the τ of response k exponential with mean s_k, where s_k is the sd of response k's observed values. `prior`, `prior_intercept`, `prior_sigma`, `prior_tau`, `prior_df` and `lkj` replace them, as in `bayes_glm`.
+
+The draws hold, per response, its intercept (for the uncentred predictors) and slopes from `coef_index[k]`, then σ_1 .. σ_r (`sigma_index`), the residual correlations (`rescor_index`), ν (`nu_index`), and per term its τ, correlations and effects (`terms`, as in `bayes_glm`). With one response the model is `bayes_glm`'s Gaussian or Student t model, with the same log density.
+
+**GCSE scores.** mlmRev's Gcsemv, Goldstein's classic example of a multivariate multilevel model: the written paper and coursework scores (out of 100) of 1905 students in 73 schools, with 202 written and 180 coursework scores missing. Both scores, by gender, with school intercepts correlated across the two:
+
+```odin
+df := imp.csv_load("Gcsemv.csv")                 // school, student, gender, written, course
+fit, design, ok := by.bayes_mvreg_from_df(&df, {"written", "course"}, {"gender"}, {groups = "school"})
+defer {by.bayes_mvreg_destroy(&fit); by.mvreg_design_destroy(&design)}
+names := by.bayes_mvreg_param_names(&fit, design = &design)
+// b_written_Intercept, b_written_gender[T.M], b_course_Intercept, b_course_gender[T.M],
+// sigma_written, sigma_course, rescor__written__course,
+// sd_school__written_Intercept, sd_school__course_Intercept,
+// cor_school__written_Intercept__course_Intercept, r_school__written[20920,Intercept], ...
+```
+
+`bayes_mvreg_from_df` takes the responses as numeric columns, where a null is a missing score. The predictors are `stats.model_matrix` terms, shared or per response (`Mvreg_Df_Options.predictors`). Groups and varying slopes are named by column, as in `bayes_glm_from_df`. The fit takes 7.3 s, with no divergences and R-hat at most 1.008 for the 156 parameters:
+
+| | posterior mean [95%] | maximum likelihood |
+|---|---|---|
+| girls' written score (intercept) | 46.5 [44.7, 48.4] | 46.5 |
+| boys minus girls, written | 2.5 [1.4, 3.6] | 2.5 |
+| girls' coursework score | 76.4 [74.1, 78.8] | 76.4 |
+| boys minus girls, coursework | -6.7 [-8.1, -5.5] | -6.8 |
+| student-level sd σ: written, coursework | 11.2, 13.4 | 11.2, 13.4 |
+| student-level correlation | 0.485 [0.446, 0.523] | 0.486 |
+| school-level sd τ: written, coursework | 7.0 [5.8, 8.5], 8.9 [7.3, 10.8] | 6.8, 8.7 |
+| school-level correlation | 0.40 [0.16, 0.61] | 0.42 |
+
+The maximum-likelihood column integrates the school effects out (numpy). What the fit shows:
+- **Gender:** girls score 2.5 points lower on the written paper and 6.7 points higher on coursework.
+- **The two scores go together:** a student who does well on one tends to do well on the other, beyond gender and school (correlation 0.49). Schools strong in one tend to be strong in the other (0.40).
+- **The school sds** are a little above their maximum-likelihood values, because their posteriors are skewed to the right and the mean is not the mode.
+
+**Comparing models.** `fit.log_lik` holds each row's log density of its observed responses, so `loo` compares models of the same rows:
+
+| model | elpd_loo difference |
+|---|---|
+| correlated school effects (above) | 0 |
+| separate school effects (`terms = {{groups = "school", separate = true}}`) | -1.8 ± 1.7 |
+| also independent residuals (`no_rescor = true`): two separate regressions | -206.3 ± 19.6 |
+
+The residual correlation matters a great deal for prediction, and the correlation of the school effects hardly at all.
+
+**Missing scores.** The 180 students without a coursework score get imputed scores averaging 71.5, below the observed mean of 73.4. Their written scores (45.2 on average, against 46.4) and their schools point lower, and the correlations carry that over. An analysis of the complete rows alone would lose them. The first student, with 23 on the written paper, gets a coursework score of 51.3 [27.3, 75.5].
+
+**Predictions.** A new girl in a new school, drawn with `bayes_mvreg_predict` (gender[T.M] = 0, group -1):
+
+```odin
+y_rep, _ := by.bayes_mvreg_predict(&fit, {{x = {0}, p = 1}}, {groups = {{-1}}})   // S x 1 x 2
+defer delete(y_rep)
+```
+
+Her written score is 46.3 [21.2, 71.5] and her coursework score 76.3 [44.4, 108.2]. The two draws correlate at 0.46, through the school and the student. The upper end exceeds 100: the normal model knows nothing of the scale's ceiling. `bayes_mvreg_mean` gives the expected scores μ without the residuals. `mvreg_design_new(&design, &new_df)` builds the predictors and groups of new rows from a DataFrame: a known school keeps its effects, and an unknown or null one is a new school.
+
 ### Large data and saved fits
 
 **The likelihood on the threads.** From 1024 observations (`by.glm_parallel_min`), `bayes_glm` splits the rows of its likelihood into 64 fixed chunks. The chunks run on the threads, and their sums are added in chunk order. Inside NUTS each chain gets its share of the threads (section 12). The draws are the same with any number of threads. Below 1024 rows the rows are added in order on one thread, as before. Times for 4 x 300 iterations on synthetic data with 5 predictors and 100 groups, on an 8-core machine with 16 threads:
@@ -3552,6 +3621,17 @@ The predictions for new rows with fitted, unknown and null subjects are the same
 
 `bayes_timeseries_more_test` checks these and `ok = false` for invalid input.
 
+**Multivariate regression:**
+- **Log densities:** 8 models at three points each agree within 9e-15 with an independent reference: scipy's multivariate normal and t log densities of every row's observed responses, scipy's priors, and the LKJ density with the Jacobian of Stan's correlation transform from torch autograd. The models are airquality's log ozone and solar radiation with their real missing values (Gaussian, multivariate t, other predictors per response, independent residuals), Gcsemv (school intercepts correlated across the two scores; intercepts and slopes with the multivariate t; separate terms) and iris with three responses and every prior option. The gradients agree with Richardson-extrapolated differences within 3e-8.
+- **One response:** the log density and gradient are `bayes_glm`'s within 6e-15 (Gaussian and Student t, with a varying intercept and slope).
+- **Posteriors:** the reference is importance sampling with 1 million draws in numpy, with the same priors and a proposal adapted in four rounds (effective sample sizes 570 000 to 610 000). For Gcsemv it integrates the school effects out, school by school (Woodbury's identity), and gives the conditional means of the effects. NUTS is within 1.7 Monte Carlo errors, and its sds within 4%:
+  - **airquality, Gaussian and multivariate t:** the coefficients, σ, the residual correlation and ν, and the imputed values of four missing cells;
+  - **Gcsemv:** the 10 hyperparameters and the effects of three schools.
+- **Consistency:** the pointwise log likelihood sums to the likelihood. The expected responses equal the draws by hand. The predictive residuals are centred and correlated as the residual correlation.
+- **DataFrame input:** `bayes_mvreg_from_df` gives the draws of `bayes_mvreg` on the same arrays bit for bit, names the parameters as brms, and maps new rows' schools (known, unknown, null).
+
+`bayes_mvreg_test` checks these and `ok = false` for invalid input.
+
 **More GLM families, censoring and log densities:**
 - **Likelihoods:** 11 models on real data (veteran survival times right-censored and coarsened to months, Affairs left-censored at 0, bioChemists' counts, GasolineYield's proportions) at the maximum-likelihood estimates and two other points. They agree within 3e-11 with scipy's densities and tail probabilities, and statsmodels' `ZeroInflatedPoisson`, `ZeroInflatedNegativeBinomialP` and `BetaModel` agree with those. The gradients agree with Richardson-extrapolated central differences within 2e-6.
 - **Maximum likelihood:** L-BFGS on these likelihoods finds the references' estimates within 3e-6 and their maximum log likelihood within 9e-10. Affairs' tobit model matches the published `AER::tobit` estimates to their 4 digits, and GasolineYield's φ and temperature effect betareg's.
@@ -3767,6 +3847,17 @@ Each returns `(log_bf, ok)`: the natural log of BF₁₀, the alternative over t
 | `bayes_glm_param_names(&fit, allocator)` | `[]string` after brms (Intercept, b[j], sigma / phi / shape, hu or zi, sd_t[a], cor_t[a,b], r_t[g,a], s_k_...); delete each and the slice |
 | `bayes_glm_draws_frame(&fit, allocator)` | the natural draws as a `core.DataFrame` with those names |
 | `glm_parallel_min` | package variable: from this many rows (1024) the likelihood runs in chunks on the threads |
+| `bayes_mvreg(y, r, xs, options = {}, allocator)` | `(Bayes_Mvreg, ok)`: r responses (n x r, row-major, NaN = missing) on predictors shared or per response, by NUTS; free with `bayes_mvreg_destroy` |
+| `bayes_mvreg_model(y, r, xs, options, allocator)` | `(Bayes_Mvreg_Model, ok)`: the model alone; free with `bayes_mvreg_model_destroy` |
+| `bayes_mvreg_log_density` | its `Log_Density` (data: `^Bayes_Mvreg_Model`), for `sample`, `laplace`, `bridge_sampling` |
+| `bayes_mvreg_log_likelihood(&model, x)` | the log likelihood at internal parameters x |
+| `bayes_mvreg_predict(&fit, xs, new = {}, allocator)` | `(y_rep, ok)`: S x m x r draws of new rows' responses |
+| `bayes_mvreg_mean(&fit, xs, new = {}, allocator)` | `(mu, ok)`: S x m x r expected responses |
+| `bayes_mvreg_impute(&fit, allocator)` | `(draws, cells)`: S x (missing values) draws given each row's observed responses; cells are row * r + response |
+| `bayes_mvreg_from_df(&df, responses, predictors, df_options = {}, options = {}, allocator)` | `(Bayes_Mvreg, Mvreg_Design, ok)`: the model from columns; free the design with `mvreg_design_destroy` |
+| `mvreg_design_new(&design, &df, set = nil, allocator)` | `(xs, Mvreg_New_Data, rows, ok)`: other rows for predictions; free with `mvreg_new_destroy(xs, &new)` and `delete(rows)` |
+| `bayes_mvreg_param_names(&fit, allocator, design = nil)` | `[]string` after brms (b_y1_Intercept, sigma_y1, rescor__y1__y2, sd_t__y1_Intercept, cor_t__..., r_t__y1[g,Intercept]) |
+| `bayes_mvreg_draws_frame(&fit, allocator, design = nil)` | the natural draws as a `core.DataFrame` with those names |
 
 | Type | Fields |
 |---|---|
@@ -3785,6 +3876,14 @@ Each returns `(log_bf, ok)`: the natural log of BF₁₀, the alternative over t
 | `Glm_Effect_Options` | `rows` (nil: all), `link`, `no_groups`, `ratio`, `step` (slopes; 0: 1e-4 sd), `prob` (0.95) |
 | `Glm_Effect` | `outputs` (1; categorical K, or K-1 on the link scale), `draws` (S x outputs), `summary` (`Draws_Summary` per output) |
 | `Bayes_Glm_Options` | `trials`, `offset`, `groups`, `terms`, `prior`, `prior_intercept`, `prior_sigma`, `prior_aux`, `prior_zi` (`st.Beta`), `zi_x`, `zi_p`, `prior_zi_coef`, `aux_x`, `aux_p`, `prior_aux_coef`, `censoring`, `y_upper`, `prior_df`, `prior_tau`, `lkj`, `smooths`, `prior_smooth_sd`, `prior_lengthscale`, `categories`, `sample` (`Sample_Options`) |
+| `Mvreg_Family` | `.Gaussian`, `.Student_T` (the multivariate t) |
+| `Mvreg_X` | `x` (n x p, row-major, without the intercept), `p` |
+| `Mvreg_Group_Term` | `groups` (0 .. G-1 per row), `no_intercept`, `slopes` (the same column of every response's predictors), `separate` (no correlations across responses) |
+| `Bayes_Mvreg_Options` | `family`, `groups`, `terms`, `no_rescor`, `prior`, `prior_intercept`, `prior_sigma`, `prior_tau`, `prior_df`, `lkj_rescor`, `lkj`, `sample` (`Sample_Options`) |
+| `Mvreg_New_Data` | `groups`: per term, a fitted group, a shared new one (≥ G) or -1 (a new one of its own) per row |
+| `Mvreg_Term_Index` | `tau`, `cor` (-1 for one coefficient), `u` (group-major), `d`, `n_groups`, `response` and `column` (-1: intercept) per coefficient, `user_term` |
+| `Mvreg_Df_Options` | `predictors` (per response; nil: shared), `groups`, `terms` (`Mvreg_Df_Term`: `groups`, `no_intercept`, `slopes` by design column name, `separate`), `design` (`stats.Model_Matrix_Options`) |
+| `Mvreg_Design` | `x` (one `stats.Model_Matrix`, or one per response), `responses`, `rows`, `group_columns`, `group_labels` |
 
 ### Predictive checks, model weights and decisions
 
