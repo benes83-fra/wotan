@@ -1,6 +1,7 @@
 package bayes
 
 import w "../core"
+import la "../linalg"
 import st "../stats"
 import "../util"
 import "core:fmt"
@@ -240,37 +241,12 @@ bayes_mvreg_model :: proc(
 			ym[k], ysd[k] = mk, math.sqrt(ss / f64(len(col) - 1))
 		}
 	}
-	// priors
-	coef_ok :: proc(c: Coef_Prior) -> bool {
-		switch c.kind {
-		case .Default, .Flat:
-			return true
-		case .Normal:
-			return c.scale > 0 && _finite1(c.scale) && _finite1(c.loc)
-		case .Student_T:
-			return(
-				c.scale > 0 &&
-				_finite1(c.scale) &&
-				_finite1(c.loc) &&
-				c.df > 0 &&
-				_finite1(c.df) \
-			)
-		case .Horseshoe:
-			return false
-		}
-		return false
-	}
-	if !coef_ok(o.prior) || !coef_ok(o.prior_intercept) {return}
-	scale_ok :: proc(s: Scale_Prior) -> bool {
-		if s.scale == 0 && s.kind != .Improper_Uniform && s.kind != .Jeffreys {return true}
-		if s.kind == .Jeffreys {return false}
-		return _scale_prior_ok(s, false)
-	}
-	if !scale_ok(o.prior_sigma) || !scale_ok(o.prior_tau) || !scale_ok(o.prior_df) {return}
-	resolve :: proc(s: Scale_Prior, default_: Scale_Prior) -> Scale_Prior {
-		if s.scale == 0 && s.kind != .Improper_Uniform {return default_}
-		return s
-	}
+	// priors (the horseshoe is not supported)
+	if !_coef_prior_ok(o.prior, false) || !_coef_prior_ok(o.prior_intercept, false) {return}
+	_, ok_s := _scale_prior_resolve(o.prior_sigma, {})
+	_, ok_t := _scale_prior_resolve(o.prior_tau, {})
+	prior_df, ok_d := _scale_prior_resolve(o.prior_df, {kind = .Gamma, df = 2, scale = 10})
+	if !ok_s || !ok_t || !ok_d {return}
 	lkj_r := o.lkj_rescor if o.lkj_rescor != 0 else 1
 	lkj := o.lkj if o.lkj != 0 else 1
 	if !(lkj_r > 0) || !_finite1(lkj_r) || !(lkj > 0) || !_finite1(lkj) {return}
@@ -278,7 +254,7 @@ bayes_mvreg_model :: proc(
 	m.n, m.r, m.family, m.allocator = n, r, o.family, allocator
 	m.lkj_rescor, m.lkj = lkj_r, lkj
 	m.prior = o.prior
-	m.prior_df = resolve(o.prior_df, {kind = .Gamma, df = 2, scale = 10})
+	m.prior_df = prior_df
 	m.y = make([]f64, n * r, allocator)
 	copy(m.y, y)
 	m.y_mean = make([]f64, r, allocator)
@@ -296,8 +272,14 @@ bayes_mvreg_model :: proc(
 				scale = 2.5 * ysd[k],
 			}}
 		m.prior_intercept[k] = pi
-		m.prior_sigma[k] = resolve(o.prior_sigma, {kind = .Exponential, scale = ysd[k]})
-		m.prior_tau[k] = resolve(o.prior_tau, {kind = .Exponential, scale = ysd[k]})
+		m.prior_sigma[k], _ = _scale_prior_resolve(
+			o.prior_sigma,
+			{kind = .Exponential, scale = ysd[k]},
+		)
+		m.prior_tau[k], _ = _scale_prior_resolve(
+			o.prior_tau,
+			{kind = .Exponential, scale = ysd[k]},
+		)
 	}
 	// the predictors, centred
 	m.p = make([]int, r, allocator)
@@ -427,6 +409,7 @@ _Mv_State :: struct {
 	sigma:      []f64,
 	L:          []f64, // r x r: the residual correlations' Cholesky factor
 	A:          []f64, // r x r: diag(σ) L, Σ = A Aᵀ
+	Sig:        []f64, // r x r: Σ
 	nu:         f64,
 	tau, Lt, U: [][]f64, // per term: d, d x d, G x d
 	chol:       [][]f64, // per pattern: the Cholesky factor of Σ_OO
@@ -474,7 +457,8 @@ _mv_state :: proc(m: ^Bayes_Mvreg_Model, x: []f64, allocator: mem.Allocator) -> 
 		}
 	}
 	// Σ = A Aᵀ, and per pattern the factor and inverse of Σ_OO
-	Sig := make([]f64, r * r, allocator)
+	s.Sig = make([]f64, r * r, allocator)
+	Sig := s.Sig
 	for a in 0 ..< r {
 		for b in 0 ..= a {
 			v := 0.0
@@ -493,12 +477,13 @@ _mv_state :: proc(m: ^Bayes_Mvreg_Model, x: []f64, allocator: mem.Allocator) -> 
 		mo := len(obs)
 		C := make([]f64, mo * mo, allocator)
 		for a in 0 ..< mo {for b in 0 ..< mo {C[a * mo + b] = Sig[obs[a] * r + obs[b]]}}
-		if !_mv_chol(C, mo) {
+		if !la.chol_factor(C, mo) {
 			s.ok = false
 			return
 		}
 		s.chol[pi] = C
-		s.inv[pi] = _mv_chol_inverse(C, mo, allocator)
+		s.inv[pi] = make([]f64, mo * mo, allocator)
+		la.chol_inverse(C, mo, s.inv[pi])
 		logdet := 0.0
 		for a in 0 ..< mo {logdet += 2 * math.ln(C[a * mo + a])}
 		fm := f64(mo)
@@ -519,56 +504,14 @@ _mv_state :: proc(m: ^Bayes_Mvreg_Model, x: []f64, allocator: mem.Allocator) -> 
 	return s
 }
 
-// the lower Cholesky factor of the m x m matrix a, in place (the upper
-// triangle set to 0); false unless positive definite
-@(private = "file")
-_mv_chol :: proc(a: []f64, m: int) -> bool {
-	for i in 0 ..< m {
-		for j in 0 ..= i {
-			s := a[i * m + j]
-			for k in 0 ..< j {s -= a[i * m + k] * a[j * m + k]}
-			if i == j {
-				if !(s > 0) || !_finite1(s) {return false}
-				a[i * m + i] = math.sqrt(s)
-			} else {
-				a[i * m + j] = s / a[j * m + j]
-			}
-		}
-		for j in i + 1 ..< m {a[i * m + j] = 0}
-	}
-	return true
-}
-
-// (L Lᵀ)⁻¹ from the lower factor L (m x m)
-@(private = "file")
-_mv_chol_inverse :: proc(L: []f64, m: int, allocator: mem.Allocator) -> []f64 {
-	inv := make([]f64, m * m, allocator)
-	col := make([]f64, m, context.temp_allocator)
-	defer delete(col, context.temp_allocator)
-	for c in 0 ..< m {
-		for &v in col {v = 0}
-		col[c] = 1
-		_mv_solve(L, m, col)
-		for a in 0 ..< m {inv[a * m + c] = col[a]}
-	}
-	return inv
-}
-
-// v ← (L Lᵀ)⁻¹ v, returning |L⁻¹ v|² of the v given
+// v ← (L Lᵀ)⁻¹ v for the lower factor L (m x m), returning |L⁻¹ v|² of
+// the v given
 @(private = "file")
 _mv_solve :: proc(L: []f64, m: int, v: []f64) -> f64 {
+	la.lower_solve(L, m, v)
 	q := 0.0
-	for a in 0 ..< m {
-		s := v[a]
-		for b in 0 ..< a {s -= L[a * m + b] * v[b]}
-		v[a] = s / L[a * m + a]
-		q += v[a] * v[a]
-	}
-	for a := m - 1; a >= 0; a -= 1 {
-		s := v[a]
-		for b in a + 1 ..< m {s -= L[b * m + a] * v[b]}
-		v[a] = s / L[a * m + a]
-	}
+	for x in v {q += x * x}
+	la.lower_t_solve(L, m, v)
 	return q
 }
 
@@ -1026,10 +969,10 @@ _mv_layout :: proc(fit: ^Bayes_Mvreg) {
 	fit.q = q
 }
 
-// the correlations of the Cholesky factor L (d x d) in the order (1,0),
-// (2,0), (2,1), ...
-@(private = "file")
-_mv_cor_out :: proc(L: []f64, d: int, out: []f64) {
+// the correlations of the Cholesky factor L (d x d) of a correlation
+// matrix, in the order (1,0), (2,0), (2,1), ...
+@(private)
+_chol_cor_out :: proc(L: []f64, d: int, out: []f64) {
 	kk := 0
 	for a in 1 ..< d {
 		for b in 0 ..< a {
@@ -1072,11 +1015,11 @@ _mv_finish :: proc(fit: ^Bayes_Mvreg) {
 				out[c] = b[0] - shift
 				out[fit.sigma_index + k] = s.sigma[k]
 			}
-			if fit.rescor_index >= 0 {_mv_cor_out(s.L, r, out[fit.rescor_index:])}
+			if fit.rescor_index >= 0 {_chol_cor_out(s.L, r, out[fit.rescor_index:])}
 			if fit.nu_index >= 0 {out[fit.nu_index] = s.nu}
 			for t, ti in fit.terms {
 				for aa in 0 ..< t.d {out[t.tau + aa] = s.tau[ti][aa]}
-				if t.cor >= 0 {_mv_cor_out(s.Lt[ti], t.d, out[t.cor:])}
+				if t.cor >= 0 {_chol_cor_out(s.Lt[ti], t.d, out[t.cor:])}
 				copy(out[t.u:t.u + t.n_groups * t.d], s.U[ti])
 			}
 			ll := fit.log_lik[sd * m.n:(sd + 1) * m.n]
@@ -1138,20 +1081,7 @@ _mv_simulate :: proc(
 	u_new := make([][]f64, nt, ta)
 	for &t, ti in fit.terms {
 		gs := new.groups[t.user_term] if t.user_term < len(new.groups) else nil
-		G := t.n_groups
-		slot[ti] = make([]int, m_rows, ta)
-		max_g := G - 1
-		for i in 0 ..< m_rows {max_g = max(max_g, gs[i] if gs != nil else -1)}
-		n_new[ti] = max_g - G + 1
-		for i in 0 ..< m_rows {
-			g := gs[i] if gs != nil else -1
-			if g < 0 {
-				slot[ti][i] = G + n_new[ti]
-				n_new[ti] += 1
-			} else {
-				slot[ti][i] = g
-			}
-		}
+		slot[ti], n_new[ti] = _new_group_slots(gs, t.n_groups, m_rows, ta)
 		u_new[ti] = make([]f64, n_new[ti] * t.d, ta)
 	}
 	mu := make([]f64, r, ta)
@@ -1167,7 +1097,15 @@ _mv_simulate :: proc(
 			}
 			for g in 0 ..< n_new[ti] {_term_new_effect(&gi, d, u_new[ti][g * t.d:(g + 1) * t.d])}
 		}
-		if noise {_mv_draw_chol(fit, d, L)}
+		if noise {
+			// the residual correlations' Cholesky factor, from the sampler's draw
+			for &v in L {v = 0}
+			for k in 0 ..< r {L[k * r + k] = 1}
+			if mod.cor_first >= 0 {
+				x := fit.sample.samples[s * mod.dim:(s + 1) * mod.dim]
+				_cholesky_corr_constrain(x[mod.cor_first:mod.cor_first + r * (r - 1) / 2], r, L)
+			}
+		}
 		for i in 0 ..< m_rows {
 			for k in 0 ..< r {
 				xd := xk(xs, k)
@@ -1209,31 +1147,6 @@ _mv_simulate :: proc(
 		}
 	}
 	return out
-}
-
-// the Cholesky factor (r x r) of a draw's residual correlation matrix
-@(private = "file")
-_mv_draw_chol :: proc(fit: ^Bayes_Mvreg, d: []f64, L: []f64) {
-	r := fit.model.r
-	for &v in L {v = 0}
-	for k in 0 ..< r {L[k * r + k] = 1}
-	if fit.rescor_index < 0 {return}
-	kk := 0
-	for a in 1 ..< r {
-		for b in 0 ..< a {
-			L[a * r + b] = d[fit.rescor_index + kk]
-			L[b * r + a] = d[fit.rescor_index + kk]
-			kk += 1
-		}
-	}
-	for a in 0 ..< r {
-		for b in 0 ..= a {
-			s := L[a * r + b]
-			for c in 0 ..< b {s -= L[a * r + c] * L[b * r + c]}
-			L[a * r + b] = math.sqrt(max(s, 0)) if a == b else s / L[b * r + b]
-		}
-		for b in a + 1 ..< r {L[a * r + b] = 0}
-	}
 }
 
 // checks the new rows' predictors and groups; returns their number
@@ -1327,56 +1240,62 @@ bayes_mvreg_impute :: proc(
 	if nc == 0 {return}
 	w.TEMP_GUARD(ignore = w.is_temp_allocator(allocator))
 	ta := context.temp_allocator
+	// per pattern: the missing responses, and per draw the Cholesky factor
+	// of their conditional covariance Σ_MM - Σ_MO Σ_OO⁻¹ Σ_OM
+	np := len(m.patterns)
+	miss := make([][]int, np, ta)
+	cond := make([][]f64, np, ta)
+	for obs, pi in m.patterns {
+		miss[pi] = make([]int, r - len(obs), ta)
+		nm := 0
+		for k in 0 ..< r {
+			if !slice.contains(obs, k) {
+				miss[pi][nm] = k
+				nm += 1
+			}
+		}
+		cond[pi] = make([]f64, nm * nm, ta)
+	}
 	mu := make([]f64, r, ta)
-	Sig := make([]f64, r * r, ta)
-	cond := make([]f64, r * r, ta)
 	v := make([]f64, r, ta)
 	z := make([]f64, r, ta)
-	miss := make([]int, r, ta)
 	for s in 0 ..< S {
 		x := fit.sample.samples[s * m.dim:(s + 1) * m.dim]
 		w.TEMP_GUARD()
 		stt := _mv_state(m, x, context.temp_allocator)
-		if !stt.ok {
+		ok := stt.ok
+		Sig := stt.Sig
+		for obs, pi in m.patterns {
+			if !ok {break}
+			mo, nm := len(obs), len(miss[pi])
+			if nm == 0 {continue}
+			inv := stt.inv[pi]
+			for ka, a in miss[pi] {
+				for kb, b in miss[pi] {
+					t := Sig[ka * r + kb]
+					for c in 0 ..< mo {
+						sc := 0.0
+						for e in 0 ..< mo {sc += inv[c * mo + e] * Sig[obs[e] * r + kb]}
+						t -= Sig[ka * r + obs[c]] * sc
+					}
+					cond[pi][a * nm + b] = t
+				}
+			}
+			ok = la.chol_factor(cond[pi], nm)
+		}
+		if !ok {
 			for c in 0 ..< nc {draws[s * nc + c] = math.nan_f64()}
 			continue
-		}
-		for a in 0 ..< r {
-			for b in 0 ..< r {
-				t := 0.0
-				for c in 0 ..= min(a, b) {t += stt.A[a * r + c] * stt.A[b * r + c]}
-				Sig[a * r + b] = t
-			}
 		}
 		ci := 0
 		for i in 0 ..< n {
 			pi := m.pattern[i]
-			obs := m.patterns[pi]
-			mo := len(obs)
-			if mo == r {continue}
-			nm := 0
-			for k in 0 ..< r {
-				if math.is_nan(m.y[i * r + k]) {
-					miss[nm] = k
-					nm += 1
-				}
-			}
+			obs, ms := m.patterns[pi], miss[pi]
+			mo, nm := len(obs), len(ms)
+			if nm == 0 {continue}
 			_mv_mu(m, &stt, i, mu)
 			for k, a in obs {v[a] = m.y[i * r + k] - mu[k]}
 			q := _mv_solve(stt.chol[pi], mo, v[:mo]) // Σ_OO⁻¹ residual
-			// mean μ_M + Σ_MO Σ_OO⁻¹ r_O, covariance Σ_MM - Σ_MO Σ_OO⁻¹ Σ_OM
-			inv := stt.inv[pi]
-			for a in 0 ..< nm {
-				ka := miss[a]
-				for b in 0 ..< nm {
-					kb := miss[b]
-					t := Sig[ka * r + kb]
-					for c in 0 ..< mo {
-						for e in 0 ..< mo {t -= Sig[ka * r + obs[c]] * inv[c * mo + e] * Sig[obs[e] * r + kb]}
-					}
-					cond[a * nm + b] = t
-				}
-			}
 			scale := 1.0
 			if m.family == .Student_T {
 				nu := stt.nu
@@ -1386,14 +1305,14 @@ bayes_mvreg_impute :: proc(
 					math.sqrt((nu + q) / (nu + fm)) *
 					math.sqrt((nu + fm) / st.chi_squared_random(st.Chi_Squared{nu + fm}))
 			}
-			_mv_chol(cond[:nm * nm], nm)
 			for a in 0 ..< nm {z[a] = st.normal_random(st.STANDARD_NORMAL)}
-			for a in 0 ..< nm {
-				ka := miss[a]
+			// μ_M + Σ_MO Σ_OO⁻¹ r_O plus the conditional residual
+			L := cond[pi]
+			for ka, a in ms {
 				t := mu[ka]
 				for c in 0 ..< mo {t += Sig[ka * r + obs[c]] * v[c]}
 				e := 0.0
-				for b in 0 ..= a {e += cond[a * nm + b] * z[b]}
+				for b in 0 ..= a {e += L[a * nm + b] * z[b]}
 				draws[s * nc + ci + a] = t + e * scale
 			}
 			ci += nm
@@ -1493,17 +1412,9 @@ bayes_mvreg_from_df :: proc(
 	// every column whose nulls drop a row: predictors and groups
 	req := make([dynamic]string, 0, ta)
 	for s in d.design.required {append(&req, s)}
-	add_vars :: proc(req: ^[dynamic]string, terms: []string) {
-		for t in terms {
-			for part in strings.split_multi(t, {"*", ":"}, context.temp_allocator) {
-				nm := strings.trim_space(part)
-				if nm != "" && !slice.contains(req[:], nm) {append(req, nm)}
-			}
-		}
-	}
 	plist := make([][]string, r, ta)
 	for k in 0 ..< r {plist[k] = d.predictors[k] if d.predictors != nil else predictors}
-	for pl in plist {add_vars(&req, pl)}
+	for pl in plist {_df_add_vars(&req, pl)}
 	term_spec := make([dynamic]Mvreg_Df_Term, 0, ta)
 	if d.groups != "" {append(&term_spec, Mvreg_Df_Term{groups = d.groups})}
 	for t in d.terms {append(&term_spec, t)}
@@ -1570,21 +1481,8 @@ bayes_mvreg_from_df :: proc(
 	terms := make([]Mvreg_Group_Term, nt, ta)
 	for t, ti in term_spec {
 		design.group_columns[ti] = strings.clone(t.groups, allocator)
-		codes, labels := st.factor_codes(df, t.groups, ta) or_return
-		remap := make([]int, len(labels), ta)
-		for &v in remap {v = -1}
-		for row in rows {remap[codes[row]] = 0}
-		used := make([dynamic]string, 0, ta)
-		for &v, l in remap {
-			if v == 0 {
-				v = len(used)
-				append(&used, labels[l])
-			}
-		}
-		g := make([]int, n, ta)
-		for row, i in rows {g[i] = remap[codes[row]]}
-		design.group_labels[ti] = make([]string, len(used), allocator)
-		for l, k in used {design.group_labels[ti][k] = strings.clone(l, allocator)}
+		g: []int
+		g, design.group_labels[ti] = _df_groups(df, t.groups, rows, allocator) or_return
 		sl := make([]int, len(t.slopes), ta)
 		for name, k in t.slopes {
 			j, found := slice.linear_search(design.x[0].names, name)
@@ -1654,27 +1552,18 @@ mvreg_design_new :: proc(
 	xs = make([]Mvreg_X, nx, allocator)
 	for k in 0 ..< nx {
 		p := design.x[k].p
-		out := make([]f64, m * p, allocator)
-		j := 0
-		for row, i in pr[k] {
-			for j < m && kept[j] < row {j += 1}
-			if j < m && kept[j] == row {copy(out[j * p:(j + 1) * p], px[k][i * p:(i + 1) * p])}
-		}
-		xs[k] = {out, p}
+		xs[k] = {_df_pick(px[k], p, pr[k], kept[:], allocator), p}
 	}
 	nt := len(design.group_columns)
 	new.groups = make([][]int, nt, allocator)
 	for name, t in design.group_columns {
-		new.groups[t] = make([]int, m, allocator)
-		codes, labels := st.factor_codes(df, name, ta) or_return
-		G := len(design.group_labels[t])
-		next := G
-		idx := make([]int, len(labels), ta)
-		for l, k in labels {
-			j, found := slice.linear_search(design.group_labels[t], l)
-			if found {idx[k] = j} else {idx[k] = next; next += 1}
-		}
-		for row, i in kept {new.groups[t][i] = idx[codes[row]] if codes[row] >= 0 else -1}
+		new.groups[t] = _df_new_groups(
+			df,
+			name,
+			design.group_labels[t],
+			kept[:],
+			allocator,
+		) or_return
 	}
 	rows = make([]int, m, allocator)
 	copy(rows, kept[:])

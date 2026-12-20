@@ -409,37 +409,10 @@ bayes_glm_model :: proc(
 		ym, sy = lm, math.sqrt(lss / f64(n - 1))
 	}
 	// priors
-	coef_ok :: proc(c: Coef_Prior, horseshoe_ok: bool) -> bool {
-		switch c.kind {
-		case .Default, .Flat:
-			return true
-		case .Normal:
-			return c.scale > 0 && _finite1(c.scale) && _finite1(c.loc)
-		case .Student_T:
-			return(
-				c.scale > 0 &&
-				_finite1(c.scale) &&
-				_finite1(c.loc) &&
-				c.df > 0 &&
-				_finite1(c.df) \
-			)
-		case .Horseshoe:
-			for v in ([5]f64{c.scale, c.df, c.global_df, c.slab_df, c.slab_scale}) {
-				if !(v >= 0) || !_finite1(v) {return false}
-			}
-			return horseshoe_ok
-		}
-		return false
-	}
+	coef_ok :: _coef_prior_ok
 	if !coef_ok(o.prior, p > 0) || !coef_ok(o.prior_intercept, false) {return}
 	if !coef_ok(o.prior_zi_coef, false) || !coef_ok(o.prior_aux_coef, false) {return}
-	scale_prior :: proc(s: Scale_Prior, default_: Scale_Prior) -> (Scale_Prior, bool) {
-		if s.scale == 0 &&
-		   s.kind != .Improper_Uniform &&
-		   s.kind != .Jeffreys {return default_, true}
-		if s.kind == .Jeffreys {return s, false}
-		return s, _scale_prior_ok(s, false)
-	}
+	scale_prior :: _scale_prior_resolve
 	ps, oks := scale_prior(o.prior_sigma, {kind = .Exponential, scale = sy})
 	pt, okt := scale_prior(o.prior_tau, {kind = .Exponential, scale = sy})
 	vague := family == .Beta || family == .Weibull
@@ -665,6 +638,36 @@ _glm_log_const :: proc(m: ^Bayes_Glm_Model, i: int) -> f64 {
 	case .Student_T, .Ordinal, .Beta, .Categorical:
 	}
 	return 0
+}
+
+// whether a coefficient prior's parameters are valid (the horseshoe only
+// where horseshoe_ok)
+@(private)
+_coef_prior_ok :: proc(c: Coef_Prior, horseshoe_ok: bool) -> bool {
+	switch c.kind {
+	case .Default, .Flat:
+		return true
+	case .Normal:
+		return c.scale > 0 && _finite1(c.scale) && _finite1(c.loc)
+	case .Student_T:
+		return c.scale > 0 && _finite1(c.scale) && _finite1(c.loc) && c.df > 0 && _finite1(c.df)
+	case .Horseshoe:
+		for v in ([5]f64{c.scale, c.df, c.global_df, c.slab_df, c.slab_scale}) {
+			if !(v >= 0) || !_finite1(v) {return false}
+		}
+		return horseshoe_ok
+	}
+	return false
+}
+
+// a scale prior with scale 0 (the zero value; not Improper_Uniform) as the
+// default given, and whether it is valid (Jeffreys is not, outside
+// bayes_meta)
+@(private)
+_scale_prior_resolve :: proc(s: Scale_Prior, default_: Scale_Prior) -> (Scale_Prior, bool) {
+	if s.scale == 0 && s.kind != .Improper_Uniform && s.kind != .Jeffreys {return default_, true}
+	if s.kind == .Jeffreys {return s, false}
+	return s, _scale_prior_ok(s, false)
 }
 
 // log density and its derivative of a coefficient prior
@@ -2092,15 +2095,7 @@ _glm_natural :: proc(
 		d := t.d
 		L := s.L[ti]
 		for a in 0 ..< d {out[t.tau + a] = s.tau[ti][a]}
-		kk := 0
-		for a in 1 ..< d {
-			for b in 0 ..< a {
-				r := 0.0
-				for c in 0 ..= b {r += L[a * d + c] * L[b * d + c]}
-				out[t.cor + kk] = r
-				kk += 1
-			}
-		}
+		if t.cor >= 0 {_chol_cor_out(L, d, out[t.cor:])}
 		copy(out[t.u:t.u + t.n_groups * d], s.U[ti])
 	}
 	for ix, k in fit.smooths {

@@ -141,20 +141,7 @@ _glm_simulate :: proc(
 		ut := ti / nb // the user's term (categorical: one copy per linear predictor)
 		gs :=
 			new.groups if ut == 0 else (new.more_groups[ut - 1] if ut - 1 < len(new.more_groups) else nil)
-		G := t.n_groups
-		slot[ti] = make([]int, m, ta)
-		max_g := G - 1
-		for i in 0 ..< m {max_g = max(max_g, gs[i] if gs != nil else -1)}
-		n_new[ti] = max_g - G + 1
-		for i in 0 ..< m {
-			g := gs[i] if gs != nil else -1
-			if g < 0 {
-				slot[ti][i] = G + n_new[ti]
-				n_new[ti] += 1
-			} else {
-				slot[ti][i] = g
-			}
-		}
+		slot[ti], n_new[ti] = _new_group_slots(gs, t.n_groups, m, ta)
 		u_new[ti] = make([]f64, n_new[ti] * t.d, ta)
 	}
 	xr := make([]f64, p, ta)
@@ -727,4 +714,26 @@ sbc :: proc(
 		res.p_value[j] = st.chi_squared_sf(st.Chi_Squared{f64(B - 1)}, x2) if B > 1 else 1
 	}
 	return res, true
+}
+
+// Every new row's group slot for a term with G fitted groups: a fitted
+// group keeps its index, new groups (≥ G) keep theirs, and each -1 row (or
+// every row when gs is nil) gets a new slot of its own after them; n_new
+// is the number of new slots (indices G .. G + n_new - 1)
+@(private)
+_new_group_slots :: proc(gs: []int, G, m: int, allocator: mem.Allocator) -> (slot: []int, n_new: int) {
+	slot = make([]int, m, allocator)
+	max_g := G - 1
+	for i in 0 ..< m {max_g = max(max_g, gs[i] if gs != nil else -1)}
+	n_new = max_g - G + 1
+	for i in 0 ..< m {
+		g := gs[i] if gs != nil else -1
+		if g < 0 {
+			slot[i] = G + n_new
+			n_new += 1
+		} else {
+			slot[i] = g
+		}
+	}
+	return
 }

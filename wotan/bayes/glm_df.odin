@@ -126,17 +126,9 @@ bayes_glm_from_df :: proc(
 	req := make([dynamic]string, 0, ta)
 	append(&req, response)
 	for s in d.design.required {append(&req, s)}
-	add_vars :: proc(req: ^[dynamic]string, terms: []string) {
-		for t in terms {
-			for part in strings.split_multi(t, {"*", ":"}, context.temp_allocator) {
-				nm := strings.trim_space(part)
-				if nm != "" && !slice.contains(req[:], nm) {append(req, nm)}
-			}
-		}
-	}
-	add_vars(&req, predictors)
-	add_vars(&req, d.zi)
-	add_vars(&req, d.aux)
+	_df_add_vars(&req, predictors)
+	_df_add_vars(&req, d.zi)
+	_df_add_vars(&req, d.aux)
 	term_spec := make([dynamic]Glm_Df_Term, 0, ta)
 	if d.groups != "" {append(&term_spec, Glm_Df_Term{groups = d.groups})}
 	for t in d.terms {append(&term_spec, t)}
@@ -228,22 +220,8 @@ bayes_glm_from_df :: proc(
 	terms := make([]Glm_Group_Term, nt, ta)
 	for t, ti in term_spec {
 		design.group_columns[ti] = strings.clone(t.groups, allocator)
-		codes, labels := st.factor_codes(df, t.groups, ta) or_return
-		// indices 0, 1, ... of the labels present in the rows used
-		remap := make([]int, len(labels), ta)
-		for &v in remap {v = -1}
-		for r in rows {remap[codes[r]] = 0}
-		used := make([dynamic]string, 0, ta)
-		for &v, l in remap {
-			if v == 0 {
-				v = len(used)
-				append(&used, labels[l])
-			}
-		}
-		g := make([]int, n, ta)
-		for r, i in rows {g[i] = remap[codes[r]]}
-		design.group_labels[ti] = make([]string, len(used), allocator)
-		for l, k in used {design.group_labels[ti][k] = strings.clone(l, allocator)}
+		g: []int
+		g, design.group_labels[ti] = _df_groups(df, t.groups, rows, allocator) or_return
 		sl := make([]int, len(t.slopes), ta)
 		for name, k in t.slopes {
 			j, found := slice.linear_search(design.x.names, name)
@@ -396,14 +374,7 @@ glm_design_new :: proc(
 	if fitted_rows && len(kept) != len(design.rows) {return}
 	m := len(kept)
 	pick :: proc(pt: Part, kept: []int, a: mem.Allocator) -> []f64 {
-		out := make([]f64, len(kept) * pt.p, a)
-		k := 0
-		for r, i in pt.rows {
-			for k < len(kept) && kept[k] < r {k += 1}
-			if k < len(kept) &&
-			   kept[k] == r {copy(out[k * pt.p:(k + 1) * pt.p], pt.x[i * pt.p:(i + 1) * pt.p])}
-		}
-		return out
+		return _df_pick(pt.x, pt.p, pt.rows, kept, a)
 	}
 	x = pick(parts[0], kept[:], allocator)
 	pi := 1
@@ -433,16 +404,7 @@ glm_design_new :: proc(
 	nt := len(design.group_columns)
 	gs := make([][]int, nt, allocator)
 	for name, t in design.group_columns {
-		gs[t] = make([]int, m, allocator)
-		codes, labels := st.factor_codes(df, name, ta) or_return
-		G := len(design.group_labels[t])
-		next := G
-		idx := make([]int, len(labels), ta)
-		for l, k in labels {
-			j, found := slice.linear_search(design.group_labels[t], l)
-			if found {idx[k] = j} else {idx[k] = next; next += 1}
-		}
-		for r, i in kept {gs[t][i] = idx[codes[r]] if codes[r] >= 0 else -1}
+		gs[t] = _df_new_groups(df, name, design.group_labels[t], kept[:], allocator) or_return
 	}
 	if nt > 0 {
 		new.groups = gs[0]
@@ -476,4 +438,88 @@ _df_column :: proc(df: ^w.DataFrame, name: string) -> (c: ^w.Column, ok: bool) {
 	idx, found := df.name_to_index[name]
 	if !found {return nil, false}
 	return &df.columns[idx], true
+}
+
+// adds the variables of model terms ("a", "a:b", "a*b") to req, each once
+@(private)
+_df_add_vars :: proc(req: ^[dynamic]string, terms: []string) {
+	for t in terms {
+		for part in strings.split_multi(t, {"*", ":"}, context.temp_allocator) {
+			nm := strings.trim_space(part)
+			if nm != "" && !slice.contains(req[:], nm) {append(req, nm)}
+		}
+	}
+}
+
+// The groups 0 .. G-1 of the DataFrame rows `rows` of a grouping column,
+// numbering only the labels present in those rows (in sorted label order),
+// and those labels: g in the temp allocator, the labels (slice and strings)
+// in allocator
+@(private)
+_df_groups :: proc(
+	df: ^w.DataFrame,
+	name: string,
+	rows: []int,
+	allocator: mem.Allocator,
+) -> (
+	g: []int,
+	labels: []string,
+	ok: bool,
+) {
+	ta := context.temp_allocator
+	codes, all := st.factor_codes(df, name, ta) or_return
+	remap := make([]int, len(all), ta)
+	for &v in remap {v = -1}
+	for r in rows {remap[codes[r]] = 0}
+	n_used := 0
+	for &v in remap {
+		if v == 0 {
+			v = n_used
+			n_used += 1
+		}
+	}
+	g = make([]int, len(rows), ta)
+	for r, i in rows {g[i] = remap[codes[r]]}
+	labels = make([]string, n_used, allocator)
+	for v, l in remap {if v >= 0 {labels[v] = strings.clone(all[l], allocator)}}
+	return g, labels, true
+}
+
+// New rows' groups by label against a fit's labels: a fitted label keeps
+// its index, unknown labels share new indices from G on, nulls are -1
+@(private)
+_df_new_groups :: proc(
+	df: ^w.DataFrame,
+	name: string,
+	fitted: []string,
+	rows: []int,
+	allocator: mem.Allocator,
+) -> (
+	g: []int,
+	ok: bool,
+) {
+	ta := context.temp_allocator
+	codes, labels := st.factor_codes(df, name, ta) or_return
+	next := len(fitted)
+	idx := make([]int, len(labels), ta)
+	for l, k in labels {
+		j, found := slice.linear_search(fitted, l)
+		if found {idx[k] = j} else {idx[k] = next; next += 1}
+	}
+	g = make([]int, len(rows), allocator)
+	for r, i in rows {g[i] = idx[codes[r]] if codes[r] >= 0 else -1}
+	return g, true
+}
+
+// The rows of a design x (p columns, one row per DataFrame row in prow,
+// ascending) that are in kept (ascending), as a len(kept) x p array
+@(private)
+_df_pick :: proc(x: []f64, p: int, prow: []int, kept: []int, allocator: mem.Allocator) -> []f64 {
+	out := make([]f64, len(kept) * p, allocator)
+	k := 0
+	for r, i in prow {
+		for k < len(kept) && kept[k] < r {k += 1}
+		if k < len(kept) && kept[k] == r {copy(out[k * p:(k + 1) * p], x[i * p:(i + 1) * p])}
+	}
+	return out
 }

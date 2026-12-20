@@ -1945,21 +1945,21 @@ names := by.bayes_mvreg_param_names(&fit, design = &design)
 // cor_school__written_Intercept__course_Intercept, r_school__written[20920,Intercept], ...
 ```
 
-`bayes_mvreg_from_df` takes the responses as numeric columns, where a null is a missing score. The predictors are `stats.model_matrix` terms, shared or per response (`Mvreg_Df_Options.predictors`). Groups and varying slopes are named by column, as in `bayes_glm_from_df`. The fit takes 7.3 s, with no divergences and R-hat at most 1.008 for the 156 parameters:
+`bayes_mvreg_from_df` takes the responses as numeric columns, where a null is a missing score. The predictors are `stats.model_matrix` terms, shared or per response (`Mvreg_Df_Options.predictors`). Groups and varying slopes are named by column, as in `bayes_glm_from_df`. The fit takes 6.5 s, with no divergences and R-hat at most 1.014 for the 156 parameters:
 
 | | posterior mean [95%] | maximum likelihood |
 |---|---|---|
-| girls' written score (intercept) | 46.5 [44.7, 48.4] | 46.5 |
+| girls' written score (intercept) | 46.5 [44.6, 48.3] | 46.5 |
 | boys minus girls, written | 2.5 [1.4, 3.6] | 2.5 |
-| girls' coursework score | 76.4 [74.1, 78.8] | 76.4 |
-| boys minus girls, coursework | -6.7 [-8.1, -5.5] | -6.8 |
+| girls' coursework score | 76.3 [73.9, 78.6] | 76.4 |
+| boys minus girls, coursework | -6.8 [-8.1, -5.4] | -6.8 |
 | student-level sd σ: written, coursework | 11.2, 13.4 | 11.2, 13.4 |
-| student-level correlation | 0.485 [0.446, 0.523] | 0.486 |
-| school-level sd τ: written, coursework | 7.0 [5.8, 8.5], 8.9 [7.3, 10.8] | 6.8, 8.7 |
-| school-level correlation | 0.40 [0.16, 0.61] | 0.42 |
+| student-level correlation | 0.485 [0.448, 0.523] | 0.486 |
+| school-level sd τ: written, coursework | 7.0 [5.7, 8.6], 8.9 [7.3, 10.9] | 6.8, 8.7 |
+| school-level correlation | 0.40 [0.16, 0.62] | 0.42 |
 
 The maximum-likelihood column integrates the school effects out (numpy). What the fit shows:
-- **Gender:** girls score 2.5 points lower on the written paper and 6.7 points higher on coursework.
+- **Gender:** girls score 2.5 points lower on the written paper and 6.8 points higher on coursework.
 - **The two scores go together:** a student who does well on one tends to do well on the other, beyond gender and school (correlation 0.49). Schools strong in one tend to be strong in the other (0.40).
 - **The school sds** are a little above their maximum-likelihood values, because their posteriors are skewed to the right and the mean is not the mode.
 
@@ -1968,12 +1968,12 @@ The maximum-likelihood column integrates the school effects out (numpy). What th
 | model | elpd_loo difference |
 |---|---|
 | correlated school effects (above) | 0 |
-| separate school effects (`terms = {{groups = "school", separate = true}}`) | -1.8 ± 1.7 |
-| also independent residuals (`no_rescor = true`): two separate regressions | -206.3 ± 19.6 |
+| separate school effects (`terms = {{groups = "school", separate = true}}`) | -0.7 ± 1.6 |
+| also independent residuals (`no_rescor = true`): two separate regressions | -205.0 ± 19.6 |
 
 The residual correlation matters a great deal for prediction, and the correlation of the school effects hardly at all.
 
-**Missing scores.** The 180 students without a coursework score get imputed scores averaging 71.5, below the observed mean of 73.4. Their written scores (45.2 on average, against 46.4) and their schools point lower, and the correlations carry that over. An analysis of the complete rows alone would lose them. The first student, with 23 on the written paper, gets a coursework score of 51.3 [27.3, 75.5].
+**Missing scores.** The 180 students without a coursework score get imputed scores averaging 71.5, below the observed mean of 73.4. Their written scores (45.2 on average, against 46.4) and their schools point lower, and the correlations carry that over. An analysis of the complete rows alone would lose them. The first student, with 23 on the written paper, gets a coursework score of 51.2 [27.2, 75.7].
 
 **Predictions.** A new girl in a new school, drawn with `bayes_mvreg_predict` (gender[T.M] = 0, group -1):
 
@@ -1982,7 +1982,7 @@ y_rep, _ := by.bayes_mvreg_predict(&fit, {{x = {0}, p = 1}}, {groups = {{-1}}}) 
 defer delete(y_rep)
 ```
 
-Her written score is 46.3 [21.2, 71.5] and her coursework score 76.3 [44.4, 108.2]. The two draws correlate at 0.46, through the school and the student. The upper end exceeds 100: the normal model knows nothing of the scale's ceiling. `bayes_mvreg_mean` gives the expected scores μ without the residuals. `mvreg_design_new(&design, &new_df)` builds the predictors and groups of new rows from a DataFrame: a known school keeps its effects, and an unknown or null one is a new school.
+Her written score is 46.2 [21.1, 71.5] and her coursework score 76.2 [44.0, 107.8]. The two draws correlate at 0.45, through the school and the student. The upper end exceeds 100: the normal model knows nothing of the scale's ceiling. `bayes_mvreg_mean` gives the expected scores μ without the residuals. `mvreg_design_new(&design, &new_df)` builds the predictors and groups of new rows from a DataFrame: a known school keeps its effects, and an unknown or null one is a new school.
 
 ### Large data and saved fits
 
@@ -3624,7 +3624,7 @@ The predictions for new rows with fitted, unknown and null subjects are the same
 **Multivariate regression:**
 - **Log densities:** 8 models at three points each agree within 9e-15 with an independent reference: scipy's multivariate normal and t log densities of every row's observed responses, scipy's priors, and the LKJ density with the Jacobian of Stan's correlation transform from torch autograd. The models are airquality's log ozone and solar radiation with their real missing values (Gaussian, multivariate t, other predictors per response, independent residuals), Gcsemv (school intercepts correlated across the two scores; intercepts and slopes with the multivariate t; separate terms) and iris with three responses and every prior option. The gradients agree with Richardson-extrapolated differences within 3e-8.
 - **One response:** the log density and gradient are `bayes_glm`'s within 6e-15 (Gaussian and Student t, with a varying intercept and slope).
-- **Posteriors:** the reference is importance sampling with 1 million draws in numpy, with the same priors and a proposal adapted in four rounds (effective sample sizes 570 000 to 610 000). For Gcsemv it integrates the school effects out, school by school (Woodbury's identity), and gives the conditional means of the effects. NUTS is within 1.7 Monte Carlo errors, and its sds within 4%:
+- **Posteriors:** the reference is importance sampling with 1 million draws in numpy, with the same priors and a proposal adapted in four rounds (effective sample sizes 570 000 to 610 000). For Gcsemv it integrates the school effects out, school by school (Woodbury's identity), and gives the conditional means of the effects. NUTS is within 2.0 Monte Carlo errors, and its sds within 5%:
   - **airquality, Gaussian and multivariate t:** the coefficients, σ, the residual correlation and ν, and the imputed values of four missing cells;
   - **Gcsemv:** the 10 hyperparameters and the effects of three schools.
 - **Consistency:** the pointwise log likelihood sums to the likelihood. The expected responses equal the draws by hand. The predictive residuals are centred and correlated as the residual correlation.
