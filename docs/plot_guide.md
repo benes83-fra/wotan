@@ -65,7 +65,7 @@ Each procedure returns `true` once the file is written. It returns `false` if th
 - `bins <= 0`;
 - `len(data) != rows · cols`.
 
-The last twelve take the draws, replicated data and diagnostics of the `bayes` package; the [Bayesian statistics guide](bayes_guide.md), sections 12 and 18, shows them in use.
+The last twelve take the draws, replicated data and diagnostics of the `bayes` package; the [Bayesian statistics guide](bayes_guide.md), sections 12 and 19, shows them in use.
 
 ## 2. Configuration
 

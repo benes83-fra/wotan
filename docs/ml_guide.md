@@ -1093,7 +1093,7 @@ The species differ in the shape and orientation of their clouds, not only in the
 - `gmm_aic` and `gmm_n_parameters`.
 - `gmm_sample(&g, n)`: n draws and the component of each.
 
-The fits match scikit-learn's to 1e-12, and 30-digit arithmetic to 1e-14, in [`ml_mixture_reference_test.odin`](../tests/ml_mixture_reference_test.odin). For uncertainty about the parameters and the number of components, see the Bayesian mixtures in the [Bayesian statistics guide](bayes_guide.md#23-mixture-models).
+The fits match scikit-learn's to 1e-12, and 30-digit arithmetic to 1e-14, in [`ml_mixture_reference_test.odin`](../tests/ml_mixture_reference_test.odin). For uncertainty about the parameters and the number of components, see the Bayesian mixtures in the [Bayesian statistics guide](bayes_guide.md#24-mixture-models).
 
 ## 13. Preprocessing: scalers and encoders
 

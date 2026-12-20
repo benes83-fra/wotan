@@ -1,6 +1,6 @@
 # Bayesian statistics guide (`bayes`)
 
-The `bayes` package holds Bayesian inference in closed form:
+The `bayes` package does Bayesian inference, from conjugate models in closed form to models sampled by MCMC or approximated by optimization:
 - **Conjugate models:** the posterior, the predictive distribution of new data and the evidence (marginal likelihood) for binomial, Poisson, exponential, normal, multivariate normal and multinomial data.
 - **Credible intervals:** equal-tailed and highest-density intervals of distributions, and summaries of posterior draws.
 - **MCMC diagnostics:** the rank-normalized R-hat, bulk and tail effective sample sizes and Monte Carlo standard errors of chains of draws, as in R's posterior package and ArviZ.
@@ -8,26 +8,43 @@ The `bayes` package holds Bayesian inference in closed form:
 - **Approximation and model comparison:** the Laplace approximation, Pareto-smoothed importance sampling (PSIS), leave-one-out cross-validation (PSIS-LOO, with moment matching where the importance weights fail) and WAIC, as in R's loo package.
 - **Bayes factors:** the default Bayes factors of the t-test, correlation, proportion, contingency tables and linear regression, as in R's BayesFactor package, and bridge sampling of the evidence of any model from its posterior draws.
 - **Linear regression:** the conjugate normal-inverse-gamma linear model, and Bayesian model averaging over all subsets of predictors with g-priors, as in R's BAS package.
-- **Hierarchical models:** random-effects meta-analysis in closed form up to one integral, as R's bayesmeta. Bayesian GLMs sampled by NUTS, as R's rstanarm and brms:
+- **Meta-analysis and regression:** random-effects meta-analysis in closed form up to one integral, as R's bayesmeta. Bayesian GLMs sampled by NUTS, as R's rstanarm and brms:
   - Gaussian, Student t, binomial, Poisson, negative binomial, gamma, ordinal, categorical and beta families, survival times (exponential, Weibull, lognormal) with right-, left- and interval-censored observations, and zero-inflated and hurdle counts whose zero probability can depend on predictors;
   - varying intercepts and slopes with LKJ-correlated effects, for crossed and nested groupings;
   - the regularized horseshoe for many predictors;
   - smooth terms of a covariate: penalized splines and Hilbert-space approximate Gaussian processes, as brms's `s()` and `gp()`;
-  - distributional regression: predictors of σ, φ or the shape, as brms's `sigma ~ ...`.
+  - distributional regression: predictors of σ, φ or the shape, as brms's `sigma ~ ...`;
   - several continuous responses at once (multivariate regression), with their residual correlations, group-level effects correlated across responses and missing responses, as brms's `mvbind(...)`;
   - average predictions, comparisons and slopes on the scale of the data, as R's marginaleffects;
   - models from DataFrame columns, with factors, interactions and grouping columns by name;
   - the likelihood on the threads for large data, and fits saved to files and loaded again.
-- **Your own models:** constrained parameters (positive, bounded, simplexes, ordered vectors, Cholesky factors of correlation and covariance matrices), and log densities written with the tensor package's operations, whose gradients come from its automatic differentiation, for `sample`, `laplace` and `bridge_sampling`.
 - **Model checking and decisions:** posterior and prior predictive checks, LOO-PIT with simultaneous bands, the sampler's warnings (divergences, E-BFMI) and plots of the draws (intervals, pairs with divergences, energy, autocorrelation, Pareto k), prior and likelihood sensitivity by power-scaling (as R's priorsense, with moment matching), simulation-based calibration, K-fold cross-validation, stacking and pseudo-BMA+ model weights, regions of practical equivalence, exact A/B comparisons of proportions and rates, and the Bayesian bootstrap.
+- **Your own models:** constrained parameters (positive, bounded, simplexes, ordered vectors, Cholesky factors of correlation and covariance matrices), and log densities written with the tensor package's operations, whose gradients come from its automatic differentiation, for `sample`, `laplace` and `bridge_sampling`.
+- **Time series:** dynamic linear models (structural time series: trends, seasonals, regression effects) with the exact diffuse likelihood, sampled by NUTS with the states drawn by the simulation smoother; Bayesian change points, online (BOCPD) and as the exact offline posterior; stochastic volatility as a tensor model; ARIMA models with the exact likelihood and GARCH / GJR-GARCH models with normal or Student t errors, with forecasts.
 - **Gaussian processes:** regression with the exact marginal likelihood (squared exponential, Matérn, rational quadratic, periodic, linear and ARD kernels, sums of them, mean functions), type-II maximum likelihood or NUTS over the hyperparameters, binary classification by the Laplace approximation, sparse regression for many data points through inducing inputs (VFE and FITC), and latent GPs in tensor models through the tensor package's Cholesky factor.
 - **Variational inference:** Pathfinder and ADVI (mean-field and full-rank, deterministic or Stan's stochastic algorithm), normal approximations found by optimization, with their draws and the Pareto k̂ diagnostic; any model can use them as the `Variational` sampler.
 - **Mixture models:** finite and Dirichlet process mixtures of multivariate normals, sampled by collapsed Gibbs sampling, with summaries that do not depend on the labels (density, number of clusters, co-clustering), relabeling by Stephens' algorithm, and `lp_mixture` for mixtures in tensor models.
-- **Time series:** dynamic linear models (structural time series: trends, seasonals, regression effects) with the exact diffuse likelihood, sampled by NUTS with the states drawn by the simulation smoother; Bayesian change points, online (BOCPD) and as the exact offline posterior; stochastic volatility as a tensor model; ARIMA models with the exact likelihood and GARCH / GJR-GARCH models with normal or Student t errors, with forecasts.
 
 For the package at work on real data, from download to conclusions, see the [football example](e2e_football_guide.md): twenty Bundesliga seasons with a random-effects meta-analysis, Bayes factors, a hierarchical model sampled by NUTS, PSIS-LOO and posterior predictive simulation.
 
 The distributions it returns are those of the `stats` package. A posterior is an ordinary `st.Beta`, `st.Gamma` or `st.Scaled_T` value, so its density, tails, quantiles and draws are the procedures of the [statistics guide](stats_guide.md).
+
+## Where to start
+
+| Your question | Start with | Section |
+|---|---|---|
+| A rate, a proportion or a mean, with a prior in closed form | `binomial_posterior`, `poisson_posterior`, `normal_posterior`, ... | 2 to 8 |
+| Is there an effect? A Bayes factor for a t-test, correlation, proportion or table | `ttest_bf`, `correlation_bf`, `proportion_bf`, `contingency_bf` | 15 |
+| Regression with normal errors, or which predictors matter | `linear_posterior`, `regression_bma` | 16 |
+| Combining the estimates of several studies | `bayes_meta` | 17 |
+| Regression for counts, proportions, categories, survival times; groups and multilevel data; several responses | `bayes_glm`, `bayes_glm_from_df`, `bayes_mvreg` | 18 |
+| Does the model fit? Is the prior too strong? Which model predicts better? | `bayes_glm_replicate`, `ppc_stat`, `bayes_glm_powerscale`, `bayes_glm_loo`, `loo_compare` | 19, 14 |
+| A model the package does not have | `sample` with your log density, or a tensor model with automatic gradients | 12, 20 |
+| Trends and seasons, change points, volatility, ARMA and GARCH | `dlm`, `bayes_changepoints`, `bayes_arma`, `bayes_garch` | 21 |
+| A smooth unknown function | `gp`, or a smooth term in `bayes_glm` | 22, 18 |
+| Clusters and subpopulations | `bayes_mixture` | 24 |
+
+Whatever the model, the draws come with the same tools: the summaries of section 10, the convergence diagnostics of section 11 and LOO of section 14. Section 25 lists how each part was validated, and section 26 is the quick reference of every procedure.
 
 ## Contents
 
@@ -47,15 +64,16 @@ The distributions it returns are those of the `stats` package. A posterior is an
 14. [Comparing models by prediction: LOO and WAIC](#14-comparing-models-by-prediction-loo-and-waic)
 15. [Bayes factors for common tests](#15-bayes-factors-for-common-tests)
 16. [Linear regression and model averaging](#16-linear-regression-and-model-averaging)
-17. [Meta-analysis and Bayesian GLMs](#17-meta-analysis-and-bayesian-glms)
-18. [Checking models and making decisions](#18-checking-models-and-making-decisions)
-19. [Your own models: constraints and automatic differentiation](#19-your-own-models-constraints-and-automatic-differentiation)
-20. [Time series: state space models, change points and volatility](#20-time-series-state-space-models-change-points-and-volatility)
-21. [Gaussian processes](#21-gaussian-processes)
-22. [Variational inference](#22-variational-inference)
-23. [Mixture models](#23-mixture-models)
-24. [Accuracy and validation](#24-accuracy-and-validation)
-25. [Quick reference](#25-quick-reference)
+17. [Random-effects meta-analysis](#17-random-effects-meta-analysis)
+18. [Bayesian GLMs and multivariate regression](#18-bayesian-glms-and-multivariate-regression)
+19. [Checking models and making decisions](#19-checking-models-and-making-decisions)
+20. [Your own models: constraints and automatic differentiation](#20-your-own-models-constraints-and-automatic-differentiation)
+21. [Time series: state space models, change points and volatility](#21-time-series-state-space-models-change-points-and-volatility)
+22. [Gaussian processes](#22-gaussian-processes)
+23. [Variational inference](#23-variational-inference)
+24. [Mixture models](#24-mixture-models)
+25. [Accuracy and validation](#25-accuracy-and-validation)
+26. [Quick reference](#26-quick-reference)
 
 ## 1. Setup
 
@@ -68,10 +86,12 @@ import "core:math"
 
 The examples use real data from the German Weather Service's station at Potsdam (3987) and the Nile's annual flow at Aswan.
 
-Almost nothing allocates. The posteriors of the univariate models are values. The exceptions:
+The conjugate models of sections 2 to 8 hardly allocate: the posteriors of the univariate models are values. The exceptions:
 - the multivariate normal posterior, freed with `mv_normal_posterior_destroy`;
 - the multinomial posterior's `alpha`, freed with `delete`;
 - `st.sample`, `st.dirichlet_mean` and the other multivariate means of `stats`.
+
+Everything that samples allocates its draws, in `context.allocator` or the allocator passed to it. Every result type has its own `_destroy` procedure, named in the sections and the quick reference.
 
 Draws come from `context.random_generator`, so seed it for repeatable results:
 
@@ -513,7 +533,7 @@ Three samplers are available:
 | `.Metropolis` | random-walk Metropolis: Gaussian proposals with a covariance estimated during warmup, scaled to an acceptance rate of 0.234 (0.44 in one dimension) | log densities without gradients, a few parameters |
 | `.Slice` | Neal's slice sampler, one coordinate at a time, with stepping out and shrinkage; widths from the warmup draws | a few parameters, no tuning, no gradients |
 
-`.Variational` is not MCMC: it returns independent draws from a normal approximation (section 22).
+`.Variational` is not MCMC: it returns independent draws from a normal approximation (section 23).
 
 How NUTS works:
 - **Trajectories:** Hamiltonian trajectories are doubled until they turn back on themselves.
@@ -537,7 +557,7 @@ How NUTS works:
 - `metric` (`.Diagonal`) and `inv_metric`, the metric to start from (the identity);
 - `serial`, to run the chains one after another.
 
-**Where the chains start.** Without `init`, every coordinate of every chain starts uniform in (-`init_radius`, `init_radius`), (-2, 2) by default as in Stan. `init` starts every chain at the same point; `init_jitter` adds uniform(-j, j) noise to each coordinate of each chain. `inits` gives one start per chain, chains × dim values row by row: for example far-apart points you chose, or draws of a pilot fit or of `variational` (section 22).
+**Where the chains start.** Without `init`, every coordinate of every chain starts uniform in (-`init_radius`, `init_radius`), (-2, 2) by default as in Stan. `init` starts every chain at the same point; `init_jitter` adds uniform(-j, j) noise to each coordinate of each chain. `inits` gives one start per chain, chains × dim values row by row: for example far-apart points you chose, or draws of a pilot fit or of `variational` (section 23).
 
 Chains that start apart are what makes R-hat useful. A posterior with two equal modes at ±4 (sd 0.4), which NUTS cannot cross:
 - **One start for all chains** (`init = {-4}`): every chain stays at -4, R-hat is 1.002, and nothing hints at the second mode.
@@ -547,7 +567,7 @@ The models' own starts (`bayes_glm`, `gp`, `dlm`) put every chain at the same po
 
 **Chains run in parallel.** Each chain has its own generator, seeded from `context.random_generator`. So a seeded generator reproduces the draws exactly, with any number of threads.
 
-**Threads inside a chain.** A log density may run its own loops on the threads with `util.parallel_for`. Inside the parallel chains, each chain's loops get a share of the threads: with 16 threads and 4 chains, 4 each. `bayes_glm` does this from 1024 observations (section 17), and so does the exact GP likelihood from 256 points (section 21). `util.parallel_max_threads` caps the threads (1: everything on the calling thread). Such loops add their parts in a fixed order, so the draws stay the same with any number of threads.
+**Threads inside a chain.** A log density may run its own loops on the threads with `util.parallel_for`. Inside the parallel chains, each chain's loops get a share of the threads: with 16 threads and 4 chains, 4 each. `bayes_glm` does this from 1024 observations (section 18), and so does the exact GP likelihood from 256 points (section 22). `util.parallel_max_threads` caps the threads (1: everything on the calling thread). Such loops add their parts in a fixed order, so the draws stay the same with any number of threads.
 
 **The result.** `Sample_Result` holds:
 - the draws, `samples[(c * draws + i) * dim + j]` for chain c, draw i and coordinate j;
@@ -692,7 +712,7 @@ Both agree with the exact posterior: their means and standard deviations are wit
 
 ![UScrime: standardized slopes with their medians, 50% and 90% intervals](images/bayes_intervals_uscrime.png)
 
-For the horseshoe of section 17 the dense metric is slower, 236 against 391 effective draws per second. Its posterior is a set of funnels whose shape changes with the global scale, which no single metric fits.
+For the horseshoe of section 18 the dense metric is slower, 236 against 391 effective draws per second. Its posterior is a set of funnels whose shape changes with the global scale, which no single metric fits.
 
 ### Several modes and the evidence: sequential Monte Carlo
 
@@ -721,7 +741,7 @@ The runs are independent. Their spread gives the evidence's standard error and R
 - **NUTS from random starts:** each chain stays in the mode it finds. Here three chains of four settled in the mode at -4, so the draws give it 75% instead of 30%. R-hat is 1.53, which flags the problem but cannot fix it.
 - **SMC** (33 ms): the particles spread over both modes while β is small, and resampling keeps each mode's share. The mode at +4 gets 71.4% of the draws, R-hat is 1.000, and the log evidence is -3.306 ± 0.008 (exact -3.302).
 
-**The evidence.** `bayes_glm` takes `sampler = .SMC` (settings in `sample.smc`; runs default to `chains`, particles to `draws`), when every prior is proper. The fit then has `log_evidence` and `log_evidence_se`. `bayes_glm_smc_model` gives the model's prior, likelihood and prior draws for calling `smc` directly. On the bioChemists articles of section 17:
+**The evidence.** `bayes_glm` takes `sampler = .SMC` (settings in `sample.smc`; runs default to `chains`, particles to `draws`), when every prior is proper. The fit then has `log_evidence` and `log_evidence_se`. `bayes_glm_smc_model` gives the model's prior, likelihood and prior draws for calling `smc` directly. On the bioChemists articles of section 18:
 
 | model | SMC log evidence | time | bridge sampling of NUTS | time |
 |---|---|---|---|---|
@@ -906,7 +926,7 @@ There is a second finding: p_loo is 3.2 for a model with one parameter, and 5.6 
 An observation with a high k̂ is one the fit depends on: without it, the posterior moves so far that reweighting the draws by 1 / p(y_i | θ) no longer works. Its elpd_i is then unreliable, and so is the total. Usually only a few observations are affected, and refitting the model once per observation would fix them, at the cost of one fit each.
 
 Moment matching (Paananen, Piironen, Bürkner and Vehtari 2021; R's `loo_moment_match`) fixes them without refitting:
-- **Moving the draws:** the draws are moved towards the posterior without observation i by affine maps on the unconstrained scale. The maps match the weighted mean, then also the marginal variances, then the covariance, as in power-scaling's moment matching (section 18). A map is kept when it lowers k̂, until k̂ is at or below the threshold.
+- **Moving the draws:** the draws are moved towards the posterior without observation i by affine maps on the unconstrained scale. The maps match the weighted mean, then also the marginal variances, then the covariance, as in power-scaling's moment matching (section 19). A map is kept when it lowers k̂, until k̂ is at or below the threshold.
 - **The split step:** half of the draws are then moved by the combined map and half are kept. Weighting them against the mixture of the two makes the estimate consistent, even where the maps cannot reach the leave-one-out posterior exactly.
 
 Moving draws needs the model itself, not only its log likelihood at the draws. A `Loo_Model` holds the posterior's log density on the unconstrained scale (as for `sample`) and `log_lik_i(x, i, data)`, the log likelihood of one observation. For a `bayes_glm` fit, `bayes_glm_loo(&fit, moment_match = true)` does everything.
@@ -956,7 +976,7 @@ For your own models, call `loo_moment_match(model, upars, dim, n_obs)` with the 
 Things to know:
 - **Thread safety:** the model's functions run in parallel over the draws, so they must be safe to call from several threads.
 - **Cost:** each map costs one evaluation of the log density and of one observation's log likelihood per draw. If you already have the log likelihood matrix, pass it as `log_lik` (`bayes_glm_loo` passes `fit.log_lik`); otherwise it is evaluated from the model.
-- **Options:** `Loo_Mm_Options` sets the most maps per observation (`max_iter`, 30), the threshold (`k_threshold`, 0 = `pareto_k_threshold(S)`), and `no_cov` and `no_split` to skip the covariance map and the split step. Without the split step, the estimate is biased where the maps fall short. On the stack loss data of section 24 it was about 4 times further from the exact values.
+- **Options:** `Loo_Mm_Options` sets the most maps per observation (`max_iter`, 30), the threshold (`k_threshold`, 0 = `pareto_k_threshold(S)`), and `no_cov` and `no_split` to skip the covariance map and the split step. Without the split step, the estimate is biased where the maps fall short. On the stack loss data of section 25 it was about 4 times further from the exact values.
 
 ## 15. Bayes factors for common tests
 
@@ -1291,9 +1311,7 @@ res, _ := by.regression_bma(x, y, 15, options = {method = .Mc3})   // 20 000 ste
 
 In 0.15 s it visits about 6000 of the 32768 models and finds the same most probable model. Its inclusion probabilities are within 0.023 of the exact ones. `Bma_Options` sets the method, the number of steps and how many models the result lists (`top`, default 100; -1 lists all). MC3 draws from `context.random_generator`: a seeded generator repeats the result. Enumeration is identical with any number of threads.
 
-## 17. Meta-analysis and Bayesian GLMs
-
-### Random-effects meta-analysis
+## 17. Random-effects meta-analysis
 
 `bayes_meta(y, sigma, tau_prior, mu_prior)` combines k estimates y_i with standard errors σ_i in the normal-normal hierarchical model, as R's bayesmeta package:
 
@@ -1360,9 +1378,65 @@ m, _ := by.bayes_meta(log_rr, se, {kind = .Half_Normal, scale = 0.5}, {0, 4})
 - **Heterogeneity:** the Bayes factor for heterogeneity is e^57.8; the trials differ beyond doubt.
 - **The next trial:** its effect could lie anywhere from a strong benefit to a 68% increase. P(a new trial's risk ratio < 1) is 0.89.
 
-### Bayesian GLMs
+## 18. Bayesian GLMs and multivariate regression
 
-`bayes_glm(x, y, p, family, options)` fits a generalized linear model by NUTS (section 12) with the analytic gradient, as R's rstanarm and brms do with Stan. x is n x p, row-major, without the intercept column:
+`bayes_glm` is the package's regression model: one response on predictors, sampled by NUTS with an analytic gradient, as R's rstanarm and brms do with Stan. Its options add the parts of a model one at a time, and this section takes them in that order:
+
+| You have | Use | Subsection |
+|---|---|---|
+| a response and some predictors | `bayes_glm(x, y, p, family)` | A first model |
+| counts, proportions, ordered or unordered categories, survival times, values below a detection limit, excess zeros | `family`, `censoring`, `zi_x` | The families |
+| prior knowledge about the coefficients or scales | `prior`, `prior_intercept`, `prior_sigma`, ... | Priors |
+| repeated measures, groups, multilevel data | `groups`, `terms` | Group-level terms |
+| many predictors, few of them relevant | `prior = {kind = .Horseshoe}` | Many predictors |
+| a covariate that acts nonlinearly | `smooths` | Smooth terms |
+| a spread that changes with the predictors | `aux_x` | Distributional regression |
+| a DataFrame, with factors and interactions by name | `bayes_glm_from_df` | From a DataFrame |
+| effects on the scale of the data | `bayes_glm_avg_prediction`, `_comparison`, `_slope` | Average predictions |
+| several continuous responses of the same units | `bayes_mvreg` | Several responses |
+| many rows, or fits worth keeping | threads, `bayes_glm_save` | Large data and saved fits |
+
+Checking a fitted model is section 19, and comparing models by LOO is section 14.
+
+### A first model
+
+`bayes_glm(x, y, p, family, options)` fits a generalized linear model by NUTS (section 12):
+- **The data:** x is the n x p matrix of predictors, row-major, without a column of ones: the model has its own intercept. y holds the n responses as f64, counts and categories included.
+- **The model:** the linear predictor η = α + xβ goes through the family's link: identity for `.Gaussian`, logit for `.Binomial`, log for `.Poisson`. The other families follow below.
+- **The defaults:** weakly informative priors scaled to the data, and 4 chains of 1000 draws after 1000 warmup iterations. Options left at zero keep them.
+- **The fit:** a `Bayes_Glm` with the draws on the natural scale, a summary per parameter and the pointwise log likelihood. Free it with `bayes_glm_destroy`. `bayes_glm_mean(fit, x_new)` gives draws of the mean response at new predictors, and `summarize_draws` (section 10) turns any draws into a mean and intervals.
+
+**Challenger.** The O-rings of the 23 shuttle flights before 1986 failed more often in the cold. The night before the Challenger launch the forecast was 31 °F, far below any earlier launch:
+
+```odin
+fit, _ := by.bayes_glm(temperature, failed, 1, .Binomial)    // 4 x 1000 draws, 25 ms
+defer by.bayes_glm_destroy(&fit)
+p31 := by.bayes_glm_mean(fit, []f64{31})
+defer delete(p31)
+s, _ := by.summarize_draws(p31)
+```
+
+| Temperature | P(O-ring failure) [95%] |
+|---|---|
+| 70 °F | 0.24 [0.07, 0.45] |
+| 53 °F, the coldest earlier launch | 0.90 [0.52, 1.00] |
+| 31 °F | 0.985 [0.86, 1.00] |
+
+The temperature effect is -0.25 per °F [-0.49, -0.07] on the log-odds scale. Even the lower end of the interval at 31 °F means failure was more likely than not.
+
+**British doctors.** Doll and Hill's coronary deaths by age and smoking, with log person-years as offset:
+
+```odin
+fit, _ := by.bayes_glm(x, deaths, 2, .Poisson, {offset = log_person_years})   // x: smoker, (age - 60)/10
+```
+
+Smokers die of coronary disease at 1.50 [1.23, 1.86] times the rate of non-smokers of the same age. The rate grows 2.3-fold per decade of age.
+
+For a DataFrame with named columns, factors and interactions, `bayes_glm_from_df` builds x and y (From a DataFrame, below). `bayes_glm_loo(&fit)` gives the fit's PSIS-LOO for comparing models (section 14).
+
+### The families
+
+`family` sets the distribution of y given η, and with it the link:
 
 | `family` | Model | Options |
 |---|---|---|
@@ -1391,8 +1465,6 @@ m, _ := by.bayes_meta(log_rr, se, {kind = .Half_Normal, scale = 0.5}, {0, 4})
 
 In a hurdle model π is the probability of a zero, so the slopes have the opposite signs of pscl's zero hurdle, which models crossing the hurdle (a positive count).
 
-The beta precision and the Weibull shape have brms's vague default, gamma(0.01, rate 0.01). The intercept's default prior of the survival families is centred at the log of the mean of y (lognormal: the mean of log y), as brms centres it on the data.
-
 **Censoring.** `censoring` (one `Censoring` per row, nil for none) marks rows whose value is only partly known:
 - `.Right`: the value exceeds y, such as the survival time of a patient still alive at the end of the study;
 - `.Left`: the value is at most y, such as a measurement below a detection limit;
@@ -1400,96 +1472,7 @@ The beta precision and the Weibull shape have brms's vague default, gamma(0.01, 
 
 Their likelihood is the probability of what is known: P(Y > y), P(Y ≤ y) or P(y < Y ≤ y_upper). Censoring works for the Gaussian (the tobit model), lognormal, Weibull and exponential families. `log_lik` holds these log probabilities for the censored rows, so LOO compares the models on what was observed. Replications and predictions (`bayes_glm_replicate`, `bayes_glm_predict`) are uncensored values.
 
-**Group-level terms.** Each `Glm_Group_Term` in `terms` gives every row a group 0 .. G-1 with its own coefficients:
-- **A varying intercept** (unless `no_intercept`).
-- **Varying slopes:** for the predictor columns in `slopes`. The term `{groups = subject, slopes = {0}}` is lme4's `(1 + x | subject)`.
-
-A group's d coefficients are u_g ~ N(0, Σ):
-- **Standard deviations:** Σ has τ_1 .. τ_d, each with the prior `prior_tau`.
-- **Correlations:** an LKJ(η) prior with η = `lkj` (default 1, uniform over correlation matrices; larger values pull toward independence).
-
-Several terms make crossed groupings, such as plates and samples, or nested ones, such as casks within batches: give each cask its own index. `groups` is shorthand for a first term with a varying intercept: the varying-intercept model of rstanarm's `stan_glmer(y ~ x + (1 | g))`.
-
-The sampler works on u_g = diag(τ) L z_g:
-- z_g is standard normal (non-centred), which avoids the funnel of section 12.
-- L is the Cholesky factor of the correlations, in Stan's parameterization.
-- Varying slopes multiply the uncentred predictors, so τ and the correlations read as lme4's.
-
-**Priors.** The defaults are weakly informative and scaled to the data, as rstanarm's. With s_y = sd(y) for the Gaussian and Student t families and 1 otherwise:
-- **Intercept:** at the predictors' means, N(ȳ, (2.5 s_y)²) for the identity link and N(0, 2.5²) otherwise.
-- **Cutpoints:** each Student t(3, 0, 2.5), as brms; ordered.
-- **Slopes:** N(0, (2.5 s_y / sd(x_j))²).
-- **σ and τ:** exponential with mean s_y.
-- **φ and a:** exponential with mean 1.
-- **ν:** gamma(2, rate 0.1), `{kind = .Gamma, df = 2, scale = 10}` (brms).
-
-`Coef_Prior` sets other priors:
-- `.Normal`, `.Student_T` (df = 1 is the Cauchy) or `.Flat`;
-- `.Horseshoe` for the slopes: the regularized horseshoe (Piironen and Vehtari 2017) for many predictors of which few matter. It acts on the standardized slopes β_j sd(x_j) / s_y. Its fields `scale` (the global scale, 0.01), `df` (1), `global_df` (1), `slab_df` (4) and `slab_scale` (2.5) default to rstanarm's `hs()`. Piironen and Vehtari suggest the global scale p₀ / (p - p₀) / √n for p₀ relevant predictors, times σ / s_y for the Gaussian family.
-
-A `Scale_Prior` sets σ, φ, a, ν and τ.
-
-The result's `summary` has a `Chain_Summary` per parameter, on the natural scale. In order:
-- the intercept for the uncentred predictors (ordinal: the K-1 cutpoints; categorical: the K-1 intercepts of η_1 .. η_{K-1});
-- the slopes, from `slope_index` (categorical: p per category, η_1's first);
-- σ (`sigma_index`), φ or a (`aux_index`), ν (`nu_index`);
-- with the horseshoe, its global scale τ and slab c (`hs_index`);
-- per group-level term, at the indices in `terms[t]` (a `Glm_Term_Index`): the d standard deviations (`tau`), the d(d-1)/2 correlations (`cor`) and the effects u_g (`u`, group by group). `tau_index` and `u_index` are the first term's.
-
-Other parts of the result:
-- **`draws`:** every draw of these parameters.
-- **`log_lik`:** the pointwise log likelihood, for `loo` and `waic` (section 14).
-- **`sample`:** the sampler's statistics.
-- **`bayes_glm_mean(fit, x_new, group, more_groups, zi_new, smooth_new)`:** draws of the mean response at x_new (ordinal: the expected category). The groups of the terms can be fitted groups or new ones (-1), whose effects are drawn from N(0, Σ). For a categorical fit, `bayes_glm_probs(fit, x_new, group, more_groups)` gives the draws of all K probabilities instead (S x K).
-- **`bayes_glm_model` with `bayes_glm_log_density`:** the model as a log density, for `laplace` and `bridge_sampling`. `bayes_glm_natural(&model, x)` turns its parameters, such as a Laplace mode, into the natural ones above.
-
-**Challenger.** The O-rings of the 23 shuttle flights before 1986 failed more often in the cold. The night before the Challenger launch the forecast was 31 °F, far below any earlier launch:
-
-```odin
-fit, _ := by.bayes_glm(temperature, failed, 1, .Binomial)    // 4 x 1000 draws, 25 ms
-defer by.bayes_glm_destroy(&fit)
-p31 := by.bayes_glm_mean(fit, []f64{31})
-defer delete(p31)
-s, _ := by.summarize_draws(p31)
-```
-
-| Temperature | P(O-ring failure) [95%] |
-|---|---|
-| 70 °F | 0.24 [0.07, 0.45] |
-| 53 °F, the coldest earlier launch | 0.90 [0.52, 1.00] |
-| 31 °F | 0.985 [0.86, 1.00] |
-
-The temperature effect is -0.25 per °F [-0.49, -0.07] on the log-odds scale. Even the lower end of the interval at 31 °F means failure was more likely than not.
-
-**British doctors.** Doll and Hill's coronary deaths by age and smoking, with log person-years as offset:
-
-```odin
-fit, _ := by.bayes_glm(x, deaths, 2, .Poisson, {offset = log_person_years})   // x: smoker, (age - 60)/10
-```
-
-Smokers die of coronary disease at 1.50 [1.23, 1.86] times the rate of non-smokers of the same age. The rate grows 2.3-fold per decade of age.
-
-**Herds.** In lme4's cbpp data, 15 herds of cattle were examined for contagious bovine pleuropneumonia in four periods. The herds differ, so each gets its own intercept:
-
-```odin
-fit, _ := by.bayes_glm(period_dummies, cases, 3, .Binomial, {trials = herd_size, groups = herd})
-```
-
-| | Bayesian (posterior mean, 95%) | maximum likelihood (`stats.glmm`, as lme4) |
-|---|---|---|
-| intercept (period 1) | -1.40 [-1.91, -0.94] | -1.40 |
-| period 2 | -1.00 [-1.60, -0.41] | -0.99 |
-| period 3 | -1.14 [-1.81, -0.51] | -1.13 |
-| period 4 | -1.62 [-2.50, -0.79] | -1.58 |
-| τ, herd sd | 0.72 [0.39, 1.19] | 0.64 |
-
-What the comparison shows:
-- **Coefficients:** the two fits agree.
-- **τ:** its posterior mean is above the maximum-likelihood estimate. The posterior also averages over the uncertainty in the fixed effects, and τ's distribution is skewed to the right.
-- **Period:** LOO prefers the model with period, by 9.3 ± 8.2 in elpd (section 14).
-- **Herd 15 against a new herd:** herd 15, with 3 cases in 64 examinations over the four periods, has an incidence of 0.13 [0.05, 0.24] in period 1. A new herd's is 0.23 [0.05, 0.55], wider because its intercept is unknown.
-
-### More families
+### The families in use
 
 **Overdispersed counts.** In MASS's quine data, 146 Australian schoolchildren's days absent vary far more than a Poisson model allows: their sd is 16.3 around a mean of 16.5. A negative binomial model on ethnicity, sex, age group and learner status:
 
@@ -1565,7 +1548,7 @@ p := by.bayes_glm_probs(fit, []f64{1, 40}, 4)              // S x 4: P(A, N, U, 
 
 What the model says:
 - **The coefficients** compare each category with abstaining, on the log-odds scale. One unit of support for the status quo raises the log odds of yes against abstaining by 1.90 [1.67, 2.14] and lowers those of no by 1.78 [1.53, 2.03].
-- **On the probability scale** (the next subsection), one unit raises P(yes) by 0.233 [0.228, 0.238] and lowers P(no) by 0.270 [0.262, 0.277], averaged over the voters. `stats.mnlogit` without the regions gives 0.235 and -0.268 at its maximum.
+- **On the probability scale** (average predictions, below), one unit raises P(yes) by 0.233 [0.228, 0.238] and lowers P(no) by 0.270 [0.262, 0.277], averaged over the voters. `stats.mnlogit` without the regions gives 0.235 and -0.268 at its maximum.
 - **The regions** differ most for yes: averaged over the voters of a region, P(yes) is 0.28 [0.26, 0.30] in the city of Santiago and 0.44 [0.38, 0.50] in the rest of the metropolitan area. LOO prefers the region term by 5.3 ± 3.8.
 - **The sampler:** with only five regions, the region τ near 0 gives NUTS a funnel. There were 12 divergences at the default target acceptance, 3 at 0.95 and none at 0.99. Without the regions the fit takes 4.8 s.
 
@@ -1644,7 +1627,76 @@ What the model says:
 - **Against simpler models:** elpd -12107.5. That is 73.6 (se 14.0) above the plain negative binomial, whose replications have too few zeros (posterior predictive p-value 0.008). It is 172.8 (se 20.3) above the hurdle model with one π.
 - **The hurdle:** chronic conditions and private insurance lower the probability of no visit the most (log odds -0.55 per condition, -0.74 with insurance), and men are more likely to have none (+0.42).
 
-### Varying slopes, crossed and nested groups
+### Priors
+
+The defaults are weakly informative and scaled to the data, as rstanarm's. With s_y = sd(y) for the Gaussian and Student t families and 1 otherwise:
+- **Intercept:** at the predictors' means, N(ȳ, (2.5 s_y)²) for the identity link and N(0, 2.5²) otherwise.
+- **Cutpoints:** each Student t(3, 0, 2.5), as brms; ordered.
+- **Slopes:** N(0, (2.5 s_y / sd(x_j))²).
+- **σ and τ:** exponential with mean s_y.
+- **φ and a:** exponential with mean 1.
+- **ν:** gamma(2, rate 0.1), `{kind = .Gamma, df = 2, scale = 10}` (brms).
+
+`Coef_Prior` sets other priors:
+- `.Normal`, `.Student_T` (df = 1 is the Cauchy) or `.Flat`;
+- `.Horseshoe` for the slopes: the regularized horseshoe (Piironen and Vehtari 2017) for many predictors of which few matter. It acts on the standardized slopes β_j sd(x_j) / s_y. Its fields `scale` (the global scale, 0.01), `df` (1), `global_df` (1), `slab_df` (4) and `slab_scale` (2.5) default to rstanarm's `hs()`. Piironen and Vehtari suggest the global scale p₀ / (p - p₀) / √n for p₀ relevant predictors, times σ / s_y for the Gaussian family.
+
+A `Scale_Prior` sets σ, φ, a, ν and τ; its kinds are in the table of section 17.
+
+The beta precision and the Weibull shape have brms's vague default, gamma(0.01, rate 0.01). The intercept's default prior of the survival families is centred at the log of the mean of y (lognormal: the mean of log y), as brms centres it on the data.
+
+### What the fit holds
+
+The result's `summary` has a `Chain_Summary` per parameter, on the natural scale. In order:
+- the intercept for the uncentred predictors (ordinal: the K-1 cutpoints; categorical: the K-1 intercepts of η_1 .. η_{K-1});
+- the slopes, from `slope_index` (categorical: p per category, η_1's first);
+- σ (`sigma_index`), φ or a (`aux_index`), ν (`nu_index`);
+- with the horseshoe, its global scale τ and slab c (`hs_index`);
+- per group-level term, at the indices in `terms[t]` (a `Glm_Term_Index`): the d standard deviations (`tau`), the d(d-1)/2 correlations (`cor`) and the effects u_g (`u`, group by group). `tau_index` and `u_index` are the first term's.
+
+Other parts of the result:
+- **`draws`:** every draw of these parameters.
+- **`log_lik`:** the pointwise log likelihood, for `loo` and `waic` (section 14).
+- **`sample`:** the sampler's statistics.
+- **`bayes_glm_mean(fit, x_new, group, more_groups, zi_new, smooth_new)`:** draws of the mean response at x_new (ordinal: the expected category). The groups of the terms can be fitted groups or new ones (-1), whose effects are drawn from N(0, Σ). For a categorical fit, `bayes_glm_probs(fit, x_new, group, more_groups)` gives the draws of all K probabilities instead (S x K).
+- **`bayes_glm_model` with `bayes_glm_log_density`:** the model as a log density, for `laplace` and `bridge_sampling`. `bayes_glm_natural(&model, x)` turns its parameters, such as a Laplace mode, into the natural ones above.
+
+### Group-level terms: varying intercepts and slopes
+
+Each `Glm_Group_Term` in `terms` gives every row a group 0 .. G-1 with its own coefficients:
+- **A varying intercept** (unless `no_intercept`).
+- **Varying slopes:** for the predictor columns in `slopes`. The term `{groups = subject, slopes = {0}}` is lme4's `(1 + x | subject)`.
+
+A group's d coefficients are u_g ~ N(0, Σ):
+- **Standard deviations:** Σ has τ_1 .. τ_d, each with the prior `prior_tau`.
+- **Correlations:** an LKJ(η) prior with η = `lkj` (default 1, uniform over correlation matrices; larger values pull toward independence).
+
+Several terms make crossed groupings, such as plates and samples, or nested ones, such as casks within batches: give each cask its own index. `groups` is shorthand for a first term with a varying intercept: the varying-intercept model of rstanarm's `stan_glmer(y ~ x + (1 | g))`.
+
+The sampler works on u_g = diag(τ) L z_g:
+- z_g is standard normal (non-centred), which avoids the funnel of section 12.
+- L is the Cholesky factor of the correlations, in Stan's parameterization.
+- Varying slopes multiply the uncentred predictors, so τ and the correlations read as lme4's.
+
+**Herds.** In lme4's cbpp data, 15 herds of cattle were examined for contagious bovine pleuropneumonia in four periods. The herds differ, so each gets its own intercept:
+
+```odin
+fit, _ := by.bayes_glm(period_dummies, cases, 3, .Binomial, {trials = herd_size, groups = herd})
+```
+
+| | Bayesian (posterior mean, 95%) | maximum likelihood (`stats.glmm`, as lme4) |
+|---|---|---|
+| intercept (period 1) | -1.40 [-1.91, -0.94] | -1.40 |
+| period 2 | -1.00 [-1.60, -0.41] | -0.99 |
+| period 3 | -1.14 [-1.81, -0.51] | -1.13 |
+| period 4 | -1.62 [-2.50, -0.79] | -1.58 |
+| τ, herd sd | 0.72 [0.39, 1.19] | 0.64 |
+
+What the comparison shows:
+- **Coefficients:** the two fits agree.
+- **τ:** its posterior mean is above the maximum-likelihood estimate. The posterior also averages over the uncertainty in the fixed effects, and τ's distribution is skewed to the right.
+- **Period:** LOO prefers the model with period, by 9.3 ± 8.2 in elpd (section 14).
+- **Herd 15 against a new herd:** herd 15, with 3 cases in 64 examinations over the four periods, has an incidence of 0.13 [0.05, 0.24] in period 1. A new herd's is 0.23 [0.05, 0.55], wider because its intercept is unknown.
 
 **Varying slopes.** In lme4's sleepstudy, 18 subjects' reaction times were measured on 10 days of sleep deprivation. Each subject gets an intercept and a slope, with a correlation:
 
@@ -1688,7 +1740,7 @@ fit, _ := by.bayes_glm(nil, diameter, 0, .Gaussian, {terms = terms})
 
 The casks hold 0.77 [0.39, 0.96] of the variance. The batches add little, and their τ reaches down to 0.
 
-That near-zero τ is a funnel (section 12). With the default target acceptance of 0.8, NUTS reports 182 divergent transitions (section 18). With `sample = {target_accept = 0.99, draws = 2000}` there are none, and every R-hat is at most 1.009. Above are the numbers of that run.
+That near-zero τ is a funnel (section 12). With the default target acceptance of 0.8, NUTS reports 182 divergent transitions (section 19). With `sample = {target_accept = 0.99, draws = 2000}` there are none, and every R-hat is at most 1.009. Above are the numbers of that run.
 
 ### Many predictors: the horseshoe
 
@@ -1718,7 +1770,6 @@ What the shrinkage does:
 - **The nearly collinear police spendings:** under the default priors they have estimates of opposite signs. The horseshoe gives both the same sign, most of the weight on 1960's.
 - **Prediction:** LOO is the same for both (-0.4 ± 4.3). With 12.2 effective parameters against 17.9 the horseshoe says it more simply.
 
-
 ### Smooth terms: splines and approximate GPs
 
 When a covariate acts nonlinearly, a smooth term adds a function f(x) of it to the linear predictor, as brms's `s(x)` and `gp(x)` do. `Bayes_Glm_Options.smooths` takes one `Glm_Smooth` per term, with its covariate `x` (one value per row) and its `kind`:
@@ -1735,11 +1786,11 @@ When a covariate acts nonlinearly, a smooth term adds a function f(x) of it to t
 
 The priors:
 - **σ_s and σ_f:** `prior_smooth_sd`, by default exponential with mean s_y, as the group-level τ.
-- **ℓ:** `prior_lengthscale`, by default inverse gamma(2, range / 10), as in section 21.
+- **ℓ:** `prior_lengthscale`, by default inverse gamma(2, range / 10), as in section 22.
 
 All the coefficients are sampled non-centred, as standard normals.
 
-**Motorcycle crash, again.** The head accelerations of section 21, as a spline and as an approximate GP:
+**Motorcycle crash, again.** The head accelerations of section 22, as a spline and as an approximate GP:
 
 ```odin
 spline, _ := by.bayes_glm(nil, accel, 0, .Gaussian, {smooths = []by.Glm_Smooth{{kind = .Spline, x = times, k = 20}}})
@@ -1749,7 +1800,7 @@ eta := by.bayes_glm_mean(gp, nil, smooth_new = []f64{20})      // draws of α + 
 f := by.bayes_glm_smooth(gp, 0, []f64{14, 20, 30, 40, 50})     // draws of f alone, S x 5
 ```
 
-| | spline, k = 20 (0.76 s) | HSGP, m = 30 (3.0 s) | exact GP (section 21, 15.7 s) |
+| | spline, k = 20 (0.76 s) | HSGP, m = 30 (3.0 s) | exact GP (section 22, 15.7 s) |
 |---|---|---|---|
 | noise σ | 22.8 [20.1, 26.0] | 22.8 [20.2, 25.9] | 22.8 [20.2, 25.8] |
 | σ_s or σ_f | 124 [84, 182] | 50.4 [29.6, 92.4] | 48.0 [28.9, 85.2] |
@@ -1761,12 +1812,12 @@ f := by.bayes_glm_smooth(gp, 0, []f64{14, 20, 30, 40, 50})     // draws of f alo
 | 60 ms (beyond the data) | 15 [-60, 91] | 4 [-51, 61] | |
 
 What the comparison shows:
-- **The approximation:** the HSGP's posterior is the exact GP's. With m = 30 basis functions it differs from it by 0.001 posterior sds; section 24 has the check. It takes a fifth of the time, and the gap grows with n.
+- **The approximation:** the HSGP's posterior is the exact GP's. With m = 30 basis functions it differs from it by 0.001 posterior sds; section 25 has the check. It takes a fifth of the time, and the gap grows with n.
 - **The spline:** it finds the same dip and rebound. Its σ_s is on its own scale, a different quantity from the GP's σ_f.
 - **Beyond the data:** the spline goes on as a line, with an interval of ±75 g at 60 ms. The GP returns towards the intercept with its prior's spread.
 - **Prediction:** LOO cannot tell the two apart (GP - spline 0.8 ± 0.7).
 
-**Coal mining disasters, again.** Section 21 wrote the log-Gaussian Cox process as a tensor model with an exact latent GP; it took 5 minutes. As a Poisson GLM with a GP term:
+**Coal mining disasters, again.** Section 22 wrote the log-Gaussian Cox process as a tensor model with an exact latent GP; it took 5 minutes. As a Poisson GLM with a GP term:
 
 ```odin
 fit, _ := by.bayes_glm(nil, coal, 0, .Poisson,
@@ -1785,7 +1836,7 @@ rate := by.bayes_glm_mean(fit, nil, smooth_new = []f64{1891})    // disasters pe
 | 1962 | 0.56 [0.17, 1.20] | 0.57 [0.17, 1.23] |
 | length ℓ | 15.0 [6.8, 30.2] years | 15.4 [6.6, 31.7] years |
 
-The two agree within 0.06 posterior sds, and the GP term is about 100 times faster. The GP term had no divergences at target acceptance 0.99; the exact GP had 5. (These are the default priors, inverse gamma(2, 11.1) for ℓ; section 21 used a lognormal one around 20 years, hence its slightly different rates.)
+The two agree within 0.06 posterior sds, and the GP term is about 100 times faster. The GP term had no divergences at target acceptance 0.99; the exact GP had 5. (These are the default priors, inverse gamma(2, 11.1) for ℓ; section 22 used a lognormal one around 20 years, hence its slightly different rates.)
 
 Choosing the settings:
 - **The number of functions:** a GP term needs more of them for shorter length scales. Riutort-Mayol et al. recommend m ≥ 1.75 c / (ℓ / half the range) for the squared exponential (more for Matérn kernels), and c ≥ 1.2. If the posterior of ℓ sits near the shortest length m can represent, raise m.
@@ -1798,7 +1849,6 @@ For predictions, `bayes_glm_mean` takes the covariates of the smooth terms in `s
 - **`.ls`:** ℓ;
 - **`.coef`:** the k coefficients.
 
-
 ### Distributional regression: predictors of σ and φ
 
 So far every row shared one σ (or φ, a, k). In distributional regression the auxiliary parameter has predictors of its own, as brms's `bf(y ~ x, sigma ~ w)`:
@@ -1807,7 +1857,7 @@ log σ_i = log σ̄ + Σ_j γ_j (w_ij - w̄_j)
 
 How to set it up:
 - **The predictors:** `Bayes_Glm_Options.aux_x` holds them, n x `aux_p` row-major. They apply to σ (Gaussian, Student t, lognormal), φ (negative binomial and its zero-inflated and hurdle forms, beta), the gamma shape a or the Weibull shape k.
-- **The priors:** σ̄, the value at the predictors' means, keeps the family's prior, as before. The slopes γ_j have `prior_aux_coef`, by default N(0, (2.5 / sd(w_j))²).
+- **The priors:** σ̄, the value at the predictors' means, keeps the family's prior, as without predictors. The slopes γ_j have `prior_aux_coef`, by default N(0, (2.5 / sd(w_j))²).
 - **In the draws:** `fit.draws` holds σ̄ at `sigma_index` (or `aux_index`) and the slopes from `aux_slope_index`.
 
 **Motorcycle crash, a third time.** The accelerations scatter far more in the middle of the crash than at its start, which the models above ignored. Here the spline above stays for the mean, and log σ gets a natural spline of time with 4 degrees of freedom, built with the stats package:
@@ -1857,7 +1907,7 @@ names := by.bayes_glm_param_names(&fit, design = &design)
 // cor_Subject[Days,Intercept], r_Subject[308,Intercept], r_Subject[308,Days], ...
 ```
 
-This is the sleepstudy model of "Varying slopes" above, and it gives the same draws as building the arrays by hand. The columns:
+This is the sleepstudy model of the group-level terms above, and it gives the same draws as building the arrays by hand. The columns:
 - **The response:** numeric, or a String column. A binomial response then has two labels, and the second is 1 (for example no and yes). Ordinal and categorical responses take the labels as their categories, sorted or in the order of `response_levels`.
 - **Group-level terms:** `groups` for a varying intercept, or `terms` with the grouping column (String, Int or Bool) and the varying slopes named by design column (`"Days"`, `"wc[T.yes]"`).
 - **More columns:** `trials`, `offset`, `censoring` (String none, right, left, interval, or Int 0 to 3) with `y_upper`, `smooths` (a column per smooth term), and `zi` and `aux`: terms for the predictors of π and of σ or φ.
@@ -1986,7 +2036,7 @@ Her written score is 46.2 [21.1, 71.5] and her coursework score 76.2 [44.0, 107.
 
 ### Large data and saved fits
 
-**The likelihood on the threads.** From 1024 observations (`by.glm_parallel_min`), `bayes_glm` splits the rows of its likelihood into 64 fixed chunks. The chunks run on the threads, and their sums are added in chunk order. Inside NUTS each chain gets its share of the threads (section 12). The draws are the same with any number of threads. Below 1024 rows the rows are added in order on one thread, as before. Times for 4 x 300 iterations on synthetic data with 5 predictors and 100 groups, on an 8-core machine with 16 threads:
+**The likelihood on the threads.** From 1024 observations (`by.glm_parallel_min`), `bayes_glm` splits the rows of its likelihood into 64 fixed chunks. The chunks run on the threads, and their sums are added in chunk order. Inside NUTS each chain gets its share of the threads (section 12). The draws are the same with any number of threads. Below 1024 rows they are added in order on one thread. Times for 4 x 300 iterations on synthetic data with 5 predictors and 100 groups, on an 8-core machine with 16 threads:
 
 | model | rows | one thread per chain | all threads |
 |---|---|---|---|
@@ -1995,7 +2045,7 @@ Her written score is 46.2 [21.1, 71.5] and her coursework score 76.2 [44.0, 107.
 | Poisson | 50,000 | 71 s | 32 s |
 | negative binomial | 50,000 | 226 s | 90 s |
 
-The four chains used to keep four cores busy; now they use all eight, so the gain is about 2 to 2.5 times. The pointwise log likelihood `fit.log_lik` (S x n) is computed draw by draw on the threads as well. The doctor-visit hurdle model above (4406 rows) takes 10.2 s rather than 23.4 s on one thread per chain.
+With one thread per chain, four chains keep only four of the eight cores busy; sharing the threads uses all of them, for a gain of about 2 to 2.5 times. The pointwise log likelihood `fit.log_lik` (S x n) is computed draw by draw on the threads as well. The doctor-visit hurdle model above (4406 rows) takes 10.2 s rather than 23.4 s on one thread per chain.
 
 **Saving a fit.** A fit that took minutes can be kept in a file and loaded in a later program:
 
@@ -2017,8 +2067,7 @@ How it works:
 
 **Exporting the draws.** `bayes_glm_draws_frame(&fit)` gives the natural draws as a DataFrame: the columns are `chain` and `draw`, then one per parameter, named by `bayes_glm_param_names` after brms. For the hurdle model they are Intercept, b[1] .. b[7], shape, hu_Intercept and hu_b[1] .. hu_b[5]. The [data I/O guide](data_io_guide.md)'s `exporter.csv_save` or `exporter.parquet_save` writes the frame for ArviZ, R or a spreadsheet. `draws_frame(res, names)` does the same for any `Sample_Result`.
 
-
-## 18. Checking models and making decisions
+## 19. Checking models and making decisions
 
 A posterior is only as good as the model behind it. This section has the tools to check a model and the sampler, and to turn a posterior into decisions:
 - **Predictive checks:** simulate data from the fitted model and compare it with the real data.
@@ -2035,12 +2084,12 @@ A posterior predictive check simulates replicated data sets y_rep from the fitte
 
 For `bayes_glm` fits:
 - **`bayes_glm_replicate(fit)`:** replicated data sets at the observed predictors, groups, trials and offsets. The result is S x n, row-major.
-- **`bayes_glm_predict(fit, x_new, new)`:** new observations at new predictors. `Glm_New_Data` gives their groups, trials and offsets. A group of the fit uses its estimated intercept. A group index of G or more is a new group, shared by the rows with that index; -1 gives each row a new group of its own. A model with predictors of π needs them for the new rows too (`zi_x`).
+- **`bayes_glm_predict(fit, x_new, new)`:** new observations at new predictors. `Glm_New_Data` gives their groups, trials and offsets. A group of the fit keeps its estimated effects. A group index of G or more is a new group, shared by the rows with that index; -1 gives each row a new group of its own. A model with predictors of π needs them for the new rows too (`zi_x`).
 - **`bayes_glm_prior(x, y, p, family, options, draws)`:** a `Bayes_Glm` whose draws come from the priors alone. The same procedures then give the prior predictive distribution: what the model expects before it sees the data. Improper priors are refused.
 
 `ppc_stat(y, y_rep, stat, data)` evaluates the statistic on the data and on every replication. It returns a `Ppc_Result` with `observed`, `replicated` and `p_value`. `ppc_mean`, `ppc_sd`, `ppc_min`, `ppc_max` and `ppc_zeros` (the share of zeros) are ready-made. Any `proc(y: []f64, data: rawptr) -> f64` works, with `data` passed through.
 
-**Herds of cattle.** cbpp's 56 herd-period counts of pleuropneumonia (section 17), fitted with one rate for all herds and with an intercept per herd (the periods are left out here to keep the example small). The statistic of interest is the spread of the proportions y / size, which needs the sizes:
+**Herds of cattle.** cbpp's 56 herd-period counts of pleuropneumonia (section 18), fitted with one rate for all herds and with an intercept per herd (the periods are left out here to keep the example small). The statistic of interest is the spread of the proportions y / size, which needs the sizes:
 
 ```odin
 prop_sd :: proc(y: []f64, data: rawptr) -> f64 {
@@ -2070,7 +2119,7 @@ pit, _ := by.loo_pit(cases, rep, fit.log_lik, discrete = true)
 What the checks show:
 - **One rate for all herds:** the data spread more than the model allows. The replicated sd is 0.102 [0.077, 0.147] against the data's 0.140. Not one replication reaches the data's largest count of 12, and there are too few zeros. This is overdispersion: the herds differ.
 - **Herd intercepts:** these reproduce the spread (replicated sd 0.150 [0.103, 0.209]) and the largest count, and LOO prefers them by 12.8 in elpd.
-- **The zeros:** they are still at the edge (p = 0.048). The incidence falls over the four periods; with the periods added, as in section 17, their p-value is 0.34.
+- **The zeros:** they are still at the edge (p = 0.048). The incidence falls over the four periods; with the periods added, as in section 18, their p-value is 0.34.
 
 ![cbpp, herd intercepts: the proportions of the data and 50 replications](images/bayes_ppc_density.png)
 
@@ -2221,9 +2270,9 @@ With the conflicting prior, a stronger prior (α = 1.25) moves the mean flow fro
 
 Eight estimates say little about their spread τ, so its posterior is mostly the half-Cauchy prior: a different prior on τ gives a different answer. μ's N(0, 5²) prior is narrow next to the data's average effect of about 8 with a standard error of about 4, so μ depends on both.
 
-**UScrime with `bayes_glm`** (section 17):
+**UScrime with `bayes_glm`** (section 18):
 - **Default priors:** no flags. Every prior sensitivity is below 0.05 (the largest are the police spendings, 0.049 and 0.048); the likelihood sensitivities are 0.10 to 0.50. The data dominate.
-- **The horseshoe:** it is a strong prior by design, and it shows. The clear predictors are flagged as prior-data conflicts, for example education (0.115, 0.588), inequality (0.080, 0.491) and the probability of prison (0.114, 0.400). So are the global scale τ (0.380, 0.658) and the slab c (0.551, 0.138). The predictors shrunk to near zero are not flagged. Their estimates depend on the choices of global scale and slab, so report those choices, and compare with the default priors as in section 17.
+- **The horseshoe:** it is a strong prior by design, and it shows. The clear predictors are flagged as prior-data conflicts, for example education (0.115, 0.588), inequality (0.080, 0.491) and the probability of prison (0.114, 0.400). So are the global scale τ (0.380, 0.658) and the slab c (0.551, 0.138). The predictors shrunk to near zero are not flagged. Their estimates depend on the choices of global scale and slab, so report those choices, and compare with the default priors as in section 18.
 
 **When k̂ is too high: moment matching.** Reweighting works while the power-scaled posterior stays close to the base one. Far from it, or in many dimensions, a few draws carry all the weight: k̂ rises above `k_threshold` and the estimates are wrong, often without looking wrong. Importance weighted moment matching (Paananen, Piironen, Bürkner and Vehtari 2021; R's iwmm, which priorsense uses) then moves the draws as well as reweighting them:
 - **The maps:** affine maps of the draws on the unconstrained scale give them the weighted mean, then also the weighted marginal variances, then the weighted covariance. A map is kept when it lowers k̂.
@@ -2362,7 +2411,7 @@ after := by.bayesian_bootstrap_mean(nile[28:], 20000)
 
 The mean dropped by 247.8 (sd 28.6; 95% HDI 190.9 to 303.4), with p_direction 1.0000. None of the draws lies in a ROPE of ±50.
 
-## 19. Your own models: constraints and automatic differentiation
+## 20. Your own models: constraints and automatic differentiation
 
 `sample` (section 12) takes any log density over the whole real line, ideally with its gradient. Two tools take the tedious parts off your hands:
 - **Constrained parameters:** standard deviations, probabilities, shares that sum to 1, ordered cutpoints and correlation matrices. They are sampled on an unconstrained scale and transformed, with the log Jacobian added, as in Stan.
@@ -2422,7 +2471,7 @@ The building blocks:
   - **Censored observations:** the log tail probabilities `lp_normal_lcdf`, `lp_normal_lccdf`, `lp_lognormal_lccdf`, `lp_weibull_lccdf` and `lp_exponential_lccdf`: log P(Y ≤ y) for left-censored and log P(Y > y) for right-censored values. The normal ones are accurate while |y - μ|/σ stays below about 37.
   - **Counts and categories:** `lp_poisson_log`, `lp_binomial_logit`, `lp_neg_binomial_2_log`, `lp_categorical_logit(k, etas)` (one 1 x n row of logits per category, as `lp_mixture`'s terms) and `lp_ordered_logistic(k, eta, cuts)` (the cumulative logit of the `Ordinal` family).
   - **Multivariate:** `lp_multi_normal_cholesky`, vectorized over the rows of a data matrix, `lp_dirichlet` and `lp_lkj_cholesky`.
-  - **Per observation:** every `lp_X` above except the Dirichlet and LKJ densities has `lp_X_pointwise`, which returns the 1 x n row of the observations' terms instead of their sum. `lp_mixture` combines such rows into the log density of a mixture (section 23).
+  - **Per observation:** every `lp_X` above except the Dirichlet and LKJ densities has `lp_X_pointwise`, which returns the 1 x n row of the observations' terms instead of their sum. `lp_mixture` combines such rows into the log density of a mixture (section 24).
 
 Write the likelihood over whole rows of data: a linear predictor is one `tensor_matmul` of the coefficients with the transposed design matrix, not one operation per observation. A model then has a few dozen graph nodes, whatever the number of observations.
 
@@ -2493,12 +2542,12 @@ How to choose:
 - **A tensor graph** costs a fixed overhead per node and for the backward pass. This dominates for small models, about 1.5 to 6 times a hand-written gradient here. It is still about 9 to 10 times faster than central differences, which need 2 dim evaluations per gradient and give NUTS a less exact one.
 - **Hand-written gradients** pay off for models fitted often, such as `bayes_glm`.
 
-## 20. Time series: state space models, change points and volatility
+## 21. Time series: state space models, change points and volatility
 
-Three kinds of models for series observed over time:
+Four kinds of models for series observed over time:
 - **Dynamic linear models:** a level that wanders, a slope, a seasonal pattern and regression effects, all estimated together, with forecasts.
 - **Change points:** a series that jumps between segments, each with its own mean or rate.
-- **Stochastic volatility:** returns whose variance follows its own random process, written as a tensor model (section 19).
+- **Stochastic volatility:** returns whose variance follows its own random process, written as a tensor model (section 20).
 - **ARMA and GARCH models:** autoregressive moving-average models of a series and its differences, and GARCH models of returns whose variance responds to past shocks.
 
 ### Dynamic linear models
@@ -2630,7 +2679,7 @@ Daily returns y_t with a log variance h_t that follows an AR(1) process:
 y_t ~ N(0, exp(h_t / 2)²)      h_t = μ + φ (h_{t-1} - μ) + σ η_t,   η_t ~ N(0, 1)
 ```
 
-This is not a linear model, so it is written as a tensor model (section 19). The 1859 log variances are parameters too. Sampled directly ("centred"), they mix badly with φ and σ. The non-centred form samples standard normals z_t instead and builds h from them by the AR(1) recursion h̃_t = φ h̃_{t-1} + σ z_t.
+This is not a linear model, so it is written as a tensor model (section 20). The 1859 log variances are parameters too. Sampled directly ("centred"), they mix badly with φ and σ. The non-centred form samples standard normals z_t instead and builds h from them by the AR(1) recursion h̃_t = φ h̃_{t-1} + σ z_t.
 
 That recursion is a linear scan, one call of `tensor_ssm`, the selective scan of the Mamba layers, with one channel and one state. exp(A) = φ needs φ > 0, which daily volatility always has:
 
@@ -2727,7 +2776,7 @@ What the fit says:
 - **The next day:** σ is 1.65% [1.50, 1.81]. The 1% quantile of the predictive draws is a return of −3.94%, and −4.28% ten days out, as volatility drifts back to its long-run level.
 - **Leverage:** with `gjr = true`, γ = 0.071 [0.015, 0.140], and α falls to 0.061. So falling prices raise the variance more than rising ones.
 
-## 21. Gaussian processes
+## 22. Gaussian processes
 
 A Gaussian process (GP) is a prior on a whole function f. Any finite set of values f(x_1), ..., f(x_n) is multivariate normal, and its covariance is given by a kernel k(x_i, x_j). The kernel encodes what the function looks like: smooth or rough, periodic, trending.
 
@@ -2735,7 +2784,7 @@ With normal noise the computations are exact matrix algebra (Rasmussen and Willi
 - the marginal likelihood of the kernel's hyperparameters;
 - the predictions with their uncertainty.
 
-The hyperparameters can be fitted by type-II maximum likelihood (empirical Bayes) or sampled by NUTS. For many data points, inducing inputs make regression cost O(n M²) instead of O(n³). Binary classification uses the Laplace approximation. For other likelihoods, such as counts, write the GP as a tensor model, or, for a GP of one covariate, use a GLM's approximate GP term ([section 17](#smooth-terms-splines-and-approximate-gps)), which is much faster.
+The hyperparameters can be fitted by type-II maximum likelihood (empirical Bayes) or sampled by NUTS. For many data points, inducing inputs make regression cost O(n M²) instead of O(n³). Binary classification uses the Laplace approximation. For other likelihoods, such as counts, write the GP as a tensor model, or, for a GP of one covariate, use a GLM's approximate GP term ([section 18](#smooth-terms-splines-and-approximate-gps)), which is much faster.
 
 ### Kernels and models
 
@@ -2831,13 +2880,13 @@ What the comparison shows:
 
 ### Latent GPs in your own models
 
-For other likelihoods, write the GP into a tensor model (section 19). The pieces:
+For other likelihoods, write the GP into a tensor model (section 20). The pieces:
 - **`tensor_gp_cov(kernel, dist, n, sd, length, jitter)`:** the covariance matrix from a constant matrix of distances, for the squared exponential and Matérn kernels.
 - **`tensor_cholesky`:** the tensor package's Cholesky factor (see the [tensor guide](tensor_guide.md)).
 
 Non-centred, f = μ + L z with z ~ N(0, I) and L Lᵀ = K, so NUTS sees independent normals.
 
-**Coal mining disasters as a log-Gaussian Cox process.** The yearly counts of section 20, with a smoothly varying log rate instead of segments:
+**Coal mining disasters as a log-Gaussian Cox process.** The yearly counts of section 21, with a smoothly varying log rate instead of segments:
 
 ```odin
 L := tn.tensor_cholesky(by.tensor_gp_cov(.Squared_Exponential, dist, n, sd, length))
@@ -2854,7 +2903,7 @@ The rate, disasters per year:
 |---|---|---|---|---|---|---|
 | 2.87 [1.66, 4.56] | 3.48 [2.58, 4.49] | 2.36 [1.71, 3.17] | 1.73 [1.13, 2.35] | 1.06 [0.64, 1.60] | 0.85 [0.43, 1.29] | 0.53 [0.16, 1.13] |
 
-The rate's length scale is 19 [8, 43] years. The rate falls over about 20 years around 1890, rather than in one step, while the change-point model of section 20 put a step in 1892 (probability 0.21 for that year). Both fit; the data cannot say whether the change was a step or a slope of a decade or two.
+The rate's length scale is 19 [8, 43] years. The rate falls over about 20 years around 1890, rather than in one step, while the change-point model of section 21 put a step in 1892 (probability 0.21 for that year). Both fit; the data cannot say whether the change was a step or a slope of a decade or two.
 
 A note on the jitter: the squared exponential's K over 112 years is nearly singular. A jitter of 1e-8 on the diagonal keeps it positive definite, but then the log density is good to only about 1e-8, in wotan as in PyTorch (both checked against 40 digits). That is harmless for sampling. A Matérn kernel or a larger jitter is better conditioned.
 
@@ -2878,9 +2927,9 @@ The other options:
 - **`jitter`:** added to the diagonal of K_uu so that close inducing inputs do not break its Cholesky factor (default 1e-8 var(y)).
 - **`optimize_inducing`:** `gp_fit_ml` moves the inducing inputs along with the hyperparameters, and so does the start of `gp`. Their gradient comes from the kernels' derivatives by the inputs.
 
-Everything else works as before:
+The procedures are those of the exact GP:
 - **`gp_log_likelihood(&m, th, grad, grad_inducing)`:** the bound (VFE) or FITC's likelihood, with the gradients by the hyperparameters and by the inducing inputs (`m.inducing`, M x d).
-- **`gp_fit_ml`, `gp_predict`, `gp_predict_draws`:** unchanged.
+- **`gp_fit_ml`, `gp_predict`, `gp_predict_draws`:** as for the exact GP.
 - **`gp`:** NUTS samples the hyperparameters with the sparse likelihood in place of the exact one. The inducing inputs stay fixed while it samples.
 
 Classification is exact only.
@@ -2959,7 +3008,7 @@ For thousands of points, exact GPs become slow: the cost grows with n³. From 25
 
 Within NUTS, each chain's evaluations run on its share of the threads (section 12). With M close to n a sparse model is slower than the exact one.
 
-## 22. Variational inference
+## 23. Variational inference
 
 MCMC (section 12) draws from the posterior itself and becomes exact with enough draws. Variational inference fits an approximation instead: the normal distribution q on the unconstrained scale that comes closest to the posterior. Closest means the largest evidence lower bound,
 
@@ -3077,7 +3126,7 @@ Reparametrize as you would for NUTS, and check against NUTS when the model is ne
 
 ### Coal mining disasters: a large latent model
 
-The log-Gaussian Cox process of section 21 has 115 parameters, and NUTS takes 5 min 14 s. The rate in disasters per year, posterior mean [95% interval]:
+The log-Gaussian Cox process of section 22 has 115 parameters, and NUTS takes 5 min 14 s. The rate in disasters per year, posterior mean [95% interval]:
 
 | | time | k̂ | length scale | 1871 | 1891 | 1921 | 1962 |
 |---|---|---|---|---|---|---|---|
@@ -3094,7 +3143,7 @@ The log-Gaussian Cox process of section 21 has 115 parameters, and NUTS takes 5 
 
 **k̂:** above 0.7 for all three. In 115 dimensions a normal is far from the posterior in the tails, even when the summaries look close. Full-rank ADVI is good for a quick first picture, or for starting NUTS, but not as the final answer.
 
-## 23. Mixture models
+## 24. Mixture models
 
 A mixture model says that every observation comes from one of K groups, its component, without saying which:
 
@@ -3102,7 +3151,7 @@ A mixture model says that every observation comes from one of K groups, its comp
 
 The weights w_k are the shares of the components. Mixtures find subpopulations (two kinds of geyser eruption, groups of galaxies). They cluster data with honest uncertainty about which observation belongs where. And they describe densities of any shape. The package has two tools:
 - **`bayes_mixture`:** mixtures of multivariate normals with conjugate priors, sampled by Gibbs sampling. The number of components is fixed (a finite mixture) or left open (a Dirichlet process).
-- **`lp_mixture`:** the log density of a mixture of any components, for your own tensor models and NUTS (section 19).
+- **`lp_mixture`:** the log density of a mixture of any components, for your own tensor models and NUTS (section 20).
 
 For maximum-likelihood fits by EM, see `gmm_fit` in the [ML guide](ml_guide.md#gaussian-mixtures).
 
@@ -3232,7 +3281,7 @@ Two or three components are clearly too few. From four on, the predictions are a
 
 `lp_mixture(log_weights, terms)` is the log density Σ_i log Σ_k w_k p_k(y_i) for any components:
 - **`log_weights`:** a 1 x K row, such as the log of a `Simplex` parameter.
-- **`terms[k]`:** a 1 x n row with each observation's log density under component k, from an `lp_X_pointwise` (section 19).
+- **`terms[k]`:** a 1 x n row with each observation's log density under component k, from an `lp_X_pointwise` (section 20).
 
 The sum over components is a log-sum-exp per observation (the tensor package's `tensor_logsumexp_dim1`), exact and with a GPU kernel. An `Ordered` parameter for the means removes label switching. The Old Faithful waiting times with two components and the prior of `bayes_mixture`:
 
@@ -3278,16 +3327,20 @@ res, ok := by.sample(by.tensor_log_density, &prob, layout.dim, {has_gradient = t
 | NUTS with `lp_mixture` | 0.361 | 54.60, 80.07 | 1.43 s |
 | `bayes_mixture` | 0.362 | 54.60, 80.07 | 0.22 s |
 
-There were no divergences, and both agree with importance sampling of the exact posterior (section 24). The starting point matters: from random starts a chain can put both means in one group, a poor local mode. Use `lp_mixture` where `bayes_mixture` does not reach:
+There were no divergences, and both agree with importance sampling of the exact posterior (section 25). The starting point matters: from random starts a chain can put both means in one group, a poor local mode. Use `lp_mixture` where `bayes_mixture` does not reach:
 - components that are not normal (Poisson counts with `lp_poisson_log_pointwise`, heavy tails with `lp_student_t_pointwise`);
 - regressions with coefficients per component;
 - mixtures inside larger models.
 
 **What it costs.** A sweep of `bayes_mixture` costs O(n K p²), plus O(p³) whenever an observation moves. Thousands of observations in a few dimensions take seconds. The components always have full covariance matrices.
 
-## 24. Accuracy and validation
+## 25. Accuracy and validation
 
-Everything was compared with mpmath at 40 digits, using the closed forms of the models (Murphy's "Conjugate Bayesian analysis of the Gaussian distribution", Gelman et al.'s *Bayesian Data Analysis*). The data were the series of this guide.
+Every part of the package was checked against an independent reference: closed forms, high-precision arithmetic (mpmath), established packages (R, Stan, ArviZ, scipy, statsmodels) or the exact posterior computed another way. The subsections follow the order of the guide, and each block names the test in `tests/` that keeps its checks.
+
+### Conjugate models and intervals
+
+The conjugate models were compared with mpmath at 40 digits, using their closed forms (Murphy's "Conjugate Bayesian analysis of the Gaussian distribution", Gelman et al.'s *Bayesian Data Analysis*). The data were the series of this guide.
 
 The reference was itself checked in several ways:
 - **Chain rule:** every log evidence was checked against the chain rule, the sum of the log one-step predictive densities, observation by observation.
@@ -3310,6 +3363,8 @@ Identities checked in wotan itself:
 
 `bayes_conjugate_test` checks all of this, with a tolerance of 1e-12 against the references. It also checks the moments of the draws to within 5 standard errors, and `ok = false` for invalid input.
 
+### MCMC diagnostics
+
 The MCMC diagnostics were checked on six sets of chains from Metropolis runs on real posteriors: the Nile model and the Potsdam hot-day rate. The sets cover these situations:
 - well mixed;
 - sticky, on a skewed parameter;
@@ -3331,6 +3386,8 @@ Two conventions are R's posterior package's rather than ArviZ's:
 - constant chains are handled;
 - independent draws give an effective sample size near their number;
 - an AR(1) chain gives one near n (1 - ρ) / (1 + ρ).
+
+### MCMC sampling
 
 The samplers cannot be compared draw for draw with Stan; they were validated against exact posteriors instead. An estimate counts as correct when it is within a few Monte Carlo standard errors of the exact value. Calibration requires that, over many runs, (estimate - exact) / MCSE behaves like a standard normal. That checks the samplers and their error estimates together.
 
@@ -3359,7 +3416,34 @@ Metropolis is the least well calibrated. Its effective sample sizes of about 300
 - the stored log densities;
 - `ok = false` for invalid input.
 
-**Approximation and model comparison.** These were checked on the hot-day and Nile models with one and with two rates or means. Each posterior gave 1000 draws at a deterministic lattice of probabilities, so the references use the same draws:
+**Starting points:** `inits` with identical rows give exactly the draws of `init` for NUTS, Metropolis and the slice sampler. Each chain's and each Pathfinder path's first evaluation is its own row. Jittered and random starts stay in their boxes. `bayes_inits_test` checks these, the two-mode example of section 12 and `ok = false` for invalid input.
+
+**The dense metric, ECDF bands and plots:**
+- **The dense metric, exactly:** NUTS with a dense metric Σ = L Lᵀ on a posterior f is the same algorithm as NUTS with the identity metric on x ↦ f(L x), mapped back by L. On the raw UScrime regression of section 12, with a fixed Σ and the same seed, both give the same 4000 draws within 7e-15 posterior standard deviations, with the same trees. A diagonal metric v and the target x ↦ f(√v x) agree within 1e-16. With the step size adapted as well, the dense run agrees within 2.6e-8.
+- **Against the exact posterior:** on the same regression, a 40-digit mpmath reference (multivariate t for β, inverse gamma for σ²). Over 8 seeds of 16,000 draws, the largest of the 34 deviations of means and standard deviations is 1.7 to 3.0 Monte Carlo standard errors, as expected of the largest of 34 standard normal deviations.
+- **`ecdf_band`:** 8 cases, n from 10 to 4000, levels 0.9 to 0.99, a uniform grid and a normal reference with ties. These were checked three ways:
+  - every band is the binomial interval at its level, checked in 30-digit arithmetic;
+  - ArviZ's recursion gives the same coverage on its counts within 3e-11;
+  - every lower level gives a band whose coverage falls short of the target.
+
+  20,000 simulated uniform samples per case stay inside the band as often as the coverage says, within 1.9 standard errors. ArviZ 0.20's own `ecdf_confidence_band` computes its coverage on counts truncated from `lower * n`, which moves some of them by one and the coverage by up to 4e-4. Its optimizer can also settle on a band just short of the target (0.9495 for 0.95 at n = 10).
+
+`bayes_metric_plots_test` checks these, that the plots of section 19's table write their files, and `ok = false` for invalid input.
+
+**Sequential Monte Carlo:** the tolerances are statistical, z = (estimate - exact) / standard error with the standard error from the spread of 8 runs:
+- **Swiss fertility** as a normal-inverse-gamma conjugate regression (7 parameters): the log evidence is within 0.5 standard errors of the closed form, with both kernels, and the posterior means of the coefficients and of log σ² within 1.9.
+- **The eight schools** (10 parameters): the log evidence is within 1.3 standard errors of quadrature over τ (30-digit mpmath).
+- **Two separated modes** with masses 0.3 and 0.7: each mode's share is within 0.6 standard errors, the evidence within 0.8.
+- **`bayes_glm`:** Challenger's log evidence is within 0.02 standard errors of quadrature, and P(failure at 31 °F) within 0.0004. Dyestuff's evidence is within 0.7 combined standard errors of bridge sampling of NUTS draws.
+- **Threads:** the draws and the evidence are the same with the particles moved in parallel or on one thread.
+- **Calibration:** over 20 seeds, for the Swiss and eight-schools evidences, z has mean -0.08 to 0.42 and mean square 1.47 to 1.52 with independent proposals, as expected for t with 7 degrees of freedom (1.4); with the random walk 0.92 to 2.05. Each run's log evidence is within 0.01 of the exact one on average, against a spread of about 0.09 between runs.
+- **Larger models:** on bioChemists, the evidences of five count models (8 to 13 parameters) agree with bridge sampling within 0.05, except the negative binomial's (0.06 to 0.14 low, 2 to 3 standard errors).
+
+`bayes_smc_test` checks these and `ok = false` for invalid input.
+
+### The Laplace approximation, PSIS and LOO
+
+These were checked on the hot-day and Nile models with one and with two rates or means. Each posterior gave 1000 draws at a deterministic lattice of probabilities, so the references use the same draws:
 - **PSIS:** k̂, effective sample size and weighted mean agree with ArviZ 0.14's `_psislw` within 1.3e-13, for normal, t and two too narrow proposals. Only the narrowest exceeds the threshold. On identical log ratios the two implementations give the same k̂ to 8e-14. Building the reference uncovered that scipy 1.10's t quantile is off by 2.5e-9; its draws were recomputed with mpmath.
 - **LOO and WAIC:** the totals, standard errors, effective numbers of parameters and all 264 pointwise values and k̂s agree within 1.8e-13 with loo's formulas applied to ArviZ's weights. ArviZ's own `loo` and `waic` agree too, with their variance divisor n where loo uses n - 1.
 - **PSIS-LOO against exact LOO:** for these conjugate models the exact leave-one-out predictive densities are known (negative binomial and t). PSIS-LOO is within 0.0096 of them in all four models.
@@ -3370,7 +3454,16 @@ Metropolis is the least well calibrated. Its effective sample sizes of about 300
 
 `bayes_loo_test` checks these with tolerances from 1e-9 to 1e-6. It also checks `loo_compare`, `loo_relative_eff` on NUTS chains, and invalid input.
 
-**Bayes factors.** These were checked against mpmath at 40 digits, with formulas other than wotan's wherever one exists:
+**Moment matching for PSIS-LOO:**
+- **An independent port:** a Python port of R loo's `loo_moment_match` (the three maps, the loop, the split step; ArviZ's PSIS). It ran on 4000 exact posterior draws of a normal-inverse-gamma regression of R's stackloss (21 days, three standardized predictors), for three draw sets at thresholds 0.7, 0.5 and 0.3, with and without the split step and the covariance map. In 36 matched observations (up to 30 maps, one with all three kinds) the numbers of maps agree, elpd_i within 4e-14 and k̂ within 4e-12. The split step uses the exact inverse of the combined map.
+- **Exact:** that model's leave-one-out predictive densities are Student t. Day 21 has k̂ of 0.73 to 0.88; plain PSIS misses its elpd_i by 0.20 to 0.43, and moment matching is within 0.022 of it (0.083 without the split step).
+- **A GLM:** a Poisson regression of MASS's epil counts (`bayes_glm`, NUTS). The reference is log p(y) - log p(y_-i), two evidences by importance sampling from a multivariate t at the mode, with 4 million draws each (±0.0005). The matched observations are within 0.022 of it.
+
+`bayes_loo_mm_test` checks these, that the GLM's model reproduces `fit.log_lik`, that nothing above the threshold gives the plain `loo`, the same results on one thread and on all, and `ok = false` for invalid input.
+
+### Bayes factors
+
+These were checked against mpmath at 40 digits, with formulas other than wotan's wherever one exists:
 - **t-tests:** 26 cases from the sleep data (paired and two-sample), Darwin's plants, the Nile before and after 1899 and t statistics up to n = 10000, over the whole line and three kinds of interval. The reference integrates over g itself (wotan: over log g) and, for intervals, over δ with the noncentral t density in its closed form with Kummer's function (wotan: an integral over the chi variable). The largest difference is 1.8e-15. BayesFactor's printed 17.25888 for the sleep data is reproduced.
 - **Correlations:** 17 cases, r up to 0.999 and n from 3 to 1000. The reference is the closed form with mpmath's hypergeometric function and, for intervals, Ly et al.'s other form of the likelihood (wotan: Hotelling's). Within 2.2e-14.
 - **Proportions:** 10 cases, among them Mendel's peas and Berkeley's admission rate. Within 1.9e-13.
@@ -3383,7 +3476,8 @@ The interval integrals evaluate the noncentral t density far in its tails, where
 
 `bayes_factors_test` checks all of this with a tolerance of 1e-11, the bridge estimates to within 4 estimated errors, and `ok = false` for invalid input.
 
-**Linear regression and model averaging:**
+### Linear regression and model averaging
+
 - **Conjugate linear model:** 7 data sets and priors, from Longley's data under the reference prior to UScrime with a proper prior: the posterior mean, scale, αn, βn, the marginals, the predictive and the evidence. The 40-digit reference solves the normal equations, and takes the evidence from the n-variate t distribution of y rather than wotan's determinant formula. Within 1.4e-13.
 - **NIST:** under the reference prior, Longley's estimates, standard deviations and residual standard deviation agree with NIST's certified values within 1.4e-13.
 - **Batches:** updating in two batches equals one fit, and the two evidences add up to the evidence of all the data, within 1e-13.
@@ -3393,7 +3487,9 @@ The interval integrals evaluate the noncentral t density far in its tails, where
 
 `bayes_regression_test` checks these, together with the repeatability of MC3 with a seed, enumeration on one thread and `ok = false` for invalid input.
 
-**Meta-analysis and GLMs:**
+### Meta-analysis and GLMs
+
+**Meta-analysis, the GLM log density and NUTS:**
 - **Meta-analysis:** the eight schools and the BCG trials under seven priors on τ, with flat and normal priors on μ (11 combinations), against mpmath at 22 digits. The reference integrates over τ itself (wotan: over log τ) and finds quantiles by root finding. It covers the summaries of τ, μ and a new study's effect, every study's shrunken effect, densities and distribution functions at three points each, the evidences and the Bayes factors. All agree within 4.9e-14. With section 12's priors, the posterior means of μ, τ and θ_A equal that section's 40-digit quadrature within 4e-16. One study with a flat μ prior leaves τ's prior unchanged, as it must.
 - **The GLM log density:** for five models with every kind of prior, its gradient matches central differences (8.5e-8, the differences' own error). Its value matches the sum of the `stats` package's densities, with every constant, within 6.5e-16.
 - **Laplace:** on the Challenger model, `laplace` finds the mode and covariance of an exact Newton solution within 2.3e-7. Its log evidence, -13.306, is 0.07 from the exact -13.237 found by quadrature, the approximation's own error for this skewed posterior.
@@ -3417,13 +3513,128 @@ The interval integrals evaluate the noncentral t density far in its tails, where
   - sleepstudy and Penicillin, against the exact normal posterior of the coefficients and group effects given the variance parameters, averaged over those by importance sampling.
 - **Predictions:** replicated counts and values of the negative binomial, gamma and ordinal models match their expectations over the draws. A new sleepstudy subject's predictions have the variance and covariance implied by the fitted τ and correlation.
 - **Prior draws:** they have the priors' moments: LKJ(2) correlations in 3 dimensions with variance 1/6, ordered cutpoints, gamma ν.
-- **Meta-analysis:** `bayes_meta` with a gamma prior on τ agrees with B7's 22-digit reference within 6.4e-15.
+- **Meta-analysis:** `bayes_meta` with a gamma prior on τ agrees with a 22-digit reference within 6.4e-15.
 
 `bayes_glm2_test` checks these, the horseshoe and Pastes without sampler warnings at target acceptance 0.99, and `ok = false` for invalid input.
 
+**More GLM families, censoring and log densities:**
+- **Likelihoods:** 11 models on real data (veteran survival times right-censored and coarsened to months, Affairs left-censored at 0, bioChemists' counts, GasolineYield's proportions) at the maximum-likelihood estimates and two other points. They agree within 3e-11 with scipy's densities and tail probabilities, and statsmodels' `ZeroInflatedPoisson`, `ZeroInflatedNegativeBinomialP` and `BetaModel` agree with those. The gradients agree with Richardson-extrapolated central differences within 2e-6.
+- **Maximum likelihood:** L-BFGS on these likelihoods finds the references' estimates within 3e-6 and their maximum log likelihood within 9e-10. Affairs' tobit model matches the published `AER::tobit` estimates to their 4 digits, and GasolineYield's φ and temperature effect betareg's.
+- **Extreme predictors:** the beta likelihood with η near ±25 (μ within 1e-11 of 0 or 1) agrees with 40-digit arithmetic within 1e-15. It takes 1 - μ as logit⁻¹(-η), where 1 - logit⁻¹(η) would lose all digits.
+- **Simulation:** the replications of these 8 families (beta, exponential, Weibull, lognormal, and the zero-inflated and hurdle counts) at fixed parameters have the means of `bayes_glm_mean` (within 3.1 standard errors with 20,000 draws) and the zero-inflated and hurdle families their P(0).
+- **NUTS:** with the default priors, the veteran Weibull and GasolineYield beta posteriors' medians lie within 0.27 posterior standard deviations of the maximum-likelihood estimates (φ excepted, above).
+- **Tensor densities:** the `lp_*` of these families and the censored tails agree with scipy within 7e-16, and their automatic gradients with differences of scipy's within 6e-10.
+
+`bayes_families_test` checks these and `ok = false` for invalid input.
+
+**Predictors of the zero probability:**
+- **Likelihoods:** 7 zero-inflated and hurdle models with 2 to 8 predictors of π (NMES1988 doctor visits, bioChemists articles) at the maximum-likelihood estimates and two other points. They agree within 3e-14 (relative) with statsmodels' `ZeroInflatedPoisson` and `ZeroInflatedNegativeBinomialP` with inflation predictors and with an independent scipy likelihood. The gradients agree with central differences within 1e-5.
+- **Maximum likelihood:** the references are statsmodels' fits and, for hurdles, the factorized likelihood: statsmodels' `Logit` of 1[y = 0] for π, and a zero-truncated count fit. At their estimates the score is below 4e-7 posterior standard deviations (g_j / √|H_jj|), and L-BFGS reaches their maximum log likelihood within 1e-9.
+- **Published fits:** pscl's NMES hurdle model with all predictors matches within 2e-6 (the published 6 digits), and the reduced hurdle and zero-inflated models match their 3 published digits and log likelihoods (-12090.1 and -12090.7).
+- **NUTS:** with the default priors, the bioChemists hurdle model's coefficient medians lie within 0.17 posterior standard deviations of the maximum-likelihood estimates.
+- **Simulation:** with π varying by row, the replications have the means of `bayes_glm_mean` and the shares of zeros of P(0), row by row.
+- **Where P(0) rounds to 1:** the hurdle likelihoods at η = -40, -20 and -800 (μ/φ below 1e-16, μ underflowing) agree with 50-digit arithmetic within 5e-16, with finite gradients. They take log(1 + μ/φ) directly and log(1 - P(0)) from its logarithm.
+
+`bayes_zero_models_test` checks these and `ok = false` for invalid input.
+
+**Categorical GLMs and average effects:**
+- **Log densities:** carData's Womenlf (263 women: not working, part time, full time) and Chile (2518 voters, four intentions, a region term) at three points each agree within 2e-15 with an independent numpy implementation. The gradients agree with Richardson-extrapolated differences within 2e-9.
+- **Maximum likelihood:** at statsmodels' `MNLogit` estimates for Womenlf (flat priors) the log likelihood is statsmodels' -211.440963, and the gradient is below 4e-13 per sd of a predictor.
+- **Posteriors:** the reference is importance sampling from a multivariate t at the mode, with 1 million draws (effective sample size about 700 000).
+  - **Womenlf:** NUTS is within 2.1 Monte Carlo errors of it for the 6 coefficients and, per category, the average probability, the comparison of children absent and present, and the average slope of husband's income.
+  - **Mroz (logistic):** NUTS is within 1.2 Monte Carlo errors for the 8 coefficients, the average probability, the average slope of young children, and the difference and ratio for wife's college.
+- **Exact relations:** the average prediction equals the row-by-row mean of `bayes_glm_mean` (Mroz) and of `bayes_glm_probs` with each voter's region (Chile), within 7e-15. On the link scale a +1 comparison equals the coefficient, and so does the slope. A categorical fit's average probabilities sum to 1, and their slopes to 0, in every draw.
+
+`bayes_categorical_test` checks these, the replications, predictions, LOO, saved file, names and prior draws of a categorical fit, and `ok = false` for invalid input.
+
+`stats_model_matrix_test` also checks a counterfactual comparison with an interaction (Mroz, `k5*wc`): `bayes_glm_avg_comparison_at` with wife's college set for every row agrees with the draws computed by hand within 4e-16.
+
+**Smooth terms in GLMs:**
+- **Log densities:** HSGP models of mcycle (Gaussian, squared exponential, m = 30) and of the coal disasters (Poisson, Matérn 3/2, m = 25) at six points agree within 7e-16 with mpmath at 30 digits, computed from the formulas. Gradients of models with a slope, a group-level intercept, a spline and a GP term of each of the four kernels agree with Richardson-extrapolated differences within 3e-7.
+- **Exact posteriors:** for a Gaussian likelihood the coefficients can be integrated analytically. The posterior then reduces to a quadrature over the hyperparameters: σ and σ_s for the spline, σ, σ_f and ℓ for the HSGP. For this the spline basis was built independently with scipy, its penalty integrated by Gauss-Legendre.
+  - **NUTS against the quadrature:** on mcycle, the spline (k = 20) and the HSGP (m = 30) fits are within 1.9 Monte Carlo errors of it, for the curve at 14 points (beyond the data too) and for the hyperparameters.
+  - **The HSGP against the exact GP:** the same quadrature with the exact squared exponential kernel puts the HSGP's posterior of the curve within 0.001 posterior sds of the exact GP's.
+- **A non-Gaussian likelihood:** the coal disasters with a GP term (m = 40), against the exact latent GP written as a tensor model with the same priors and sampled by NUTS. Their rates at seven years agree within 0.06 posterior sds; the GP term takes 4.1 s, the exact GP 6 min 40 s.
+
+`bayes_glm_smooth_test` checks these, that `bayes_glm_mean`, `bayes_glm_smooth`, `bayes_glm_predict` and `bayes_glm_replicate` agree, the spline's straight continuation and the GP's NaN outside its domain, the priors of prior draws, and `ok = false` for invalid input.
+
+**Distributional regression:**
+- **Likelihoods:** 10 models with log σ, log φ, log a or log k linear in predictors were compared with scipy's densities, in brms's parametrizations, at 2 points each. They agree within 8e-15. The data:
+  - R's cars: Gaussian, Gaussian with right-censored rows, Student t, lognormal, gamma, Weibull and negative binomial;
+  - betareg's GasolineYield: beta;
+  - MASS's quine: zero-inflated and hurdle negative binomial.
+
+  Their gradients, also with a group-level and a smooth term, agree with Richardson-extrapolated differences within 9e-9.
+- **Maximum likelihood:** the beta model of GasolineYield, yield ~ batch + temp | temp (Cribari-Neto and Zeileis 2010), at `stats.betareg`'s estimates. It has betareg's log likelihood, 86.977065, and a gradient of at most 1e-8 per sd of a predictor.
+- **Exact posterior:** cars with log σ linear in speed. The mean coefficients integrate analytically, and log σ̄ and the slope by quadrature. NUTS is within 0.4 Monte Carlo errors of it for both coefficients, σ̄, the slope and σ at 5, 15 and 25 mph.
+
+`bayes_distreg_test` checks these, the predictions with each row's σ, the slopes' prior in prior draws, and `ok = false` for invalid input.
+
+**DataFrame input:** `bayes_glm_from_df` gives the same draws and pointwise log likelihoods, bit for bit, as `bayes_glm` on arrays built by hand from the same data:
+- lme4's sleepstudy (a varying slope by a String column) and cbpp (trials, an Int column as a factor, an Int grouping column);
+- survival's veteran (Weibull, censoring from a String column) and pscl's bioChemists with added nulls (a hurdle negative binomial with predictors of π and φ);
+- MASS's mcycle (a spline term), carData's Chile (a categorical String response in a given order, a region term, nulls) and Mroz (a String binomial response, `k5*wc`).
+
+The predictions for new rows with fitted, unknown and null subjects are the same as by hand. The counterfactual design of `glm_design_new` is the hand-built one. `bayes_glm_df_test` checks these, the names by columns and `ok = false` for invalid input.
+
+**Threaded likelihoods and saved fits:**
+- **Chunks against rows in order:** on AER's NMES1988 (4406 rows), a negative binomial model with a region term. At three points the chunked log density agrees with the rows added in order within 8e-15, and its gradient within 2e-15 (relative). With 1, 3 and all threads the bits are the same.
+- **Draws:** NUTS on that data gives the same draws, bit for bit, with 1 thread and with all, the chains in parallel and each likelihood on its share of the threads. Below 1024 rows the draws are those of the rows in order, bit for bit.
+- **Nested loops:** an inner `parallel_for` inside a four-range outer loop runs on several threads and gives the serial result.
+- **Files:** saved and loaded results are the same value for value: the draws and every per-draw statistic, and for a GLM the natural draws, the pointwise log likelihood and the summary.
+
+`bayes_glm_io_test` checks these, that loading refuses other data, priors or family, a truncated file and a file of another kind, the parameter names, and the draws as a DataFrame and a CSV file.
+
+**Multivariate regression:**
+- **Log densities:** 8 models at three points each agree within 9e-15 with an independent reference: scipy's multivariate normal and t log densities of every row's observed responses, scipy's priors, and the LKJ density with the Jacobian of Stan's correlation transform from torch autograd. The models are airquality's log ozone and solar radiation with their real missing values (Gaussian, multivariate t, other predictors per response, independent residuals), Gcsemv (school intercepts correlated across the two scores; intercepts and slopes with the multivariate t; separate terms) and iris with three responses and every prior option. The gradients agree with Richardson-extrapolated differences within 3e-8.
+- **One response:** the log density and gradient are `bayes_glm`'s within 6e-15 (Gaussian and Student t, with a varying intercept and slope).
+- **Posteriors:** the reference is importance sampling with 1 million draws in numpy, with the same priors and a proposal adapted in four rounds (effective sample sizes 570 000 to 610 000). For Gcsemv it integrates the school effects out, school by school (Woodbury's identity), and gives the conditional means of the effects. NUTS is within 2.0 Monte Carlo errors, and its sds within 5%:
+  - **airquality, Gaussian and multivariate t:** the coefficients, σ, the residual correlation and ν, and the imputed values of four missing cells;
+  - **Gcsemv:** the 10 hyperparameters and the effects of three schools.
+- **Consistency:** the pointwise log likelihood sums to the likelihood. The expected responses equal the draws by hand. The predictive residuals are centred and correlated as the residual correlation.
+- **DataFrame input:** `bayes_mvreg_from_df` gives the draws of `bayes_mvreg` on the same arrays bit for bit, names the parameters as brms, and maps new rows' schools (known, unknown, null).
+
+`bayes_mvreg_test` checks these and `ok = false` for invalid input.
+
+### Checking models and making decisions
+
+**Predictive checks, model weights and decisions:**
+- **A/B comparisons:** P(B > A) and both expected losses for six pairs of beta posteriors (cbpp's periods, the BCG and Salk vaccine trials) and three of gamma posteriors (the British doctors). The reference is 30-digit quadrature of P(B > x) against A's density, and of the losses as ∫ f_B(x) ∫₀ˣ F_A(u) du dx (wotan uses the identity E[B 1(B > A)] = E[B] P(B' > A)). For the Salk trial's large counts it is Evan Miller's closed-form sum. All agree within 7e-13, including probabilities of 1e-10 and their complements.
+- **K-fold and LOO:** `kfold` with the exact Student t predictive densities of four linear models of Swiss fertility, for leave-one-out and five folds. These were compared with 30-digit references that solve each training set's normal equations: all 376 pointwise values, the totals and the standard errors are within 1.6e-15.
+- **Stacking:** the weights of the four models agree within 6e-16 with the optimum found by solving the KKT conditions on every support with mpmath. Two of the four weights are exactly zero. Pseudo-BMA agrees within 3e-14, and pseudo-BMA+ with 20 000 bootstrap draws is within 2 Monte Carlo errors of a 4-million-draw reference.
+- **ArviZ:** `loo_pit` for a normal model of the Nile flows on lattice draws agrees with ArviZ 0.14's `_psislw` and `_loo_pit` within 2.8e-15. `e_bfmi` agrees with its `bfmi` within 1e-13, and `rope`'s HDI shares with its `hdi` exactly.
+- **Posterior predictive p-values:** these are counted exactly.
+- **Simulation and calibration:** checked statistically:
+  - the replicated cbpp counts match the expectations from the posterior draws within 2.7 binomial standard errors;
+  - two rows of a shared new herd are correlated, and rows of separate new herds are not;
+  - draws from the priors have the priors' moments;
+  - SBC accepts an exact conjugate posterior and rejects one that is half as wide (p = 4e-207);
+  - the Bayesian bootstrap's mean and variance are Rubin's x̄ and Σ (x_i - x̄)² / (n (n + 1)).
+
+`bayes_predictive_test` checks these, the sampler warnings on the centred and non-centred eight schools, the plots, and `ok = false` for invalid input.
+
+**Prior sensitivity by power-scaling:**
+- **ArviZ:** ArviZ 0.20's `psens` (its `_powerscale_sens`, `_cjs_dist` and PSIS, with α = 1/1.01 and 1.01), run on the same draws:
+  - real NUTS draws, eight schools (10 parameters) and the UScrime `bayes_glm` fit (17): sensitivities within 6e-12, k̂ within 2e-13, and `powerscale_sequence`'s weighted means, standard deviations, quantiles and CJS distances within 4e-14;
+  - lattice draws of the Nile model with three priors and quasi-random draws of a normal-inverse-gamma model: within 3e-13.
+- **Exact:** the power-scaled posteriors of a normal mean with known σ are normal. The CJS distance of their distribution functions was integrated numerically (scipy's `quad`) over the draws' range. The sensitivities from 4000 lattice draws are within 0.3% of it, and from 100,000 within 0.03%. `powerscale_sequence`'s means and standard deviations for α from 0.8 to 1.25 are within 0.003 and 0.006 standard deviations of the closed forms (0.00006 and 0.00015 from 100,000 draws).
+- **`bayes_glm_log_prior`:** within 1.4e-14 of the `stats` package's densities, for four models (group-level slopes with LKJ, Student t, ordinal, horseshoe) at random parameters.
+- **R's priorsense** was not run (no R here). Its formulas are the ones above, and its default α are 0.99 and 1.01, as here. It smooths the weights with the posterior package's `pareto_smooth`, where ArviZ and this package use the PSIS of section 13.
+
+`bayes_powerscale_test` checks these, the diagnoses, `powerscale_png`, and `ok = false` for invalid input.
+
+**Moment matching for power-scaling:**
+- **An independent port:** a Python port of iwmm's `moment_match` (its three maps and its loop, ArviZ's PSIS) and of priorsense's `cjs_dist`. It ran on 4000 exact posterior draws of a normal-inverse-gamma regression of the diabetes data (10 standardized predictors), for 14 weightings of the prior and the likelihood, with both stopping rules. The numbers of maps agree, and so do k̂ before and after (3e-9), the moved draws' weighted means and standard deviations (4e-10 sds) and the CJS distances (4e-11).
+- **Exact:** that model's family is closed under power-scaling of the prior or the likelihood, so the power-scaled posteriors have closed forms. Where plain weighting has k̂ above the threshold, the moment-matched means are within 1.8 Monte Carlo errors of them, also along a sequence from α = 0.2 to 5.
+- **Refits:** Swiss fertility with tight priors (`bayes_glm`). Moment matching of the prior at α = 0.1 and 10 agrees with refits that use the power-scaled priors, within 2.5 Monte Carlo errors. Plain reweighting is up to 1.9 posterior sds off.
+
+`bayes_powerscale_mm_test` checks these, that low k̂ gives the plain results, the same results on one thread and on all, and `ok = false` for invalid input.
+
+### Your own models
+
 **Log densities as tensor graphs and constrained parameters:**
 - **The `lp_*` log densities:** their values match the `stats` package's within 1e-15, with broadcast scalars and over rows. Their gradients from `tensor_backward` match central differences within 1.4e-9. Log odds of ±25 are included, where softplus must be exact.
-- **Against hand-written code:** a Student t regression (stackloss) and Pastes' crossed intercepts, written as tensor models with `gather` and with a one-hot product, reproduce `bayes_glm_log_density` and its hand-written gradient at B10's reference points within 2e-15. A multivariate normal model of three Swiss variables with LKJ correlations matches the `stats` densities within 4e-16.
+- **Against hand-written code:** a Student t regression (stackloss) and Pastes' crossed intercepts, written as tensor models with `gather` and with a one-hot product, reproduce `bayes_glm_log_density` and its hand-written gradient at the reference points of the GLM checks within 2e-15. A multivariate normal model of three Swiss variables with LKJ correlations matches the `stats` densities within 4e-16.
 - **Every constraint:**
   - values → x → values round trips within 1e-15;
   - the log Jacobian against a numerical log determinant of the Jacobian within 6e-10;
@@ -3443,22 +3654,9 @@ The interval integrals evaluate the noncentral t density far in its tails, where
 
 `bayes_autodiff_test` checks these, and `ok = false` for invalid input.
 
-**Predictive checks, model weights and decisions:**
-- **A/B comparisons:** P(B > A) and both expected losses for six pairs of beta posteriors (cbpp's periods, the BCG and Salk vaccine trials) and three of gamma posteriors (the British doctors). The reference is 30-digit quadrature of P(B > x) against A's density, and of the losses as ∫ f_B(x) ∫₀ˣ F_A(u) du dx (wotan uses the identity E[B 1(B > A)] = E[B] P(B' > A)). For the Salk trial's large counts it is Evan Miller's closed-form sum. All agree within 7e-13, including probabilities of 1e-10 and their complements.
-- **K-fold and LOO:** `kfold` with the exact Student t predictive densities of four linear models of Swiss fertility, for leave-one-out and five folds. These were compared with 30-digit references that solve each training set's normal equations: all 376 pointwise values, the totals and the standard errors are within 1.6e-15.
-- **Stacking:** the weights of the four models agree within 6e-16 with the optimum found by solving the KKT conditions on every support with mpmath. Two of the four weights are exactly zero. Pseudo-BMA agrees within 3e-14, and pseudo-BMA+ with 20 000 bootstrap draws is within 2 Monte Carlo errors of a 4-million-draw reference.
-- **ArviZ:** `loo_pit` for a normal model of the Nile flows on lattice draws agrees with ArviZ 0.14's `_psislw` and `_loo_pit` within 2.8e-15. `e_bfmi` agrees with its `bfmi` within 1e-13, and `rope`'s HDI shares with its `hdi` exactly.
-- **Posterior predictive p-values:** these are counted exactly.
-- **Simulation and calibration:** checked statistically:
-  - the replicated cbpp counts match the expectations from the posterior draws within 2.7 binomial standard errors;
-  - two rows of a shared new herd are correlated, and rows of separate new herds are not;
-  - draws from the priors have the priors' moments;
-  - SBC accepts an exact conjugate posterior and rejects one that is half as wide (p = 4e-207);
-  - the Bayesian bootstrap's mean and variance are Rubin's x̄ and Σ (x_i - x̄)² / (n (n + 1)).
+### Time series
 
-`bayes_predictive_test` checks these, the sampler warnings on the centred and non-centred eight schools, the plots, and `ok = false` for invalid input.
-
-**Time series:**
+**Dynamic linear models, change points and stochastic volatility:**
 - **The DLM likelihood:** 10 models at fixed standard deviations, on the Nile (also with 40 years missing), Seatbelts and the airline passengers:
   - every trend, fixed and random seasonals, regressors, and no level.
 
@@ -3479,7 +3677,17 @@ The interval integrals evaluate the noncentral t density far in its tails, where
 
 `bayes_timeseries_test` checks these, `max_run` truncation, `linalg.givens_lsq` and `ok = false` for invalid input.
 
-**Gaussian processes:**
+**ARMA and GARCH models:**
+- **ARMA likelihood:** 15 points of AR(2), ARMA(2,1), ARMA(1,1), ARIMA(1,1,1) and MA(2) models of R's LakeHuron and lh agree with statsmodels 0.13.5's `ARIMA` (stationary start) within 1.5e-14. The gradients agree with Richardson-extrapolated differences within 5e-10.
+- **GARCH likelihood:** on the DAX's daily log returns, GARCH(1,1), Student t, GJR, GARCH(2,1) and GJR(1,2) models at three points each agree with analytics' GARCH likelihood within 4e-16. The gradients agree within 6e-9. The exception is the derivative by μ in the GJR models, where the indicator 1[y_t − μ < 0] makes the likelihood kink as a residual crosses 0, so finite differences are only first-order accurate there (within 2e-6).
+- **Posteriors:** against importance sampling with 1 million draws in numpy with the same priors (LakeHuron's AR(2) likelihood in closed form, a Kalman filter for lh, the GARCH recursion over draws), NUTS is within 4.5 Monte Carlo errors. That holds for LakeHuron's AR(2), its forecasts 1 to 3 years ahead (with predictive sds within 1%), lh's ARMA(1,1), and the DAX's GARCH(1,1) with Student t errors, including its persistence and σ of the next day. For the GARCH reference, the proposal was adapted in four rounds to an effective sample size of 271 000.
+- **Consistency:** the forecast σ_{n+1} equals the recursion from the volatility draws, the one-step log densities sum to the likelihood, and an ARIMA(1,1,0)'s forecasts undo the differencing.
+
+`bayes_timeseries_more_test` checks these and `ok = false` for invalid input.
+
+### Gaussian processes
+
+**Exact Gaussian processes:**
 - **Regression, 10 models:** squared exponential, Matérn 1/2, 3/2 and 5/2, rational quadratic, periodic with decay, linear and ARD kernels, sums of terms, and zero, constant and linear means, on mcycle, Old Faithful, the Mauna Loa CO₂ record and Pima glucose. Checked against two references:
   - sklearn 1.2's `GaussianProcessRegressor`;
   - an independent dense REML computation on sklearn's kernel matrices and kernel gradients.
@@ -3506,7 +3714,8 @@ The interval integrals evaluate the noncentral t density far in its tails, where
 
 `bayes_gp_sparse_test` checks these, the k-means inducing inputs and `ok = false` for invalid input.
 
-**Variational inference:**
+### Variational inference
+
 - **Pathfinder's normal (`lbfgs_normal`):** seven approximations from real L-BFGS trajectories (eight schools, Pima; two in the dense form, five low-rank), against two references:
   - a port of Stan's formulas;
   - the covariance from sequential dense BFGS updates.
@@ -3518,155 +3727,18 @@ The interval integrals evaluate the noncentral t density far in its tails, where
 
 `bayes_vi_test` checks these, the funnel's k̂ and unconverged L-BFGS, Pathfinder's independence from the number of threads, `sample` and `bayes_glm` with the `Variational` sampler, and `ok = false` for invalid input.
 
-**Mixture models:**
+### Mixture models
+
 - **Exact posteriors:** 10-observation subsets of the galaxies (1-D) and of Old Faithful (2-D) were checked for four models: finite mixtures of 2 and 3 components, and Dirichlet processes with α = 1 and with α ~ Gamma(2, 4).
   - **The reference:** enumerating all 115,975 partitions of the 10 observations gives the exact posterior, from 30-digit marginal likelihoods and, for the gamma prior on α, mpmath quadrature over α.
   - **The result:** the Gibbs sampler's probabilities of the number of occupied components, posterior predictive densities and E[α] are within 1.7 Monte Carlo standard errors of it. The co-clustering probabilities are within 0.006, and the default prior equals the reference's.
-- **Old Faithful waiting times, 2 components:** the Gibbs sampler, and NUTS on the `lp_mixture` model of section 23, agree with importance sampling with 1,000,000 draws (effective sample size 608,000) within 1.2 Monte Carlo standard errors. The quantities compared are the weights, means, standard deviations and densities at three points.
+- **Old Faithful waiting times, 2 components:** the Gibbs sampler, and NUTS on the `lp_mixture` model of section 24, agree with importance sampling with 1,000,000 draws (effective sample size 608,000) within 1.2 Monte Carlo standard errors. The quantities compared are the weights, means, standard deviations and densities at three points.
 - **`lp_mixture`:** its value is within 2e-16 of a scalar log-sum-exp, and its gradient within 5e-9 of central differences.
 - **Relabeling:** on 300 draws of a 3-component mixture of the galaxies with randomly permuted labels, `mixture_relabel` gives the same permutations as a Python port of Stephens' algorithm and puts all 300 draws in one order.
 
 `bayes_mixture_test` checks these, the independence from the number of threads, and `ok = false` for invalid input. The EM fits, the adjusted Rand index and the linear assignment are checked in `ml_mixture_reference_test` (see the [ML guide](ml_guide.md#gaussian-mixtures)).
 
-**The dense metric, ECDF bands and plots:**
-- **The dense metric, exactly:** NUTS with a dense metric Σ = L Lᵀ on a posterior f is the same algorithm as NUTS with the identity metric on x ↦ f(L x), mapped back by L. On the raw UScrime regression of section 12, with a fixed Σ and the same seed, both give the same 4000 draws within 7e-15 posterior standard deviations, with the same trees. A diagonal metric v and the target x ↦ f(√v x) agree within 1e-16. With the step size adapted as well, the dense run agrees within 2.6e-8.
-- **Against the exact posterior:** on the same regression, a 40-digit mpmath reference (multivariate t for β, inverse gamma for σ²). Over 8 seeds of 16,000 draws, the largest of the 34 deviations of means and standard deviations is 1.7 to 3.0 Monte Carlo standard errors, as expected of the largest of 34 standard normal deviations.
-- **The diagonal metric is unchanged:** NUTS and Metropolis give bit-identical draws, metrics and step sizes before and after the dense metric was added.
-- **`ecdf_band`:** 8 cases, n from 10 to 4000, levels 0.9 to 0.99, a uniform grid and a normal reference with ties. These were checked three ways:
-  - every band is the binomial interval at its level, checked in 30-digit arithmetic;
-  - ArviZ's recursion gives the same coverage on its counts within 3e-11;
-  - every lower level gives a band whose coverage falls short of the target.
-
-  20,000 simulated uniform samples per case stay inside the band as often as the coverage says, within 1.9 standard errors. ArviZ 0.20's own `ecdf_confidence_band` computes its coverage on counts truncated from `lower * n`, which moves some of them by one and the coverage by up to 4e-4. Its optimizer can also settle on a band just short of the target (0.9495 for 0.95 at n = 10).
-
-`bayes_metric_plots_test` checks these, that the seven new plots of section 18's table write their files, and `ok = false` for invalid input.
-
-**Prior sensitivity by power-scaling:**
-- **ArviZ:** ArviZ 0.20's `psens` (its `_powerscale_sens`, `_cjs_dist` and PSIS, with α = 1/1.01 and 1.01), run on the same draws:
-  - real NUTS draws, eight schools (10 parameters) and the UScrime `bayes_glm` fit (17): sensitivities within 6e-12, k̂ within 2e-13, and `powerscale_sequence`'s weighted means, standard deviations, quantiles and CJS distances within 4e-14;
-  - lattice draws of the Nile model with three priors and quasi-random draws of a normal-inverse-gamma model: within 3e-13.
-- **Exact:** the power-scaled posteriors of a normal mean with known σ are normal. The CJS distance of their distribution functions was integrated numerically (scipy's `quad`) over the draws' range. The sensitivities from 4000 lattice draws are within 0.3% of it, and from 100,000 within 0.03%. `powerscale_sequence`'s means and standard deviations for α from 0.8 to 1.25 are within 0.003 and 0.006 standard deviations of the closed forms (0.00006 and 0.00015 from 100,000 draws).
-- **`bayes_glm_log_prior`:** within 1.4e-14 of the `stats` package's densities, for four models (group-level slopes with LKJ, Student t, ordinal, horseshoe) at random parameters.
-- **R's priorsense** was not run (no R here). Its formulas are the ones above, and its default α are 0.99 and 1.01, as here. It smooths the weights with the posterior package's `pareto_smooth`, where ArviZ and this package use the PSIS of section 13.
-
-`bayes_powerscale_test` checks these, the diagnoses, `powerscale_png`, and `ok = false` for invalid input.
-
-**Moment matching for power-scaling:**
-- **An independent port:** a Python port of iwmm's `moment_match` (its three maps and its loop, ArviZ's PSIS) and of priorsense's `cjs_dist`. It ran on 4000 exact posterior draws of a normal-inverse-gamma regression of the diabetes data (10 standardized predictors), for 14 weightings of the prior and the likelihood, with both stopping rules. The numbers of maps agree, and so do k̂ before and after (3e-9), the moved draws' weighted means and standard deviations (4e-10 sds) and the CJS distances (4e-11).
-- **Exact:** that model's family is closed under power-scaling of the prior or the likelihood, so the power-scaled posteriors have closed forms. Where plain weighting has k̂ above the threshold, the moment-matched means are within 1.8 Monte Carlo errors of them, also along a sequence from α = 0.2 to 5.
-- **Refits:** Swiss fertility with tight priors (`bayes_glm`). Moment matching of the prior at α = 0.1 and 10 agrees with refits that use the power-scaled priors, within 2.5 Monte Carlo errors. Plain reweighting is up to 1.9 posterior sds off.
-
-`bayes_powerscale_mm_test` checks these, that low k̂ gives the plain results, the same results on one thread and on all, and `ok = false` for invalid input.
-
-**Moment matching for PSIS-LOO:**
-- **An independent port:** a Python port of R loo's `loo_moment_match` (the three maps, the loop, the split step; ArviZ's PSIS). It ran on 4000 exact posterior draws of a normal-inverse-gamma regression of R's stackloss (21 days, three standardized predictors), for three draw sets at thresholds 0.7, 0.5 and 0.3, with and without the split step and the covariance map. In 36 matched observations (up to 30 maps, one with all three kinds) the numbers of maps agree, elpd_i within 4e-14 and k̂ within 4e-12. The split step uses the exact inverse of the combined map.
-- **Exact:** that model's leave-one-out predictive densities are Student t. Day 21 has k̂ of 0.73 to 0.88; plain PSIS misses its elpd_i by 0.20 to 0.43, and moment matching is within 0.022 of it (0.083 without the split step).
-- **A GLM:** a Poisson regression of MASS's epil counts (`bayes_glm`, NUTS). The reference is log p(y) - log p(y_-i), two evidences by importance sampling from a multivariate t at the mode, with 4 million draws each (±0.0005). The matched observations are within 0.022 of it.
-
-`bayes_loo_mm_test` checks these, that the GLM's model reproduces `fit.log_lik`, that nothing above the threshold gives the plain `loo`, the same results on one thread and on all, and `ok = false` for invalid input.
-
-**Smooth terms in GLMs:**
-- **Log densities:** HSGP models of mcycle (Gaussian, squared exponential, m = 30) and of the coal disasters (Poisson, Matérn 3/2, m = 25) at six points agree within 7e-16 with mpmath at 30 digits, computed from the formulas. Gradients of models with a slope, a group-level intercept, a spline and a GP term of each of the four kernels agree with Richardson-extrapolated differences within 3e-7.
-- **Exact posteriors:** for a Gaussian likelihood the coefficients can be integrated analytically. The posterior then reduces to a quadrature over the hyperparameters: σ and σ_s for the spline, σ, σ_f and ℓ for the HSGP. For this the spline basis was built independently with scipy, its penalty integrated by Gauss-Legendre.
-  - **NUTS against the quadrature:** on mcycle, the spline (k = 20) and the HSGP (m = 30) fits are within 1.9 Monte Carlo errors of it, for the curve at 14 points (beyond the data too) and for the hyperparameters.
-  - **The HSGP against the exact GP:** the same quadrature with the exact squared exponential kernel puts the HSGP's posterior of the curve within 0.001 posterior sds of the exact GP's.
-- **A non-Gaussian likelihood:** the coal disasters with a GP term (m = 40), against the exact latent GP written as a tensor model with the same priors and sampled by NUTS. Their rates at seven years agree within 0.06 posterior sds; the GP term takes 4.1 s, the exact GP 6 min 40 s.
-
-`bayes_glm_smooth_test` checks these, that `bayes_glm_mean`, `bayes_glm_smooth`, `bayes_glm_predict` and `bayes_glm_replicate` agree, the spline's straight continuation and the GP's NaN outside its domain, the priors of prior draws, and `ok = false` for invalid input.
-
-**Distributional regression:**
-- **Likelihoods:** 10 models with log σ, log φ, log a or log k linear in predictors were compared with scipy's densities, in brms's parametrizations, at 2 points each. They agree within 8e-15. The data:
-  - R's cars: Gaussian, Gaussian with right-censored rows, Student t, lognormal, gamma, Weibull and negative binomial;
-  - betareg's GasolineYield: beta;
-  - MASS's quine: zero-inflated and hurdle negative binomial.
-
-  Their gradients, also with a group-level and a smooth term, agree with Richardson-extrapolated differences within 9e-9.
-- **Maximum likelihood:** the beta model of GasolineYield, yield ~ batch + temp | temp (Cribari-Neto and Zeileis 2010), at `stats.betareg`'s estimates. It has betareg's log likelihood, 86.977065, and a gradient of at most 1e-8 per sd of a predictor.
-- **Exact posterior:** cars with log σ linear in speed. The mean coefficients integrate analytically, and log σ̄ and the slope by quadrature. NUTS is within 0.4 Monte Carlo errors of it for both coefficients, σ̄, the slope and σ at 5, 15 and 25 mph.
-
-`bayes_distreg_test` checks these, the predictions with each row's σ, the slopes' prior in prior draws, and `ok = false` for invalid input.
-
-**Threaded likelihoods and saved fits:**
-- **Chunks against rows in order:** on AER's NMES1988 (4406 rows), a negative binomial model with a region term. At three points the chunked log density agrees with the rows added in order within 8e-15, and its gradient within 2e-15 (relative). With 1, 3 and all threads the bits are the same.
-- **Draws:** NUTS on that data gives the same draws, bit for bit, with 1 thread and with all, the chains in parallel and each likelihood on its share of the threads. Below 1024 rows the draws are those of the rows in order, bit for bit.
-- **Nested loops:** an inner `parallel_for` inside a four-range outer loop runs on several threads and gives the serial result.
-- **Files:** saved and loaded results are the same value for value: the draws and every per-draw statistic, and for a GLM the natural draws, the pointwise log likelihood and the summary.
-
-`bayes_glm_io_test` checks these, that loading refuses other data, priors or family, a truncated file and a file of another kind, the parameter names, and the draws as a DataFrame and a CSV file.
-
-**Categorical GLMs and average effects:**
-- **Log densities:** carData's Womenlf (263 women: not working, part time, full time) and Chile (2518 voters, four intentions, a region term) at three points each agree within 2e-15 with an independent numpy implementation. The gradients agree with Richardson-extrapolated differences within 2e-9.
-- **Maximum likelihood:** at statsmodels' `MNLogit` estimates for Womenlf (flat priors) the log likelihood is statsmodels' -211.440963, and the gradient is below 4e-13 per sd of a predictor.
-- **Posteriors:** the reference is importance sampling from a multivariate t at the mode, with 1 million draws (effective sample size about 700 000).
-  - **Womenlf:** NUTS is within 2.1 Monte Carlo errors of it for the 6 coefficients and, per category, the average probability, the comparison of children absent and present, and the average slope of husband's income.
-  - **Mroz (logistic):** NUTS is within 1.2 Monte Carlo errors for the 8 coefficients, the average probability, the average slope of young children, and the difference and ratio for wife's college.
-- **Exact relations:** the average prediction equals the row-by-row mean of `bayes_glm_mean` (Mroz) and of `bayes_glm_probs` with each voter's region (Chile), within 7e-15. On the link scale a +1 comparison equals the coefficient, and so does the slope. A categorical fit's average probabilities sum to 1, and their slopes to 0, in every draw.
-
-`bayes_categorical_test` checks these, the replications, predictions, LOO, saved file, names and prior draws of a categorical fit, and `ok = false` for invalid input.
-
-`stats_model_matrix_test` also checks a counterfactual comparison with an interaction (Mroz, `k5*wc`): `bayes_glm_avg_comparison_at` with wife's college set for every row agrees with the draws computed by hand within 4e-16.
-
-**DataFrame input:** `bayes_glm_from_df` gives the same draws and pointwise log likelihoods, bit for bit, as `bayes_glm` on arrays built by hand from the same data:
-- lme4's sleepstudy (a varying slope by a String column) and cbpp (trials, an Int column as a factor, an Int grouping column);
-- survival's veteran (Weibull, censoring from a String column) and pscl's bioChemists with added nulls (a hurdle negative binomial with predictors of π and φ);
-- MASS's mcycle (a spline term), carData's Chile (a categorical String response in a given order, a region term, nulls) and Mroz (a String binomial response, `k5*wc`).
-
-The predictions for new rows with fitted, unknown and null subjects are the same as by hand. The counterfactual design of `glm_design_new` is the hand-built one. `bayes_glm_df_test` checks these, the names by columns and `ok = false` for invalid input.
-
-**ARMA and GARCH models:**
-- **ARMA likelihood:** 15 points of AR(2), ARMA(2,1), ARMA(1,1), ARIMA(1,1,1) and MA(2) models of R's LakeHuron and lh agree with statsmodels 0.13.5's `ARIMA` (stationary start) within 1.5e-14. The gradients agree with Richardson-extrapolated differences within 5e-10.
-- **GARCH likelihood:** on the DAX's daily log returns, GARCH(1,1), Student t, GJR, GARCH(2,1) and GJR(1,2) models at three points each agree with analytics' GARCH likelihood within 4e-16. The gradients agree within 6e-9. The exception is the derivative by μ in the GJR models, where the indicator 1[y_t − μ < 0] makes the likelihood kink as a residual crosses 0, so finite differences are only first-order accurate there (within 2e-6).
-- **Posteriors:** against importance sampling with 1 million draws in numpy with the same priors (LakeHuron's AR(2) likelihood in closed form, a Kalman filter for lh, the GARCH recursion over draws), NUTS is within 4.5 Monte Carlo errors. That holds for LakeHuron's AR(2), its forecasts 1 to 3 years ahead (with predictive sds within 1%), lh's ARMA(1,1), and the DAX's GARCH(1,1) with Student t errors, including its persistence and σ of the next day. For the GARCH reference, the proposal was adapted in four rounds to an effective sample size of 271 000.
-- **Consistency:** the forecast σ_{n+1} equals the recursion from the volatility draws, the one-step log densities sum to the likelihood, and an ARIMA(1,1,0)'s forecasts undo the differencing.
-
-`bayes_timeseries_more_test` checks these and `ok = false` for invalid input.
-
-**Multivariate regression:**
-- **Log densities:** 8 models at three points each agree within 9e-15 with an independent reference: scipy's multivariate normal and t log densities of every row's observed responses, scipy's priors, and the LKJ density with the Jacobian of Stan's correlation transform from torch autograd. The models are airquality's log ozone and solar radiation with their real missing values (Gaussian, multivariate t, other predictors per response, independent residuals), Gcsemv (school intercepts correlated across the two scores; intercepts and slopes with the multivariate t; separate terms) and iris with three responses and every prior option. The gradients agree with Richardson-extrapolated differences within 3e-8.
-- **One response:** the log density and gradient are `bayes_glm`'s within 6e-15 (Gaussian and Student t, with a varying intercept and slope).
-- **Posteriors:** the reference is importance sampling with 1 million draws in numpy, with the same priors and a proposal adapted in four rounds (effective sample sizes 570 000 to 610 000). For Gcsemv it integrates the school effects out, school by school (Woodbury's identity), and gives the conditional means of the effects. NUTS is within 2.0 Monte Carlo errors, and its sds within 5%:
-  - **airquality, Gaussian and multivariate t:** the coefficients, σ, the residual correlation and ν, and the imputed values of four missing cells;
-  - **Gcsemv:** the 10 hyperparameters and the effects of three schools.
-- **Consistency:** the pointwise log likelihood sums to the likelihood. The expected responses equal the draws by hand. The predictive residuals are centred and correlated as the residual correlation.
-- **DataFrame input:** `bayes_mvreg_from_df` gives the draws of `bayes_mvreg` on the same arrays bit for bit, names the parameters as brms, and maps new rows' schools (known, unknown, null).
-
-`bayes_mvreg_test` checks these and `ok = false` for invalid input.
-
-**More GLM families, censoring and log densities:**
-- **Likelihoods:** 11 models on real data (veteran survival times right-censored and coarsened to months, Affairs left-censored at 0, bioChemists' counts, GasolineYield's proportions) at the maximum-likelihood estimates and two other points. They agree within 3e-11 with scipy's densities and tail probabilities, and statsmodels' `ZeroInflatedPoisson`, `ZeroInflatedNegativeBinomialP` and `BetaModel` agree with those. The gradients agree with Richardson-extrapolated central differences within 2e-6.
-- **Maximum likelihood:** L-BFGS on these likelihoods finds the references' estimates within 3e-6 and their maximum log likelihood within 9e-10. Affairs' tobit model matches the published `AER::tobit` estimates to their 4 digits, and GasolineYield's φ and temperature effect betareg's.
-- **Extreme predictors:** the beta likelihood with η near ±25 (μ within 1e-11 of 0 or 1) agrees with 40-digit arithmetic within 1e-15. It takes 1 - μ as logit⁻¹(-η), where 1 - logit⁻¹(η) would lose all digits.
-- **Unchanged families:** the existing families give bit-identical draws, log likelihoods, prior draws and replications.
-- **Simulation:** the replications of the 8 new families at fixed parameters have the means of `bayes_glm_mean` (within 3.1 standard errors with 20,000 draws) and the zero-inflated and hurdle families their P(0).
-- **NUTS:** with the default priors, the veteran Weibull and GasolineYield beta posteriors' medians lie within 0.27 posterior standard deviations of the maximum-likelihood estimates (φ excepted, above).
-- **Tensor densities:** the new `lp_*` agree with scipy within 7e-16, and their automatic gradients with differences of scipy's within 6e-10.
-
-`bayes_families_test` checks these and `ok = false` for invalid input.
-
-**Predictors of the zero probability:**
-- **Likelihoods:** 7 zero-inflated and hurdle models with 2 to 8 predictors of π (NMES1988 doctor visits, bioChemists articles) at the maximum-likelihood estimates and two other points. They agree within 3e-14 (relative) with statsmodels' `ZeroInflatedPoisson` and `ZeroInflatedNegativeBinomialP` with inflation predictors and with an independent scipy likelihood. The gradients agree with central differences within 1e-5.
-- **Maximum likelihood:** the references are statsmodels' fits and, for hurdles, the factorized likelihood: statsmodels' `Logit` of 1[y = 0] for π, and a zero-truncated count fit. At their estimates the score is below 4e-7 posterior standard deviations (g_j / √|H_jj|), and L-BFGS reaches their maximum log likelihood within 1e-9.
-- **Published fits:** pscl's NMES hurdle model with all predictors matches within 2e-6 (the published 6 digits), and the reduced hurdle and zero-inflated models match their 3 published digits and log likelihoods (-12090.1 and -12090.7).
-- **NUTS:** with the default priors, the bioChemists hurdle model's coefficient medians lie within 0.17 posterior standard deviations of the maximum-likelihood estimates.
-- **Simulation:** with π varying by row, the replications have the means of `bayes_glm_mean` and the shares of zeros of P(0), row by row.
-- **Where P(0) rounds to 1:** the hurdle likelihoods at η = -40, -20 and -800 (μ/φ below 1e-16, μ underflowing) agree with 50-digit arithmetic within 5e-16, with finite gradients. They take log(1 + μ/φ) directly and log(1 - P(0)) from its logarithm.
-
-`bayes_zero_models_test` checks these and `ok = false` for invalid input.
-
-**Sequential Monte Carlo:** the tolerances are statistical, z = (estimate - exact) / standard error with the standard error from the spread of 8 runs:
-- **Swiss fertility** as a normal-inverse-gamma conjugate regression (7 parameters): the log evidence is within 0.5 standard errors of the closed form, with both kernels, and the posterior means of the coefficients and of log σ² within 1.9.
-- **The eight schools** (10 parameters): the log evidence is within 1.3 standard errors of quadrature over τ (30-digit mpmath).
-- **Two separated modes** with masses 0.3 and 0.7: each mode's share is within 0.6 standard errors, the evidence within 0.8.
-- **`bayes_glm`:** Challenger's log evidence is within 0.02 standard errors of quadrature, and P(failure at 31 °F) within 0.0004. Dyestuff's evidence is within 0.7 combined standard errors of bridge sampling of NUTS draws.
-- **Threads:** the draws and the evidence are the same with the particles moved in parallel or on one thread.
-- **Calibration:** over 20 seeds, for the Swiss and eight-schools evidences, z has mean -0.08 to 0.42 and mean square 1.47 to 1.52 with independent proposals, as expected for t with 7 degrees of freedom (1.4); with the random walk 0.92 to 2.05. Each run's log evidence is within 0.01 of the exact one on average, against a spread of about 0.09 between runs.
-- **Larger models:** on bioChemists, the evidences of five count models (8 to 13 parameters) agree with bridge sampling within 0.05, except the negative binomial's (0.06 to 0.14 low, 2 to 3 standard errors).
-
-`bayes_smc_test` checks these and `ok = false` for invalid input.
-
-**Starting points:** `inits` with identical rows give exactly the draws of `init` for NUTS, Metropolis and the slice sampler. Each chain's and each Pathfinder path's first evaluation is its own row. Jittered and random starts stay in their boxes. `bayes_inits_test` checks these, the two-mode example of section 12 and `ok = false` for invalid input.
-
-## 25. Quick reference
+## 26. Quick reference
 
 ### Conjugate models
 
@@ -3710,6 +3782,20 @@ The predictions for new rows with fitted, unknown and null subjects are the same
 | `hdi(d, prob = 0.95)` | `(lower, upper, ok)` for `Beta`, `Gamma`, `Inverse_Gamma`, `Chi_Squared`, `Log_Normal`, `Normal`, `Student_T`, `Scaled_T` |
 | `hdi_draws(draws, prob = 0.95)` | `(lower, upper, ok)` |
 | `summarize_draws(draws, prob = 0.95)` | `(Draws_Summary, ok)`: `n`, `mean`, `sd`, `median`, `lower`, `upper`, `hdi_lower`, `hdi_upper`, `prob` |
+
+### MCMC diagnostics
+
+`chains: [][]f64`, one slice per chain, equal lengths of at least 4. Invalid chains give NaN.
+
+| Procedure | Returns |
+|---|---|
+| `rhat(chains)` | rank-normalized split R-hat (NaN for one chain) |
+| `rhat_basic(chains, split = true)` | the classical R-hat |
+| `ess_bulk(chains)`, `ess_tail(chains, prob = 0.05)` | effective sample sizes |
+| `ess_mean(chains)`, `ess_sd(chains)`, `ess_quantile(chains, prob)` | effective sample sizes |
+| `mcse_mean(chains)`, `mcse_sd(chains)`, `mcse_quantile(chains, prob)` | Monte Carlo standard errors |
+| `autocovariance(x, allocator)` | the autocovariances at lags 0 .. n-1; `delete` it |
+| `summarize_chains(chains, prob = 0.95)` | `(Chain_Summary, ok)`: `draws` (a `Draws_Summary`), `mcse_mean`, `mcse_sd`, `ess_bulk`, `ess_tail`, `rhat` |
 
 ### MCMC sampling
 
@@ -3962,7 +4048,7 @@ The `plot` package draws them:
 | `lp_categorical_logit(k, etas: []^Tensor)`, `lp_ordered_logistic(k, eta, cuts)` | categories with one row of logits per category; ordered categories with cutpoints |
 | `lp_multi_normal_cholesky(y, d, mu, L)`, `lp_dirichlet(theta, alpha)`, `lp_lkj_cholesky(L, d, eta)` | multivariate normal rows, Dirichlet, LKJ prior |
 | `lp_X_pointwise` (all of the above but `lp_dirichlet` and `lp_lkj_cholesky`) | the 1 x n row of the observations' terms |
-| `lp_mixture(log_weights, terms)` | the log density of a mixture (section 23) |
+| `lp_mixture(log_weights, terms)` | the log density of a mixture (section 24) |
 
 | Type | Fields |
 |---|---|
@@ -3987,11 +4073,11 @@ The `plot` package draws them:
 | `bocpd_run_lengths(&res, t)` | P(R_t = r \| y_0..y_t), r = 1, 2, ... (with `keep_run_lengths`) |
 | `bayes_arma(y, p, q, options = Arma_Options{}, allocator)` | `(Bayes_Arma, ok)`: `draws` (μ, σ, φ, θ at `mean_index`, `sigma_index`, `ar_index`, `ma_index`), `summary`, `log_lik` (one-step-ahead), `sample`; free with `bayes_arma_destroy` |
 | `bayes_arma_forecast(&fit, h, allocator)` | S x h draws of the next values on the original scale |
-| `bayes_arma_model`, `bayes_arma_log_density`, `bayes_arma_log_likelihood` | the model alone, its `Log_Density` (data: `^Bayes_Arma_Model`), the exact log likelihood |
+| `bayes_arma_model`, `bayes_arma_log_density`, `bayes_arma_log_likelihood` | the model alone (free with `bayes_arma_model_destroy`), its `Log_Density` (data: `^Bayes_Arma_Model`), the exact log likelihood |
 | `bayes_garch(y, p, q, options = Garch_Options{}, allocator)` | `(Bayes_Garch, ok)`: `draws` (μ, ω, α, β, γ, ν at `mean_index`, `omega_index`, `alpha_index`, `beta_index`, `gamma_index`, `nu_index`), `summary`, `log_lik`, `sample`; free with `bayes_garch_destroy` |
 | `bayes_garch_volatility(&fit, allocator)` | S x n draws of σ_t |
 | `bayes_garch_forecast(&fit, h, allocator)` | `(sigma, y)`: S x h draws each |
-| `bayes_garch_model`, `bayes_garch_log_density`, `bayes_garch_log_likelihood` | the model alone, its `Log_Density` (data: `^Bayes_Garch_Model`), the log likelihood |
+| `bayes_garch_model`, `bayes_garch_log_density`, `bayes_garch_log_likelihood` | the model alone (free with `bayes_garch_model_destroy`), its `Log_Density` (data: `^Bayes_Garch_Model`), the log likelihood |
 
 | Type | Fields |
 |---|---|
@@ -4084,17 +4170,3 @@ The `plot` package draws them:
 | `rest_weight`, `occupied`, `alpha` | per draw: the DP's unoccupied mass, the occupied components, α |
 | `log_lik`, `log_likelihood` | S x n pointwise log-likelihoods and their sums per draw |
 | `co_clustering`, `prior`, `data` | P(z_i = z_j); the prior used; a copy of x |
-
-### MCMC diagnostics
-
-`chains: [][]f64`, one slice per chain, equal lengths of at least 4. Invalid chains give NaN.
-
-| Procedure | Returns |
-|---|---|
-| `rhat(chains)` | rank-normalized split R-hat (NaN for one chain) |
-| `rhat_basic(chains, split = true)` | the classical R-hat |
-| `ess_bulk(chains)`, `ess_tail(chains, prob = 0.05)` | effective sample sizes |
-| `ess_mean(chains)`, `ess_sd(chains)`, `ess_quantile(chains, prob)` | effective sample sizes |
-| `mcse_mean(chains)`, `mcse_sd(chains)`, `mcse_quantile(chains, prob)` | Monte Carlo standard errors |
-| `autocovariance(x, allocator)` | the autocovariances at lags 0 .. n-1; `delete` it |
-| `summarize_chains(chains, prob = 0.95)` | `(Chain_Summary, ok)`: `draws` (a `Draws_Summary`), `mcse_mean`, `mcse_sd`, `ess_bulk`, `ess_tail`, `rhat` |
