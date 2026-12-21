@@ -43,6 +43,7 @@ The packages build on each other in layers. Lower layers do not depend on higher
 | `behavioral_finance` | `bf "wotan/behavioral_finance"` | prospect theory, behavioural portfolios, sentiment, herding, heuristics |
 | `net` | `net "wotan/net"` | HTTP through libcurl, Yahoo Finance prices and option chains, CBOE index histories |
 | `plot` | `plot "wotan/plot"` | PNG charts: lines, scatter, histograms, bars, heatmaps, Q-Q, forest and funnel plots, and charts of Bayesian draws and checks |
+| `capi` | not imported: built as a shared library | the C interface for other languages (C, C++, Python, Rust, Java, ...): the header `wotan.h`, wrappers of 392 `stats` procedures generated from their source, Bayesian GLMs, MCMC on a log density written in the calling language, Black–Scholes |
 
 The aliases are the ones the guides use; any alias works.
 
@@ -107,6 +108,12 @@ And one more guide:
 |---|---|
 | [behavioural finance](behavioral_finance_guide.md) | prospect theory and option prices under it, portfolio choice, cross-sectional signals, the disposition effect, herding, investor sentiment, equilibrium models, heuristics |
 
+### Other languages
+
+| Guide | Covers |
+|---|---|
+| [C interface](capi_guide.md) (`capi`) | building the shared library, a first call from C, the conventions (arrays, status codes, defaults, enums, handles, options structs, threads), examples in C++, Python, Rust and Java, log densities written in your own language, adding procedures with the generator `tools/capi_gen` |
+
 ### End-to-end examples
 
 | Example | Shows |
@@ -130,6 +137,7 @@ Every path starts with the [core guide](core_guide.md), since most of Wotan read
 - **Derivatives pricing:** finance parts [1](finance_options_guide.md) and [2](finance_volatility_guide.md); for rates and credit, parts [3](finance_fixed_income_guide.md) and [4](finance_rates_credit_guide.md).
 - **Portfolios and risk:** finance parts [5](finance_portfolio_guide.md) and [6](finance_risk_guide.md), then [ml_finance part 1](ml_finance_methods_guide.md) for the statistics that keep backtests honest.
 - **Machine learning for finance:** the [tensor](tensor_guide.md) and [neural network](nn_guide.md) guides first, then the five `ml_finance` parts. Part 1 is the foundation for the others.
+- **From another language** (C, C++, Python, Rust, Java): the [C interface guide](capi_guide.md); the guide of the package you call describes what each procedure does.
 
 To see how the packages fit together in one program, read the [sector-rotation](e2e_sector_rotation_guide.md) or the [volatility](e2e_volatility_guide.md) example; for the statistics package on data outside finance, the [personality](e2e_personality_guide.md), [clinical trials](e2e_clinical_trials_guide.md) and [climate](e2e_climate_guide.md) examples; for Bayesian statistics, the [football](e2e_football_guide.md) example.
 

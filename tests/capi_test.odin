@@ -1,0 +1,258 @@
+package tests
+
+import gen "../tools/capi_gen"
+import by "../wotan/bayes"
+import c "../wotan/capi"
+import fin "../wotan/finance"
+import st "../wotan/stats"
+import "core:fmt"
+import "core:math/rand"
+import "core:mem"
+import "core:mem/virtual"
+import "core:strings"
+
+// The C interface (wotan/capi), called from Odin through its exported "c"
+// procedures:
+//
+// - the generated files (wotan/capi/gen_stats.odin, wotan/capi/wotan.h) are
+//   what tools/capi_gen writes from the current sources;
+// - generated wrappers give the bits of the wrapped procedure: Welch's
+//   t-test (R's sleep data), the normal cdf (a struct parameter flattened),
+//   one-way ANOVA ([][]f64, R's PlantGrowth), the chi-squared test of
+//   independence with its expected counts written to an output array (the
+//   party table), the extremal index (a result type renamed for a name
+//   clash, Challenger temperatures);
+// - invalid input gives a status and a message, not a crash: NULL arrays,
+//   negative lengths, enum values out of range, NULL outputs, input wotan
+//   rejects; the message is cleared by the next successful call;
+// - Black-Scholes equals compute_greeks;
+// - bayes_glm with a seed gives the draws of bayes_glm with that seed;
+//   sampling a log density written as a "c" procedure gives the draws of
+//   sampling the same density in Odin; options structs from an older caller
+//   (a shorter struct_size) get the defaults, a struct_size of 0 is refused.
+capi_test :: proc(allocator: mem.Allocator) {
+	seed_test(#procedure)
+	fmt.println("\n=== C interface (wotan/capi) ===")
+	context.allocator = allocator
+	passed, total := 0, 0
+	expect :: proc(passed, total: ^int, ok: bool, name: string) {
+		total^ += 1
+		if ok {passed^ += 1}
+		fmt.printf("%s %s\n", "OK  " if ok else "FAIL", name)
+	}
+	last_error :: proc() -> string {return string(c.wotan_last_error())}
+
+	// 1. the generated files are current
+	{
+		arena: virtual.Arena
+		_ = virtual.arena_init_growing(&arena)
+		defer virtual.arena_destroy(&arena)
+		r, ok := 0, false
+		{
+			context.allocator = virtual.arena_allocator(&arena)
+			rep, gok := gen.generate(".", write = false)
+			ok = gok && rep.up_to_date
+			r = rep.wrapped["stats"]
+		}
+		expect(
+			&passed,
+			&total,
+			ok,
+			fmt.tprintf("gen_stats.odin and wotan.h are what tools/capi_gen writes (%d stats procedures wrapped)", r),
+		)
+	}
+
+	sleep1 := []f64{0.7, -1.6, -0.2, -1.2, -0.1, 3.4, 3.7, 0.8, 0.0, 2.0}
+	sleep2 := []f64{1.9, 0.8, 1.1, 0.1, -0.1, 4.4, 5.5, 1.6, 4.6, 3.4}
+
+	// 2. generated wrappers against the wrapped procedures, bit for bit
+	{
+		want, _ := st.t_test_two_sample(sleep1, sleep2)
+		got: c.Stats_Mean_Test_Result
+		s := c.wotan_stats_t_test_two_sample(&sleep1[0], 10, &sleep2[0], 10, 0, 0, .Two_Sided, 0.95, &got)
+		same :=
+			s == .Ok &&
+			got.statistic == want.statistic &&
+			got.p_value == want.p_value &&
+			got.df == want.df &&
+			got.ci_low == want.ci_low &&
+			got.ci_high == want.ci_high &&
+			last_error() == ""
+		expect(&passed, &total, same, fmt.tprintf("t-test (sleep): t = %.4f, df = %.3f, p = %.5f, as st.t_test_two_sample", got.statistic, got.df, got.p_value))
+
+		ncdf: f64
+		s = c.wotan_stats_normal_cdf(1, 2, 3.5, &ncdf)
+		expect(&passed, &total, s == .Ok && ncdf == st.normal_cdf({1, 2}, 3.5), "normal cdf: the Normal struct as two arguments")
+
+		ctrl := []f64{4.17, 5.58, 5.18, 6.11, 4.50, 4.61, 5.17, 4.53, 5.33, 5.14}
+		trt1 := []f64{4.81, 4.17, 4.41, 3.59, 5.87, 3.83, 6.03, 4.89, 4.32, 4.69}
+		trt2 := []f64{6.31, 5.12, 5.54, 5.50, 5.37, 5.29, 4.92, 6.15, 5.80, 5.26}
+		groups := [][]f64{ctrl, trt1, trt2}
+		ptrs := [3][^]f64{&ctrl[0], &trt1[0], &trt2[0]}
+		lens := [3]i64{10, 10, 10}
+		wa, _ := st.anova_oneway(groups)
+		ga: c.Stats_Oneway_Result
+		s = c.wotan_stats_anova_oneway(&ptrs[0], &lens[0], 3, .Equal, &ga)
+		expect(
+			&passed,
+			&total,
+			s == .Ok && ga.statistic == wa.statistic && ga.p_value == wa.p_value && ga.df == wa.df && ga.df2 == wa.df2,
+			fmt.tprintf("one-way ANOVA (PlantGrowth): F = %.3f, p = %.5f from three arrays", ga.statistic, ga.p_value),
+		)
+
+		party := []f64{762, 327, 468, 484, 239, 477}
+		we: [6]f64
+		wc, _ := st.chi_square_contingency(party, 3, expected = we[:])
+		ge: [6]f64
+		gc: c.Stats_Test_Result
+		s = c.wotan_stats_chi_square_contingency(&party[0], 6, 3, 1, .Pearson, &ge[0], 6, &gc)
+		expect(&passed, &total, s == .Ok && gc.statistic == wc.statistic && ge == we, "chi-squared contingency (party): the expected counts written to out_expected")
+
+		temp := []f64{66, 70, 69, 68, 67, 72, 73, 70, 57, 63, 70, 78, 67, 53, 67, 75, 70, 81, 76, 79, 75, 58, 76}
+		wx, _ := st.extremal_index(temp, 70)
+		gx: c.Stats_Extremal_Index_Result
+		s = c.wotan_stats_extremal_index(&temp[0], 23, 70, &gx)
+		expect(&passed, &total, s == .Ok && gx.theta == wx.theta && gx.n_clusters == i64(wx.n_clusters), "extremal index: the result type renamed for the procedure of the same name")
+	}
+
+	// 3. invalid input: a status and a message
+	{
+		r: c.Stats_Mean_Test_Result
+		s1 := c.wotan_stats_t_test_two_sample(nil, 10, &sleep2[0], 10, 0, 0, .Two_Sided, 0.95, &r)
+		m1 := strings.clone(last_error(), context.temp_allocator)
+		s2 := c.wotan_stats_t_test_two_sample(&sleep1[0], -1, &sleep2[0], 10, 0, 0, .Two_Sided, 0.95, &r)
+		s3 := c.wotan_stats_t_test_two_sample(&sleep1[0], 10, &sleep2[0], 10, 0, 0, c.Stats_Alternative(7), 0.95, &r)
+		m3 := strings.clone(last_error(), context.temp_allocator)
+		s4 := c.wotan_stats_t_test_two_sample(&sleep1[0], 10, &sleep2[0], 10, 0, 0, .Two_Sided, 0.95, nil)
+		s5 := c.wotan_stats_t_test_two_sample(&sleep1[0], 1, &sleep2[0], 10, 0, 0, .Two_Sided, 0.95, &r)
+		m5 := strings.clone(last_error(), context.temp_allocator)
+		s6 := c.wotan_stats_t_test_two_sample(&sleep1[0], 10, &sleep2[0], 10, 0, 0, .Two_Sided, 0.95, &r)
+		expect(
+			&passed,
+			&total,
+			s1 == .Invalid_Argument &&
+			strings.contains(m1, "x is NULL") &&
+			s2 == .Invalid_Argument &&
+			s3 == .Invalid_Argument &&
+			strings.contains(m3, "alternative") &&
+			s4 == .Invalid_Argument &&
+			s5 == .Failed &&
+			strings.contains(m5, "not valid for stats.t_test_two_sample") &&
+			s6 == .Ok &&
+			last_error() == "",
+			"NULL array, negative length, enum out of range, NULL output: Invalid_Argument; one value: Failed; the next success clears the message",
+		)
+		g: c.Finance_Greeks
+		sb := c.wotan_finance_black_scholes(100, 95, 0.5, 0.03, 0.25, c.Finance_Option_Type(2), &g)
+		sk := c.wotan_finance_black_scholes(100, -95, 0.5, 0.03, 0.25, .Call, &g)
+		fit: ^c.Bayes_Glm_Fit
+		y := []f64{0, 1}
+		sf := c.wotan_bayes_glm(&y[0], &y[0], 2, 1, c.Bayes_Glm_Family(99), nil, &fit)
+		expect(&passed, &total, sb == .Invalid_Argument && sk == .Invalid_Argument && sf == .Invalid_Argument && fit == nil, "hand-written functions: option type, negative strike, family out of range")
+	}
+
+	// 4. Black-Scholes
+	{
+		ok := true
+		for t in c.Finance_Option_Type {
+			g: c.Finance_Greeks
+			s := c.wotan_finance_black_scholes(100, 95, 0.5, 0.03, 0.25, t, &g)
+			w := fin.compute_greeks(100, 95, 0.5, 0.03, 0.25, fin.OptionType(t))
+			ok &&= s == .Ok && g.price == w.price && g.delta == w.delta && g.gamma == w.gamma && g.vega == w.vega && g.theta == w.theta && g.rho == w.rho
+		}
+		expect(&passed, &total, ok, "Black-Scholes call and put: price and Greeks of compute_greeks")
+	}
+
+	// 5. handles: a Bayesian GLM and sampling a "c" log density, with seeds
+	temp := []f64{66, 70, 69, 68, 67, 72, 73, 70, 57, 63, 70, 78, 67, 53, 67, 75, 70, 81, 76, 79, 75, 58, 76}
+	fail := []f64{0, 1, 0, 0, 0, 0, 0, 0, 1, 1, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1, 1, 0}
+	{
+		o: c.Bayes_Glm_Options
+		c.wotan_bayes_glm_options_init(&o)
+		o.seed = 42
+		o.draws = 300
+		o.warmup = 300
+		fit: ^c.Bayes_Glm_Fit
+		s := c.wotan_bayes_glm(&temp[0], &fail[0], 23, 1, .Binomial, &o, &fit)
+		state := rand.create(42)
+		ref: by.Bayes_Glm
+		ok: bool
+		{
+			context.random_generator = rand.default_random_generator(&state)
+			opts: by.Bayes_Glm_Options
+			opts.sample.draws = 300
+			opts.sample.warmup = 300
+			ref, ok = by.bayes_glm(temp, fail, 1, .Binomial, opts)
+		}
+		defer by.bayes_glm_destroy(&ref)
+		same := s == .Ok && ok
+		S, q, si: i64
+		if same {
+			c.wotan_bayes_glm_dims(fit, &S, &q, &si)
+			d := c.wotan_bayes_glm_draws(fit)
+			same = int(S * q) == len(ref.draws) && int(si) == ref.slope_index
+			for i in 0 ..< len(ref.draws) {if !same {break}; same = d[i] == ref.draws[i]}
+			p31: [1200]f64
+			x31 := 31.0
+			same &&= c.wotan_bayes_glm_mean(fit, &x31, 1, -1, &p31[0], 1200) == .Ok
+			want := by.bayes_glm_mean(ref, []f64{31})
+			defer delete(want)
+			for v, i in want {same &&= p31[i] == v}
+			sm: c.Bayes_Chain_Summary
+			same &&= c.wotan_bayes_glm_summary(fit, si, &sm) == .Ok && sm.mean == ref.summary[si].draws.mean && sm.rhat == ref.summary[si].rhat
+		}
+		c.wotan_bayes_glm_free(fit)
+		expect(&passed, &total, same, fmt.tprintf("bayes_glm (Challenger), seed 42: the %d draws, P(failure at 31 °F) and summaries of the direct call", S * q))
+	}
+	{
+		logp_c :: proc "c" (x: [^]f64, grad: [^]f64, dim: i64, user: rawptr) -> f64 {
+			rho := (^f64)(user)^
+			d := 1 - rho * rho
+			if grad != nil {
+				grad[0] = -(x[0] - rho * x[1]) / d
+				grad[1] = -(x[1] - rho * x[0]) / d
+			}
+			return -0.5 * ((x[0] * x[0] - 2 * rho * x[0] * x[1] + x[1] * x[1]) / d)
+		}
+		logp :: proc(x: []f64, grad: []f64, data: rawptr) -> f64 {
+			return logp_c(raw_data(x), raw_data(grad), i64(len(x)), data)
+		}
+		rho := 0.9
+		o: c.Bayes_Sample_Options
+		c.wotan_bayes_sample_options_init(&o)
+		o.has_gradient = 1
+		o.seed = 7
+		o.draws = 500
+		h: ^c.Bayes_Sample_Result
+		s := c.wotan_bayes_sample(logp_c, &rho, 2, &o, &h)
+		state := rand.create(7)
+		ref: by.Sample_Result
+		ok: bool
+		{
+			context.random_generator = rand.default_random_generator(&state)
+			ref, ok = by.sample(logp, &rho, 2, {has_gradient = true, draws = 500})
+		}
+		defer by.sample_result_destroy(&ref)
+		same := s == .Ok && ok
+		if same {
+			ch, nd, dim: i64
+			c.wotan_bayes_sample_dims(h, &ch, &nd, &dim)
+			d := c.wotan_bayes_sample_draws(h)
+			same = int(ch * nd * dim) == len(ref.samples)
+			for v, i in ref.samples {same &&= d[i] == v}
+		}
+		c.wotan_bayes_sample_free(h)
+		expect(&passed, &total, same, "sample of a \"c\" log density, seed 7: the draws of by.sample on the same density")
+
+		old := c.Bayes_Sample_Options{struct_size = 8} // a caller that knows only struct_size
+		s2 := c.wotan_bayes_sample(logp_c, &rho, 2, &old, &h)
+		ch, nd: i64
+		if s2 == .Ok {c.wotan_bayes_sample_dims(h, &ch, &nd, nil)}
+		c.wotan_bayes_sample_free(h)
+		bad := c.Bayes_Sample_Options{}
+		s3 := c.wotan_bayes_sample(logp_c, &rho, 2, &bad, &h)
+		expect(&passed, &total, s2 == .Ok && ch == 4 && nd == 1000 && s3 == .Invalid_Argument && h == nil, "options of an older caller (struct_size 8) get the defaults (4 chains x 1000 draws); struct_size 0 is refused")
+	}
+
+	fmt.printf("capi: %d/%d passed\n", passed, total)
+}
