@@ -4,6 +4,7 @@ package main
 // Run from the repository root:
 //     odin run tools/capi_gen/cmd             write the files
 //     odin run tools/capi_gen/cmd -- -check   only report whether they are current
+//     odin run tools/capi_gen/cmd -- -list    also list every procedure left out, with the reason
 
 import "core:fmt"
 import "core:mem/virtual"
@@ -16,17 +17,22 @@ main :: proc() {
 	_ = virtual.arena_init_growing(&arena)
 	context.allocator = virtual.arena_allocator(&arena)
 	check := len(os.args) > 1 && os.args[1] == "-check"
-	r, ok := gen.generate(".", !check)
+	list := len(os.args) > 1 && os.args[1] == "-list"
+	r, ok := gen.generate(".", !check && !list)
 	if !ok {
 		fmt.eprintln("capi_gen: failed (run it from the repository root)")
 		os.exit(1)
 	}
-	for name, n in r.wrapped {fmt.printfln("%s: %d procedures wrapped", name, n)}
+	for name, n in r.wrapped {fmt.printfln("%s: %d procedures wrapped, %d functions reading handles", name, n, r.accessors[name])}
 	reasons := make([dynamic]string)
 	for k in r.skipped {append(&reasons, k)}
 	slice.sort(reasons[:])
 	fmt.println("left out:")
 	for k in reasons {fmt.printfln("  %4d  %s", r.skipped[k], k)}
+	if list {
+		slice.sort(r.left_out[:])
+		for l in r.left_out {fmt.println("  ", l)}
+	}
 	if r.up_to_date {
 		fmt.println("all files are current")
 	} else {

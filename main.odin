@@ -713,6 +713,7 @@ main :: proc() {
 	test.bayes_timeseries_more_test(context.temp_allocator)
 	test.bayes_mvreg_test(context.temp_allocator)
 	test.capi_test(context.temp_allocator)
+	test.capi_handles_test(context.temp_allocator)
 	free_all(context.temp_allocator)
 	test.matrix_test(context.temp_allocator)
 	free_all(context.temp_allocator)

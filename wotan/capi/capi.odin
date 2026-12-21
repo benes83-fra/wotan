@@ -31,6 +31,7 @@ package capi
 //   - Inputs are checked before wotan sees them: an assert or a failed bounds
 //     check inside wotan would end the calling process.
 
+import "base:runtime"
 import "core:mem"
 import "../util"
 
@@ -84,6 +85,59 @@ _slices :: proc(p: [^][^]f64, lens: [^]i64, count: i64) -> ([][]f64, bool) {
 	return out, true
 }
 
+// count []int from count pointers and lengths, in the temp allocator
+@(private)
+_int_slices :: proc(p: [^][^]i64, lens: [^]i64, count: i64) -> ([][]int, bool) {
+	if count < 0 || (count > 0 && (p == nil || lens == nil)) {return nil, false}
+	out := make([][]int, count, context.temp_allocator)
+	for i in 0 ..< count {
+		s, ok := _slice(p[i], lens[i])
+		if !ok {return nil, false}
+		out[i] = transmute([]int)s
+	}
+	return out, true
+}
+
+// n booleans from 32-bit integers, in the temp allocator
+@(private)
+_bools :: proc(p: [^]i32, n: i64) -> (out: []bool, ok: bool) {
+	s := _slice(p, n) or_return
+	out = make([]bool, len(s), context.temp_allocator)
+	for v, i in s {out[i] = v != 0}
+	return out, true
+}
+
+// n strings from C strings (NULL = ""), in the temp allocator; the bytes stay the caller's
+@(private)
+_strings :: proc(p: [^]cstring, n: i64) -> (out: []string, ok: bool) {
+	s := _slice(p, n) or_return
+	out = make([]string, len(s), context.temp_allocator)
+	for v, i in s {out[i] = string(v)}
+	return out, true
+}
+
+// copies s into buf with a terminating NUL (cut to buf_len - 1 bytes);
+// returns the length of s, so a caller can size the buffer and call again
+@(private)
+_copy_string :: proc "contextless" (s: string, buf: [^]byte, buf_len: i64) -> i64 {
+	if buf != nil && buf_len > 0 {
+		k := min(i64(len(s)), buf_len - 1)
+		for i in 0 ..< k {buf[i] = s[i]}
+		buf[k] = 0
+	}
+	return i64(len(s))
+}
+
+// _fail with the message "fn: msg"
+@(private)
+_fail_in :: proc(status: Status, fn, msg: string) -> Status {
+	buf: [512]u8
+	n := copy(buf[:], fn)
+	n += copy(buf[n:], ": ")
+	n += copy(buf[n:], msg)
+	return _fail(status, string(buf[:n]))
+}
+
 // the options struct at p, the fields beyond the caller's struct_size left
 // at zero (their defaults); a nil p gives all defaults
 @(private)
@@ -112,4 +166,50 @@ wotan_last_error :: proc "c" () -> cstring {
 @(export, link_name = "wotan_set_max_threads")
 wotan_set_max_threads :: proc "c" (n: i32) {
 	util.parallel_max_threads = max(int(n), 0)
+}
+
+// An array of doubles a function returned: read it with
+// wotan_array_f64_data, free it with wotan_array_f64_free.
+Array_F64 :: struct {
+	data: []f64,
+}
+
+// The values and their number; borrowed until the array is freed.
+@(export, link_name = "wotan_array_f64_data")
+wotan_array_f64_data :: proc "c" (h: ^Array_F64, out_len: ^i64) -> [^]f64 {
+	if out_len != nil {out_len^ = 0 if h == nil else i64(len(h.data))}
+	if h == nil {return nil}
+	return raw_data(h.data)
+}
+
+// Frees the array (NULL is ignored).
+@(export, link_name = "wotan_array_f64_free")
+wotan_array_f64_free :: proc "c" (h: ^Array_F64) {
+	if h == nil {return}
+	context = runtime.default_context()
+	delete(h.data)
+	free(h)
+}
+
+// An array of 64-bit integers a function returned: read it with
+// wotan_array_i64_data, free it with wotan_array_i64_free.
+Array_I64 :: struct {
+	data: []i64,
+}
+
+// The values and their number; borrowed until the array is freed.
+@(export, link_name = "wotan_array_i64_data")
+wotan_array_i64_data :: proc "c" (h: ^Array_I64, out_len: ^i64) -> [^]i64 {
+	if out_len != nil {out_len^ = 0 if h == nil else i64(len(h.data))}
+	if h == nil {return nil}
+	return raw_data(h.data)
+}
+
+// Frees the array (NULL is ignored).
+@(export, link_name = "wotan_array_i64_free")
+wotan_array_i64_free :: proc "c" (h: ^Array_I64) {
+	if h == nil {return}
+	context = runtime.default_context()
+	delete(h.data)
+	free(h)
 }

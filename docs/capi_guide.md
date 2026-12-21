@@ -2,29 +2,31 @@
 
 `wotan/capi` turns Wotan into a shared library with a C interface, `wotan.dll` (`wotan.so`, `wotan.dylib`), described by one header, [`wotan/capi/wotan.h`](../wotan/capi/wotan.h). Every language that can call C can use it: C and C++ directly, Python through `ctypes` (or cffi), Rust through `extern "C"`, Java through the Foreign Function & Memory API, and others such as C#, Go, Julia and R in the same way.
 
-The interface has two parts:
+The header declares 1693 functions:
 
-- **Generated:** a function for every procedure of the `stats` package whose arguments and results have a C form, 392 of them. These cover distributions, hypothesis tests, ANOVA, effect sizes, power analysis, meta-analysis and more.
-- **Hand-written:** functions for results that hold arrays (handles), log densities written in your language (callbacks), and options structs. These cover MCMC sampling, Bayesian GLMs and Black–Scholes.
+- **The `stats` package, generated from its source:** 644 procedures, which is all of `stats` except about a hundred (section 12 says which). They cover distributions, hypothesis tests, ANOVA, GLMs, survival analysis, mixed models, multivariate methods, smoothing, meta-analysis, power analysis and more. A fitted model is a *handle*, read through generated functions and freed with its `_free`; there are 65 kinds, from `wotan_stats_glm_result` to `wotan_stats_cox_result`.
+- **DataFrames:** build one column by column or read a CSV or Parquet file, pass it to any `*_from_df` function, and write it back.
+- **Hand-written functions:** MCMC on a log density written in your language, Bayesian GLMs, Black–Scholes.
 
-A tool, `tools/capi_gen`, writes both the generated wrappers and the whole header from Odin's own source, so the header always matches the library.
+A tool, `tools/capi_gen`, writes the `stats` wrappers and the whole header from Odin's own source, so the header always matches the library.
 
-This guide is for two readers: programmers who call Wotan from another language (sections 1 to 8) and Wotan developers who add procedures to the interface (section 9). Every example was compiled and run against the current code, and the output shown is the real output.
+This guide is for two readers. Sections 1 to 9 are for programmers who call Wotan from another language; section 10 is for Wotan developers who extend the interface. Every example was compiled and run against the current code, and the output shown is the real output.
 
 ## Contents
 
 1. [Building the library](#1-building-the-library)
 2. [A first call from C](#2-a-first-call-from-c)
 3. [The conventions](#3-the-conventions)
-4. [Handles: results that hold arrays (C++)](#4-handles-results-that-hold-arrays-c)
+4. [Fitted models and other handles](#4-fitted-models-and-other-handles)
 5. [Python](#5-python)
-6. [Rust](#6-rust)
-7. [Java](#7-java)
-8. [Your own log density](#8-your-own-log-density)
-9. [Extending the interface](#9-extending-the-interface)
-10. [Accuracy and validation](#10-accuracy-and-validation)
-11. [Limits](#11-limits)
-12. [Quick reference](#12-quick-reference)
+6. [DataFrames](#6-dataframes)
+7. [Rust](#7-rust)
+8. [Java](#8-java)
+9. [Your own log density](#9-your-own-log-density)
+10. [Extending the interface](#10-extending-the-interface)
+11. [Accuracy and validation](#11-accuracy-and-validation)
+12. [Limits](#12-limits)
+13. [Quick reference](#13-quick-reference)
 
 ## 1. Building the library
 
@@ -103,40 +105,131 @@ The [statistics guide](stats_guide.md) describes each procedure in full. The C f
 
 ## 3. The conventions
 
-**Names.** Functions are `wotan_<package>_<procedure>` and types `wotan_<package>_<type>`, all lower case. Enum constants are `WOTAN_<TYPE>_<VALUE>`, for example `WOTAN_STATS_ALTERNATIVE_LESS`. Where an Odin type and a procedure would get the same C name (`Extremal_Index` and `extremal_index`), the type gets a `_result` suffix: `wotan_stats_extremal_index_result`.
+**Names.** Functions are `wotan_<package>_<procedure>` and types `wotan_<package>_<type>`, all lower case. Enum constants are `WOTAN_<TYPE>_<VALUE>`, for example `WOTAN_STATS_ALTERNATIVE_LESS`. When an Odin type and a procedure would get the same C name, the type gets a suffix: `_result` for a struct (`wotan_stats_extremal_index_result`), `_kind` for an enum (`wotan_stats_p_adjust_kind`). The functions of a handle start with the handle's name: `wotan_stats_glm_result_get_params`, `..._count_names`, `..._free`.
 
-**Arrays.** An Odin slice becomes a pointer and a length: `x` and `x_len`. A slice of slices (`[][]f64`, such as the groups of an ANOVA) becomes an array of pointers, their lengths and their count: `samples`, `samples_lens`, `samples_count`. Matrices are row-major. A function only reads its arrays, which the header marks `const`; the arrays it writes are named `out...`.
+**Arrays in.** An Odin slice becomes a pointer and a length: `x` and `x_len`. A slice of slices (the groups of an ANOVA, the predictor columns of a GLM) becomes an array of pointers, their lengths and their count: `x`, `x_lens`, `x_count`. Matrices are row-major. Booleans are 32-bit integers in arrays too, and lists of names are arrays of C strings. A function only reads its arrays, which the header marks `const`; the arrays it writes are named `out...`.
 
-**Structs as arguments.** A parameter whose type is a small struct of numbers is passed one field at a time. The normal distribution `d: Normal` becomes `d_mu, d_sigma`:
+**Structs as arguments.** A parameter whose type is a small struct of numbers is passed one field at a time. The normal distribution `d: Normal` becomes `d_mu, d_sigma`. A fixed-size array, such as the 2 x 2 table of `wotan_stats_fisher_exact`, is a pointer to its values in row-major order; the comment says how many. A function that solves for one unknown, such as `wotan_stats_solve_power_t_two_sample`, takes NAN (from `<math.h>`) for it:
 
 ```c
 double z;
 wotan_stats_normal_ppf(0.0, 1.0, 0.975, &z);   /* 1.959964 */
 ```
 
+**Options structs.** A parameter that holds arrays or texts, such as `wotan_stats_glm_options`, is passed by pointer, and NULL gives the defaults. These structs start with `struct_size` and a zero field means the default, so zero the struct and set `struct_size`, which is what each `*_options_init` function does. An array in an options struct is a pointer with a `_len` field. An optional number (`Maybe(f64)` or `Maybe(int)` in Odin) is a number with a `has_` flag: set `has_trim = 1` and `trim = 0.2` to give it. When a later version adds fields at the end, a program compiled against the older, shorter struct keeps working: Wotan reads only the bytes `struct_size` says are there and gives the new fields their defaults. A `struct_size` of 0 is refused with `WOTAN_STATUS_INVALID_ARGUMENT`.
+
 **Results.** Functions return a `wotan_status` and write their results through `out_...` pointers. The status is one of:
 
 | Status | Meaning |
 |---|---|
 | `WOTAN_STATUS_OK` (0) | success |
-| `WOTAN_STATUS_INVALID_ARGUMENT` (1) | a NULL pointer, a negative length, an enum value out of range, a NULL output |
+| `WOTAN_STATUS_INVALID_ARGUMENT` (1) | a NULL pointer or handle, a negative length, an enum value out of range, options without `struct_size` |
 | `WOTAN_STATUS_FAILED` (2) | Wotan rejected the input (the Odin procedure returned `ok = false`), or the computation failed |
 
 After a failure, `wotan_last_error()` returns a message naming the function and the reason. The message belongs to the calling thread and stays valid until that thread's next call; a successful call clears it. Wotan's distribution procedures have no `ok` result and report invalid parameters (a negative standard deviation, a probability outside [0, 1]) as NaN, as in Odin. Their C functions return `WOTAN_STATUS_OK` with a NaN result in that case.
 
-**Defaults.** C has no default arguments, so every argument is passed. The comment of each function lists the defaults of the Odin procedure. The hand-written options structs (section 4) work differently: a zero field means the default.
+**What comes back.** A number or a struct of numbers is written to your variable. An array comes back as a `wotan_array_f64` (or `wotan_array_i64`): read it with `wotan_array_f64_data(a, &len)` and free it with `wotan_array_f64_free`. A fitted model and any other result that holds arrays comes back as a handle (section 4). A function that returns a handle sets it to NULL when it fails.
 
-**Booleans and enums** are 32-bit integers: `int32_t` 0 or 1, and `typedef int32_t wotan_stats_alternative` with `enum` constants.
+**Text out.** A function that returns text copies it into your buffer: `(…, char *out_buf, int64_t buf_len)`. It writes at most `buf_len - 1` bytes and a terminating NUL, and returns the full length of the text. If the return value is `buf_len` or more, the text was cut; call again with a larger buffer.
 
-**Memory.** Functions that return numbers or structs of numbers allocate nothing you have to free. Results that hold arrays are handles (section 4). Arrays you pass in belong to you; Wotan reads them during the call and keeps no pointer to them afterwards.
+**Defaults.** C has no default arguments, so every argument is passed. The comment of each function lists the defaults of the Odin procedure.
 
-**Threads.** Every function may be called from any thread, also from several at once. Wotan's own loops run on a pool of worker threads that it starts on the first parallel call and keeps for the life of the process. `wotan_set_max_threads(n)` caps them (0 = one per logical processor, 1 = serial); call it before anything else.
+**Memory.** You free what you get: handles with their `_free`, arrays with `wotan_array_*_free`. Arrays you pass in belong to you; Wotan reads them during the call and keeps no pointer to them afterwards. Pointers that accessors return are borrowed and stay valid until the handle is freed.
+
+**Threads.** Every function may be called from any thread, also from several at once, as long as two threads do not change the same handle at the same time. Wotan's own loops run on a pool of worker threads that it starts on the first parallel call and keeps for the life of the process. `wotan_set_max_threads(n)` caps them (0 = one per logical processor, 1 = serial); call it before anything else.
 
 **Version.** `wotan_api_version()` returns the version of the interface in the loaded library. Compare it with `WOTAN_API_VERSION` from the header you compiled against.
 
-## 4. Handles: results that hold arrays (C++)
+## 4. Fitted models and other handles
 
-A Bayesian GLM gives thousands of draws. `wotan_bayes_glm` returns them in a handle, an opaque `wotan_bayes_glm_fit *`. You read it through accessor functions and free it with `wotan_bayes_glm_free`. In C++ a `std::unique_ptr` with the free function as deleter does the freeing:
+A function whose Odin procedure returns a struct that holds arrays, such as a fitted GLM, returns a handle: an opaque pointer, `wotan_stats_glm_result *`. You read the handle through functions generated for each of its fields, pass it to the functions that take the model (prediction, summaries, tests), and free it with its `_free`.
+
+Doll and Hill's British doctors, coronary deaths by age and smoking, as a Poisson regression with the log person-years as offset:
+
+```c
+#include <math.h>
+#include <stdio.h>
+#include "wotan.h"
+
+int main(void) {
+    /* Doll and Hill: coronary deaths of British doctors by age and smoking */
+    double age[]    = {40, 50, 60, 70, 80, 40, 50, 60, 70, 80};
+    double smoker[] = {0, 0, 0, 0, 0, 1, 1, 1, 1, 1};
+    double pyears[] = {18790, 10673, 5710, 2585, 1462, 52407, 43248, 28612, 12663, 5317};
+    double deaths[] = {2, 12, 28, 28, 31, 32, 104, 206, 186, 102};
+    double age10[10], logpy[10];
+    for (int i = 0; i < 10; i++) {
+        age10[i] = (age[i] - 60) / 10;
+        logpy[i] = log(pyears[i]);
+    }
+
+    /* the options: rates per person-year through the offset */
+    wotan_stats_glm_options o;
+    wotan_stats_glm_options_init(&o);
+    o.offset = logpy;
+    o.offset_len = 10;
+
+    const double *x[] = {smoker, age10};
+    int64_t x_lens[] = {10, 10};
+    const char *names[] = {"smoker", "age10"};
+    wotan_stats_glm_result *fit;
+    if (wotan_stats_glm(deaths, 10, x, x_lens, 2, names, 2, WOTAN_STATS_FAMILY_POISSON, &o, &fit)) {
+        fprintf(stderr, "%s\n", wotan_last_error());
+        return 1;
+    }
+
+    int64_t k;
+    const double *b = wotan_stats_glm_result_get_params(fit, &k);
+    const double *lo = wotan_stats_glm_result_get_ci_low(fit, NULL);
+    const double *hi = wotan_stats_glm_result_get_ci_high(fit, NULL);
+    for (int64_t j = 0; j < k; j++) {
+        char name[64];
+        wotan_stats_glm_result_get_names(fit, j, name, sizeof name);
+        printf("%-10s rate ratio %.3f [%.3f, %.3f]\n", name, exp(b[j]), exp(lo[j]), exp(hi[j]));
+    }
+    printf("deviance %.2f on %.0f df\n", wotan_stats_glm_result_get_deviance(fit),
+           wotan_stats_glm_result_get_df_resid(fit));
+
+    /* expected deaths per 1000 person-years of a smoker and a non-smoker at 65 */
+    double s[] = {1, 0}, a[] = {0.5, 0.5}, off[] = {log(1000), log(1000)};
+    const double *xn[] = {s, a};
+    int64_t xn_lens[] = {2, 2};
+    wotan_array_f64 *mu;
+    if (wotan_stats_glm_predict(fit, xn, xn_lens, 2, off, 2, &mu) == WOTAN_STATUS_OK) {
+        const double *m = wotan_array_f64_data(mu, NULL);
+        printf("at 65: %.2f (smoker) and %.2f (non-smoker) deaths per 1000 person-years\n", m[0], m[1]);
+        wotan_array_f64_free(mu);
+    }
+    wotan_stats_glm_result_free(fit);
+    return 0;
+}
+```
+
+```
+Intercept  rate ratio 0.004 [0.003, 0.004]
+smoker     rate ratio 1.501 [1.217, 1.852]
+age10      rate ratio 2.307 [2.179, 2.442]
+deviance 69.18 on 7 df
+at 65: 8.34 (smoker) and 5.56 (non-smoker) deaths per 1000 person-years
+```
+
+The predictors of `glm` are columns, one array per predictor. The interface generates one function per field of the Odin result struct, named after the field. The [statistics guide](stats_guide.md) documents the fields, and so does the comment above each function in the header:
+
+| Field in Odin | Functions |
+|---|---|
+| a number, `n: int` | `int64_t ..._get_n(h)` (0 for a NULL handle) |
+| a flag, an enum | `int32_t ..._get_converged(h)`, `wotan_stats_family ..._get_family(h)` |
+| an array, `params: []f64` | `const double *..._get_params(h, &len)`: borrowed until the handle is freed |
+| a text, `name: string` | `int64_t ..._get_name(h, buf, buf_len)`: copied into your buffer |
+| a list of texts, `names: []string` | `..._count_names(h)` and `..._get_names(h, i, buf, buf_len)` |
+| an array of number structs, `pairs: []Tukey_Pair` | `..._count_pairs(h)` and `..._get_pairs(h, i, &pair)` |
+| an array of rows with texts or arrays, `terms: []Anova_Term` | `..._count_terms(h)`, then one function per field of a row with the row index: `..._get_terms_name(h, i, buf, buf_len)`, `..._get_terms_p_value(h, i)` |
+
+An index out of range returns 0, NULL or −1 (for texts), or `WOTAN_STATUS_INVALID_ARGUMENT` (for structs). A few fields have no function: the allocator a result keeps, data a model keeps for its own refits, and texts the handle does not own. `odin run tools/capi_gen/cmd -- -list` lists them.
+
+### In C++
+
+A `std::unique_ptr` with the `_free` function as deleter frees a handle for you. The hand-written Bayesian GLM works in the same way: its handle is `wotan_bayes_glm_fit *`, its options struct `wotan_bayes_glm_options`. Here it is on the 23 shuttle flights before Challenger:
 
 ```cpp
 #include <cstdio>
@@ -185,13 +278,7 @@ temperature: -0.254 per degree [-0.501, -0.077], R-hat 1.001
 P(failure at 31 F) = 0.988 over 4000 draws
 ```
 
-This is the logistic regression of the [Bayesian statistics guide](bayes_guide.md#a-first-model), sampled by NUTS with 4 chains of 1000 draws after 1000 warmup iterations.
-
-**Options structs.** `wotan_bayes_glm_options` and `wotan_bayes_sample_options` start with `struct_size`. A zero field means the default (4 chains, 1000 draws, a random seed), so zero the struct and set `struct_size`, which is what the `*_options_init` functions do. Passing NULL instead of options gives all defaults. When a later version adds fields at the end, a program compiled against the older, shorter struct keeps working: Wotan reads only the bytes `struct_size` says are there and gives the new fields their defaults. A `struct_size` of 0 is refused with `WOTAN_STATUS_INVALID_ARGUMENT`.
-
-**Seeds.** `seed` makes a run reproducible: the same seed gives the same draws, bit for bit, on any number of threads. A seed of 0 draws a random one.
-
-**Borrowed pointers.** `wotan_bayes_glm_draws(fit)` returns a pointer to the fit's own draws, `draws x q` values with draw `s`, parameter `j` at `[s * q + j]`. Nothing is copied. The pointer stays valid until the handle is freed, so copy the values if you need them longer.
+This is the logistic regression of the [Bayesian statistics guide](bayes_guide.md#a-first-model), sampled by NUTS with 4 chains of 1000 draws after 1000 warmup iterations. `seed` makes a run reproducible: the same seed gives the same draws, bit for bit, on any number of threads; 0 draws a random seed. `wotan_bayes_glm_draws(fit)` returns the draws themselves, `draws x q` values with draw `s`, parameter `j` at `[s * q + j]`, borrowed like every array an accessor returns.
 
 ## 5. Python
 
@@ -228,9 +315,87 @@ print(f"t = {r.statistic:.4f}, p = {r.p_value:.4f}")
 t = -1.8608, p = 0.0794
 ```
 
-A `ctypes.Structure` must list the fields of the C struct in the same order and with the same types; the header shows them. `ctypes` releases the GIL while a Wotan function runs, so other Python threads keep running. Section 8 continues this example with a log density written in Python.
+A `ctypes.Structure` must list the fields of the C struct in the same order and with the same types; the header shows them. Handles need no structure: declare them as `c_void_p`. `ctypes` releases the GIL while a Wotan function runs, so other Python threads keep running. An array an accessor returns becomes a NumPy view with `np.ctypeslib.as_array(pointer, shape=(n,))`; copy it if you need it after the handle is freed.
 
-## 6. Rust
+## 6. DataFrames
+
+A `wotan_core_dataframe` holds named, typed columns of equal length. Build one with `wotan_core_dataframe_new` and the `wotan_core_dataframe_add_*` functions, or read one with `wotan_importer_csv_load` or `wotan_importer_parquet_load`. Then pass it to any of the `*_from_df` functions, which name their columns as text. The `stats` guide describes what each one does with the columns: factors from text columns, interactions such as `"a*b"`, rows with missing values left out.
+
+The British doctors again, from Python, with smoking as a text column. `glm_from_df` turns it into an indicator against its first level, as patsy does:
+
+```python
+import ctypes as C
+import numpy as np
+
+lib = C.CDLL("./wotan.dll")
+D, I32, I64, P, DP = C.c_double, C.c_int32, C.c_int64, C.c_void_p, C.POINTER(C.c_double)
+lib.wotan_last_error.restype = C.c_char_p
+lib.wotan_core_dataframe_new.argtypes = [C.POINTER(P)]
+lib.wotan_core_dataframe_add_f64.argtypes = [P, C.c_char_p, DP, I64]
+lib.wotan_core_dataframe_add_string.argtypes = [P, C.c_char_p, C.POINTER(C.c_char_p), I64]
+lib.wotan_core_dataframe_free.argtypes = [P]
+lib.wotan_stats_glm_from_df.argtypes = [P, C.c_char_p, C.POINTER(C.c_char_p), I64, I32, P,
+                                        C.c_char_p, C.c_char_p, C.POINTER(P)]
+lib.wotan_stats_glm_result_get_params.argtypes = [P, C.POINTER(I64)]
+lib.wotan_stats_glm_result_get_params.restype = DP
+lib.wotan_stats_glm_result_get_names.argtypes = [P, I64, C.c_char_p, I64]
+lib.wotan_stats_glm_result_get_names.restype = I64
+lib.wotan_stats_glm_result_free.argtypes = [P]
+
+def check(status):
+    if status:
+        raise RuntimeError(lib.wotan_last_error().decode())
+
+def strings(values):
+    return (C.c_char_p * len(values))(*[v.encode() for v in values])
+
+# Doll and Hill's British doctors
+age = np.array([40, 50, 60, 70, 80, 40, 50, 60, 70, 80], dtype=float)
+smoking = ["no"] * 5 + ["yes"] * 5
+pyears = np.array([18790, 10673, 5710, 2585, 1462, 52407, 43248, 28612, 12663, 5317.0])
+deaths = np.array([2, 12, 28, 28, 31, 32, 104, 206, 186, 102.0])
+
+df = P()
+check(lib.wotan_core_dataframe_new(C.byref(df)))
+for name, col in [("deaths", deaths), ("age10", (age - 60) / 10), ("logpy", np.log(pyears))]:
+    col = np.ascontiguousarray(col)
+    check(lib.wotan_core_dataframe_add_f64(df, name.encode(), col.ctypes.data_as(DP), len(col)))
+check(lib.wotan_core_dataframe_add_string(df, b"smoking", strings(smoking), len(smoking)))
+
+POISSON = 2   # WOTAN_STATS_FAMILY_POISSON in wotan.h
+fit = P()
+check(lib.wotan_stats_glm_from_df(df, b"deaths", strings(["smoking", "age10"]), 2, POISSON,
+                                  None, None, b"logpy", C.byref(fit)))
+k = I64()
+b = np.ctypeslib.as_array(lib.wotan_stats_glm_result_get_params(fit, C.byref(k)), shape=(k.value,))
+buf = C.create_string_buffer(64)
+for j in range(k.value):
+    lib.wotan_stats_glm_result_get_names(fit, j, buf, 64)
+    print(f"{buf.value.decode():16s} {np.exp(b[j]):.3f}")
+lib.wotan_stats_glm_result_free(fit)
+lib.wotan_core_dataframe_free(df)
+```
+
+```
+Intercept        0.004
+smoking[T.yes]   1.501
+age10            2.307
+```
+
+The `None` arguments are the options (defaults) and the column of binomial trials (none); `b"logpy"` names the offset column.
+
+**The DataFrame functions:**
+
+- **Adding columns.** `add_f64`, `add_i64`, `add_bool` (32-bit integers) and `add_string` (C strings, NULL = missing) copy the values, and the name too. A column whose length differs from the DataFrame's rows, or a name that is already there, is refused with `WOTAN_STATUS_INVALID_ARGUMENT`.
+- **Reading back.**
+  - `wotan_core_dataframe_rows` and `_cols` give the size.
+  - `_column_name(h, j, buf, len)` and `_column_type(h, name)` describe a column; the type is `WOTAN_CORE_COLUMN_TYPE_INVALID` for an unknown name.
+  - `_get_f64` copies a Float or Int column into your array, missing values as NaN. `_get_i64` copies an Int or Bool column, missing values as 0, and `_is_null(h, name, row)` tells them apart.
+  - `_get_string(h, name, row, buf, len)` gives any cell as text, a missing value as "".
+- **Files.** `wotan_importer_csv_load(path, &df)`, `wotan_importer_parquet_load(path, &df)`, `wotan_exporter_csv_save(df, path)` and `wotan_exporter_parquet_save(df, path)`. A file that cannot be read gives `WOTAN_STATUS_FAILED`, and the CSV reader also prints the reason to stderr.
+- **Freeing.** `wotan_core_dataframe_free`. Functions that return a DataFrame (`describe_from_df`, `crosstab`) return a new one for you to free.
+
+## 7. Rust
 
 Declare the functions in an `extern "C"` block and link against the import library:
 
@@ -283,9 +448,9 @@ z(0.975) = 1.959964
 Err("wotan_stats_t_test_two_sample: the input is not valid for stats.t_test_two_sample")
 ```
 
-In a Cargo project, a `build.rs` with `println!("cargo:rustc-link-search=<folder>")` does the same as `-L`. The `bindgen` tool can generate the `extern` block and the `#[repr(C)]` structs from `wotan.h`.
+In a Cargo project, a `build.rs` with `println!("cargo:rustc-link-search=<folder>")` does the same as `-L`. The `bindgen` tool can generate the `extern` block and the `#[repr(C)]` structs from `wotan.h`. A handle fits a struct holding the raw pointer, with `Drop` calling its `_free`.
 
-## 7. Java
+## 8. Java
 
 Java 22 and later have the Foreign Function & Memory API as standard; Java 21 has it as a preview (compile and run with `--enable-preview`). A downcall handle describes a function's C signature:
 
@@ -333,9 +498,9 @@ java --enable-preview --enable-native-access=ALL-UNNAMED TTest
 t = -1.8608, df = 17.78, p = 0.0794
 ```
 
-Java 22 renamed two methods: `allocateArray` is `allocateFrom` and `getUtf8String` is `getString`. A pointer returned by Wotan (an error message, borrowed draws) arrives as a segment of length zero; `reinterpret` gives it a length. The `jextract` tool generates the handles and struct layouts from `wotan.h`.
+Java 22 renamed two methods: `allocateArray` is `allocateFrom` and `getUtf8String` is `getString`. A pointer returned by Wotan (an error message, a handle, a borrowed array) arrives as a segment of length zero; `reinterpret` gives it a length. The `jextract` tool generates the handles and struct layouts from `wotan.h`.
 
-## 8. Your own log density
+## 9. Your own log density
 
 `wotan_bayes_sample` runs NUTS (or Metropolis, slice sampling, variational inference) on a log density you write in your own language. You pass a function pointer of type `wotan_bayes_log_density`:
 
@@ -395,37 +560,60 @@ print(f"{x.shape}: means {flat.mean(axis=0).round(3)}, correlation {np.corrcoef(
 
 **Errors in the callback.** Return NaN or −infinity for a point outside the support. Do not let an exception or a panic cross into Wotan: in Python, `ctypes` prints the exception and returns 0; in Rust, catch panics with `std::panic::catch_unwind`.
 
-## 9. Extending the interface
+## 10. Extending the interface
 
 This section is for Wotan developers.
 
-**The generator.** `tools/capi_gen` reads the packages listed in its `PACKAGES` table with Odin's parser (`core:odin/parser`). For each public procedure whose signature has a C form, it writes an exported wrapper into `wotan/capi/gen_<package>.odin`. It then reads every file of `wotan/capi`, the hand-written ones and the generated ones, and writes `wotan/capi/wotan.h` from their exported procedures, types, constants and comments. After changing `wotan/capi` or a wrapped package, run it from the repository root:
+**The generator.** `tools/capi_gen` reads the packages listed in its `PACKAGES` table with Odin's parser (`core:odin/parser`). It writes the exported wrappers into `wotan/capi/gen_<package>.odin`, together with the mirror types, handles, accessors and options structs they need. It then reads every file of `wotan/capi`, the hand-written ones and the generated ones, and writes `wotan/capi/wotan.h` from their exported procedures, types, constants and comments. After changing `wotan/capi` or a wrapped package, run it from the repository root:
 
 ```
 odin run tools/capi_gen/cmd
 ```
 
 ```
-stats: 392 procedures wrapped
+stats: 644 procedures wrapped, 903 functions reading handles
 left out:
-     1  array result
-     4  fixed array
+    72  destroy procedure (the handle's _free)
      4  generic
-    35  other
-   204  pointer
+     1  no results
+     3  other
+     1  pointer to a type without a handle
      2  procedure
+     1  rawptr
     18  result: other
-     4  result: struct holding slices (needs a handle)
-    35  slice of another type
-    37  struct or enum with other fields
-    72  type of another package (DataFrame, Matrix, ...)
+    15  result: slice of another type
+     3  result: struct holding other types
+    10  result: struct or enum with other fields
+     8  slice of another type
+     7  struct or enum with other fields
+    19  struct with other fields
 written: wotan\capi\gen_stats.odin
 written: wotan\capi\wotan.h
 ```
 
-`odin run tools/capi_gen/cmd -- -check` only reports whether the files are current, and the test `capi_test` fails when they are not. Never edit `gen_*.odin` or `wotan.h` by hand.
+`-- -check` only reports whether the files are current, and the test `capi_test` fails when they are not. `-- -list` also lists every procedure left out and every field without an accessor, with the reason. Never edit `gen_*.odin` or `wotan.h` by hand.
 
-**What gets wrapped.** A procedure is wrapped when every parameter is `f64`, `int`, `bool`, an enum of the package, `[]f64`, `[]int`, `[][]f64`, a struct of such numbers (passed field by field), the allocator or `#caller_location` (both left out in C). Its results must be numbers, enums or structs of numbers, nested structs and fixed arrays of `f64` or `int`. A last result `ok: bool` becomes the status. The report above counts the procedures left out by their first obstacle. Most take a pointer to a result struct (the `*_destroy` and `*_predict` procedures of fitted models) or a DataFrame. Those need handles and are written by hand.
+**How Odin types become C.**
+
+| Odin | C |
+|---|---|
+| `f64`, `int`, `bool`, an enum of the package | `double`, `int64_t`, `int32_t`, `int32_t` with constants |
+| `string` | `const char *` |
+| `[]f64`, `[]int`, `[]bool`, `[]string` | pointer and `_len` (`bool` as `int32_t`, strings as `const char *`) |
+| `[][]f64`, `[][]int` | pointers, `_lens` and `_count` |
+| `[N]f64`, `[N][M]int` (a parameter) | a pointer to N (N·M, row-major) values; the comment says how many |
+| a struct of numbers and enums (a parameter) | one argument per field, `d_mu, d_sigma` |
+| a struct named `..._Options`, or one holding texts or slices (a parameter) | an options struct by pointer, with `struct_size` and `_init`; `Maybe(f64)` and `Maybe(int)` as `has_x` and `x` |
+| a struct of numbers, enums, fixed arrays and such structs (a result) | a C struct, copied |
+| `[N]f64` (a result) | `out_x` receives N values |
+| a struct with a destroy procedure (a result, or `^T` and `T` parameters) | a handle with `_free` and accessors |
+| `[]f64`, `[]int` (a result) | `wotan_array_f64`, `wotan_array_i64` |
+| `core.DataFrame` (a result), `^core.DataFrame` (a parameter) | `wotan_core_dataframe *` |
+| `allocator`, `#caller_location` | left out |
+| a default that names a constant (`QUANTILE_TYPE_DEFAULT`, `math.QNAN_F64`) | its value in the comment (`7`, `NAN`) |
+| a last result `ok: bool` | the status |
+
+**Handles.** A struct of the package becomes a handle when the package has a destroy procedure for it: a public procedure named `..._destroy` whose first parameter is a pointer to the struct and whose other parameters have defaults. The generator gives the handle a `_free` that calls it. A field gets an accessor only when its type has one (the table in section 4). Texts and arrays also need the destroy procedure's body to mention the field, so a handle never hands out memory it does not own. A procedure without results is wrapped when it takes a handle, since it changes the handle, as `glm_set_robust_cov` does.
 
 **The tables in the generator.**
 
@@ -435,37 +623,49 @@ written: wotan\capi\wotan.h
 | `EXCLUDE` | procedures to leave out although their signature has a C form |
 | `OUTPUT_PARAMS` | slice parameters a procedure writes although their name does not start with `out` (`stats.chi_square_contingency.expected`); they become `out_<name>` in C, which makes them non-const in the header |
 
-**Adding a package.** A wrapper hands its arguments to the Odin procedure unchanged. If that procedure asserts or indexes out of bounds on bad input, the process of the caller ends, and a Python user loses their session. Add a package to `PACKAGES` only after checking that its procedures report bad input through `ok` or NaN. In `stats` that holds: it has one assert in all its code, and its procedures check their arguments. The generator assumes that slice parameters are only read, apart from those named `out...` and those in `OUTPUT_PARAMS`. Check new packages for procedures that write into their inputs.
+**Adding a package.** A wrapper hands its arguments to the Odin procedure unchanged. If that procedure asserts or indexes out of bounds on bad input, the process of the caller ends, and a Python user loses their session. Add a package to `PACKAGES` only after checking that its procedures report bad input through `ok` or NaN. In `stats` that holds, and section 11 describes the sweep that checks it. The generator assumes that slice parameters are only read, apart from those named `out...` and those in `OUTPUT_PARAMS`. Check new packages for procedures that write into their inputs.
 
-**Hand-written functions.** Write them in a file of `wotan/capi` named after the package (`bayes.odin`, `finance.odin`), and follow the rules the header generator relies on:
+**Hand-written functions.** Write them in a file of `wotan/capi` named after the package (`bayes.odin`, `core.odin`, `finance.odin`, `importer.odin`), and follow the rules the header generator relies on:
 
 - Exported procedures use the `"c"` calling convention, carry `@(export, link_name = "wotan_<package>_<name>")` with the procedure's own name, and return a `Status` when they can fail.
 - The first statement sets the context: `context = runtime.default_context()`. Roll temp memory back with `runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()`, never `free_all`, so that an Odin caller on the same thread keeps its own temp memory.
-- Types are named `<Package>_<Type>` and enums are `enum i32`. A struct whose fields all have a C type becomes a C struct. Any other struct becomes an opaque handle, for example one that holds a Wotan result with `using fit: bay.Bayes_Glm`.
-- Pointer parameters the function writes are named `out...` (or `grad` in a log density); all others are `const` in C.
-- Check every input before Wotan sees it, with `_slice`, `_slices` and `_read_options` from `capi.odin`, and report through `_fail(status, message)`.
+- Types are named `<Package>_<Type>` and enums are `enum i32`. A struct whose fields all have a C type becomes a C struct. Any other struct becomes an opaque handle, for example one that holds a Wotan result (`Core_Dataframe :: struct {df: w.DataFrame}`).
+- Pointer parameters the function writes are named `out...` (or `grad` in a log density); all others are `const` in C. Text goes out through `out_buf: [^]byte, buf_len: i64` and the helper `_copy_string`.
+- Check every input before Wotan sees it, with `_slice`, `_slices`, `_strings`, `_bools` and `_read_options` from `capi.odin`, and report through `_fail` or `_fail_in`.
 - Set a random generator for a seed at function scope. A `context` change inside an `if` block ends with the block.
 - The comment above a declaration becomes its comment in the header, and a trailing comment on a struct field becomes the field's comment.
 
 The generator fails with a message when two declarations would get the same C name or a parameter has no C type.
 
-## 10. Accuracy and validation
+## 11. Accuracy and validation
 
 - **The interface changes no bit.** Five programs ran the same computations: native Odin calling Wotan directly, and C (gcc), Python (`ctypes`), Rust (`rustc`) and Java 21 through the DLL. They printed the raw bits of every result: the t-test, Black–Scholes prices and Greeks, the draws, summaries and posterior means of a seeded Bayesian GLM, and NUTS draws of a log density written in each language. All five printed the same bits. The callbacks of the other languages ran on Wotan's worker threads.
-- **The values are right.** The t-test matches scipy's `ttest_ind(equal_var = False)` within 7e-16. Black–Scholes prices and Greeks match the closed form exactly. The GLM's posterior means and standard deviations on the Challenger data are within 0.84 Monte Carlo standard errors of the exact posterior (from quadrature), with R-hat below 1.001.
+- **The values are right.** The t-test matches scipy's `ttest_ind(equal_var = False)` within 7e-16. Black–Scholes prices and Greeks match the closed form exactly. The Bayesian GLM's posterior means and standard deviations on the Challenger data are within 0.84 Monte Carlo standard errors of the exact posterior (from quadrature), with R-hat below 1.001.
+- **Invalid input does not crash.** A sweep called each of the 1692 functions other than `wotan_bayes_sample` (which needs a callback), each in its own process, three times. The arguments were empty arrays and zeros; one element of 1.0; and three NaNs, with options at their defaults and handles NULL. None of the 5076 calls crashed or hung: each returned a status, NaN or an empty result. The sweep catches crashes: a deliberate write through a NULL pointer showed up as one. Functions that take a handle were only called with NULL in the sweep.
 - **Threads.** Eight host threads fitting the same seeded GLM at once got the same bits as one thread. Each thread got its own error message.
-- **Memory.** 300 fits in a row with create and free left the process memory unchanged.
-- **The test.** `capi_test` (see the [test catalog](test_catalog.md)) runs in the test suite. It checks that the generated files are current, compares generated and hand-written functions with the Odin procedures they wrap bit for bit, and covers every error path and the options versioning.
+- **Memory.** 300 fits in a row with create and free left the process memory unchanged. The tests run under a tracking allocator and leak nothing.
+- **The tests.** `capi_test` and `capi_handles_test` (see the [test catalog](test_catalog.md)) run in the test suite. They check that the generated files are current, and compare generated and hand-written functions with the Odin procedures they wrap, bit for bit:
+  - fitted models read through their handles;
+  - predictions as array handles;
+  - DataFrames built, read back, written to CSV and Parquet, and passed to `glm_from_df`;
+  - options structs, `Maybe` options, rows of an ANOVA table, `[]bool` parameters, 2 x 2 tables and fixed-size results;
+  - a procedure that changes a handle (`glm_set_robust_cov`);
+  - every error path and the versioning of options structs.
 
-## 11. Limits
+## 12. Limits
 
 - **Platforms.** Built and tested on Windows x64 only. Linux and macOS builds should need only the output name, but have not been tried.
-- **Coverage.** Only `stats` is generated. Of the other packages, the interface has Bayesian GLMs, MCMC on your own log density and Black–Scholes. DataFrames, fitted models (`*_predict`, `*_destroy`) and procedures that return arrays need handles and are not in it yet.
-- **Crashes instead of errors.** Inputs are checked at the boundary. A bug in Wotan that asserts or indexes out of bounds still ends the calling process, as it ends an Odin program.
+- **Coverage.** All of `stats` but about 100 procedures; `-- -list` names them. Those left out are mostly:
+  - the generic distribution fits (`fit_gamma` and its kind, which return `Fit_Result(D)`);
+  - procedures that take a callback or options holding one (`nls`, `bootstrap`, `permutation_test`);
+  - procedures whose options or results hold other structs (`loess`, `factanal`, the `*_summary` tables);
+  - procedures that return arrays of texts or of arrays (`bs_basis`, `meta_predict`). Of the other packages, the interface has DataFrames and their files, Bayesian GLMs, MCMC on your own log density and Black–Scholes.
+- **Crashes instead of errors.** Inputs are checked at the boundary, and the sweep found no crash. A bug in Wotan that asserts or indexes out of bounds would still end the calling process, as it ends an Odin program. Functions that take a handle check the handle, but the sweep did not try them with valid handles and mismatched data.
+- **Output on stderr.** The CSV reader prints the reason a file cannot be read to stderr, besides returning `WOTAN_STATUS_FAILED`.
 - **Memory of the thread pool.** Each worker thread keeps about 4 MB of scratch memory. After the first parallel call on a machine with 16 logical processors the process holds about 70 MB more. `wotan_set_max_threads(1)` avoids the pool.
-- **Callbacks in Python** run one at a time because of the GIL (section 8).
+- **Callbacks in Python** run one at a time because of the GIL (section 9).
 
-## 12. Quick reference
+## 13. Quick reference
 
 **Library**
 
@@ -474,8 +674,31 @@ The generator fails with a message when two declarations would get the same C na
 | `wotan_api_version()` | the interface version of the loaded library |
 | `wotan_last_error()` | the message of the last failure on this thread |
 | `wotan_set_max_threads(n)` | cap Wotan's worker threads (0 = all, 1 = serial) |
+| `wotan_array_f64_data(a, &len)`, `wotan_array_f64_free(a)` | an array of doubles a function returned (also `_i64`) |
 
-**Generated (`stats`)**: `wotan_stats_<procedure>` for 392 procedures of the [statistics guide](stats_guide.md). Search `wotan.h` for a procedure's name.
+**Generated (`stats`)**: search `wotan.h` for a procedure's name.
+
+| Function | Purpose |
+|---|---|
+| `wotan_stats_<procedure>(...)` | one per procedure of the [statistics guide](stats_guide.md) |
+| `wotan_stats_<options>_init(&o)` | defaults for an options struct |
+| `wotan_stats_<result>_get_<field>(h, ...)` | a field of a handle |
+| `wotan_stats_<result>_count_<field>(h)` | the length of an array field read element by element |
+| `wotan_stats_<result>_get_<field>_<subfield>(h, i, ...)` | a field of row `i` of an array of rows |
+| `wotan_stats_<result>_free(h)` | free a handle |
+
+**DataFrames and files**
+
+| Function | Purpose |
+|---|---|
+| `wotan_core_dataframe_new(&df)`, `wotan_core_dataframe_free(df)` | an empty DataFrame; free one |
+| `wotan_core_dataframe_add_f64` / `_add_i64` / `_add_bool` / `_add_string(df, name, values, n)` | add a column (copied) |
+| `wotan_core_dataframe_rows(df)`, `_cols(df)` | its size |
+| `wotan_core_dataframe_column_name(df, j, buf, len)`, `_column_type(df, name)` | describe a column |
+| `wotan_core_dataframe_get_f64` / `_get_i64(df, name, out, out_len)` | copy a column |
+| `wotan_core_dataframe_get_string(df, name, row, buf, len)`, `_is_null(df, name, row)` | one cell as text; is it missing? |
+| `wotan_importer_csv_load(path, &df)`, `wotan_importer_parquet_load(path, &df)` | read a file |
+| `wotan_exporter_csv_save(df, path)`, `wotan_exporter_parquet_save(df, path)` | write a file |
 
 **Hand-written**
 
@@ -503,4 +726,5 @@ The generator fails with a message when two declarations would get the same C na
 |---|---|
 | `odin run tools/capi_gen/cmd` | regenerate `gen_*.odin` and `wotan.h` |
 | `odin run tools/capi_gen/cmd -- -check` | report whether they are current |
+| `odin run tools/capi_gen/cmd -- -list` | also list what is left out, with the reason |
 | `odin build wotan/capi -build-mode:dll -o:speed -linker:lld -out:wotan.dll` | build the library |

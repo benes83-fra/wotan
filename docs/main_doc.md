@@ -43,7 +43,7 @@ The packages build on each other in layers. Lower layers do not depend on higher
 | `behavioral_finance` | `bf "wotan/behavioral_finance"` | prospect theory, behavioural portfolios, sentiment, herding, heuristics |
 | `net` | `net "wotan/net"` | HTTP through libcurl, Yahoo Finance prices and option chains, CBOE index histories |
 | `plot` | `plot "wotan/plot"` | PNG charts: lines, scatter, histograms, bars, heatmaps, Q-Q, forest and funnel plots, and charts of Bayesian draws and checks |
-| `capi` | not imported: built as a shared library | the C interface for other languages (C, C++, Python, Rust, Java, ...): the header `wotan.h`, wrappers of 392 `stats` procedures generated from their source, Bayesian GLMs, MCMC on a log density written in the calling language, Black–Scholes |
+| `capi` | not imported: built as a shared library | the C interface for other languages (C, C++, Python, Rust, Java, ...): the header `wotan.h`, wrappers of 644 `stats` procedures generated from their source (fitted models as handles), DataFrames with their CSV and Parquet files, Bayesian GLMs, MCMC on a log density written in the calling language, Black–Scholes |
 
 The aliases are the ones the guides use; any alias works.
 
@@ -112,7 +112,7 @@ And one more guide:
 
 | Guide | Covers |
 |---|---|
-| [C interface](capi_guide.md) (`capi`) | building the shared library, a first call from C, the conventions (arrays, status codes, defaults, enums, handles, options structs, threads), examples in C++, Python, Rust and Java, log densities written in your own language, adding procedures with the generator `tools/capi_gen` |
+| [C interface](capi_guide.md) (`capi`) | building the shared library, a first call from C, the conventions (arrays, status codes, defaults, enums, handles, options structs, threads), fitted models as handles, DataFrames, examples in C++, Python, Rust and Java, log densities written in your own language, adding procedures with the generator `tools/capi_gen` |
 
 ### End-to-end examples
 

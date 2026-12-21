@@ -67,6 +67,30 @@ WOTAN_API const char *wotan_last_error(void);
  */
 WOTAN_API void wotan_set_max_threads(int32_t n);
 
+/*
+ * An array of doubles a function returned: read it with
+ * wotan_array_f64_data, free it with wotan_array_f64_free.
+ */
+typedef struct wotan_array_f64 wotan_array_f64;
+
+/* The values and their number; borrowed until the array is freed. */
+WOTAN_API const double *wotan_array_f64_data(wotan_array_f64 *h, int64_t *out_len);
+
+/* Frees the array (NULL is ignored). */
+WOTAN_API void wotan_array_f64_free(wotan_array_f64 *h);
+
+/*
+ * An array of 64-bit integers a function returned: read it with
+ * wotan_array_i64_data, free it with wotan_array_i64_free.
+ */
+typedef struct wotan_array_i64 wotan_array_i64;
+
+/* The values and their number; borrowed until the array is freed. */
+WOTAN_API const int64_t *wotan_array_i64_data(wotan_array_i64 *h, int64_t *out_len);
+
+/* Frees the array (NULL is ignored). */
+WOTAN_API void wotan_array_i64_free(wotan_array_i64 *h);
+
 /* ---- bayes ---- */
 
 /* The summary of one parameter's draws over all chains */
@@ -238,6 +262,119 @@ WOTAN_API wotan_status wotan_bayes_glm_mean(
     double *out,
     int64_t out_len);
 
+/* ---- core ---- */
+
+/* The type of a DataFrame column */
+typedef int32_t wotan_core_column_type;
+enum {
+    WOTAN_CORE_COLUMN_TYPE_INVALID = 0,
+    WOTAN_CORE_COLUMN_TYPE_INT = 1,
+    WOTAN_CORE_COLUMN_TYPE_FLOAT = 2,
+    WOTAN_CORE_COLUMN_TYPE_BOOL = 3,
+    WOTAN_CORE_COLUMN_TYPE_STRING = 4,
+    WOTAN_CORE_COLUMN_TYPE_DATE = 5,
+    WOTAN_CORE_COLUMN_TYPE_TIME = 6,
+    WOTAN_CORE_COLUMN_TYPE_DATETIME = 7,
+    WOTAN_CORE_COLUMN_TYPE_DURATION = 8,
+};
+
+/*
+ * A DataFrame: named, typed columns of equal length. Build it column by
+ * column, or read it from a file (wotan_importer_*); free it with
+ * wotan_core_dataframe_free. The *_from_df functions take it.
+ */
+typedef struct wotan_core_dataframe wotan_core_dataframe;
+
+/* An empty DataFrame */
+WOTAN_API wotan_status wotan_core_dataframe_new(wotan_core_dataframe **out);
+
+/* Frees the DataFrame (NULL is ignored). */
+WOTAN_API void wotan_core_dataframe_free(wotan_core_dataframe *h);
+
+/* The number of rows */
+WOTAN_API int64_t wotan_core_dataframe_rows(wotan_core_dataframe *h);
+
+/* The number of columns */
+WOTAN_API int64_t wotan_core_dataframe_cols(wotan_core_dataframe *h);
+
+/*
+ * Copies the name of column j into out_buf (with a NUL); returns its length,
+ * or -1 when there is no column j.
+ */
+WOTAN_API int64_t wotan_core_dataframe_column_name(wotan_core_dataframe *h, int64_t j, char *out_buf, int64_t buf_len);
+
+/* The type of the column called name; Invalid when there is none */
+WOTAN_API wotan_core_column_type wotan_core_dataframe_column_type(wotan_core_dataframe *h, const char *name);
+
+/* Adds a Float column of n values (NaN stays NaN). */
+WOTAN_API wotan_status wotan_core_dataframe_add_f64(
+    wotan_core_dataframe *h,
+    const char *name,
+    const double *values,
+    int64_t n);
+
+/* Adds an Int column of n values. */
+WOTAN_API wotan_status wotan_core_dataframe_add_i64(
+    wotan_core_dataframe *h,
+    const char *name,
+    const int64_t *values,
+    int64_t n);
+
+/* Adds a Bool column of n values (0 = false). */
+WOTAN_API wotan_status wotan_core_dataframe_add_bool(
+    wotan_core_dataframe *h,
+    const char *name,
+    const int32_t *values,
+    int64_t n);
+
+/*
+ * Adds a String column of n texts; a NULL entry is a missing value. The
+ * texts are copied.
+ */
+WOTAN_API wotan_status wotan_core_dataframe_add_string(
+    wotan_core_dataframe *h,
+    const char *name,
+    const char * const *values,
+    int64_t n);
+
+/*
+ * Copies a Float or Int column into out (at least rows values); missing
+ * values become NaN.
+ */
+WOTAN_API wotan_status wotan_core_dataframe_get_f64(
+    wotan_core_dataframe *h,
+    const char *name,
+    double *out,
+    int64_t out_len);
+
+/*
+ * Copies an Int or Bool column into out (at least rows values); missing
+ * values become 0 (see wotan_core_dataframe_is_null).
+ */
+WOTAN_API wotan_status wotan_core_dataframe_get_i64(
+    wotan_core_dataframe *h,
+    const char *name,
+    int64_t *out,
+    int64_t out_len);
+
+/*
+ * 1 if the value in row of the column is missing, 0 if not, -1 for an
+ * unknown column or a row out of range
+ */
+WOTAN_API int32_t wotan_core_dataframe_is_null(wotan_core_dataframe *h, const char *name, int64_t row);
+
+/*
+ * Copies the value in row of the column, of any type, as text into out_buf
+ * (with a NUL); returns its length, -1 for an unknown column or a row out of
+ * range. A missing value is "".
+ */
+WOTAN_API int64_t wotan_core_dataframe_get_string(
+    wotan_core_dataframe *h,
+    const char *name,
+    int64_t row,
+    char *out_buf,
+    int64_t buf_len);
+
 /* ---- finance ---- */
 
 typedef int32_t wotan_finance_option_type;
@@ -287,6 +424,13 @@ enum {
     WOTAN_STATS_ALTERNATIVE_GREATER = 2,
 };
 
+typedef int32_t wotan_stats_anova_type;
+enum {
+    WOTAN_STATS_ANOVA_TYPE_I = 0,
+    WOTAN_STATS_ANOVA_TYPE_II = 1,
+    WOTAN_STATS_ANOVA_TYPE_III = 2,
+};
+
 typedef int32_t wotan_stats_bandwidth_rule;
 enum {
     WOTAN_STATS_BANDWIDTH_RULE_SILVERMAN = 0,
@@ -307,6 +451,107 @@ enum {
     WOTAN_STATS_CI_METHOD_NORMAL = 5,
 };
 
+typedef int32_t wotan_stats_change_type;
+enum {
+    WOTAN_STATS_CHANGE_TYPE_MEAN = 0,
+    WOTAN_STATS_CHANGE_TYPE_VARIANCE = 1,
+    WOTAN_STATS_CHANGE_TYPE_MEAN_VAR = 2,
+    WOTAN_STATS_CHANGE_TYPE_POISSON = 3,
+    WOTAN_STATS_CHANGE_TYPE_EXPONENTIAL = 4,
+};
+
+typedef int32_t wotan_stats_changepoint_method;
+enum {
+    WOTAN_STATS_CHANGEPOINT_METHOD_PELT = 0,
+    WOTAN_STATS_CHANGEPOINT_METHOD_BINARY_SEGMENTATION = 1,
+    WOTAN_STATS_CHANGEPOINT_METHOD_AMOC = 2,
+};
+
+typedef int32_t wotan_stats_changepoint_penalty;
+enum {
+    WOTAN_STATS_CHANGEPOINT_PENALTY_MBIC = 0,
+    WOTAN_STATS_CHANGEPOINT_PENALTY_BIC = 1,
+    WOTAN_STATS_CHANGEPOINT_PENALTY_AIC = 2,
+    WOTAN_STATS_CHANGEPOINT_PENALTY_HANNAN_QUINN = 3,
+    WOTAN_STATS_CHANGEPOINT_PENALTY_MANUAL = 4,
+    WOTAN_STATS_CHANGEPOINT_PENALTY_NONE = 5,
+};
+
+typedef int32_t wotan_stats_cluster_adjust;
+enum {
+    WOTAN_STATS_CLUSTER_ADJUST_DEFAULT = 0,
+    WOTAN_STATS_CLUSTER_ADJUST_FULL = 1,
+    WOTAN_STATS_CLUSTER_ADJUST_GROUPS = 2,
+    WOTAN_STATS_CLUSTER_ADJUST_NONE = 3,
+};
+
+typedef int32_t wotan_stats_count_dist;
+enum {
+    WOTAN_STATS_COUNT_DIST_POISSON = 0,
+    WOTAN_STATS_COUNT_DIST_NEGATIVE_BINOMIAL = 1,
+    WOTAN_STATS_COUNT_DIST_GEOMETRIC = 2,
+};
+
+typedef int32_t wotan_stats_cov_type;
+enum {
+    WOTAN_STATS_COV_TYPE_MODEL = 0,
+    WOTAN_STATS_COV_TYPE_HC0 = 1,
+    WOTAN_STATS_COV_TYPE_HC1 = 2,
+    WOTAN_STATS_COV_TYPE_HC2 = 3,
+    WOTAN_STATS_COV_TYPE_HC3 = 4,
+    WOTAN_STATS_COV_TYPE_HAC = 5,
+    WOTAN_STATS_COV_TYPE_CLUSTER = 6,
+};
+
+typedef int32_t wotan_stats_cox_residual_type;
+enum {
+    WOTAN_STATS_COX_RESIDUAL_TYPE_MARTINGALE = 0,
+    WOTAN_STATS_COX_RESIDUAL_TYPE_DEVIANCE = 1,
+    WOTAN_STATS_COX_RESIDUAL_TYPE_SCORE = 2,
+    WOTAN_STATS_COX_RESIDUAL_TYPE_SCHOENFELD = 3,
+    WOTAN_STATS_COX_RESIDUAL_TYPE_SCALED_SCHOENFELD = 4,
+    WOTAN_STATS_COX_RESIDUAL_TYPE_DFBETA = 5,
+    WOTAN_STATS_COX_RESIDUAL_TYPE_DFBETAS = 6,
+};
+
+typedef int32_t wotan_stats_cox_ties;
+enum {
+    WOTAN_STATS_COX_TIES_EFRON = 0,
+    WOTAN_STATS_COX_TIES_BRESLOW = 1,
+};
+
+typedef int32_t wotan_stats_cox_variance;
+enum {
+    WOTAN_STATS_COX_VARIANCE_AUTO = 0,
+    WOTAN_STATS_COX_VARIANCE_MODEL = 1,
+    WOTAN_STATS_COX_VARIANCE_ROBUST = 2,
+};
+
+typedef int32_t wotan_stats_cox_zph_transform;
+enum {
+    WOTAN_STATS_COX_ZPH_TRANSFORM_KM = 0,
+    WOTAN_STATS_COX_ZPH_TRANSFORM_RANK = 1,
+    WOTAN_STATS_COX_ZPH_TRANSFORM_IDENTITY = 2,
+    WOTAN_STATS_COX_ZPH_TRANSFORM_LOG = 3,
+};
+
+typedef int32_t wotan_stats_detrend;
+enum {
+    WOTAN_STATS_DETREND_LINEAR = 0,
+    WOTAN_STATS_DETREND_MEAN = 1,
+    WOTAN_STATS_DETREND_NONE = 2,
+};
+
+typedef int32_t wotan_stats_distance_metric;
+enum {
+    WOTAN_STATS_DISTANCE_METRIC_EUCLIDEAN = 0,
+    WOTAN_STATS_DISTANCE_METRIC_MAXIMUM = 1,
+    WOTAN_STATS_DISTANCE_METRIC_MANHATTAN = 2,
+    WOTAN_STATS_DISTANCE_METRIC_CANBERRA = 3,
+    WOTAN_STATS_DISTANCE_METRIC_BINARY = 4,
+    WOTAN_STATS_DISTANCE_METRIC_MINKOWSKI = 5,
+};
+
 typedef int32_t wotan_stats_divergence;
 enum {
     WOTAN_STATS_DIVERGENCE_PEARSON = 0,
@@ -317,10 +562,43 @@ enum {
     WOTAN_STATS_DIVERGENCE_CRESSIE_READ = 5,
 };
 
+typedef int32_t wotan_stats_family;
+enum {
+    WOTAN_STATS_FAMILY_GAUSSIAN = 0,
+    WOTAN_STATS_FAMILY_BINOMIAL = 1,
+    WOTAN_STATS_FAMILY_POISSON = 2,
+    WOTAN_STATS_FAMILY_GAMMA = 3,
+    WOTAN_STATS_FAMILY_INVERSE_GAUSSIAN = 4,
+    WOTAN_STATS_FAMILY_NEGATIVE_BINOMIAL = 5,
+};
+
 typedef int32_t wotan_stats_fleiss_method;
 enum {
     WOTAN_STATS_FLEISS_METHOD_FLEISS = 0,
     WOTAN_STATS_FLEISS_METHOD_RANDOLPH = 1,
+};
+
+typedef int32_t wotan_stats_gee_correlation;
+enum {
+    WOTAN_STATS_GEE_CORRELATION_INDEPENDENCE = 0,
+    WOTAN_STATS_GEE_CORRELATION_EXCHANGEABLE = 1,
+    WOTAN_STATS_GEE_CORRELATION_AR1 = 2,
+    WOTAN_STATS_GEE_CORRELATION_UNSTRUCTURED = 3,
+};
+
+typedef int32_t wotan_stats_gee_cov;
+enum {
+    WOTAN_STATS_GEE_COV_ROBUST = 0,
+    WOTAN_STATS_GEE_COV_NAIVE = 1,
+    WOTAN_STATS_GEE_COV_BIAS_REDUCED = 2,
+};
+
+typedef int32_t wotan_stats_glm_residual;
+enum {
+    WOTAN_STATS_GLM_RESIDUAL_DEVIANCE = 0,
+    WOTAN_STATS_GLM_RESIDUAL_PEARSON = 1,
+    WOTAN_STATS_GLM_RESIDUAL_WORKING = 2,
+    WOTAN_STATS_GLM_RESIDUAL_RESPONSE = 3,
 };
 
 typedef int32_t wotan_stats_homogeneity_method;
@@ -329,11 +607,23 @@ enum {
     WOTAN_STATS_HOMOGENEITY_METHOD_BHAPKAR = 1,
 };
 
+typedef int32_t wotan_stats_hotelling_interval;
+enum {
+    WOTAN_STATS_HOTELLING_INTERVAL_SCHEFFE = 0,
+    WOTAN_STATS_HOTELLING_INTERVAL_BONFERRONI = 1,
+};
+
 typedef int32_t wotan_stats_kappa_weights;
 enum {
     WOTAN_STATS_KAPPA_WEIGHTS_NONE = 0,
     WOTAN_STATS_KAPPA_WEIGHTS_LINEAR = 1,
     WOTAN_STATS_KAPPA_WEIGHTS_QUADRATIC = 2,
+};
+
+typedef int32_t wotan_stats_kde_factor;
+enum {
+    WOTAN_STATS_KDE_FACTOR_SCOTT = 0,
+    WOTAN_STATS_KDE_FACTOR_SILVERMAN = 1,
 };
 
 typedef int32_t wotan_stats_kernel;
@@ -349,6 +639,19 @@ enum {
     WOTAN_STATS_KERNEL_RAISED_COSINE = 8,
 };
 
+typedef int32_t wotan_stats_km_conf_type;
+enum {
+    WOTAN_STATS_KM_CONF_TYPE_LOG = 0,
+    WOTAN_STATS_KM_CONF_TYPE_LOG_LOG = 1,
+    WOTAN_STATS_KM_CONF_TYPE_PLAIN = 2,
+};
+
+typedef int32_t wotan_stats_lda_method;
+enum {
+    WOTAN_STATS_LDA_METHOD_MOMENT = 0,
+    WOTAN_STATS_LDA_METHOD_MLE = 1,
+};
+
 typedef int32_t wotan_stats_levene_center;
 enum {
     WOTAN_STATS_LEVENE_CENTER_MEDIAN = 0,
@@ -356,10 +659,81 @@ enum {
     WOTAN_STATS_LEVENE_CENTER_TRIMMED = 2,
 };
 
+typedef int32_t wotan_stats_link;
+enum {
+    WOTAN_STATS_LINK_DEFAULT = 0,
+    WOTAN_STATS_LINK_IDENTITY = 1,
+    WOTAN_STATS_LINK_LOG = 2,
+    WOTAN_STATS_LINK_LOGIT = 3,
+    WOTAN_STATS_LINK_PROBIT = 4,
+    WOTAN_STATS_LINK_CLOGLOG = 5,
+    WOTAN_STATS_LINK_INVERSE = 6,
+    WOTAN_STATS_LINK_INVERSE_SQUARED = 7,
+    WOTAN_STATS_LINK_SQRT = 8,
+};
+
+typedef int32_t wotan_stats_linkage;
+enum {
+    WOTAN_STATS_LINKAGE_COMPLETE = 0,
+    WOTAN_STATS_LINKAGE_SINGLE = 1,
+    WOTAN_STATS_LINKAGE_AVERAGE = 2,
+    WOTAN_STATS_LINKAGE_MCQUITTY = 3,
+    WOTAN_STATS_LINKAGE_MEDIAN = 4,
+    WOTAN_STATS_LINKAGE_CENTROID = 5,
+    WOTAN_STATS_LINKAGE_WARD_D = 6,
+    WOTAN_STATS_LINKAGE_WARD_D2 = 7,
+};
+
+typedef int32_t wotan_stats_loess_degree;
+enum {
+    WOTAN_STATS_LOESS_DEGREE_QUADRATIC = 0,
+    WOTAN_STATS_LOESS_DEGREE_LINEAR = 1,
+    WOTAN_STATS_LOESS_DEGREE_CONSTANT = 2,
+};
+
+typedef int32_t wotan_stats_loess_family;
+enum {
+    WOTAN_STATS_LOESS_FAMILY_GAUSSIAN = 0,
+    WOTAN_STATS_LOESS_FAMILY_SYMMETRIC = 1,
+};
+
+typedef int32_t wotan_stats_loess_statistics;
+enum {
+    WOTAN_STATS_LOESS_STATISTICS_APPROXIMATE = 0,
+    WOTAN_STATS_LOESS_STATISTICS_EXACT = 1,
+};
+
+typedef int32_t wotan_stats_loess_surface;
+enum {
+    WOTAN_STATS_LOESS_SURFACE_INTERPOLATE = 0,
+    WOTAN_STATS_LOESS_SURFACE_DIRECT = 1,
+};
+
+typedef int32_t wotan_stats_loess_trace_hat;
+enum {
+    WOTAN_STATS_LOESS_TRACE_HAT_EXACT = 0,
+    WOTAN_STATS_LOESS_TRACE_HAT_APPROXIMATE = 1,
+};
+
 typedef int32_t wotan_stats_logrank_power_method;
 enum {
     WOTAN_STATS_LOGRANK_POWER_METHOD_SCHOENFELD = 0,
     WOTAN_STATS_LOGRANK_POWER_METHOD_FREEDMAN = 1,
+};
+
+typedef int32_t wotan_stats_logrank_weight;
+enum {
+    WOTAN_STATS_LOGRANK_WEIGHT_LOG_RANK = 0,
+    WOTAN_STATS_LOGRANK_WEIGHT_GEHAN_BRESLOW = 1,
+    WOTAN_STATS_LOGRANK_WEIGHT_TARONE_WARE = 2,
+    WOTAN_STATS_LOGRANK_WEIGHT_FLEMING_HARRINGTON = 3,
+};
+
+typedef int32_t wotan_stats_mean_measure;
+enum {
+    WOTAN_STATS_MEAN_MEASURE_HEDGES_G = 0,
+    WOTAN_STATS_MEAN_MEASURE_MEAN_DIFFERENCE = 1,
+    WOTAN_STATS_MEAN_MEASURE_LOG_RATIO_OF_MEANS = 2,
 };
 
 typedef int32_t wotan_stats_median_ties;
@@ -376,11 +750,29 @@ enum {
     WOTAN_STATS_METHOD_ASYMPTOTIC = 2,
 };
 
+typedef int32_t wotan_stats_mixed_method;
+enum {
+    WOTAN_STATS_MIXED_METHOD_REML = 0,
+    WOTAN_STATS_MIXED_METHOD_ML = 1,
+};
+
 typedef int32_t wotan_stats_moment_estimator;
 enum {
     WOTAN_STATS_MOMENT_ESTIMATOR_ADJUSTED = 0,
     WOTAN_STATS_MOMENT_ESTIMATOR_MOMENT = 1,
     WOTAN_STATS_MOMENT_ESTIMATOR_MINITAB = 2,
+};
+
+typedef int32_t wotan_stats_na_ties;
+enum {
+    WOTAN_STATS_NA_TIES_NELSON_AALEN = 0,
+    WOTAN_STATS_NA_TIES_FLEMING_HARRINGTON = 1,
+};
+
+typedef int32_t wotan_stats_odds_ratio_method;
+enum {
+    WOTAN_STATS_ODDS_RATIO_METHOD_WALD = 0,
+    WOTAN_STATS_ODDS_RATIO_METHOD_CONDITIONAL = 1,
 };
 
 typedef int32_t wotan_stats_oneway_variance;
@@ -390,10 +782,44 @@ enum {
     WOTAN_STATS_ONEWAY_VARIANCE_BROWN_FORSYTHE = 2,
 };
 
+typedef int32_t wotan_stats_ordinal_link;
+enum {
+    WOTAN_STATS_ORDINAL_LINK_LOGIT = 0,
+    WOTAN_STATS_ORDINAL_LINK_PROBIT = 1,
+    WOTAN_STATS_ORDINAL_LINK_CLOGLOG = 2,
+    WOTAN_STATS_ORDINAL_LINK_LOGLOG = 3,
+    WOTAN_STATS_ORDINAL_LINK_CAUCHIT = 4,
+};
+
+typedef int32_t wotan_stats_p_adjust_kind;
+enum {
+    WOTAN_STATS_P_ADJUST_KIND_BONFERRONI = 0,
+    WOTAN_STATS_P_ADJUST_KIND_SIDAK = 1,
+    WOTAN_STATS_P_ADJUST_KIND_HOLM = 2,
+    WOTAN_STATS_P_ADJUST_KIND_HOLM_SIDAK = 3,
+    WOTAN_STATS_P_ADJUST_KIND_HOCHBERG = 4,
+    WOTAN_STATS_P_ADJUST_KIND_HOMMEL = 5,
+    WOTAN_STATS_P_ADJUST_KIND_BH = 6,
+    WOTAN_STATS_P_ADJUST_KIND_BY = 7,
+};
+
+typedef int32_t wotan_stats_plotting_positions_kind;
+enum {
+    WOTAN_STATS_PLOTTING_POSITIONS_KIND_FILLIBEN = 0,
+    WOTAN_STATS_PLOTTING_POSITIONS_KIND_R_PPOINTS = 1,
+};
+
 typedef int32_t wotan_stats_power_family;
 enum {
     WOTAN_STATS_POWER_FAMILY_BOX_COX = 0,
     WOTAN_STATS_POWER_FAMILY_YEO_JOHNSON = 1,
+};
+
+typedef int32_t wotan_stats_predict_interval;
+enum {
+    WOTAN_STATS_PREDICT_INTERVAL_NONE = 0,
+    WOTAN_STATS_PREDICT_INTERVAL_CONFIDENCE = 1,
+    WOTAN_STATS_PREDICT_INTERVAL_PREDICTION = 2,
 };
 
 typedef int32_t wotan_stats_proportion_diff_method;
@@ -403,10 +829,69 @@ enum {
     WOTAN_STATS_PROPORTION_DIFF_METHOD_AGRESTI_CAFFO = 2,
 };
 
+typedef int32_t wotan_stats_proportion_measure;
+enum {
+    WOTAN_STATS_PROPORTION_MEASURE_PROPORTION = 0,
+    WOTAN_STATS_PROPORTION_MEASURE_LOG_PROPORTION = 1,
+    WOTAN_STATS_PROPORTION_MEASURE_LOGIT_PROPORTION = 2,
+};
+
+typedef int32_t wotan_stats_quantreg_se;
+enum {
+    WOTAN_STATS_QUANTREG_SE_NID = 0,
+    WOTAN_STATS_QUANTREG_SE_IID = 1,
+    WOTAN_STATS_QUANTREG_SE_KER = 2,
+    WOTAN_STATS_QUANTREG_SE_RANK = 3,
+};
+
 typedef int32_t wotan_stats_rate_measure;
 enum {
     WOTAN_STATS_RATE_MEASURE_LOG_RATE_RATIO = 0,
     WOTAN_STATS_RATE_MEASURE_RATE_DIFFERENCE = 1,
+};
+
+typedef int32_t wotan_stats_return_level_method;
+enum {
+    WOTAN_STATS_RETURN_LEVEL_METHOD_PROFILE = 0,
+    WOTAN_STATS_RETURN_LEVEL_METHOD_DELTA = 1,
+};
+
+typedef int32_t wotan_stats_risk_difference_method;
+enum {
+    WOTAN_STATS_RISK_DIFFERENCE_METHOD_NEWCOMBE = 0,
+    WOTAN_STATS_RISK_DIFFERENCE_METHOD_WALD = 1,
+};
+
+typedef int32_t wotan_stats_rlm_cov;
+enum {
+    WOTAN_STATS_RLM_COV_H1 = 0,
+    WOTAN_STATS_RLM_COV_H2 = 1,
+    WOTAN_STATS_RLM_COV_H3 = 2,
+    WOTAN_STATS_RLM_COV_MASS_XTX = 3,
+    WOTAN_STATS_RLM_COV_MASS_XTWX = 4,
+};
+
+typedef int32_t wotan_stats_rlm_norm;
+enum {
+    WOTAN_STATS_RLM_NORM_HUBER = 0,
+    WOTAN_STATS_RLM_NORM_TUKEY_BISQUARE = 1,
+    WOTAN_STATS_RLM_NORM_HAMPEL = 2,
+    WOTAN_STATS_RLM_NORM_ANDREW_WAVE = 3,
+};
+
+typedef int32_t wotan_stats_rlm_scale;
+enum {
+    WOTAN_STATS_RLM_SCALE_MAD = 0,
+    WOTAN_STATS_RLM_SCALE_MAD_MASS = 1,
+    WOTAN_STATS_RLM_SCALE_HUBER_PROPOSAL2 = 2,
+};
+
+typedef int32_t wotan_stats_rotation_method;
+enum {
+    WOTAN_STATS_ROTATION_METHOD_VARIMAX = 0,
+    WOTAN_STATS_ROTATION_METHOD_QUARTIMAX = 1,
+    WOTAN_STATS_ROTATION_METHOD_EQUAMAX = 2,
+    WOTAN_STATS_ROTATION_METHOD_PROMAX = 3,
 };
 
 typedef int32_t wotan_stats_smd_kind;
@@ -414,6 +899,79 @@ enum {
     WOTAN_STATS_SMD_KIND_COHENS_D = 0,
     WOTAN_STATS_SMD_KIND_HEDGES_G = 1,
     WOTAN_STATS_SMD_KIND_GLASS_DELTA = 2,
+};
+
+typedef int32_t wotan_stats_smooth_spline_criterion;
+enum {
+    WOTAN_STATS_SMOOTH_SPLINE_CRITERION_GCV = 0,
+    WOTAN_STATS_SMOOTH_SPLINE_CRITERION_CV = 1,
+    WOTAN_STATS_SMOOTH_SPLINE_CRITERION_NONE = 2,
+};
+
+typedef int32_t wotan_stats_spectrum_method;
+enum {
+    WOTAN_STATS_SPECTRUM_METHOD_PERIODOGRAM = 0,
+    WOTAN_STATS_SPECTRUM_METHOD_SMOOTHED_PERIODOGRAM = 1,
+    WOTAN_STATS_SPECTRUM_METHOD_AR = 2,
+    WOTAN_STATS_SPECTRUM_METHOD_WELCH = 3,
+};
+
+typedef int32_t wotan_stats_step_direction;
+enum {
+    WOTAN_STATS_STEP_DIRECTION_DEFAULT = 0,
+    WOTAN_STATS_STEP_DIRECTION_BOTH = 1,
+    WOTAN_STATS_STEP_DIRECTION_BACKWARD = 2,
+    WOTAN_STATS_STEP_DIRECTION_FORWARD = 3,
+};
+
+typedef int32_t wotan_stats_survreg_dist;
+enum {
+    WOTAN_STATS_SURVREG_DIST_WEIBULL = 0,
+    WOTAN_STATS_SURVREG_DIST_EXPONENTIAL = 1,
+    WOTAN_STATS_SURVREG_DIST_LOG_NORMAL = 2,
+    WOTAN_STATS_SURVREG_DIST_LOG_LOGISTIC = 3,
+    WOTAN_STATS_SURVREG_DIST_GAUSSIAN = 4,
+    WOTAN_STATS_SURVREG_DIST_LOGISTIC = 5,
+};
+
+typedef int32_t wotan_stats_tau2_method;
+enum {
+    WOTAN_STATS_TAU2_METHOD_REML = 0,
+    WOTAN_STATS_TAU2_METHOD_DL = 1,
+    WOTAN_STATS_TAU2_METHOD_ML = 2,
+    WOTAN_STATS_TAU2_METHOD_PM = 3,
+    WOTAN_STATS_TAU2_METHOD_HE = 4,
+    WOTAN_STATS_TAU2_METHOD_SJ = 5,
+    WOTAN_STATS_TAU2_METHOD_HS = 6,
+    WOTAN_STATS_TAU2_METHOD_FIXED = 7,
+};
+
+typedef int32_t wotan_stats_term_test;
+enum {
+    WOTAN_STATS_TERM_TEST_NONE = 0,
+    WOTAN_STATS_TERM_TEST_LRT = 1,
+    WOTAN_STATS_TERM_TEST_F = 2,
+};
+
+typedef int32_t wotan_stats_tobit_censoring;
+enum {
+    WOTAN_STATS_TOBIT_CENSORING_LEFT = 0,
+    WOTAN_STATS_TOBIT_CENSORING_RIGHT = 1,
+    WOTAN_STATS_TOBIT_CENSORING_BOTH = 2,
+};
+
+typedef int32_t wotan_stats_trim_fill_estimator;
+enum {
+    WOTAN_STATS_TRIM_FILL_ESTIMATOR_L0 = 0,
+    WOTAN_STATS_TRIM_FILL_ESTIMATOR_R0 = 1,
+    WOTAN_STATS_TRIM_FILL_ESTIMATOR_Q0 = 2,
+};
+
+typedef int32_t wotan_stats_trim_fill_side;
+enum {
+    WOTAN_STATS_TRIM_FILL_SIDE_AUTO = 0,
+    WOTAN_STATS_TRIM_FILL_SIDE_LEFT = 1,
+    WOTAN_STATS_TRIM_FILL_SIDE_RIGHT = 2,
 };
 
 typedef int32_t wotan_stats_two_sided_method;
@@ -427,6 +985,27 @@ enum {
     WOTAN_STATS_WEIGHTS_KIND_FREQUENCY = 0,
     WOTAN_STATS_WEIGHTS_KIND_RELIABILITY = 1,
     WOTAN_STATS_WEIGHTS_KIND_POPULATION = 2,
+};
+
+typedef int32_t wotan_stats_welch_detrend;
+enum {
+    WOTAN_STATS_WELCH_DETREND_CONSTANT = 0,
+    WOTAN_STATS_WELCH_DETREND_LINEAR = 1,
+    WOTAN_STATS_WELCH_DETREND_NONE = 2,
+};
+
+typedef int32_t wotan_stats_welch_scaling;
+enum {
+    WOTAN_STATS_WELCH_SCALING_DENSITY = 0,
+    WOTAN_STATS_WELCH_SCALING_SPECTRUM = 1,
+};
+
+typedef int32_t wotan_stats_window;
+enum {
+    WOTAN_STATS_WINDOW_HANN = 0,
+    WOTAN_STATS_WINDOW_HAMMING = 1,
+    WOTAN_STATS_WINDOW_BLACKMAN = 2,
+    WOTAN_STATS_WINDOW_RECTANGULAR = 3,
 };
 
 typedef int32_t wotan_stats_zero_method;
@@ -454,6 +1033,16 @@ typedef struct wotan_stats_fleiss_result {
     double p_value;
 } wotan_stats_fleiss_result;
 
+typedef struct wotan_stats_dunn_pair {
+    int64_t i;
+    int64_t j;
+    double diff; /* mean rank of group i - mean rank of group j */
+    double std_error;
+    double statistic; /* z = diff / std_error */
+    double p_value; /* two-sided, unadjusted */
+    double p_adjusted; /* adjusted for all k (k - 1) / 2 comparisons */
+} wotan_stats_dunn_pair;
+
 typedef struct wotan_stats_oneway_result {
     double statistic; /* F */
     double p_value;
@@ -465,12 +1054,46 @@ typedef struct wotan_stats_oneway_result {
     double omega_squared; /* (ss_between - (k - 1) MS_within) / (ss_total + MS_within) */
 } wotan_stats_oneway_result;
 
+typedef struct wotan_stats_tukey_pair {
+    int64_t i;
+    int64_t j;
+    double diff; /* mean_i - mean_j */
+    double std_error; /* sqrt(MSE / 2 (1/n_i + 1/n_j)), the scale of the studentized range */
+    double statistic; /* |diff| / std_error, studentized range */
+    double p_value; /* adjusted for all k (k - 1) / 2 comparisons */
+    double ci_low;
+    double ci_high; /* simultaneous confidence interval of the difference */
+} wotan_stats_tukey_pair;
+
+typedef struct wotan_stats_cancor_test {
+    double wilks; /* Π_{i>=j} (1 - r_i²) */
+    double chi_square; /* Bartlett: -(n - 1 - (p + q + 1) / 2) log wilks */
+    double df; /* (p - j)(q - j), p and q the ranks */
+    double p_chi_square;
+    double f; /* Rao's F approximation */
+    double df1;
+    double df2;
+    double p_f;
+} wotan_stats_cancor_test;
+
+typedef struct wotan_stats_segment {
+    int64_t start; /* x[start:end] */
+    int64_t end; /* x[start:end] */
+    double mean;
+    double variance; /* divisor n: around the segment mean, or for Variance around the overall (or known) mean */
+} wotan_stats_segment;
+
 typedef struct wotan_stats_test_result {
     double statistic;
     double p_value;
     double df; /* degrees of freedom of a chi-squared, t or F reference (numerator for F); 0 if none */
     double df2; /* denominator degrees of freedom of an F reference; 0 otherwise */
 } wotan_stats_test_result;
+
+typedef struct wotan_stats_fisher_result {
+    double odds_ratio; /* sample odds ratio a d / (b c); +Inf when b c = 0, NaN for a zero row or column total */
+    double p_value;
+} wotan_stats_fisher_result;
 
 typedef struct wotan_stats_correlation_result {
     double coefficient; /* r, rho or tau */
@@ -496,17 +1119,65 @@ typedef struct wotan_stats_poisson_test_result {
     double expected; /* the expected count (of the first sample) under the null */
 } wotan_stats_poisson_test_result;
 
+typedef struct wotan_stats_description {
+    int64_t n; /* values used */
+    int64_t missing; /* NaN values left out */
+    double mean;
+    double sd; /* divisor n - 1 */
+    double variance;
+    double se_mean; /* sd / √n */
+    double min;
+    double q1;
+    double median;
+    double q3;
+    double max;
+    double range;
+    double iqr;
+    double mad; /* median absolute deviation times mad_constant */
+    double trimmed_mean;
+    double skewness;
+    double kurtosis; /* excess */
+    double se_skewness; /* skewness_se(n) */
+    double se_kurtosis; /* kurtosis_se(n) */
+    double sum;
+} wotan_stats_description;
+
 typedef struct wotan_stats_effect_size {
     double estimate;
     double ci_low;
     double ci_high;
 } wotan_stats_effect_size;
 
+typedef struct wotan_stats_gen_extreme {
+    double shape;
+    double loc;
+    double scale;
+} wotan_stats_gen_extreme;
+
+typedef struct wotan_stats_return_level {
+    double period; /* the return period T in blocks (years for annual maxima) */
+    double level; /* the 1 - 1/T quantile: exceeded once in T blocks on average */
+    double std_error; /* delta method */
+    double ci_low;
+    double ci_high; /* +Inf when the profile likelihood never falls far enough (no upper limit in the data) */
+    wotan_stats_return_level_method method;
+} wotan_stats_return_level;
+
 typedef struct wotan_stats_anderson_ksamp_result {
     double statistic; /* the normalised statistic (A² - (k - 1)) / σ */
     double p_value; /* interpolated from the table; within [0.001, 0.25] */
     double critical_values[7]; /* at significance 25, 10, 5, 2.5, 1, 0.5 and 0.1 % */
 } wotan_stats_anderson_ksamp_result;
+
+typedef struct wotan_stats_runs_test_result {
+    double statistic; /* (R - E[R]) / sd(R), with the continuity correction if asked */
+    double p_value;
+    int64_t runs; /* number of runs R */
+    int64_t n_above; /* values above the threshold */
+    int64_t n_below;
+    double expected; /* E[R] = 1 + 2 n1 n2 / n */
+    double variance;
+} wotan_stats_runs_test_result;
 
 typedef struct wotan_stats_median_test_result {
     double statistic; /* the chi-squared (or power-divergence) statistic of the 2 x k table */
@@ -523,6 +1194,42 @@ typedef struct wotan_stats_brunner_munzel_result {
     double ci_low; /* interval of the estimate (lawstat's), two-sided at `confidence` */
     double ci_high;
 } wotan_stats_brunner_munzel_result;
+
+typedef struct wotan_stats_meta_result {
+    double estimate; /* pooled estimate */
+    double std_error;
+    double statistic; /* z, or t with df degrees of freedom (Knapp-Hartung) */
+    double p_value; /* two-sided, of estimate = 0 */
+    double df; /* k - 1 with Knapp-Hartung, 0 for z */
+    double ci_low;
+    double ci_high;
+    double pi_low; /* prediction interval of the effect in a new study */
+    double pi_high;
+    double tau2; /* between-study variance (0 for the fixed-effect model) */
+    double tau2_se; /* NaN for the fixed-effect model */
+    double tau2_ci_low; /* Q-profile interval; NaN for the fixed-effect model */
+    double tau2_ci_high;
+    double i2; /* share of the total variance due to heterogeneity, in % */
+    double i2_ci_low;
+    double i2_ci_high;
+    double h2; /* total over sampling variability */
+    double h2_ci_low;
+    double h2_ci_high;
+    double q; /* Cochran's Q (weights 1/vi) */
+    double q_df; /* k - 1 */
+    double q_p_value;
+    int64_t k; /* number of studies */
+} wotan_stats_meta_result;
+
+typedef struct wotan_stats_egger_result {
+    double statistic; /* z (t with Knapp-Hartung or classic) of the standard-error slope */
+    double p_value; /* two-sided */
+    double df; /* 0 for z */
+    double slope; /* coefficient of the standard error */
+    double limit_estimate; /* the intercept: the effect of a study with standard error 0 */
+    double limit_ci_low;
+    double limit_ci_high;
+} wotan_stats_egger_result;
 
 typedef struct wotan_stats_meta_mh_result {
     double estimate;
@@ -569,6 +1276,28 @@ typedef struct wotan_stats_sign_test_result {
     int64_t n_zero; /* values equal to mu, left out of the test */
 } wotan_stats_sign_test_result;
 
+typedef struct wotan_stats_games_howell_pair {
+    int64_t i;
+    int64_t j;
+    double diff; /* mean_i - mean_j */
+    double std_error; /* sqrt((s_i²/n_i + s_j²/n_j) / 2), the scale of the studentized range */
+    double df; /* Welch-Satterthwaite degrees of freedom of the pair */
+    double statistic; /* |diff| / std_error, studentized range */
+    double p_value; /* adjusted for all k (k - 1) / 2 comparisons */
+    double ci_low;
+    double ci_high; /* simultaneous confidence interval of the difference */
+} wotan_stats_games_howell_pair;
+
+typedef struct wotan_stats_dunnett_comparison {
+    int64_t group; /* index of the treatment in samples */
+    double diff; /* mean of the treatment - mean of the control */
+    double std_error; /* sqrt(MSE (1/n_i + 1/n_control)) */
+    double statistic; /* diff / std_error */
+    double p_value; /* adjusted for all comparisons with the control */
+    double ci_low;
+    double ci_high; /* simultaneous confidence interval of diff; one-sided alternatives leave one end infinite */
+} wotan_stats_dunnett_comparison;
+
 typedef struct wotan_stats_extremal_index_result {
     double theta; /* in (0, 1]: 1 / mean cluster size in the limit; 1 = no clustering */
     int64_t n_exceed;
@@ -583,6 +1312,26 @@ typedef struct wotan_stats_binomial_test_result {
     double ci_low; /* Clopper-Pearson interval at the requested confidence, */
     double ci_high; /* one-sided for a one-sided alternative (as R's binom.test) */
 } wotan_stats_binomial_test_result;
+
+typedef struct wotan_stats_alpha_drop {
+    double raw_alpha;
+    double std_alpha;
+    double g6;
+    double average_r;
+    double signal_noise;
+    double ase;
+    double var_r;
+    double median_r;
+} wotan_stats_alpha_drop;
+
+typedef struct wotan_stats_alpha_item {
+    double raw_r; /* correlation of the item with the scale score */
+    double std_r; /* the same for standardised items: colSums(R) / sqrt(sum(R)) */
+    double r_cor; /* std_r corrected for item overlap (the diagonal of R replaced by the SMCs) */
+    double r_drop; /* correlation with the score of the other items */
+    double mean;
+    double sd;
+} wotan_stats_alpha_item;
 
 typedef struct wotan_stats_friedman_result {
     double statistic; /* Friedman's chi-squared, corrected for ties */
@@ -614,6 +1363,8 @@ typedef struct wotan_stats_periodicity_test {
     int64_t m; /* the periodogram ordinates used: k = 1 .. m, m = floor((n - 1) / 2) */
 } wotan_stats_periodicity_test;
 
+typedef struct wotan_stats_rmst_result wotan_stats_rmst_result;
+
 typedef struct wotan_stats_tost_result {
     double p_value; /* max(p_lower, p_upper): equivalence at level α when below α */
     double p_lower; /* test of effect <= low against effect > low */
@@ -626,6 +1377,16 @@ typedef struct wotan_stats_tost_result {
     double ci_low; /* confidence interval at the requested level (1 - 2α): */
     double ci_high; /* equivalence when it lies inside (low, upp) */
 } wotan_stats_tost_result;
+
+typedef struct wotan_stats_mann_kendall_result {
+    int64_t n;
+    double s; /* S = Σ_{i<j} sign(x_j - x_i): pairs rising minus pairs falling */
+    double var_s; /* its variance under no trend (ties corrected, times the Hamed-Rao factor) */
+    double z;
+    double p_value;
+    double tau; /* Kendall's tau of x against time: S / D (R's mk.test) */
+    double correction; /* the Hamed-Rao factor n / n* (1 without it) */
+} wotan_stats_mann_kendall_result;
 
 typedef struct wotan_stats_sens_slope_result {
     int64_t n;
@@ -644,6 +1405,3652 @@ typedef struct wotan_stats_pettitt_result {
 } wotan_stats_pettitt_result;
 
 /*
+ * Options of betareg and betareg_from_df. The zero value fits a logit
+ * mean model with an intercept and a constant precision, and gives 95%
+ * intervals with the expected information.
+ * Options: zero the struct and set struct_size (or call wotan_stats_betareg_options_init); a zero field is the default.
+ */
+typedef struct wotan_stats_betareg_options {
+    int64_t struct_size;
+    wotan_stats_ordinal_link link; /* inverse link F of the mean (zero value: logit) */
+    const double *weights; /* frequency weights >= 0 (nil = 1) */
+    int64_t weights_len;
+    const double *offset; /* added to x beta (nil = 0) */
+    int64_t offset_len;
+    int32_t no_intercept; /* mean model without the constant */
+    int32_t precision_no_intercept; /* precision model without the constant */
+    int32_t observed_information; /* covariance from the observed instead of the expected information */
+    double confidence; /* level of the intervals (0 = 0.95) */
+    int64_t max_iter; /* Newton iterations (0 = 200) */
+} wotan_stats_betareg_options;
+
+/* Sets the options to their defaults (zero) and struct_size. */
+WOTAN_API void wotan_stats_betareg_options_init(wotan_stats_betareg_options *out);
+
+/* Options: zero the struct and set struct_size (or call wotan_stats_cancor_options_init); a zero field is the default. */
+typedef struct wotan_stats_cancor_options {
+    int64_t struct_size;
+    int32_t no_xcenter; /* don't centre x (R's xcenter = FALSE) */
+    int32_t no_ycenter;
+} wotan_stats_cancor_options;
+
+/* Sets the options to their defaults (zero) and struct_size. */
+WOTAN_API void wotan_stats_cancor_options_init(wotan_stats_cancor_options *out);
+
+/*
+ * Options of changepoints. The zero value is R's default: PELT with the
+ * MBIC penalty, for a change in mean.
+ * Options: zero the struct and set struct_size (or call wotan_stats_changepoint_options_init); a zero field is the default.
+ */
+typedef struct wotan_stats_changepoint_options {
+    int64_t struct_size;
+    wotan_stats_change_type type;
+    wotan_stats_changepoint_method method;
+    wotan_stats_changepoint_penalty penalty;
+    double penalty_value; /* the penalty for .Manual */
+    int64_t min_segment; /* shortest segment (0 = R's default: 1 for Mean, else 2) */
+    int64_t max_changes; /* binary segmentation's Q (0 = 5) */
+    int32_t known_mean; /* Variance: the mean is `mean`, not the sample mean */
+    double mean;
+} wotan_stats_changepoint_options;
+
+/* Sets the options to their defaults (zero) and struct_size. */
+WOTAN_API void wotan_stats_changepoint_options_init(wotan_stats_changepoint_options *out);
+
+/*
+ * Options of breakpoints. The zero value is strucchange's default: segments
+ * of at least 15% of the data, as many breaks as fit, the number chosen by
+ * BIC, 95% intervals.
+ * Options: zero the struct and set struct_size (or call wotan_stats_breakpoints_options_init); a zero field is the default.
+ */
+typedef struct wotan_stats_breakpoints_options {
+    int64_t struct_size;
+    double h; /* minimum segment: a fraction of n below 1, else a count (0 = 0.15) */
+    int64_t max_breaks; /* 0 = ceil(n / h) - 2 */
+    int32_t has_breaks; /* 1: breaks is given */
+    int64_t breaks; /* a fixed number of breaks (nil: chosen by BIC) */
+    double confidence; /* of the break-date intervals (0 = 0.95) */
+} wotan_stats_breakpoints_options;
+
+/* Sets the options to their defaults (zero) and struct_size. */
+WOTAN_API void wotan_stats_breakpoints_options_init(wotan_stats_breakpoints_options *out);
+
+/*
+ * Options of cumulative_incidence. The zero value gives one curve per
+ * cause and no test.
+ * Options: zero the struct and set struct_size (or call wotan_stats_cif_options_init); a zero field is the default.
+ */
+typedef struct wotan_stats_cif_options {
+    int64_t struct_size;
+    const int64_t *group; /* group of each subject: a curve per group and cause, and Gray's test per cause (nil = one group) */
+    int64_t group_len;
+    const int64_t *strata; /* strata of Gray's test: the test sums the per-stratum comparisons (nil = one stratum) */
+    int64_t strata_len;
+    double rho; /* Gray's weight (1 - F(t-))^rho of the test (0 = cmprsk's default) */
+} wotan_stats_cif_options;
+
+/* Sets the options to their defaults (zero) and struct_size. */
+WOTAN_API void wotan_stats_cif_options_init(wotan_stats_cif_options *out);
+
+/*
+ * Options of fine_gray. The zero value models cause 1 with 95% intervals.
+ * Options: zero the struct and set struct_size (or call wotan_stats_fine_gray_options_init); a zero field is the default.
+ */
+typedef struct wotan_stats_fine_gray_options {
+    int64_t struct_size;
+    int64_t cause; /* the cause of interest (0 = 1); every other nonzero code is a competing cause */
+    double confidence; /* level of the intervals (0 = 0.95) */
+    int64_t max_iter; /* Newton iterations (0 = 50) */
+} wotan_stats_fine_gray_options;
+
+/* Sets the options to their defaults (zero) and struct_size. */
+WOTAN_API void wotan_stats_fine_gray_options_init(wotan_stats_fine_gray_options *out);
+
+/*
+ * Options of cox_ph. The zero value uses Efron's ties, one stratum, no
+ * delayed entry, equal weights and 95% intervals.
+ * Options: zero the struct and set struct_size (or call wotan_stats_cox_options_init); a zero field is the default.
+ */
+typedef struct wotan_stats_cox_options {
+    int64_t struct_size;
+    wotan_stats_cox_ties ties;
+    const int64_t *strata; /* stratum of each row: own baseline hazard per stratum, common β (nil = one stratum) */
+    int64_t strata_len;
+    const double *entry;
+    int64_t entry_len;
+    const double *weights; /* case weights, finite and > 0 (nil = all 1) */
+    int64_t weights_len;
+    const int64_t *cluster;
+    int64_t cluster_len;
+    wotan_stats_cox_variance variance;
+    double confidence; /* level of the intervals (0 = 0.95) */
+    int64_t max_iter; /* Newton iterations (0 = 50) */
+} wotan_stats_cox_options;
+
+/* Sets the options to their defaults (zero) and struct_size. */
+WOTAN_API void wotan_stats_cox_options_init(wotan_stats_cox_options *out);
+
+/* Options: zero the struct and set struct_size (or call wotan_stats_describe_options_init); a zero field is the default. */
+typedef struct wotan_stats_describe_options {
+    int64_t struct_size;
+    int64_t quantile_type; /* for q1, q3 and iqr; 0 = 7 */
+    wotan_stats_moment_estimator estimator; /* skewness and kurtosis; default Adjusted */
+    int32_t has_trim; /* 1: trim is given */
+    double trim; /* trimmed mean, nil = 0.1 (R psych) */
+    int32_t has_mad_constant; /* 1: mad_constant is given */
+    double mad_constant; /* nil = 1.4826 (R's mad) */
+} wotan_stats_describe_options;
+
+/* Sets the options to their defaults (zero) and struct_size. */
+WOTAN_API void wotan_stats_describe_options_init(wotan_stats_describe_options *out);
+
+/*
+ * Options of gev_regression. The zero value gives 95% intervals.
+ * Options: zero the struct and set struct_size (or call wotan_stats_gev_regression_options_init); a zero field is the default.
+ */
+typedef struct wotan_stats_gev_regression_options {
+    int64_t struct_size;
+    double confidence; /* level of the intervals (0 = 0.95) */
+    int64_t max_iter; /* Newton iterations (0 = 200) */
+} wotan_stats_gev_regression_options;
+
+/* Sets the options to their defaults (zero) and struct_size. */
+WOTAN_API void wotan_stats_gev_regression_options_init(wotan_stats_gev_regression_options *out);
+
+/* Options: zero the struct and set struct_size (or call wotan_stats_parallel_options_init); a zero field is the default. */
+typedef struct wotan_stats_parallel_options {
+    int64_t struct_size;
+    int64_t iterations; /* simulated data sets (0 = 20, as psych) */
+    double quantile; /* compare with this quantile of the simulated eigenvalues (0 = 0.95, as psych; R's type 7) */
+    int32_t use_mean; /* compare with their mean instead (Horn's original) */
+} wotan_stats_parallel_options;
+
+/* Sets the options to their defaults (zero) and struct_size. */
+WOTAN_API void wotan_stats_parallel_options_init(wotan_stats_parallel_options *out);
+
+/* Options: zero the struct and set struct_size (or call wotan_stats_gam_options_init); a zero field is the default. */
+typedef struct wotan_stats_gam_options {
+    int64_t struct_size;
+    wotan_stats_link link;
+    const double *weights; /* prior weights >= 0 (Binomial: trials, y then proportions); nil = all 1 */
+    int64_t weights_len;
+    const double *offset; /* added to the additive predictor (nil = none) */
+    int64_t offset_len;
+    int32_t no_intercept;
+    int64_t max_iter; /* local scoring iterations (0 = 30) */
+    int64_t bf_max_iter; /* backfitting iterations per local scoring step (0 = 30) */
+    double epsilon; /* local scoring: relative change of the deviance (0 = 1e-7) */
+    double bf_epsilon; /* backfitting: relative change of the fit (0 = 1e-7) */
+} wotan_stats_gam_options;
+
+/* Sets the options to their defaults (zero) and struct_size. */
+WOTAN_API void wotan_stats_gam_options_init(wotan_stats_gam_options *out);
+
+/*
+ * Options of gee and gee_from_df. The zero value uses the family's
+ * canonical link, an independence working correlation, robust standard
+ * errors, an intercept and 95% intervals.
+ * Options: zero the struct and set struct_size (or call wotan_stats_gee_options_init); a zero field is the default.
+ */
+typedef struct wotan_stats_gee_options {
+    int64_t struct_size;
+    wotan_stats_link link;
+    wotan_stats_gee_correlation correlation;
+    wotan_stats_gee_cov cov; /* the covariance behind std_errors and the tests */
+    const double *offset; /* added to x beta (nil = 0) */
+    int64_t offset_len;
+    double scale; /* fixed phi > 0 (0 = estimated, also for the binomial and Poisson as R's gee; statsmodels fixes 1 for those) */
+    double nb_alpha; /* Negative_Binomial: the fixed alpha of mu + alpha mu^2 (0 = 1, as statsmodels) */
+    int32_t no_intercept;
+    double confidence; /* level of the intervals (0 = 0.95) */
+    int64_t max_iter; /* iterations (0 = 100) */
+} wotan_stats_gee_options;
+
+/* Sets the options to their defaults (zero) and struct_size. */
+WOTAN_API void wotan_stats_gee_options_init(wotan_stats_gee_options *out);
+
+/*
+ * Options of glm and glm_from_df. The zero value is the usual model: the
+ * canonical link, an intercept, z statistics, 95% intervals and, for the
+ * negative binomial, alpha estimated by maximum likelihood.
+ * Options: zero the struct and set struct_size (or call wotan_stats_glm_options_init); a zero field is the default.
+ */
+typedef struct wotan_stats_glm_options {
+    int64_t struct_size;
+    wotan_stats_link link;
+    const double *offset; /* added to the linear predictor, e.g. log exposure for rates (nil = none) */
+    int64_t offset_len;
+    const double *trials; /* Binomial: trials per observation, y then counts the successes (nil = y in [0, 1]) */
+    int64_t trials_len;
+    double alpha; /* Negative_Binomial: fixed alpha > 0, or 0 to estimate it (MASS::glm.nb) */
+    int32_t no_intercept; /* leave out the constant column */
+    int32_t use_t; /* t statistics with df_resid degrees of freedom (R for Gaussian, Gamma, Inverse_Gaussian) */
+    double confidence; /* level of the intervals (0 = 0.95) */
+    int64_t max_iter; /* IRLS iterations (0 = 100) */
+} wotan_stats_glm_options;
+
+/* Sets the options to their defaults (zero) and struct_size. */
+WOTAN_API void wotan_stats_glm_options_init(wotan_stats_glm_options *out);
+
+/* Options: zero the struct and set struct_size (or call wotan_stats_predict_options_init); a zero field is the default. */
+typedef struct wotan_stats_predict_options {
+    int64_t struct_size;
+    wotan_stats_predict_interval interval;
+    double confidence; /* level of the intervals (0 = 0.95) */
+    const double *offset; /* glm_prediction: offsets of the new observations (nil = none) */
+    int64_t offset_len;
+    const double *weights; /* prediction intervals: weights >= 0 of the new observations, variance σ²/w (nil = 1; 0 gives ±Inf) */
+    int64_t weights_len;
+    const double *cov; /* parameter covariance to use instead of the fit's (p x p row-major), e.g. a robust one */
+    int64_t cov_len;
+} wotan_stats_predict_options;
+
+/* Sets the options to their defaults (zero) and struct_size. */
+WOTAN_API void wotan_stats_predict_options_init(wotan_stats_predict_options *out);
+
+/*
+ * Options of glmm and glmm_from_df. The zero value is lme4's default: the
+ * canonical link, the Laplace approximation, a fixed intercept, a random
+ * intercept, 95% intervals.
+ * Options: zero the struct and set struct_size (or call wotan_stats_glmm_options_init); a zero field is the default.
+ */
+typedef struct wotan_stats_glmm_options {
+    int64_t struct_size;
+    wotan_stats_link link; /* Binomial: Logit (default), Probit, Cloglog; Poisson: Log (default), Identity, Sqrt */
+    const double *trials; /* Binomial: trials per observation, y then counts the successes (nil = y in [0, 1]) */
+    int64_t trials_len;
+    const double *offset; /* added to the linear predictor (nil = none) */
+    int64_t offset_len;
+    int32_t no_intercept; /* leave out the fixed constant column */
+    int32_t no_random_intercept; /* random slopes only */
+    int64_t n_agq; /* 0 or 1: Laplace; > 1: adaptive Gauss-Hermite with n_agq nodes (one random effect only) */
+    double confidence; /* level of the intervals (0 = 0.95) */
+    int64_t max_iter; /* Newton iterations, after at most 30 of L-BFGS (0 = 100) */
+} wotan_stats_glmm_options;
+
+/* Sets the options to their defaults (zero) and struct_size. */
+WOTAN_API void wotan_stats_glmm_options_init(wotan_stats_glmm_options *out);
+
+/*
+ * Options of kde. The zero value is R's density(): Gaussian kernel,
+ * bandwidth by Silverman's rule, equal weights.
+ * Options: zero the struct and set struct_size (or call wotan_stats_kde_options_init); a zero field is the default.
+ */
+typedef struct wotan_stats_kde_options {
+    int64_t struct_size;
+    wotan_stats_kernel kernel;
+    wotan_stats_bandwidth_rule rule;
+    double bandwidth; /* > 0: this bandwidth (standard deviation of the kernel), the rule is ignored */
+    double adjust; /* multiplies the bandwidth, as R's adjust (0 = 1) */
+    const double *weights; /* one non-negative weight per value, normalised to sum 1; nil = equal */
+    int64_t weights_len;
+    int64_t bins; /* bins of the Sheather-Jones and cross-validation rules (0 = 1000, R's nb) */
+} wotan_stats_kde_options;
+
+/* Sets the options to their defaults (zero) and struct_size. */
+WOTAN_API void wotan_stats_kde_options_init(wotan_stats_kde_options *out);
+
+/* Options: zero the struct and set struct_size (or call wotan_stats_lda_options_init); a zero field is the default. */
+typedef struct wotan_stats_lda_options {
+    int64_t struct_size;
+    const double *prior; /* prior probabilities of the groups in level order (nil = the group proportions) */
+    int64_t prior_len;
+    wotan_stats_lda_method method;
+    double tol; /* singular values below tol count as zero (0 = 1e-4, R's default) */
+} wotan_stats_lda_options;
+
+/* Sets the options to their defaults (zero) and struct_size. */
+WOTAN_API void wotan_stats_lda_options_init(wotan_stats_lda_options *out);
+
+/*
+ * Options of meta_analysis; the zero value is the REML random-effects
+ * model with normal (z) tests at 95 %.
+ * Options: zero the struct and set struct_size (or call wotan_stats_meta_options_init); a zero field is the default.
+ */
+typedef struct wotan_stats_meta_options {
+    int64_t struct_size;
+    wotan_stats_tau2_method method;
+    int32_t knapp_hartung; /* t tests with k - 1 df and the Knapp-Hartung variance */
+    double confidence; /* of every interval; 0 means 0.95 */
+} wotan_stats_meta_options;
+
+/* Sets the options to their defaults (zero) and struct_size. */
+WOTAN_API void wotan_stats_meta_options_init(wotan_stats_meta_options *out);
+
+/*
+ * Options of mixed_lm and mixed_from_df. The zero value is the usual model:
+ * REML, a fixed intercept, a random intercept, 95% intervals.
+ * Options: zero the struct and set struct_size (or call wotan_stats_mixed_options_init); a zero field is the default.
+ */
+typedef struct wotan_stats_mixed_options {
+    int64_t struct_size;
+    wotan_stats_mixed_method method;
+    int32_t no_intercept; /* leave out the fixed constant column */
+    int32_t no_random_intercept; /* random slopes only */
+    double confidence; /* level of the intervals (0 = 0.95) */
+    int64_t max_iter; /* L-BFGS iterations (0 = 500) */
+} wotan_stats_mixed_options;
+
+/* Sets the options to their defaults (zero) and struct_size. */
+WOTAN_API void wotan_stats_mixed_options_init(wotan_stats_mixed_options *out);
+
+/*
+ * Options of mnlogit and mnlogit_from_df. The zero value fits an intercept
+ * and gives 95% intervals.
+ * Options: zero the struct and set struct_size (or call wotan_stats_mnlogit_options_init); a zero field is the default.
+ */
+typedef struct wotan_stats_mnlogit_options {
+    int64_t struct_size;
+    const double *weights; /* frequency weights >= 0 (nil = 1) */
+    int64_t weights_len;
+    int32_t no_intercept; /* leave out the constant column */
+    double confidence; /* level of the intervals (0 = 0.95) */
+    int64_t max_iter; /* Newton iterations (0 = 200) */
+} wotan_stats_mnlogit_options;
+
+/* Sets the options to their defaults (zero) and struct_size. */
+WOTAN_API void wotan_stats_mnlogit_options_init(wotan_stats_mnlogit_options *out);
+
+/* Options: zero the struct and set struct_size (or call wotan_stats_step_options_init); a zero field is the default. */
+typedef struct wotan_stats_step_options {
+    int64_t struct_size;
+    wotan_stats_step_direction direction;
+    int32_t has_k; /* 1: k is given */
+    double k; /* penalty per coefficient: nil = 2 (AIC); ln n gives BIC */
+    const char * const *keep; /* terms that stay in the model (R's lower scope) */
+    int64_t keep_len;
+    int64_t max_steps; /* 0 = 1000 */
+} wotan_stats_step_options;
+
+/* Sets the options to their defaults (zero) and struct_size. */
+WOTAN_API void wotan_stats_step_options_init(wotan_stats_step_options *out);
+
+/*
+ * The Dirichlet distribution of probabilities x_1 .. x_k (x_i >= 0, sum 1)
+ * with concentrations alpha_i > 0, k >= 2: density
+ * Γ(Σα) / ΠΓ(α_i) Π x_i^(α_i - 1). The conjugate prior of multinomial
+ * probabilities.
+ * Options: zero the struct and set struct_size (or call wotan_stats_dirichlet_init); a zero field is the default.
+ */
+typedef struct wotan_stats_dirichlet {
+    int64_t struct_size;
+    const double *alpha;
+    int64_t alpha_len;
+} wotan_stats_dirichlet;
+
+/* Sets the options to their defaults (zero) and struct_size. */
+WOTAN_API void wotan_stats_dirichlet_init(wotan_stats_dirichlet *out);
+
+/*
+ * The multivariate normal distribution N(mean, cov) of a d-vector, cov the
+ * d x d covariance matrix (row-major, symmetric positive definite)
+ * Options: zero the struct and set struct_size (or call wotan_stats_mv_normal_init); a zero field is the default.
+ */
+typedef struct wotan_stats_mv_normal {
+    int64_t struct_size;
+    const double *mean;
+    int64_t mean_len;
+    const double *cov;
+    int64_t cov_len;
+} wotan_stats_mv_normal;
+
+/* Sets the options to their defaults (zero) and struct_size. */
+WOTAN_API void wotan_stats_mv_normal_init(wotan_stats_mv_normal *out);
+
+/*
+ * The multivariate t distribution with `df` > 0 degrees of freedom,
+ * location `loc` and d x d scale matrix `scale`: loc + Z / sqrt(W / df) for
+ * Z ~ N(0, scale) and W ~ χ²(df) (scipy's multivariate_t, the same as
+ * mvt_probability). Its covariance is scale df / (df - 2) for df > 2.
+ * df = +Inf is Mv_Normal{loc, scale}.
+ * Options: zero the struct and set struct_size (or call wotan_stats_mv_t_init); a zero field is the default.
+ */
+typedef struct wotan_stats_mv_t {
+    int64_t struct_size;
+    double df;
+    const double *loc;
+    int64_t loc_len;
+    const double *scale;
+    int64_t scale_len;
+} wotan_stats_mv_t;
+
+/* Sets the options to their defaults (zero) and struct_size. */
+WOTAN_API void wotan_stats_mv_t_init(wotan_stats_mv_t *out);
+
+/*
+ * The Wishart distribution of p x p positive definite matrices with `df`
+ * degrees of freedom (df > p - 1) and p x p scale matrix S: the
+ * distribution of Σ_i z_i z_iᵀ for df independent z_i ~ N(0, S) when df is
+ * an integer. Mean df S. The conjugate prior of a normal precision matrix.
+ * Options: zero the struct and set struct_size (or call wotan_stats_wishart_init); a zero field is the default.
+ */
+typedef struct wotan_stats_wishart {
+    int64_t struct_size;
+    double df;
+    const double *scale;
+    int64_t scale_len;
+} wotan_stats_wishart;
+
+/* Sets the options to their defaults (zero) and struct_size. */
+WOTAN_API void wotan_stats_wishart_init(wotan_stats_wishart *out);
+
+/*
+ * The inverse Wishart distribution: X⁻¹ ~ Wishart{df, Ψ⁻¹} for the scale
+ * matrix Ψ (df > p - 1). Mean Ψ / (df - p - 1) for df > p + 1. The
+ * conjugate prior of a normal covariance matrix.
+ * Options: zero the struct and set struct_size (or call wotan_stats_inverse_wishart_init); a zero field is the default.
+ */
+typedef struct wotan_stats_inverse_wishart {
+    int64_t struct_size;
+    double df;
+    const double *scale;
+    int64_t scale_len;
+} wotan_stats_inverse_wishart;
+
+/* Sets the options to their defaults (zero) and struct_size. */
+WOTAN_API void wotan_stats_inverse_wishart_init(wotan_stats_inverse_wishart *out);
+
+/* Options: zero the struct and set struct_size (or call wotan_stats_robust_cov_options_init); a zero field is the default. */
+typedef struct wotan_stats_robust_cov_options {
+    int64_t struct_size;
+    wotan_stats_cov_type type;
+    int32_t has_maxlags; /* 1: maxlags is given */
+    int64_t maxlags; /* HAC: lags L >= 0 (nil = ⌊4 (n/100)^(2/9)⌋) */
+    int32_t hac_correction; /* HAC: multiply by n / (n - p) (statsmodels' use_correction, default off as there) */
+    const int64_t *groups; /* Cluster: group label of every observation */
+    int64_t groups_len;
+    wotan_stats_cluster_adjust cluster_adjust;
+} wotan_stats_robust_cov_options;
+
+/* Sets the options to their defaults (zero) and struct_size. */
+WOTAN_API void wotan_stats_robust_cov_options_init(wotan_stats_robust_cov_options *out);
+
+/*
+ * Options of polr and polr_from_df. The zero value is the ordered logit.
+ * Options: zero the struct and set struct_size (or call wotan_stats_polr_options_init); a zero field is the default.
+ */
+typedef struct wotan_stats_polr_options {
+    int64_t struct_size;
+    wotan_stats_ordinal_link link;
+    const double *weights; /* frequency weights >= 0 (nil = 1), polr's weights */
+    int64_t weights_len;
+    const double *offset; /* added to x beta (nil = none) */
+    int64_t offset_len;
+    double confidence; /* level of the intervals (0 = 0.95) */
+    int64_t max_iter; /* Newton iterations (0 = 200) */
+} wotan_stats_polr_options;
+
+/* Sets the options to their defaults (zero) and struct_size. */
+WOTAN_API void wotan_stats_polr_options_init(wotan_stats_polr_options *out);
+
+/*
+ * Options of pot_fit. The zero value fits every exceedance, with years of
+ * 365.25 daily values.
+ * Options: zero the struct and set struct_size (or call wotan_stats_pot_options_init); a zero field is the default.
+ */
+typedef struct wotan_stats_pot_options {
+    int64_t struct_size;
+    int64_t run_length; /* decluster_runs before fitting: fit the cluster peaks (0 = every exceedance) */
+    double block_size; /* observations per unit of return period (0 = 365.25: daily data, periods in years; ismev uses 365) */
+} wotan_stats_pot_options;
+
+/* Sets the options to their defaults (zero) and struct_size. */
+WOTAN_API void wotan_stats_pot_options_init(wotan_stats_pot_options *out);
+
+/* Options: zero the struct and set struct_size (or call wotan_stats_pca_options_init); a zero field is the default. */
+typedef struct wotan_stats_pca_options {
+    int64_t struct_size;
+    int32_t scale; /* divide each variable by its standard deviation: the PCA of the correlation matrix (R's scale. = TRUE, princomp's cor = TRUE) */
+    int32_t no_center; /* don't subtract the means (R's center = FALSE); scale then divides by the root mean square */
+    int32_t population; /* divisor n instead of n - 1 for sdev and scale (princomp) */
+    int64_t rank; /* keep only the first rank components in loadings and scores (0 = all; R's rank.) */
+    double tol; /* also drop components with sdev <= tol · sdev[0] from loadings and scores (R's tol; 0 = keep all) */
+} wotan_stats_pca_options;
+
+/* Sets the options to their defaults (zero) and struct_size. */
+WOTAN_API void wotan_stats_pca_options_init(wotan_stats_pca_options *out);
+
+/*
+ * Options of quantreg and quantreg_from_df. The zero value is R's
+ * summary(rq(...), se = "nid"): an intercept, Hall-Sheather bandwidth, 95%
+ * intervals.
+ * Options: zero the struct and set struct_size (or call wotan_stats_quantreg_options_init); a zero field is the default.
+ */
+typedef struct wotan_stats_quantreg_options {
+    int64_t struct_size;
+    wotan_stats_quantreg_se se;
+    const double *weights; /* positive case weights (nil = all 1); R multiplies the rows of x and y by them */
+    int64_t weights_len;
+    int32_t no_intercept; /* leave out the constant column */
+    int32_t bofinger; /* Bofinger's bandwidth n^(-1/5) instead of Hall and Sheather's n^(-1/3) (R hs = FALSE) */
+    double confidence; /* level of the intervals (0 = 0.95; for Rank 0.90, R's alpha = 0.1) */
+    int32_t rank_nid;
+} wotan_stats_quantreg_options;
+
+/* Sets the options to their defaults (zero) and struct_size. */
+WOTAN_API void wotan_stats_quantreg_options_init(wotan_stats_quantreg_options *out);
+
+/* Options: zero the struct and set struct_size (or call wotan_stats_rotation_options_init); a zero field is the default. */
+typedef struct wotan_stats_rotation_options {
+    int64_t struct_size;
+    wotan_stats_rotation_method method;
+    int32_t no_normalize; /* skip Kaiser's normalisation (rows scaled to unit length during the rotation; R's normalize = FALSE) */
+    double eps; /* stop when the criterion grows by less than this factor (0 = 1e-14: the maximum; 1e-5 gives R's results) */
+    double power; /* promax exponent m (0 = 4, R's default) */
+    int64_t max_iter; /* 0 = 1000, as R */
+} wotan_stats_rotation_options;
+
+/* Sets the options to their defaults (zero) and struct_size. */
+WOTAN_API void wotan_stats_rotation_options_init(wotan_stats_rotation_options *out);
+
+/*
+ * Options of spec_pgram and cross_spectrum. The zero value is R's default:
+ * raw periodogram, linear detrending, a 10% split cosine bell taper and
+ * zero padding to a length with factors 2, 3 and 5.
+ * Options: zero the struct and set struct_size (or call wotan_stats_spectrum_options_init); a zero field is the default.
+ */
+typedef struct wotan_stats_spectrum_options {
+    int64_t struct_size;
+    const int64_t *spans; /* modified Daniell smoothers, R's spans (e.g. {3, 5}; a span s gives m = s / 2); nil: the raw periodogram */
+    int64_t spans_len;
+    double taper; /* proportion tapered at each end, at most 0.5 (0 = 0.1; negative: no taper) */
+    int64_t pad; /* appends pad × n zeros (R's pad) */
+    int32_t exact_length; /* no padding to next_fast_len (R's fast = FALSE) */
+    wotan_stats_detrend detrend;
+    double frequency; /* observations per unit of time (0 = 1) */
+} wotan_stats_spectrum_options;
+
+/* Sets the options to their defaults (zero) and struct_size. */
+WOTAN_API void wotan_stats_spectrum_options_init(wotan_stats_spectrum_options *out);
+
+/*
+ * Options of welch. The zero value is scipy's default.
+ * Options: zero the struct and set struct_size (or call wotan_stats_welch_options_init); a zero field is the default.
+ */
+typedef struct wotan_stats_welch_options {
+    int64_t struct_size;
+    int64_t segment_length; /* values per segment (0 = 256, at most n) */
+    int64_t overlap; /* values shared by neighbouring segments (0 = half a segment; negative: none) */
+    int64_t fft_length; /* zero-padded FFT length (0 = segment_length) */
+    wotan_stats_window window; /* periodic (scipy's get_window(..., fftbins = True)) */
+    wotan_stats_welch_detrend detrend; /* per segment (zero value: the mean, scipy's 'constant') */
+    wotan_stats_welch_scaling scaling;
+    double frequency; /* sampling frequency (0 = 1) */
+} wotan_stats_welch_options;
+
+/* Sets the options to their defaults (zero) and struct_size. */
+WOTAN_API void wotan_stats_welch_options_init(wotan_stats_welch_options *out);
+
+/*
+ * Options of kaplan_meier. The zero value gives 95% intervals of type Log
+ * and no delayed entry.
+ * Options: zero the struct and set struct_size (or call wotan_stats_km_options_init); a zero field is the default.
+ */
+typedef struct wotan_stats_km_options {
+    int64_t struct_size;
+    const double *entry; /* delayed entry (left truncation): subject i is at risk on (entry[i], time[i]]; nil = from the start */
+    int64_t entry_len;
+    double confidence; /* level of the intervals (0 = 0.95) */
+    wotan_stats_km_conf_type conf_type;
+} wotan_stats_km_options;
+
+/* Sets the options to their defaults (zero) and struct_size. */
+WOTAN_API void wotan_stats_km_options_init(wotan_stats_km_options *out);
+
+/*
+ * Options of nelson_aalen. The zero value is the Nelson-Aalen estimate
+ * with 95% intervals of type Log and no delayed entry.
+ * Options: zero the struct and set struct_size (or call wotan_stats_na_options_init); a zero field is the default.
+ */
+typedef struct wotan_stats_na_options {
+    int64_t struct_size;
+    const double *entry; /* delayed entry: subject i is at risk on (entry[i], time[i]]; nil = from the start */
+    int64_t entry_len;
+    wotan_stats_na_ties ties;
+    double confidence; /* level of the intervals (0 = 0.95) */
+    wotan_stats_km_conf_type conf_type; /* intervals of S(t) = exp(-H(t)), formed like those of kaplan_meier */
+} wotan_stats_na_options;
+
+/* Sets the options to their defaults (zero) and struct_size. */
+WOTAN_API void wotan_stats_na_options_init(wotan_stats_na_options *out);
+
+/*
+ * Options of logrank_test. The zero value is the plain log-rank test.
+ * Options: zero the struct and set struct_size (or call wotan_stats_logrank_options_init); a zero field is the default.
+ */
+typedef struct wotan_stats_logrank_options {
+    int64_t struct_size;
+    wotan_stats_logrank_weight weight;
+    double p; /* exponents of Fleming_Harrington */
+    double q; /* exponents of Fleming_Harrington */
+    const int64_t *strata; /* stratum of each subject: the test sums the per-stratum comparisons (nil = one stratum) */
+    int64_t strata_len;
+} wotan_stats_logrank_options;
+
+/* Sets the options to their defaults (zero) and struct_size. */
+WOTAN_API void wotan_stats_logrank_options_init(wotan_stats_logrank_options *out);
+
+/*
+ * Options of survreg and survreg_from_df. The zero value fits a Weibull
+ * model with an intercept and one estimated scale, and gives 95% intervals.
+ * Options: zero the struct and set struct_size (or call wotan_stats_survreg_options_init); a zero field is the default.
+ */
+typedef struct wotan_stats_survreg_options {
+    int64_t struct_size;
+    wotan_stats_survreg_dist dist;
+    const double *time2; /* upper ends of interval-censored observations (status 3) */
+    int64_t time2_len;
+    const double *weights; /* frequency weights >= 0 (nil = 1) */
+    int64_t weights_len;
+    const double *offset; /* added to x beta (nil = 0) */
+    int64_t offset_len;
+    const int64_t *strata; /* stratum 0 .. S-1 of each observation, each with its own scale (nil = one) */
+    int64_t strata_len;
+    double scale; /* fixed sigma > 0 (0 = estimated; the exponential has sigma = 1) */
+    int32_t no_intercept;
+    double confidence; /* level of the intervals (0 = 0.95) */
+    int64_t max_iter; /* Newton iterations (0 = 200) */
+} wotan_stats_survreg_options;
+
+/* Sets the options to their defaults (zero) and struct_size. */
+WOTAN_API void wotan_stats_survreg_options_init(wotan_stats_survreg_options *out);
+
+/*
+ * Options of tobit and tobit_from_df. The zero value censors from below at
+ * 0, fits an intercept and gives 95% intervals.
+ * Options: zero the struct and set struct_size (or call wotan_stats_tobit_options_init); a zero field is the default.
+ */
+typedef struct wotan_stats_tobit_options {
+    int64_t struct_size;
+    wotan_stats_tobit_censoring censoring;
+    double left; /* lower limit (Left, Both) */
+    double right; /* upper limit (Right, Both) */
+    const double *weights; /* frequency weights >= 0 (nil = 1) */
+    int64_t weights_len;
+    const double *offset; /* added to x beta (nil = 0) */
+    int64_t offset_len;
+    int32_t no_intercept;
+    double confidence; /* level of the intervals (0 = 0.95) */
+    int64_t max_iter; /* Newton iterations (0 = 200) */
+} wotan_stats_tobit_options;
+
+/* Sets the options to their defaults (zero) and struct_size. */
+WOTAN_API void wotan_stats_tobit_options_init(wotan_stats_tobit_options *out);
+
+/*
+ * Options of mann_kendall and seasonal_mann_kendall. The zero value is R's
+ * mk.test(x): two-sided, with the continuity correction, the variance
+ * corrected for ties.
+ * Options: zero the struct and set struct_size (or call wotan_stats_mann_kendall_options_init); a zero field is the default.
+ */
+typedef struct wotan_stats_mann_kendall_options {
+    int64_t struct_size;
+    wotan_stats_alternative alternative;
+    int32_t no_continuity; /* z = S / sd instead of sign(S) (|S| - 1) / sd */
+    int32_t hamed_rao;
+    int64_t lags; /* Hamed-Rao: autocorrelations used (0 = all, n - 1) */
+    double lag_significance; /* Hamed-Rao: only lags with |r| > z(1 - a/2) / sqrt(n) count (0 = 0.05) */
+} wotan_stats_mann_kendall_options;
+
+/* Sets the options to their defaults (zero) and struct_size. */
+WOTAN_API void wotan_stats_mann_kendall_options_init(wotan_stats_mann_kendall_options *out);
+
+/*
+ * Options of zeroinfl and hurdle. The zero value fits a Poisson count part
+ * and a logit zero part, both with an intercept, and gives 95% intervals.
+ * Options: zero the struct and set struct_size (or call wotan_stats_zero_count_options_init); a zero field is the default.
+ */
+typedef struct wotan_stats_zero_count_options {
+    int64_t struct_size;
+    wotan_stats_count_dist dist;
+    wotan_stats_ordinal_link link; /* inverse link F of the zero part (zero value: logit) */
+    const double *weights; /* frequency weights >= 0 (nil = 1) */
+    int64_t weights_len;
+    const double *offset; /* added to x beta (nil = 0) */
+    int64_t offset_len;
+    const double *zero_offset; /* added to z gamma (nil = 0) */
+    int64_t zero_offset_len;
+    int32_t no_intercept; /* count part without the constant */
+    int32_t zero_no_intercept; /* zero part without the constant */
+    double confidence; /* level of the intervals (0 = 0.95) */
+    int64_t max_iter; /* Newton iterations (0 = 500) */
+} wotan_stats_zero_count_options;
+
+/* Sets the options to their defaults (zero) and struct_size. */
+WOTAN_API void wotan_stats_zero_count_options_init(wotan_stats_zero_count_options *out);
+
+/* A handle: read it with the wotan_stats_dunn_result_get_... functions, free it with wotan_stats_dunn_result_free. */
+typedef struct wotan_stats_dunn_result wotan_stats_dunn_result;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_stats_dunn_result_free(wotan_stats_dunn_result *h);
+
+/* The number of elements of pairs. */
+WOTAN_API int64_t wotan_stats_dunn_result_count_pairs(wotan_stats_dunn_result *h);
+
+/* (0,1), (0,2), ..., (1,2), ... */
+WOTAN_API wotan_status wotan_stats_dunn_result_get_pairs(wotan_stats_dunn_result *h, int64_t i, wotan_stats_dunn_pair *out);
+
+/* mean rank of each group in the pooled ranking */
+WOTAN_API const double *wotan_stats_dunn_result_get_mean_ranks(wotan_stats_dunn_result *h, int64_t *out_len);
+
+/* A handle: read it with the wotan_stats_anova_table_get_... functions, free it with wotan_stats_anova_table_free. */
+typedef struct wotan_stats_anova_table wotan_stats_anova_table;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_stats_anova_table_free(wotan_stats_anova_table *h);
+
+/* The number of elements of terms. */
+WOTAN_API int64_t wotan_stats_anova_table_count_terms(wotan_stats_anova_table *h);
+
+/* factor name, "a:b" for an interaction, "Residual" */
+WOTAN_API int64_t wotan_stats_anova_table_get_terms_name(wotan_stats_anova_table *h, int64_t i, char *out_buf, int64_t buf_len);
+
+WOTAN_API double wotan_stats_anova_table_get_terms_df(wotan_stats_anova_table *h, int64_t i);
+
+WOTAN_API double wotan_stats_anova_table_get_terms_sum_sq(wotan_stats_anova_table *h, int64_t i);
+
+WOTAN_API double wotan_stats_anova_table_get_terms_mean_sq(wotan_stats_anova_table *h, int64_t i);
+
+WOTAN_API double wotan_stats_anova_table_get_terms_f(wotan_stats_anova_table *h, int64_t i);
+
+WOTAN_API double wotan_stats_anova_table_get_terms_p_value(wotan_stats_anova_table *h, int64_t i);
+
+/* sum_sq / total sum of squares */
+WOTAN_API double wotan_stats_anova_table_get_terms_eta_squared(wotan_stats_anova_table *h, int64_t i);
+
+/* sum_sq / (sum_sq + residual sum_sq) */
+WOTAN_API double wotan_stats_anova_table_get_terms_partial_eta_squared(wotan_stats_anova_table *h, int64_t i);
+
+/* partial ω²: (sum_sq - df MSE) / (sum_sq + (n - df) MSE) */
+WOTAN_API double wotan_stats_anova_table_get_terms_omega_squared(wotan_stats_anova_table *h, int64_t i);
+
+/* observations used */
+WOTAN_API int64_t wotan_stats_anova_table_get_n(wotan_stats_anova_table *h);
+
+/* total sum of squares about the mean */
+WOTAN_API double wotan_stats_anova_table_get_ss_tot(wotan_stats_anova_table *h);
+
+/* A handle: read it with the wotan_stats_tukey_result_get_... functions, free it with wotan_stats_tukey_result_free. */
+typedef struct wotan_stats_tukey_result wotan_stats_tukey_result;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_stats_tukey_result_free(wotan_stats_tukey_result *h);
+
+/* The number of elements of pairs. */
+WOTAN_API int64_t wotan_stats_tukey_result_count_pairs(wotan_stats_tukey_result *h);
+
+/* (0,1), (0,2), ..., (1,2), ... */
+WOTAN_API wotan_status wotan_stats_tukey_result_get_pairs(wotan_stats_tukey_result *h, int64_t i, wotan_stats_tukey_pair *out);
+
+/* N - k */
+WOTAN_API double wotan_stats_tukey_result_get_df(wotan_stats_tukey_result *h);
+
+/* pooled within-group variance */
+WOTAN_API double wotan_stats_tukey_result_get_mse(wotan_stats_tukey_result *h);
+
+/* studentized range quantile used for the intervals */
+WOTAN_API double wotan_stats_tukey_result_get_q_crit(wotan_stats_tukey_result *h);
+
+/* A handle: read it with the wotan_stats_betareg_result_get_... functions, free it with wotan_stats_betareg_result_free. */
+typedef struct wotan_stats_betareg_result wotan_stats_betareg_result;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_stats_betareg_result_free(wotan_stats_betareg_result *h);
+
+WOTAN_API wotan_stats_ordinal_link wotan_stats_betareg_result_get_link(wotan_stats_betareg_result *h);
+
+/* The number of elements of names. */
+WOTAN_API int64_t wotan_stats_betareg_result_count_names(wotan_stats_betareg_result *h);
+
+WOTAN_API int64_t wotan_stats_betareg_result_get_names(
+    wotan_stats_betareg_result *h,
+    int64_t i,
+    char *out_buf,
+    int64_t buf_len);
+
+/* coefficients of the mean model (the first n_mean params) */
+WOTAN_API int64_t wotan_stats_betareg_result_get_n_mean(wotan_stats_betareg_result *h);
+
+WOTAN_API int64_t wotan_stats_betareg_result_get_n_precision(wotan_stats_betareg_result *h);
+
+WOTAN_API const double *wotan_stats_betareg_result_get_params(wotan_stats_betareg_result *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_stats_betareg_result_get_std_errors(wotan_stats_betareg_result *h, int64_t *out_len);
+
+/* params / std_errors, compared with the standard normal */
+WOTAN_API const double *wotan_stats_betareg_result_get_statistics(wotan_stats_betareg_result *h, int64_t *out_len);
+
+/* two-sided */
+WOTAN_API const double *wotan_stats_betareg_result_get_p_values(wotan_stats_betareg_result *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_stats_betareg_result_get_ci_low(wotan_stats_betareg_result *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_stats_betareg_result_get_ci_high(wotan_stats_betareg_result *h, int64_t *out_len);
+
+/* square, row-major, in the order of params */
+WOTAN_API const double *wotan_stats_betareg_result_get_cov(wotan_stats_betareg_result *h, int64_t *out_len);
+
+/* the precision when it is constant (intercept only), else NaN */
+WOTAN_API double wotan_stats_betareg_result_get_phi(wotan_stats_betareg_result *h);
+
+/* its standard error (betareg's "(phi)" row) */
+WOTAN_API double wotan_stats_betareg_result_get_phi_std_error(wotan_stats_betareg_result *h);
+
+/* mu of each observation */
+WOTAN_API const double *wotan_stats_betareg_result_get_fitted(wotan_stats_betareg_result *h, int64_t *out_len);
+
+/* phi of each observation */
+WOTAN_API const double *wotan_stats_betareg_result_get_precision(wotan_stats_betareg_result *h, int64_t *out_len);
+
+/* observations (rows) */
+WOTAN_API int64_t wotan_stats_betareg_result_get_n(wotan_stats_betareg_result *h);
+
+/* sum of the weights */
+WOTAN_API double wotan_stats_betareg_result_get_nobs(wotan_stats_betareg_result *h);
+
+/* nobs - len(params) */
+WOTAN_API double wotan_stats_betareg_result_get_df_resid(wotan_stats_betareg_result *h);
+
+WOTAN_API double wotan_stats_betareg_result_get_log_likelihood(wotan_stats_betareg_result *h);
+
+/* constant mean and precision (with the offset); NaN without both intercepts */
+WOTAN_API double wotan_stats_betareg_result_get_null_log_likelihood(wotan_stats_betareg_result *h);
+
+/* 2 (llf - llf_null) on len(params) - 2 degrees of freedom */
+WOTAN_API double wotan_stats_betareg_result_get_lr_statistic(wotan_stats_betareg_result *h);
+
+WOTAN_API double wotan_stats_betareg_result_get_lr_p_value(wotan_stats_betareg_result *h);
+
+/* squared (weighted) correlation of x beta + offset and F^-1(y), as betareg */
+WOTAN_API double wotan_stats_betareg_result_get_pseudo_r2(wotan_stats_betareg_result *h);
+
+WOTAN_API double wotan_stats_betareg_result_get_aic(wotan_stats_betareg_result *h);
+
+/* with log(nobs) */
+WOTAN_API double wotan_stats_betareg_result_get_bic(wotan_stats_betareg_result *h);
+
+WOTAN_API int64_t wotan_stats_betareg_result_get_iterations(wotan_stats_betareg_result *h);
+
+WOTAN_API int32_t wotan_stats_betareg_result_get_converged(wotan_stats_betareg_result *h);
+
+/* A handle: read it with the wotan_stats_cancor_result_get_... functions, free it with wotan_stats_cancor_result_free. */
+typedef struct wotan_stats_cancor_result wotan_stats_cancor_result;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_stats_cancor_result_free(wotan_stats_cancor_result *h);
+
+/* canonical correlations, decreasing (m = min(rank x, rank y)) */
+WOTAN_API const double *wotan_stats_cancor_result_get_cor(wotan_stats_cancor_result *h, int64_t *out_len);
+
+/* p x m row-major (R's xcoef, first m columns) */
+WOTAN_API const double *wotan_stats_cancor_result_get_xcoef(wotan_stats_cancor_result *h, int64_t *out_len);
+
+/* q x m row-major */
+WOTAN_API const double *wotan_stats_cancor_result_get_ycoef(wotan_stats_cancor_result *h, int64_t *out_len);
+
+/* means subtracted (zeros with no_xcenter) */
+WOTAN_API const double *wotan_stats_cancor_result_get_xcenter(wotan_stats_cancor_result *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_stats_cancor_result_get_ycenter(wotan_stats_cancor_result *h, int64_t *out_len);
+
+/* p x m: correlation of each x variable with each x canonical variate */
+WOTAN_API const double *wotan_stats_cancor_result_get_x_structure(wotan_stats_cancor_result *h, int64_t *out_len);
+
+/* q x m */
+WOTAN_API const double *wotan_stats_cancor_result_get_y_structure(wotan_stats_cancor_result *h, int64_t *out_len);
+
+/* The number of elements of tests. */
+WOTAN_API int64_t wotan_stats_cancor_result_count_tests(wotan_stats_cancor_result *h);
+
+/* m sequential tests, tests[j]: correlations j .. m-1 are zero */
+WOTAN_API wotan_status wotan_stats_cancor_result_get_tests(wotan_stats_cancor_result *h, int64_t i, wotan_stats_cancor_test *out);
+
+WOTAN_API int64_t wotan_stats_cancor_result_get_n_obs(wotan_stats_cancor_result *h);
+
+WOTAN_API int64_t wotan_stats_cancor_result_get_x_rank(wotan_stats_cancor_result *h);
+
+WOTAN_API int64_t wotan_stats_cancor_result_get_y_rank(wotan_stats_cancor_result *h);
+
+/* A handle: read it with the wotan_stats_changepoint_result_get_... functions, free it with wotan_stats_changepoint_result_free. */
+typedef struct wotan_stats_changepoint_result wotan_stats_changepoint_result;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_stats_changepoint_result_free(wotan_stats_changepoint_result *h);
+
+/* starts of the segments after the first, increasing */
+WOTAN_API const int64_t *wotan_stats_changepoint_result_get_changepoints(wotan_stats_changepoint_result *h, int64_t *out_len);
+
+/* The number of elements of segments. */
+WOTAN_API int64_t wotan_stats_changepoint_result_count_segments(wotan_stats_changepoint_result *h);
+
+WOTAN_API wotan_status wotan_stats_changepoint_result_get_segments(wotan_stats_changepoint_result *h, int64_t i, wotan_stats_segment *out);
+
+/* the penalty per change used */
+WOTAN_API double wotan_stats_changepoint_result_get_penalty(wotan_stats_changepoint_result *h);
+
+/* PELT: the minimised cost plus penalties (R's lastchangelike[n]); AMOC: its statistic */
+WOTAN_API double wotan_stats_changepoint_result_get_cost(wotan_stats_changepoint_result *h);
+
+/* binary segmentation: 2 × the likelihood gain of each split in the order found (R's cps[2, ]); AMOC: null - alternative cost */
+WOTAN_API const double *wotan_stats_changepoint_result_get_statistic(wotan_stats_changepoint_result *h, int64_t *out_len);
+
+/* binary segmentation: the split points in the order found (R's cps[1, ]) */
+WOTAN_API const int64_t *wotan_stats_changepoint_result_get_order(wotan_stats_changepoint_result *h, int64_t *out_len);
+
+/* A handle: read it with the wotan_stats_breakpoints_result_get_... functions, free it with wotan_stats_breakpoints_result_free. */
+typedef struct wotan_stats_breakpoints_result wotan_stats_breakpoints_result;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_stats_breakpoints_result_free(wotan_stats_breakpoints_result *h);
+
+/* starts of the segments after the first (R's breakpoints, counted from 1, are the same numbers) */
+WOTAN_API const int64_t *wotan_stats_breakpoints_result_get_breakpoints(wotan_stats_breakpoints_result *h, int64_t *out_len);
+
+/* Bai's interval for each break, in the same units (R's confint: bp - ceiling(upper), bp - floor(lower)) */
+WOTAN_API const int64_t *wotan_stats_breakpoints_result_get_ci_low(wotan_stats_breakpoints_result *h, int64_t *out_len);
+
+WOTAN_API const int64_t *wotan_stats_breakpoints_result_get_ci_high(wotan_stats_breakpoints_result *h, int64_t *out_len);
+
+/* The number of elements of coef. */
+WOTAN_API int64_t wotan_stats_breakpoints_result_count_coef(wotan_stats_breakpoints_result *h);
+
+/* the regression of each segment (intercept first) */
+WOTAN_API const double *wotan_stats_breakpoints_result_get_coef(wotan_stats_breakpoints_result *h, int64_t i, int64_t *out_len);
+
+/* the smallest residual sum of squares with 0 .. max_breaks breaks */
+WOTAN_API const double *wotan_stats_breakpoints_result_get_rss(wotan_stats_breakpoints_result *h, int64_t *out_len);
+
+/* n (log RSS + 1 - log n + log 2π) + log(n) (k + 1)(m + 1) */
+WOTAN_API const double *wotan_stats_breakpoints_result_get_bic(wotan_stats_breakpoints_result *h, int64_t *out_len);
+
+WOTAN_API int64_t wotan_stats_breakpoints_result_get_n_breaks(wotan_stats_breakpoints_result *h);
+
+/* the minimum segment length used */
+WOTAN_API int64_t wotan_stats_breakpoints_result_get_h(wotan_stats_breakpoints_result *h);
+
+WOTAN_API int64_t wotan_stats_breakpoints_result_get_n(wotan_stats_breakpoints_result *h);
+
+/* regressors including the intercept */
+WOTAN_API int64_t wotan_stats_breakpoints_result_get_k(wotan_stats_breakpoints_result *h);
+
+/* A handle: read it with the wotan_stats_cif_result_get_... functions, free it with wotan_stats_cif_result_free. */
+typedef struct wotan_stats_cif_result wotan_stats_cif_result;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_stats_cif_result_free(wotan_stats_cif_result *h);
+
+/* the causes in increasing order */
+WOTAN_API const int64_t *wotan_stats_cif_result_get_causes(wotan_stats_cif_result *h, int64_t *out_len);
+
+/* the group labels in increasing order ({0} without groups) */
+WOTAN_API const int64_t *wotan_stats_cif_result_get_groups(wotan_stats_cif_result *h, int64_t *out_len);
+
+/* The number of elements of curves. */
+WOTAN_API int64_t wotan_stats_cif_result_count_curves(wotan_stats_cif_result *h);
+
+WOTAN_API int64_t wotan_stats_cif_result_get_curves_group(wotan_stats_cif_result *h, int64_t i);
+
+WOTAN_API int64_t wotan_stats_cif_result_get_curves_cause(wotan_stats_cif_result *h, int64_t i);
+
+/* the times of this cause in the group, increasing */
+WOTAN_API const double *wotan_stats_cif_result_get_curves_time(wotan_stats_cif_result *h, int64_t i, int64_t *out_len);
+
+/* F(t) at each time (Aalen-Johansen) */
+WOTAN_API const double *wotan_stats_cif_result_get_curves_estimate(wotan_stats_cif_result *h, int64_t i, int64_t *out_len);
+
+/* cmprsk's variance of F(t) (Gray's asymptotic variance) */
+WOTAN_API const double *wotan_stats_cif_result_get_curves_variance(wotan_stats_cif_result *h, int64_t i, int64_t *out_len);
+
+/* subjects in the group */
+WOTAN_API int64_t wotan_stats_cif_result_get_curves_n(wotan_stats_cif_result *h, int64_t i);
+
+/* failures from this cause in the group */
+WOTAN_API int64_t wotan_stats_cif_result_get_curves_events(wotan_stats_cif_result *h, int64_t i);
+
+/* the largest time in the group: the curve is unknown after it */
+WOTAN_API double wotan_stats_cif_result_get_curves_last_time(wotan_stats_cif_result *h, int64_t i);
+
+/* A handle: read it with the wotan_stats_fine_gray_result_get_... functions, free it with wotan_stats_fine_gray_result_free. */
+typedef struct wotan_stats_fine_gray_result wotan_stats_fine_gray_result;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_stats_fine_gray_result_free(wotan_stats_fine_gray_result *h);
+
+WOTAN_API int64_t wotan_stats_fine_gray_result_get_cause(wotan_stats_fine_gray_result *h);
+
+/* The number of elements of names. */
+WOTAN_API int64_t wotan_stats_fine_gray_result_count_names(wotan_stats_fine_gray_result *h);
+
+WOTAN_API int64_t wotan_stats_fine_gray_result_get_names(
+    wotan_stats_fine_gray_result *h,
+    int64_t i,
+    char *out_buf,
+    int64_t buf_len);
+
+/* β, the log subdistribution hazard ratios */
+WOTAN_API const double *wotan_stats_fine_gray_result_get_params(wotan_stats_fine_gray_result *h, int64_t *out_len);
+
+/* exp(β) */
+WOTAN_API const double *wotan_stats_fine_gray_result_get_hazard_ratios(wotan_stats_fine_gray_result *h, int64_t *out_len);
+
+/* from the sandwich variance (cmprsk's) */
+WOTAN_API const double *wotan_stats_fine_gray_result_get_std_errors(wotan_stats_fine_gray_result *h, int64_t *out_len);
+
+/* z = β / se */
+WOTAN_API const double *wotan_stats_fine_gray_result_get_statistics(wotan_stats_fine_gray_result *h, int64_t *out_len);
+
+/* two-sided */
+WOTAN_API const double *wotan_stats_fine_gray_result_get_p_values(wotan_stats_fine_gray_result *h, int64_t *out_len);
+
+/* interval of β */
+WOTAN_API const double *wotan_stats_fine_gray_result_get_ci_low(wotan_stats_fine_gray_result *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_stats_fine_gray_result_get_ci_high(wotan_stats_fine_gray_result *h, int64_t *out_len);
+
+/* sandwich covariance of β, p x p row-major */
+WOTAN_API const double *wotan_stats_fine_gray_result_get_cov(wotan_stats_fine_gray_result *h, int64_t *out_len);
+
+/* from the inverse information alone (cmprsk's invinf) */
+WOTAN_API const double *wotan_stats_fine_gray_result_get_model_std_errors(wotan_stats_fine_gray_result *h, int64_t *out_len);
+
+WOTAN_API int64_t wotan_stats_fine_gray_result_get_n(wotan_stats_fine_gray_result *h);
+
+/* failures from the cause of interest */
+WOTAN_API int64_t wotan_stats_fine_gray_result_get_events(wotan_stats_fine_gray_result *h);
+
+/* failures from other causes */
+WOTAN_API int64_t wotan_stats_fine_gray_result_get_competing(wotan_stats_fine_gray_result *h);
+
+/* log pseudo partial likelihood at β */
+WOTAN_API double wotan_stats_fine_gray_result_get_log_likelihood(wotan_stats_fine_gray_result *h);
+
+/* at β = 0 */
+WOTAN_API double wotan_stats_fine_gray_result_get_null_log_likelihood(wotan_stats_fine_gray_result *h);
+
+/* β' cov⁻¹ β, df = p */
+WOTAN_API wotan_status wotan_stats_fine_gray_result_get_wald_test(wotan_stats_fine_gray_result *h, wotan_stats_test_result *out);
+
+WOTAN_API int64_t wotan_stats_fine_gray_result_get_iterations(wotan_stats_fine_gray_result *h);
+
+WOTAN_API int32_t wotan_stats_fine_gray_result_get_converged(wotan_stats_fine_gray_result *h);
+
+WOTAN_API const double *wotan_stats_fine_gray_result_get_baseline_time(wotan_stats_fine_gray_result *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_stats_fine_gray_result_get_baseline_cumhaz(wotan_stats_fine_gray_result *h, int64_t *out_len);
+
+/* A handle: read it with the wotan_stats_cox_result_get_... functions, free it with wotan_stats_cox_result_free. */
+typedef struct wotan_stats_cox_result wotan_stats_cox_result;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_stats_cox_result_free(wotan_stats_cox_result *h);
+
+WOTAN_API wotan_stats_cox_ties wotan_stats_cox_result_get_ties(wotan_stats_cox_result *h);
+
+/* The number of elements of names. */
+WOTAN_API int64_t wotan_stats_cox_result_count_names(wotan_stats_cox_result *h);
+
+WOTAN_API int64_t wotan_stats_cox_result_get_names(wotan_stats_cox_result *h, int64_t i, char *out_buf, int64_t buf_len);
+
+/* β, the log hazard ratios */
+WOTAN_API const double *wotan_stats_cox_result_get_params(wotan_stats_cox_result *h, int64_t *out_len);
+
+/* exp(β) */
+WOTAN_API const double *wotan_stats_cox_result_get_hazard_ratios(wotan_stats_cox_result *h, int64_t *out_len);
+
+/* robust when robust is true */
+WOTAN_API const double *wotan_stats_cox_result_get_std_errors(wotan_stats_cox_result *h, int64_t *out_len);
+
+/* z = β / se */
+WOTAN_API const double *wotan_stats_cox_result_get_statistics(wotan_stats_cox_result *h, int64_t *out_len);
+
+/* two-sided */
+WOTAN_API const double *wotan_stats_cox_result_get_p_values(wotan_stats_cox_result *h, int64_t *out_len);
+
+/* interval of β; exp() of it is the interval of the hazard ratio */
+WOTAN_API const double *wotan_stats_cox_result_get_ci_low(wotan_stats_cox_result *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_stats_cox_result_get_ci_high(wotan_stats_cox_result *h, int64_t *out_len);
+
+/* covariance of β, p x p row-major (inverse information, or the robust one) */
+WOTAN_API const double *wotan_stats_cox_result_get_cov(wotan_stats_cox_result *h, int64_t *out_len);
+
+/* std_errors, cov, intervals and the Wald test use the robust variance */
+WOTAN_API int32_t wotan_stats_cox_result_get_robust(wotan_stats_cox_result *h);
+
+/* from the inverse information (= std_errors when not robust) */
+WOTAN_API const double *wotan_stats_cox_result_get_model_std_errors(wotan_stats_cox_result *h, int64_t *out_len);
+
+/* R's robust score test (NaN when not robust) */
+WOTAN_API wotan_status wotan_stats_cox_result_get_robust_score_test(wotan_stats_cox_result *h, wotan_stats_test_result *out);
+
+/* rows */
+WOTAN_API int64_t wotan_stats_cox_result_get_n(wotan_stats_cox_result *h);
+
+/* rows with an event, not weighted */
+WOTAN_API int64_t wotan_stats_cox_result_get_events(wotan_stats_cox_result *h);
+
+/* log partial likelihood at β */
+WOTAN_API double wotan_stats_cox_result_get_log_likelihood(wotan_stats_cox_result *h);
+
+/* at β = 0 */
+WOTAN_API double wotan_stats_cox_result_get_null_log_likelihood(wotan_stats_cox_result *h);
+
+/* -2 llf + 2 p */
+WOTAN_API double wotan_stats_cox_result_get_aic(wotan_stats_cox_result *h);
+
+/* likelihood ratio against β = 0, df = p */
+WOTAN_API wotan_status wotan_stats_cox_result_get_lr_test(wotan_stats_cox_result *h, wotan_stats_test_result *out);
+
+WOTAN_API wotan_status wotan_stats_cox_result_get_wald_test(wotan_stats_cox_result *h, wotan_stats_test_result *out);
+
+/* the log-rank test for a single group indicator */
+WOTAN_API wotan_status wotan_stats_cox_result_get_score_test(wotan_stats_cox_result *h, wotan_stats_test_result *out);
+
+/* Harrell's C as in R: share of comparable pairs ordered by the risk score */
+WOTAN_API double wotan_stats_cox_result_get_concordance(wotan_stats_cox_result *h);
+
+WOTAN_API int64_t wotan_stats_cox_result_get_iterations(wotan_stats_cox_result *h);
+
+WOTAN_API int32_t wotan_stats_cox_result_get_converged(wotan_stats_cox_result *h);
+
+WOTAN_API const double *wotan_stats_cox_result_get_baseline_time(wotan_stats_cox_result *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_stats_cox_result_get_baseline_cumhaz(wotan_stats_cox_result *h, int64_t *out_len);
+
+/* stratum label of each row (0 without strata) */
+WOTAN_API const int64_t *wotan_stats_cox_result_get_baseline_stratum(wotan_stats_cox_result *h, int64_t *out_len);
+
+/* the stratum labels in increasing order ({0} without strata) */
+WOTAN_API const int64_t *wotan_stats_cox_result_get_strata(wotan_stats_cox_result *h, int64_t *out_len);
+
+/* A handle: read it with the wotan_stats_cox_residuals_result_get_... functions, free it with wotan_stats_cox_residuals_result_free. */
+typedef struct wotan_stats_cox_residuals_result wotan_stats_cox_residuals_result;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_stats_cox_residuals_result_free(wotan_stats_cox_residuals_result *h);
+
+WOTAN_API wotan_stats_cox_residual_type wotan_stats_cox_residuals_result_get_type(wotan_stats_cox_residuals_result *h);
+
+/* rows x columns, row-major */
+WOTAN_API const double *wotan_stats_cox_residuals_result_get_values(wotan_stats_cox_residuals_result *h, int64_t *out_len);
+
+WOTAN_API int64_t wotan_stats_cox_residuals_result_get_rows(wotan_stats_cox_residuals_result *h);
+
+/* 1 for martingale and deviance, else one per covariate */
+WOTAN_API int64_t wotan_stats_cox_residuals_result_get_columns(wotan_stats_cox_residuals_result *h);
+
+WOTAN_API const int64_t *wotan_stats_cox_residuals_result_get_row(wotan_stats_cox_residuals_result *h, int64_t *out_len);
+
+/* Schoenfeld kinds: the event time of each row, by stratum then time (nil otherwise) */
+WOTAN_API const double *wotan_stats_cox_residuals_result_get_time(wotan_stats_cox_residuals_result *h, int64_t *out_len);
+
+/* Schoenfeld kinds: the stratum of each row (nil otherwise) */
+WOTAN_API const int64_t *wotan_stats_cox_residuals_result_get_stratum(wotan_stats_cox_residuals_result *h, int64_t *out_len);
+
+/* A handle: read it with the wotan_stats_cox_zph_result_get_... functions, free it with wotan_stats_cox_zph_result_free. */
+typedef struct wotan_stats_cox_zph_result wotan_stats_cox_zph_result;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_stats_cox_zph_result_free(wotan_stats_cox_zph_result *h);
+
+/* The number of elements of names. */
+WOTAN_API int64_t wotan_stats_cox_zph_result_count_names(wotan_stats_cox_zph_result *h);
+
+/* the covariates, then "GLOBAL" */
+WOTAN_API int64_t wotan_stats_cox_zph_result_get_names(
+    wotan_stats_cox_zph_result *h,
+    int64_t i,
+    char *out_buf,
+    int64_t buf_len);
+
+/* The number of elements of tests. */
+WOTAN_API int64_t wotan_stats_cox_zph_result_count_tests(wotan_stats_cox_zph_result *h);
+
+/* score test per covariate (df 1), then the global test (df = covariates) */
+WOTAN_API wotan_status wotan_stats_cox_zph_result_get_tests(wotan_stats_cox_zph_result *h, int64_t i, wotan_stats_test_result *out);
+
+WOTAN_API wotan_stats_cox_zph_transform wotan_stats_cox_zph_result_get_transform(wotan_stats_cox_zph_result *h);
+
+WOTAN_API const double *wotan_stats_cox_zph_result_get_time(wotan_stats_cox_zph_result *h, int64_t *out_len);
+
+/* the transformed event times */
+WOTAN_API const double *wotan_stats_cox_zph_result_get_x(wotan_stats_cox_zph_result *h, int64_t *out_len);
+
+/* scaled Schoenfeld residuals + β, rows x covariates (NaN where a covariate is constant in the stratum) */
+WOTAN_API const double *wotan_stats_cox_zph_result_get_y(wotan_stats_cox_zph_result *h, int64_t *out_len);
+
+WOTAN_API const int64_t *wotan_stats_cox_zph_result_get_stratum(wotan_stats_cox_zph_result *h, int64_t *out_len);
+
+/* covariates x covariates: the variance R's plot.cox.zph uses for its bands */
+WOTAN_API const double *wotan_stats_cox_zph_result_get_var(wotan_stats_cox_zph_result *h, int64_t *out_len);
+
+/*
+ * Samples of one column split by the labels of another.
+ * A handle: read it with the wotan_stats_groups_get_... functions, free it with wotan_stats_groups_free.
+ */
+typedef struct wotan_stats_groups wotan_stats_groups;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_stats_groups_free(wotan_stats_groups *h);
+
+/* The number of elements of labels. */
+WOTAN_API int64_t wotan_stats_groups_count_labels(wotan_stats_groups *h);
+
+WOTAN_API int64_t wotan_stats_groups_get_labels(wotan_stats_groups *h, int64_t i, char *out_buf, int64_t buf_len);
+
+/* The number of elements of samples. */
+WOTAN_API int64_t wotan_stats_groups_count_samples(wotan_stats_groups *h);
+
+/* samples[i] holds the values of labels[i] */
+WOTAN_API const double *wotan_stats_groups_get_samples(wotan_stats_groups *h, int64_t i, int64_t *out_len);
+
+/*
+ * A contingency table of counts, row-major.
+ * A handle: read it with the wotan_stats_table_get_... functions, free it with wotan_stats_table_free.
+ */
+typedef struct wotan_stats_table wotan_stats_table;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_stats_table_free(wotan_stats_table *h);
+
+/* rows * cols, counts[i * cols + j] */
+WOTAN_API const double *wotan_stats_table_get_counts(wotan_stats_table *h, int64_t *out_len);
+
+WOTAN_API int64_t wotan_stats_table_get_rows(wotan_stats_table *h);
+
+WOTAN_API int64_t wotan_stats_table_get_cols(wotan_stats_table *h);
+
+/* The number of elements of row_labels. */
+WOTAN_API int64_t wotan_stats_table_count_row_labels(wotan_stats_table *h);
+
+WOTAN_API int64_t wotan_stats_table_get_row_labels(wotan_stats_table *h, int64_t i, char *out_buf, int64_t buf_len);
+
+/* The number of elements of col_labels. */
+WOTAN_API int64_t wotan_stats_table_count_col_labels(wotan_stats_table *h);
+
+WOTAN_API int64_t wotan_stats_table_get_col_labels(wotan_stats_table *h, int64_t i, char *out_buf, int64_t buf_len);
+
+/*
+ * Empirical CDF: the distinct values and the fraction of the sample at or
+ * below each (R's ecdf).
+ * A handle: read it with the wotan_stats_ecdf_result_get_... functions, free it with wotan_stats_ecdf_result_free.
+ */
+typedef struct wotan_stats_ecdf_result wotan_stats_ecdf_result;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_stats_ecdf_result_free(wotan_stats_ecdf_result *h);
+
+/* distinct values, ascending */
+WOTAN_API const double *wotan_stats_ecdf_result_get_values(wotan_stats_ecdf_result *h, int64_t *out_len);
+
+/* cumulative[i] = #{x <= values[i]} / n */
+WOTAN_API const double *wotan_stats_ecdf_result_get_cumulative(wotan_stats_ecdf_result *h, int64_t *out_len);
+
+WOTAN_API int64_t wotan_stats_ecdf_result_get_n(wotan_stats_ecdf_result *h);
+
+/*
+ * Simultaneous confidence band for the empirical distribution function of n
+ * independent draws from a continuous distribution (Säilynoja, Bürkner and
+ * Vehtari 2022, "Graphical test for discrete uniformity and its
+ * applications in goodness-of-fit evaluation and multiple sample
+ * comparison"), as ArviZ's ecdf_confidence_band with method "optimized".
+ *
+ * cdf holds the distribution function F at the evaluation points: values in
+ * [0, 1], non-decreasing (for a uniformity check of probability integral
+ * transforms, the points themselves). The band at point i is the central
+ * binomial interval [ppf((1-γ)/2), ppf((1+γ)/2)] of Binomial(n, F_i),
+ * divided by n. A pointwise level γ = prob would let the whole ECDF leave
+ * the band too often, so γ is raised to the smallest level at which the
+ * probability that the ECDF stays inside the band at every point is at
+ * least prob. That probability is computed exactly, by stepping the count
+ * of draws below each point along the points: given j draws below F_{i-1},
+ * the count below F_i is j plus Binomial(n - j, (F_i - F_{i-1}) / (1 - F_{i-1})).
+ *
+ * Returns the band as ECDF values (fractions of n) at each point, the
+ * pointwise level γ and the exact simultaneous coverage. ok = false for
+ * n < 1, prob outside (0, 1), an empty cdf or one with values outside
+ * [0, 1] or decreasing.
+ * A handle: read it with the wotan_stats_ecdf_band_result_get_... functions, free it with wotan_stats_ecdf_band_result_free.
+ */
+typedef struct wotan_stats_ecdf_band_result wotan_stats_ecdf_band_result;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_stats_ecdf_band_result_free(wotan_stats_ecdf_band_result *h);
+
+/* at each evaluation point */
+WOTAN_API const double *wotan_stats_ecdf_band_result_get_lower(wotan_stats_ecdf_band_result *h, int64_t *out_len);
+
+/* at each evaluation point */
+WOTAN_API const double *wotan_stats_ecdf_band_result_get_upper(wotan_stats_ecdf_band_result *h, int64_t *out_len);
+
+/* the pointwise level of the band */
+WOTAN_API double wotan_stats_ecdf_band_result_get_gamma(wotan_stats_ecdf_band_result *h);
+
+/* the probability that the ECDF stays inside: ≥ prob */
+WOTAN_API double wotan_stats_ecdf_band_result_get_coverage(wotan_stats_ecdf_band_result *h);
+
+/* A handle: read it with the wotan_stats_gev_regression_result_get_... functions, free it with wotan_stats_gev_regression_result_free. */
+typedef struct wotan_stats_gev_regression_result wotan_stats_gev_regression_result;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_stats_gev_regression_result_free(wotan_stats_gev_regression_result *h);
+
+/* The number of elements of names. */
+WOTAN_API int64_t wotan_stats_gev_regression_result_count_names(wotan_stats_gev_regression_result *h);
+
+WOTAN_API int64_t wotan_stats_gev_regression_result_get_names(
+    wotan_stats_gev_regression_result *h,
+    int64_t i,
+    char *out_buf,
+    int64_t buf_len);
+
+/* coefficients of the location model (the first n_location params) */
+WOTAN_API int64_t wotan_stats_gev_regression_result_get_n_location(wotan_stats_gev_regression_result *h);
+
+/* then those of log scale; the shape is last */
+WOTAN_API int64_t wotan_stats_gev_regression_result_get_n_scale(wotan_stats_gev_regression_result *h);
+
+WOTAN_API const double *wotan_stats_gev_regression_result_get_params(wotan_stats_gev_regression_result *h, int64_t *out_len);
+
+/* from the observed information */
+WOTAN_API const double *wotan_stats_gev_regression_result_get_std_errors(wotan_stats_gev_regression_result *h, int64_t *out_len);
+
+/* params / std_errors, compared with the standard normal */
+WOTAN_API const double *wotan_stats_gev_regression_result_get_statistics(wotan_stats_gev_regression_result *h, int64_t *out_len);
+
+/* two-sided */
+WOTAN_API const double *wotan_stats_gev_regression_result_get_p_values(wotan_stats_gev_regression_result *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_stats_gev_regression_result_get_ci_low(wotan_stats_gev_regression_result *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_stats_gev_regression_result_get_ci_high(wotan_stats_gev_regression_result *h, int64_t *out_len);
+
+/* square, row-major, in the order of params */
+WOTAN_API const double *wotan_stats_gev_regression_result_get_cov(wotan_stats_gev_regression_result *h, int64_t *out_len);
+
+/* fitted location of each observation */
+WOTAN_API const double *wotan_stats_gev_regression_result_get_location(wotan_stats_gev_regression_result *h, int64_t *out_len);
+
+/* fitted scale of each observation */
+WOTAN_API const double *wotan_stats_gev_regression_result_get_scale(wotan_stats_gev_regression_result *h, int64_t *out_len);
+
+WOTAN_API double wotan_stats_gev_regression_result_get_shape(wotan_stats_gev_regression_result *h);
+
+WOTAN_API int64_t wotan_stats_gev_regression_result_get_n(wotan_stats_gev_regression_result *h);
+
+WOTAN_API double wotan_stats_gev_regression_result_get_log_likelihood(wotan_stats_gev_regression_result *h);
+
+WOTAN_API double wotan_stats_gev_regression_result_get_aic(wotan_stats_gev_regression_result *h);
+
+WOTAN_API double wotan_stats_gev_regression_result_get_bic(wotan_stats_gev_regression_result *h);
+
+WOTAN_API double wotan_stats_gev_regression_result_get_stationary_log_likelihood(wotan_stats_gev_regression_result *h);
+
+WOTAN_API double wotan_stats_gev_regression_result_get_lr_statistic(wotan_stats_gev_regression_result *h);
+
+WOTAN_API int64_t wotan_stats_gev_regression_result_get_lr_df(wotan_stats_gev_regression_result *h);
+
+WOTAN_API double wotan_stats_gev_regression_result_get_lr_p_value(wotan_stats_gev_regression_result *h);
+
+WOTAN_API int64_t wotan_stats_gev_regression_result_get_iterations(wotan_stats_gev_regression_result *h);
+
+WOTAN_API int32_t wotan_stats_gev_regression_result_get_converged(wotan_stats_gev_regression_result *h);
+
+/* A handle: read it with the wotan_stats_parallel_result_get_... functions, free it with wotan_stats_parallel_result_free. */
+typedef struct wotan_stats_parallel_result wotan_stats_parallel_result;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_stats_parallel_result_free(wotan_stats_parallel_result *h);
+
+/* eigenvalues of R, descending */
+WOTAN_API const double *wotan_stats_parallel_result_get_observed_pc(wotan_stats_parallel_result *h, int64_t *out_len);
+
+/* eigenvalues of R with the squared multiple correlations on the diagonal, descending */
+WOTAN_API const double *wotan_stats_parallel_result_get_observed_fa(wotan_stats_parallel_result *h, int64_t *out_len);
+
+/* mean of the simulated eigenvalues, position by position */
+WOTAN_API const double *wotan_stats_parallel_result_get_pc_mean(wotan_stats_parallel_result *h, int64_t *out_len);
+
+/* their quantile (options.quantile) */
+WOTAN_API const double *wotan_stats_parallel_result_get_pc_quantile(wotan_stats_parallel_result *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_stats_parallel_result_get_fa_mean(wotan_stats_parallel_result *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_stats_parallel_result_get_fa_quantile(wotan_stats_parallel_result *h, int64_t *out_len);
+
+/* leading observed eigenvalues above the threshold (quantile, or mean with use_mean) */
+WOTAN_API int64_t wotan_stats_parallel_result_get_retain_pc(wotan_stats_parallel_result *h);
+
+WOTAN_API int64_t wotan_stats_parallel_result_get_retain_fa(wotan_stats_parallel_result *h);
+
+WOTAN_API int64_t wotan_stats_parallel_result_get_iterations(wotan_stats_parallel_result *h);
+
+WOTAN_API int64_t wotan_stats_parallel_result_get_n_obs(wotan_stats_parallel_result *h);
+
+WOTAN_API int64_t wotan_stats_parallel_result_get_n_vars(wotan_stats_parallel_result *h);
+
+/* A handle: read it with the wotan_stats_map_result_get_... functions, free it with wotan_stats_map_result_free. */
+typedef struct wotan_stats_map_result wotan_stats_map_result;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_stats_map_result_free(wotan_stats_map_result *h);
+
+/* average squared partial correlation after m = 0 .. p-2 components */
+WOTAN_API const double *wotan_stats_map_result_get_squared(wotan_stats_map_result *h, int64_t *out_len);
+
+/* average fourth power (Velicer et al. 2000) */
+WOTAN_API const double *wotan_stats_map_result_get_fourth(wotan_stats_map_result *h, int64_t *out_len);
+
+/* the m minimising squared */
+WOTAN_API int64_t wotan_stats_map_result_get_retain(wotan_stats_map_result *h);
+
+/* the m minimising fourth */
+WOTAN_API int64_t wotan_stats_map_result_get_retain_fourth(wotan_stats_map_result *h);
+
+/* A handle: read it with the wotan_stats_gam_result_get_... functions, free it with wotan_stats_gam_result_free. */
+typedef struct wotan_stats_gam_result wotan_stats_gam_result;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_stats_gam_result_free(wotan_stats_gam_result *h);
+
+WOTAN_API wotan_stats_family wotan_stats_gam_result_get_family(wotan_stats_gam_result *h);
+
+WOTAN_API wotan_stats_link wotan_stats_gam_result_get_link(wotan_stats_gam_result *h);
+
+WOTAN_API int32_t wotan_stats_gam_result_get_intercept(wotan_stats_gam_result *h);
+
+/* The number of elements of names. */
+WOTAN_API int64_t wotan_stats_gam_result_count_names(wotan_stats_gam_result *h);
+
+/* "Intercept" first, then the predictors */
+WOTAN_API int64_t wotan_stats_gam_result_get_names(wotan_stats_gam_result *h, int64_t i, char *out_buf, int64_t buf_len);
+
+/* linear coefficients (smooth terms included: their linear part); NaN when aliased */
+WOTAN_API const double *wotan_stats_gam_result_get_coefficients(wotan_stats_gam_result *h, int64_t *out_len);
+
+/* per predictor: the df asked for its smooth (0 for a linear term) */
+WOTAN_API const double *wotan_stats_gam_result_get_smooth_df(wotan_stats_gam_result *h, int64_t *out_len);
+
+/* per predictor: nonlinear degrees of freedom of the smooth (0 for a linear term) */
+WOTAN_API const double *wotan_stats_gam_result_get_nl_df(wotan_stats_gam_result *h, int64_t *out_len);
+
+/* The number of elements of smooth. */
+WOTAN_API int64_t wotan_stats_gam_result_count_smooth(wotan_stats_gam_result *h);
+
+/* per predictor: the nonlinear part of the smooth at each observation (nil for a linear term) */
+WOTAN_API const double *wotan_stats_gam_result_get_smooth(wotan_stats_gam_result *h, int64_t i, int64_t *out_len);
+
+/* The number of elements of smooth_var. */
+WOTAN_API int64_t wotan_stats_gam_result_count_smooth_var(wotan_stats_gam_result *h);
+
+/* per predictor: pointwise variance of that nonlinear part, without the dispersion */
+WOTAN_API const double *wotan_stats_gam_result_get_smooth_var(wotan_stats_gam_result *h, int64_t i, int64_t *out_len);
+
+/* per predictor: the nonlinear chi-squared statistic of R's summary (0 for linear terms) */
+WOTAN_API const double *wotan_stats_gam_result_get_nl_chisq(wotan_stats_gam_result *h, int64_t *out_len);
+
+/* eta, offset included */
+WOTAN_API const double *wotan_stats_gam_result_get_additive_predictors(wotan_stats_gam_result *h, int64_t *out_len);
+
+/* mu */
+WOTAN_API const double *wotan_stats_gam_result_get_fitted(wotan_stats_gam_result *h, int64_t *out_len);
+
+/* working residuals of the last iteration */
+WOTAN_API const double *wotan_stats_gam_result_get_residuals(wotan_stats_gam_result *h, int64_t *out_len);
+
+/* working weights of the last iteration */
+WOTAN_API const double *wotan_stats_gam_result_get_weights(wotan_stats_gam_result *h, int64_t *out_len);
+
+WOTAN_API int64_t wotan_stats_gam_result_get_n(wotan_stats_gam_result *h);
+
+/* rank of the linear part */
+WOTAN_API int64_t wotan_stats_gam_result_get_rank(wotan_stats_gam_result *h);
+
+/* n - rank - sum(nl_df) - (observations with weight 0) */
+WOTAN_API double wotan_stats_gam_result_get_df_residual(wotan_stats_gam_result *h);
+
+WOTAN_API double wotan_stats_gam_result_get_df_null(wotan_stats_gam_result *h);
+
+WOTAN_API double wotan_stats_gam_result_get_deviance(wotan_stats_gam_result *h);
+
+WOTAN_API double wotan_stats_gam_result_get_null_deviance(wotan_stats_gam_result *h);
+
+WOTAN_API double wotan_stats_gam_result_get_aic(wotan_stats_gam_result *h);
+
+/* 1 for Binomial and Poisson, else sum w r² / df_residual (R's summary) */
+WOTAN_API double wotan_stats_gam_result_get_dispersion(wotan_stats_gam_result *h);
+
+/* local scoring iterations */
+WOTAN_API int64_t wotan_stats_gam_result_get_iterations(wotan_stats_gam_result *h);
+
+WOTAN_API int32_t wotan_stats_gam_result_get_converged(wotan_stats_gam_result *h);
+
+/* A handle: read it with the wotan_stats_gam_anova_result_get_... functions, free it with wotan_stats_gam_anova_result_free. */
+typedef struct wotan_stats_gam_anova_result wotan_stats_gam_anova_result;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_stats_gam_anova_result_free(wotan_stats_gam_anova_result *h);
+
+/* The number of elements of parametric. */
+WOTAN_API int64_t wotan_stats_gam_anova_result_count_parametric(wotan_stats_gam_anova_result *h);
+
+WOTAN_API double wotan_stats_gam_anova_result_get_parametric_df(wotan_stats_gam_anova_result *h, int64_t i);
+
+WOTAN_API double wotan_stats_gam_anova_result_get_parametric_sum_sq(wotan_stats_gam_anova_result *h, int64_t i);
+
+WOTAN_API double wotan_stats_gam_anova_result_get_parametric_mean_sq(wotan_stats_gam_anova_result *h, int64_t i);
+
+WOTAN_API double wotan_stats_gam_anova_result_get_parametric_f(wotan_stats_gam_anova_result *h, int64_t i);
+
+WOTAN_API double wotan_stats_gam_anova_result_get_parametric_p_value(wotan_stats_gam_anova_result *h, int64_t i);
+
+/* The number of elements of nonparametric. */
+WOTAN_API int64_t wotan_stats_gam_anova_result_count_nonparametric(wotan_stats_gam_anova_result *h);
+
+WOTAN_API double wotan_stats_gam_anova_result_get_nonparametric_npar_df(wotan_stats_gam_anova_result *h, int64_t i);
+
+/* Npar F, or Npar Chisq for Binomial and Poisson */
+WOTAN_API double wotan_stats_gam_anova_result_get_nonparametric_statistic(wotan_stats_gam_anova_result *h, int64_t i);
+
+WOTAN_API double wotan_stats_gam_anova_result_get_nonparametric_p_value(wotan_stats_gam_anova_result *h, int64_t i);
+
+/* nonparametric tests are chi-squared (dispersion 1) rather than F */
+WOTAN_API int32_t wotan_stats_gam_anova_result_get_chisq(wotan_stats_gam_anova_result *h);
+
+WOTAN_API double wotan_stats_gam_anova_result_get_dispersion(wotan_stats_gam_anova_result *h);
+
+/* A handle: read it with the wotan_stats_gee_result_get_... functions, free it with wotan_stats_gee_result_free. */
+typedef struct wotan_stats_gee_result wotan_stats_gee_result;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_stats_gee_result_free(wotan_stats_gee_result *h);
+
+WOTAN_API wotan_stats_family wotan_stats_gee_result_get_family(wotan_stats_gee_result *h);
+
+WOTAN_API wotan_stats_link wotan_stats_gee_result_get_link(wotan_stats_gee_result *h);
+
+WOTAN_API wotan_stats_gee_correlation wotan_stats_gee_result_get_correlation(wotan_stats_gee_result *h);
+
+/* The number of elements of names. */
+WOTAN_API int64_t wotan_stats_gee_result_count_names(wotan_stats_gee_result *h);
+
+/* "Intercept", then the predictors */
+WOTAN_API int64_t wotan_stats_gee_result_get_names(wotan_stats_gee_result *h, int64_t i, char *out_buf, int64_t buf_len);
+
+WOTAN_API const double *wotan_stats_gee_result_get_params(wotan_stats_gee_result *h, int64_t *out_len);
+
+/* from cov */
+WOTAN_API const double *wotan_stats_gee_result_get_std_errors(wotan_stats_gee_result *h, int64_t *out_len);
+
+/* params / std_errors, compared with the standard normal */
+WOTAN_API const double *wotan_stats_gee_result_get_statistics(wotan_stats_gee_result *h, int64_t *out_len);
+
+/* two-sided */
+WOTAN_API const double *wotan_stats_gee_result_get_p_values(wotan_stats_gee_result *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_stats_gee_result_get_ci_low(wotan_stats_gee_result *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_stats_gee_result_get_ci_high(wotan_stats_gee_result *h, int64_t *out_len);
+
+/* the covariance chosen in the options */
+WOTAN_API const double *wotan_stats_gee_result_get_cov(wotan_stats_gee_result *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_stats_gee_result_get_cov_robust(wotan_stats_gee_result *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_stats_gee_result_get_cov_naive(wotan_stats_gee_result *h, int64_t *out_len);
+
+/* phi */
+WOTAN_API double wotan_stats_gee_result_get_scale(wotan_stats_gee_result *h);
+
+/* exchangeable or AR(1) correlation (NaN otherwise) */
+WOTAN_API double wotan_stats_gee_result_get_alpha(wotan_stats_gee_result *h);
+
+/* R for the largest cluster, m x m row-major */
+WOTAN_API const double *wotan_stats_gee_result_get_working_correlation(wotan_stats_gee_result *h, int64_t *out_len);
+
+/* m */
+WOTAN_API int64_t wotan_stats_gee_result_get_max_cluster_size(wotan_stats_gee_result *h);
+
+/* mu of each observation */
+WOTAN_API const double *wotan_stats_gee_result_get_fitted(wotan_stats_gee_result *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_stats_gee_result_get_linear_predictor(wotan_stats_gee_result *h, int64_t *out_len);
+
+/* observations */
+WOTAN_API int64_t wotan_stats_gee_result_get_n(wotan_stats_gee_result *h);
+
+WOTAN_API int64_t wotan_stats_gee_result_get_n_clusters(wotan_stats_gee_result *h);
+
+WOTAN_API int64_t wotan_stats_gee_result_get_iterations(wotan_stats_gee_result *h);
+
+WOTAN_API int32_t wotan_stats_gee_result_get_converged(wotan_stats_gee_result *h);
+
+/* A handle: read it with the wotan_stats_glm_result_get_... functions, free it with wotan_stats_glm_result_free. */
+typedef struct wotan_stats_glm_result wotan_stats_glm_result;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_stats_glm_result_free(wotan_stats_glm_result *h);
+
+WOTAN_API wotan_stats_family wotan_stats_glm_result_get_family(wotan_stats_glm_result *h);
+
+/* the link used (never .Default) */
+WOTAN_API wotan_stats_link wotan_stats_glm_result_get_link(wotan_stats_glm_result *h);
+
+WOTAN_API int32_t wotan_stats_glm_result_get_intercept(wotan_stats_glm_result *h);
+
+WOTAN_API int32_t wotan_stats_glm_result_get_use_t(wotan_stats_glm_result *h);
+
+/* The number of elements of names. */
+WOTAN_API int64_t wotan_stats_glm_result_count_names(wotan_stats_glm_result *h);
+
+/* "Intercept" first, then the predictors */
+WOTAN_API int64_t wotan_stats_glm_result_get_names(wotan_stats_glm_result *h, int64_t i, char *out_buf, int64_t buf_len);
+
+WOTAN_API const double *wotan_stats_glm_result_get_params(wotan_stats_glm_result *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_stats_glm_result_get_std_errors(wotan_stats_glm_result *h, int64_t *out_len);
+
+/* params / std_errors: z, or t with use_t */
+WOTAN_API const double *wotan_stats_glm_result_get_statistics(wotan_stats_glm_result *h, int64_t *out_len);
+
+/* two-sided */
+WOTAN_API const double *wotan_stats_glm_result_get_p_values(wotan_stats_glm_result *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_stats_glm_result_get_ci_low(wotan_stats_glm_result *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_stats_glm_result_get_ci_high(wotan_stats_glm_result *h, int64_t *out_len);
+
+/* covariance of the parameters, p x p row-major, scaled (see glm_set_robust_cov) */
+WOTAN_API const double *wotan_stats_glm_result_get_cov(wotan_stats_glm_result *h, int64_t *out_len);
+
+/* .Model, or the sandwich set by glm_set_robust_cov */
+WOTAN_API wotan_stats_cov_type wotan_stats_glm_result_get_cov_type(wotan_stats_glm_result *h);
+
+/* groups of a Cluster covariance (t statistics on clusters - 1 df) */
+WOTAN_API int64_t wotan_stats_glm_result_get_clusters(wotan_stats_glm_result *h);
+
+/* mu of every observation (proportions for Binomial) */
+WOTAN_API const double *wotan_stats_glm_result_get_fitted(wotan_stats_glm_result *h, int64_t *out_len);
+
+/* eta = X beta + offset */
+WOTAN_API const double *wotan_stats_glm_result_get_linear_predictor(wotan_stats_glm_result *h, int64_t *out_len);
+
+WOTAN_API int64_t wotan_stats_glm_result_get_n(wotan_stats_glm_result *h);
+
+/* parameters besides the intercept */
+WOTAN_API double wotan_stats_glm_result_get_df_model(wotan_stats_glm_result *h);
+
+/* n - parameters */
+WOTAN_API double wotan_stats_glm_result_get_df_resid(wotan_stats_glm_result *h);
+
+WOTAN_API double wotan_stats_glm_result_get_deviance(wotan_stats_glm_result *h);
+
+/* deviance of the intercept-only model (with the offset) */
+WOTAN_API double wotan_stats_glm_result_get_null_deviance(wotan_stats_glm_result *h);
+
+WOTAN_API double wotan_stats_glm_result_get_pearson_chi2(wotan_stats_glm_result *h);
+
+/* dispersion: pearson_chi2 / df_resid for Gaussian, Gamma, Inverse_Gaussian; 1 otherwise */
+WOTAN_API double wotan_stats_glm_result_get_scale(wotan_stats_glm_result *h);
+
+WOTAN_API double wotan_stats_glm_result_get_log_likelihood(wotan_stats_glm_result *h);
+
+/* -2 llf + 2 k, k the parameters (+1 for an estimated scale or alpha, as R) */
+WOTAN_API double wotan_stats_glm_result_get_aic(wotan_stats_glm_result *h);
+
+/* -2 llf + k ln n */
+WOTAN_API double wotan_stats_glm_result_get_bic(wotan_stats_glm_result *h);
+
+/* Negative_Binomial's alpha (estimated or given); 0 otherwise */
+WOTAN_API double wotan_stats_glm_result_get_alpha(wotan_stats_glm_result *h);
+
+WOTAN_API int64_t wotan_stats_glm_result_get_iterations(wotan_stats_glm_result *h);
+
+WOTAN_API int32_t wotan_stats_glm_result_get_converged(wotan_stats_glm_result *h);
+
+/* A handle: read it with the wotan_stats_model_prediction_get_... functions, free it with wotan_stats_model_prediction_free. */
+typedef struct wotan_stats_model_prediction wotan_stats_model_prediction;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_stats_model_prediction_free(wotan_stats_model_prediction *h);
+
+/* the mean response */
+WOTAN_API const double *wotan_stats_model_prediction_get_fit(wotan_stats_model_prediction *h, int64_t *out_len);
+
+/* its standard error (delta method) */
+WOTAN_API const double *wotan_stats_model_prediction_get_se_fit(wotan_stats_model_prediction *h, int64_t *out_len);
+
+/* glm_prediction: the linear predictor; nil for nls */
+WOTAN_API const double *wotan_stats_model_prediction_get_linear(wotan_stats_model_prediction *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_stats_model_prediction_get_se_linear(wotan_stats_model_prediction *h, int64_t *out_len);
+
+/* the interval; nil with interval None */
+WOTAN_API const double *wotan_stats_model_prediction_get_low(wotan_stats_model_prediction *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_stats_model_prediction_get_high(wotan_stats_model_prediction *h, int64_t *out_len);
+
+/* degrees of freedom of the t quantile of the intervals (Inf: normal quantile) */
+WOTAN_API double wotan_stats_model_prediction_get_df(wotan_stats_model_prediction *h);
+
+/* σ: √dispersion of a GLM, the residual standard error of nls */
+WOTAN_API double wotan_stats_model_prediction_get_residual_scale(wotan_stats_model_prediction *h);
+
+/* A handle: read it with the wotan_stats_glmm_result_get_... functions, free it with wotan_stats_glmm_result_free. */
+typedef struct wotan_stats_glmm_result wotan_stats_glmm_result;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_stats_glmm_result_free(wotan_stats_glmm_result *h);
+
+WOTAN_API wotan_stats_family wotan_stats_glmm_result_get_family(wotan_stats_glmm_result *h);
+
+/* never .Default */
+WOTAN_API wotan_stats_link wotan_stats_glmm_result_get_link(wotan_stats_glmm_result *h);
+
+/* 1 for Laplace */
+WOTAN_API int64_t wotan_stats_glmm_result_get_n_agq(wotan_stats_glmm_result *h);
+
+WOTAN_API int32_t wotan_stats_glmm_result_get_intercept(wotan_stats_glmm_result *h);
+
+WOTAN_API int32_t wotan_stats_glmm_result_get_random_intercept(wotan_stats_glmm_result *h);
+
+/* The number of elements of names. */
+WOTAN_API int64_t wotan_stats_glmm_result_count_names(wotan_stats_glmm_result *h);
+
+/* fixed effects: "Intercept" first, then the predictors */
+WOTAN_API int64_t wotan_stats_glmm_result_get_names(wotan_stats_glmm_result *h, int64_t i, char *out_buf, int64_t buf_len);
+
+/* beta */
+WOTAN_API const double *wotan_stats_glmm_result_get_params(wotan_stats_glmm_result *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_stats_glmm_result_get_std_errors(wotan_stats_glmm_result *h, int64_t *out_len);
+
+/* z = params / std_errors */
+WOTAN_API const double *wotan_stats_glmm_result_get_statistics(wotan_stats_glmm_result *h, int64_t *out_len);
+
+/* two-sided, normal */
+WOTAN_API const double *wotan_stats_glmm_result_get_p_values(wotan_stats_glmm_result *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_stats_glmm_result_get_ci_low(wotan_stats_glmm_result *h, int64_t *out_len);
+
+/* Wald intervals */
+WOTAN_API const double *wotan_stats_glmm_result_get_ci_high(wotan_stats_glmm_result *h, int64_t *out_len);
+
+/* covariance of beta, p x p row-major: the beta block of 2 H⁻¹, H the Hessian of the deviance in (theta, beta) (lme4's vcov) */
+WOTAN_API const double *wotan_stats_glmm_result_get_cov(wotan_stats_glmm_result *h, int64_t *out_len);
+
+/* The number of elements of random_names. */
+WOTAN_API int64_t wotan_stats_glmm_result_count_random_names(wotan_stats_glmm_result *h);
+
+/* the random effects: "Intercept" (unless left out), then the slope columns */
+WOTAN_API int64_t wotan_stats_glmm_result_get_random_names(wotan_stats_glmm_result *h, int64_t i, char *out_buf, int64_t buf_len);
+
+/* Psi = Lambda Lambdaᵀ, q x q row-major */
+WOTAN_API const double *wotan_stats_glmm_result_get_cov_random(wotan_stats_glmm_result *h, int64_t *out_len);
+
+/* Lambda's lower triangle by columns, diagonal >= 0 (lme4's theta) */
+WOTAN_API const double *wotan_stats_glmm_result_get_theta(wotan_stats_glmm_result *h, int64_t *out_len);
+
+/* the groups in sorted order (codes 0, 1, ... for glmm_from_df) */
+WOTAN_API const int64_t *wotan_stats_glmm_result_get_group_ids(wotan_stats_glmm_result *h, int64_t *out_len);
+
+/* The number of elements of group_names. */
+WOTAN_API int64_t wotan_stats_glmm_result_count_group_names(wotan_stats_glmm_result *h);
+
+WOTAN_API int64_t wotan_stats_glmm_result_get_group_names(wotan_stats_glmm_result *h, int64_t i, char *out_buf, int64_t buf_len);
+
+/* conditional modes b = Lambda û, one row of q values per group (lme4's ranef) */
+WOTAN_API const double *wotan_stats_glmm_result_get_random_effects(wotan_stats_glmm_result *h, int64_t *out_len);
+
+/* mu of every observation with its group's random effects, in input order (proportions for Binomial) */
+WOTAN_API const double *wotan_stats_glmm_result_get_fitted(wotan_stats_glmm_result *h, int64_t *out_len);
+
+/* eta = X beta + Z b + offset */
+WOTAN_API const double *wotan_stats_glmm_result_get_linear_predictor(wotan_stats_glmm_result *h, int64_t *out_len);
+
+WOTAN_API int64_t wotan_stats_glmm_result_get_n(wotan_stats_glmm_result *h);
+
+WOTAN_API int64_t wotan_stats_glmm_result_get_n_groups(wotan_stats_glmm_result *h);
+
+/* the approximate log-likelihood, with the binomial and Poisson constants (lme4's logLik) */
+WOTAN_API double wotan_stats_glmm_result_get_log_likelihood(wotan_stats_glmm_result *h);
+
+/* -2 log_likelihood */
+WOTAN_API double wotan_stats_glmm_result_get_deviance(wotan_stats_glmm_result *h);
+
+/* deviance + 2 k, k = p + q (q + 1) / 2 */
+WOTAN_API double wotan_stats_glmm_result_get_aic(wotan_stats_glmm_result *h);
+
+/* deviance + k ln n */
+WOTAN_API double wotan_stats_glmm_result_get_bic(wotan_stats_glmm_result *h);
+
+/* L-BFGS and Newton iterations */
+WOTAN_API int64_t wotan_stats_glmm_result_get_iterations(wotan_stats_glmm_result *h);
+
+WOTAN_API int32_t wotan_stats_glmm_result_get_converged(wotan_stats_glmm_result *h);
+
+/* A handle: read it with the wotan_stats_hclust_result_get_... functions, free it with wotan_stats_hclust_result_free. */
+typedef struct wotan_stats_hclust_result wotan_stats_hclust_result;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_stats_hclust_result_free(wotan_stats_hclust_result *h);
+
+/* (n-1) x 2 row-major, R's convention: -i is observation i (1-based), +k the cluster of merge k (1-based) */
+WOTAN_API const int64_t *wotan_stats_hclust_result_get_merge(wotan_stats_hclust_result *h, int64_t *out_len);
+
+/* n-1 merge heights */
+WOTAN_API const double *wotan_stats_hclust_result_get_height(wotan_stats_hclust_result *h, int64_t *out_len);
+
+/* the observations (0-based) in dendrogram order (R's order - 1) */
+WOTAN_API const int64_t *wotan_stats_hclust_result_get_order(wotan_stats_hclust_result *h, int64_t *out_len);
+
+WOTAN_API int64_t wotan_stats_hclust_result_get_n(wotan_stats_hclust_result *h);
+
+WOTAN_API wotan_stats_linkage wotan_stats_hclust_result_get_method(wotan_stats_hclust_result *h);
+
+/*
+ * Result of a Hotelling T² test. estimate, ci_low and ci_high have one
+ * entry per variable and are freed with hotelling_destroy.
+ * A handle: read it with the wotan_stats_hotelling_result_get_... functions, free it with wotan_stats_hotelling_result_free.
+ */
+typedef struct wotan_stats_hotelling_result wotan_stats_hotelling_result;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_stats_hotelling_result_free(wotan_stats_hotelling_result *h);
+
+/* Hotelling's T² */
+WOTAN_API double wotan_stats_hotelling_result_get_t2(wotan_stats_hotelling_result *h);
+
+/* T² scaled to the F distribution */
+WOTAN_API double wotan_stats_hotelling_result_get_statistic(wotan_stats_hotelling_result *h);
+
+/* degrees of freedom of the F reference */
+WOTAN_API double wotan_stats_hotelling_result_get_df1(wotan_stats_hotelling_result *h);
+
+/* degrees of freedom of the F reference */
+WOTAN_API double wotan_stats_hotelling_result_get_df2(wotan_stats_hotelling_result *h);
+
+WOTAN_API double wotan_stats_hotelling_result_get_p_value(wotan_stats_hotelling_result *h);
+
+/* the mean vector, or the difference of means x - y */
+WOTAN_API const double *wotan_stats_hotelling_result_get_estimate(wotan_stats_hotelling_result *h, int64_t *out_len);
+
+/* simultaneous confidence intervals for the estimate, */
+WOTAN_API const double *wotan_stats_hotelling_result_get_ci_low(wotan_stats_hotelling_result *h, int64_t *out_len);
+
+/* jointly at the requested level */
+WOTAN_API const double *wotan_stats_hotelling_result_get_ci_high(wotan_stats_hotelling_result *h, int64_t *out_len);
+
+/* A handle: read it with the wotan_stats_nls_result_get_... functions, free it with wotan_stats_nls_result_free. */
+typedef struct wotan_stats_nls_result wotan_stats_nls_result;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_stats_nls_result_free(wotan_stats_nls_result *h);
+
+/* The number of elements of names. */
+WOTAN_API int64_t wotan_stats_nls_result_count_names(wotan_stats_nls_result *h);
+
+WOTAN_API int64_t wotan_stats_nls_result_get_names(wotan_stats_nls_result *h, int64_t i, char *out_buf, int64_t buf_len);
+
+WOTAN_API const double *wotan_stats_nls_result_get_params(wotan_stats_nls_result *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_stats_nls_result_get_std_errors(wotan_stats_nls_result *h, int64_t *out_len);
+
+/* t = params / std_errors */
+WOTAN_API const double *wotan_stats_nls_result_get_statistics(wotan_stats_nls_result *h, int64_t *out_len);
+
+/* two-sided, t with df_resid */
+WOTAN_API const double *wotan_stats_nls_result_get_p_values(wotan_stats_nls_result *h, int64_t *out_len);
+
+/* Wald intervals params ± t std_errors (see nls_profile_intervals) */
+WOTAN_API const double *wotan_stats_nls_result_get_ci_low(wotan_stats_nls_result *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_stats_nls_result_get_ci_high(wotan_stats_nls_result *h, int64_t *out_len);
+
+/* σ² (Jᵀ W J)⁻¹, p x p row-major (see nls_set_robust_cov) */
+WOTAN_API const double *wotan_stats_nls_result_get_cov(wotan_stats_nls_result *h, int64_t *out_len);
+
+/* .Model, or the sandwich set by nls_set_robust_cov */
+WOTAN_API wotan_stats_cov_type wotan_stats_nls_result_get_cov_type(wotan_stats_nls_result *h);
+
+/* groups of a Cluster covariance (t statistics on clusters - 1 df) */
+WOTAN_API int64_t wotan_stats_nls_result_get_clusters(wotan_stats_nls_result *h);
+
+WOTAN_API const double *wotan_stats_nls_result_get_fitted(wotan_stats_nls_result *h, int64_t *out_len);
+
+/* y - fitted (unweighted) */
+WOTAN_API const double *wotan_stats_nls_result_get_residuals(wotan_stats_nls_result *h, int64_t *out_len);
+
+/* observations with positive weight */
+WOTAN_API int64_t wotan_stats_nls_result_get_n(wotan_stats_nls_result *h);
+
+/* n - p */
+WOTAN_API double wotan_stats_nls_result_get_df_resid(wotan_stats_nls_result *h);
+
+/* Σ w (y - fitted)² */
+WOTAN_API double wotan_stats_nls_result_get_rss(wotan_stats_nls_result *h);
+
+/* √(rss / df_resid): the residual standard error */
+WOTAN_API double wotan_stats_nls_result_get_sigma(wotan_stats_nls_result *h);
+
+/* with σ² estimated (R's logLik.nls) */
+WOTAN_API double wotan_stats_nls_result_get_log_likelihood(wotan_stats_nls_result *h);
+
+/* -2 llf + 2 (p + 1) */
+WOTAN_API double wotan_stats_nls_result_get_aic(wotan_stats_nls_result *h);
+
+WOTAN_API double wotan_stats_nls_result_get_bic(wotan_stats_nls_result *h);
+
+/* relative offset at the solution (R's "achieved convergence tolerance") */
+WOTAN_API double wotan_stats_nls_result_get_convergence(wotan_stats_nls_result *h);
+
+/* level of ci_low / ci_high */
+WOTAN_API double wotan_stats_nls_result_get_confidence(wotan_stats_nls_result *h);
+
+/* trust-region + Gauss-Newton iterations */
+WOTAN_API int64_t wotan_stats_nls_result_get_iterations(wotan_stats_nls_result *h);
+
+/* relative offset <= 1e-6 (R's default stops at 1e-5) */
+WOTAN_API int32_t wotan_stats_nls_result_get_converged(wotan_stats_nls_result *h);
+
+WOTAN_API const double *wotan_stats_nls_result_get_y(wotan_stats_nls_result *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_stats_nls_result_get_weights(wotan_stats_nls_result *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_stats_nls_result_get_lower(wotan_stats_nls_result *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_stats_nls_result_get_upper(wotan_stats_nls_result *h, int64_t *out_len);
+
+/* A handle: read it with the wotan_stats_term_table_get_... functions, free it with wotan_stats_term_table_free. */
+typedef struct wotan_stats_term_table wotan_stats_term_table;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_stats_term_table_free(wotan_stats_term_table *h);
+
+/* The number of elements of rows. */
+WOTAN_API int64_t wotan_stats_term_table_count_rows(wotan_stats_term_table *h);
+
+WOTAN_API int64_t wotan_stats_term_table_get_rows_term(wotan_stats_term_table *h, int64_t i, char *out_buf, int64_t buf_len);
+
+/* coefficients removed (added); NaN for <none> */
+WOTAN_API double wotan_stats_term_table_get_rows_df(wotan_stats_term_table *h, int64_t i);
+
+WOTAN_API double wotan_stats_term_table_get_rows_deviance(wotan_stats_term_table *h, int64_t i);
+
+/* R's approximation for the refit (see glm_drop1) */
+WOTAN_API double wotan_stats_term_table_get_rows_aic(wotan_stats_term_table *h, int64_t i);
+
+/* LRT or F (NaN without a test and for <none>) */
+WOTAN_API double wotan_stats_term_table_get_rows_statistic(wotan_stats_term_table *h, int64_t i);
+
+WOTAN_API double wotan_stats_term_table_get_rows_p_value(wotan_stats_term_table *h, int64_t i);
+
+/*
+ * Influence measures of every observation (R's influence.measures and the
+ * functions around it). n x p matrices are row-major: row i is
+ * observation i, column j parameter j (in the order of the fit's names).
+ * A measure that divides by 1 - hat = 0 is NaN.
+ * A handle: read it with the wotan_stats_glm_influence_result_get_... functions, free it with wotan_stats_glm_influence_result_free.
+ */
+typedef struct wotan_stats_glm_influence_result wotan_stats_glm_influence_result;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_stats_glm_influence_result_free(wotan_stats_glm_influence_result *h);
+
+WOTAN_API int64_t wotan_stats_glm_influence_result_get_n(wotan_stats_glm_influence_result *h);
+
+WOTAN_API int64_t wotan_stats_glm_influence_result_get_p(wotan_stats_glm_influence_result *h);
+
+/* leverages: the diagonal of the hat matrix of √W X */
+WOTAN_API const double *wotan_stats_glm_influence_result_get_hat(wotan_stats_glm_influence_result *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_stats_glm_influence_result_get_residuals_pearson(wotan_stats_glm_influence_result *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_stats_glm_influence_result_get_residuals_deviance(wotan_stats_glm_influence_result *h, int64_t *out_len);
+
+/* Pearson residual / (σ √(1 - hat)), σ² the dispersion (R's rstandard) */
+WOTAN_API const double *wotan_stats_glm_influence_result_get_std_pearson(wotan_stats_glm_influence_result *h, int64_t *out_len);
+
+/* deviance residual / (σ √(1 - hat)) */
+WOTAN_API const double *wotan_stats_glm_influence_result_get_std_deviance(wotan_stats_glm_influence_result *h, int64_t *out_len);
+
+/* studentized residuals (R's rstudent): std_pearson for Binomial and Poisson, else Pearson / (σ_(i) √(1 - hat)) */
+WOTAN_API const double *wotan_stats_glm_influence_result_get_student(wotan_stats_glm_influence_result *h, int64_t *out_len);
+
+/* Pearson residual / (1 - hat); for a linear model the leave-one-out prediction error (PRESS residual) */
+WOTAN_API const double *wotan_stats_glm_influence_result_get_predictive(wotan_stats_glm_influence_result *h, int64_t *out_len);
+
+/* σ_(i): σ without observation i (R's lm.influence sigma) */
+WOTAN_API const double *wotan_stats_glm_influence_result_get_sigma(wotan_stats_glm_influence_result *h, int64_t *out_len);
+
+/* (Pearson / (1 - hat))² hat / (dispersion p) */
+WOTAN_API const double *wotan_stats_glm_influence_result_get_cooks_distance(wotan_stats_glm_influence_result *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_stats_glm_influence_result_get_dffits(wotan_stats_glm_influence_result *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_stats_glm_influence_result_get_covratio(wotan_stats_glm_influence_result *h, int64_t *out_len);
+
+/* n x p: change of the coefficients when observation i is left out (one-step for non-Gaussian) */
+WOTAN_API const double *wotan_stats_glm_influence_result_get_dfbeta(wotan_stats_glm_influence_result *h, int64_t *out_len);
+
+/* n x p: dfbeta scaled by its standard error */
+WOTAN_API const double *wotan_stats_glm_influence_result_get_dfbetas(wotan_stats_glm_influence_result *h, int64_t *out_len);
+
+/*
+ * Generalized variance inflation factors of the terms of a GLM fit (R
+ * car's vif): from the correlation matrix R of the coefficients without
+ * the intercept, GVIF = det R₁₁ det R₂₂ / det R for the coefficients of a
+ * term (R₁₁) against the others (R₂₂). A term is one predictor, or all
+ * "name[T.label]" indicator columns of a String predictor of glm_from_df.
+ * For one-column terms GVIF is the usual VIF. gvif_adjusted =
+ * GVIF^(1 / (2 df)) is comparable across terms of different df.
+ * A handle: read it with the wotan_stats_vif_result_get_... functions, free it with wotan_stats_vif_result_free.
+ */
+typedef struct wotan_stats_vif_result wotan_stats_vif_result;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_stats_vif_result_free(wotan_stats_vif_result *h);
+
+/* The number of elements of terms. */
+WOTAN_API int64_t wotan_stats_vif_result_count_terms(wotan_stats_vif_result *h);
+
+WOTAN_API int64_t wotan_stats_vif_result_get_terms(wotan_stats_vif_result *h, int64_t i, char *out_buf, int64_t buf_len);
+
+WOTAN_API const double *wotan_stats_vif_result_get_gvif(wotan_stats_vif_result *h, int64_t *out_len);
+
+WOTAN_API const int64_t *wotan_stats_vif_result_get_df(wotan_stats_vif_result *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_stats_vif_result_get_gvif_adjusted(wotan_stats_vif_result *h, int64_t *out_len);
+
+/*
+ * A univariate kernel density estimate. Free it with kde_destroy.
+ * A handle: read it with the wotan_stats_kde_result_get_... functions, free it with wotan_stats_kde_result_free.
+ */
+typedef struct wotan_stats_kde_result wotan_stats_kde_result;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_stats_kde_result_free(wotan_stats_kde_result *h);
+
+/* the data, sorted; values of weight 0 are left out */
+WOTAN_API const double *wotan_stats_kde_result_get_x(wotan_stats_kde_result *h, int64_t *out_len);
+
+/* normalised weights in the order of x; nil when all are equal */
+WOTAN_API const double *wotan_stats_kde_result_get_weights(wotan_stats_kde_result *h, int64_t *out_len);
+
+WOTAN_API wotan_stats_kernel wotan_stats_kde_result_get_kernel(wotan_stats_kde_result *h);
+
+/* standard deviation of the kernel, adjust included */
+WOTAN_API double wotan_stats_kde_result_get_bandwidth(wotan_stats_kde_result *h);
+
+/*
+ * A multivariate Gaussian kernel density estimate, scipy's gaussian_kde.
+ * Free it with gaussian_kde_destroy.
+ * A handle: read it with the wotan_stats_gaussian_kde_result_get_... functions, free it with wotan_stats_gaussian_kde_result_free.
+ */
+typedef struct wotan_stats_gaussian_kde_result wotan_stats_gaussian_kde_result;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_stats_gaussian_kde_result_free(wotan_stats_gaussian_kde_result *h);
+
+/* dimension */
+WOTAN_API int64_t wotan_stats_gaussian_kde_result_get_d(wotan_stats_gaussian_kde_result *h);
+
+/* observations */
+WOTAN_API int64_t wotan_stats_gaussian_kde_result_get_n(wotan_stats_gaussian_kde_result *h);
+
+/* the data, n x d row-major */
+WOTAN_API const double *wotan_stats_gaussian_kde_result_get_points(wotan_stats_gaussian_kde_result *h, int64_t *out_len);
+
+/* normalised weights; nil when all are equal */
+WOTAN_API const double *wotan_stats_gaussian_kde_result_get_weights(wotan_stats_gaussian_kde_result *h, int64_t *out_len);
+
+/* effective number of observations, 1 / Σ w² */
+WOTAN_API double wotan_stats_gaussian_kde_result_get_neff(wotan_stats_gaussian_kde_result *h);
+
+/* bandwidth factor */
+WOTAN_API double wotan_stats_gaussian_kde_result_get_factor(wotan_stats_gaussian_kde_result *h);
+
+/* covariance of the kernel, d x d: data covariance x factor² */
+WOTAN_API const double *wotan_stats_gaussian_kde_result_get_covariance(wotan_stats_gaussian_kde_result *h, int64_t *out_len);
+
+/* A handle: read it with the wotan_stats_lda_result_get_... functions, free it with wotan_stats_lda_result_free. */
+typedef struct wotan_stats_lda_result wotan_stats_lda_result;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_stats_lda_result_free(wotan_stats_lda_result *h);
+
+/* per group, in level order */
+WOTAN_API const double *wotan_stats_lda_result_get_prior(wotan_stats_lda_result *h, int64_t *out_len);
+
+/* observations per group */
+WOTAN_API const int64_t *wotan_stats_lda_result_get_counts(wotan_stats_lda_result *h, int64_t *out_len);
+
+/* g x p row-major group means */
+WOTAN_API const double *wotan_stats_lda_result_get_means(wotan_stats_lda_result *h, int64_t *out_len);
+
+/* p x r row-major: the linear discriminants (R's scaling) */
+WOTAN_API const double *wotan_stats_lda_result_get_scaling(wotan_stats_lda_result *h, int64_t *out_len);
+
+/* r singular values: between- to within-group standard deviations */
+WOTAN_API const double *wotan_stats_lda_result_get_svd(wotan_stats_lda_result *h, int64_t *out_len);
+
+/* svd² / Σ svd² (R's "proportion of trace") */
+WOTAN_API const double *wotan_stats_lda_result_get_proportion(wotan_stats_lda_result *h, int64_t *out_len);
+
+/* the group codes in order (lda), nil from lda_from_df */
+WOTAN_API const int64_t *wotan_stats_lda_result_get_levels(wotan_stats_lda_result *h, int64_t *out_len);
+
+/* The number of elements of labels. */
+WOTAN_API int64_t wotan_stats_lda_result_count_labels(wotan_stats_lda_result *h);
+
+/* the group labels in order (lda_from_df), nil from lda */
+WOTAN_API int64_t wotan_stats_lda_result_get_labels(wotan_stats_lda_result *h, int64_t i, char *out_buf, int64_t buf_len);
+
+WOTAN_API int64_t wotan_stats_lda_result_get_n_obs(wotan_stats_lda_result *h);
+
+WOTAN_API int64_t wotan_stats_lda_result_get_n_vars(wotan_stats_lda_result *h);
+
+WOTAN_API int64_t wotan_stats_lda_result_get_n_groups(wotan_stats_lda_result *h);
+
+/* r, the number of discriminants */
+WOTAN_API int64_t wotan_stats_lda_result_get_rank(wotan_stats_lda_result *h);
+
+/* A handle: read it with the wotan_stats_lda_prediction_get_... functions, free it with wotan_stats_lda_prediction_free. */
+typedef struct wotan_stats_lda_prediction wotan_stats_lda_prediction;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_stats_lda_prediction_free(wotan_stats_lda_prediction *h);
+
+/* index of the predicted group (into levels / labels), the most probable */
+WOTAN_API const int64_t *wotan_stats_lda_prediction_get_class(wotan_stats_lda_prediction *h, int64_t *out_len);
+
+/* n x g row-major posterior probabilities */
+WOTAN_API const double *wotan_stats_lda_prediction_get_posterior(wotan_stats_lda_prediction *h, int64_t *out_len);
+
+/* n x dimen row-major discriminant scores (R's x) */
+WOTAN_API const double *wotan_stats_lda_prediction_get_scores(wotan_stats_lda_prediction *h, int64_t *out_len);
+
+WOTAN_API int64_t wotan_stats_lda_prediction_get_dimen(wotan_stats_lda_prediction *h);
+
+/*
+ * Result of trim_and_fill. The slices are owned by the result
+ * (trim_fill_destroy).
+ * A handle: read it with the wotan_stats_trim_fill_result_get_... functions, free it with wotan_stats_trim_fill_result_free.
+ */
+typedef struct wotan_stats_trim_fill_result wotan_stats_trim_fill_result;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_stats_trim_fill_result_free(wotan_stats_trim_fill_result *h);
+
+/* estimated number of missing studies */
+WOTAN_API int64_t wotan_stats_trim_fill_result_get_k0(wotan_stats_trim_fill_result *h);
+
+WOTAN_API double wotan_stats_trim_fill_result_get_k0_se(wotan_stats_trim_fill_result *h);
+
+/* R0 only: p-value of k0 (NaN otherwise) */
+WOTAN_API double wotan_stats_trim_fill_result_get_k0_p(wotan_stats_trim_fill_result *h);
+
+/* Left or Right */
+WOTAN_API wotan_stats_trim_fill_side wotan_stats_trim_fill_result_get_side(wotan_stats_trim_fill_result *h);
+
+/* the meta-analysis with the filled studies (the original one when k0 = 0) */
+WOTAN_API wotan_status wotan_stats_trim_fill_result_get_result(wotan_stats_trim_fill_result *h, wotan_stats_meta_result *out);
+
+/* the k0 imputed studies */
+WOTAN_API const double *wotan_stats_trim_fill_result_get_filled_yi(wotan_stats_trim_fill_result *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_stats_trim_fill_result_get_filled_vi(wotan_stats_trim_fill_result *h, int64_t *out_len);
+
+/*
+ * Result of meta_regression; the slices are owned by the result
+ * (meta_regression_destroy).
+ * A handle: read it with the wotan_stats_meta_regression_result_get_... functions, free it with wotan_stats_meta_regression_result_free.
+ */
+typedef struct wotan_stats_meta_regression_result wotan_stats_meta_regression_result;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_stats_meta_regression_result_free(wotan_stats_meta_regression_result *h);
+
+/* The number of elements of names. */
+WOTAN_API int64_t wotan_stats_meta_regression_result_count_names(wotan_stats_meta_regression_result *h);
+
+/* "Intercept" first (unless no_intercept), then the moderators */
+WOTAN_API int64_t wotan_stats_meta_regression_result_get_names(
+    wotan_stats_meta_regression_result *h,
+    int64_t i,
+    char *out_buf,
+    int64_t buf_len);
+
+WOTAN_API const double *wotan_stats_meta_regression_result_get_coefficients(wotan_stats_meta_regression_result *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_stats_meta_regression_result_get_std_errors(wotan_stats_meta_regression_result *h, int64_t *out_len);
+
+/* z, or t with df degrees of freedom (Knapp-Hartung) */
+WOTAN_API const double *wotan_stats_meta_regression_result_get_statistics(wotan_stats_meta_regression_result *h, int64_t *out_len);
+
+/* two-sided */
+WOTAN_API const double *wotan_stats_meta_regression_result_get_p_values(wotan_stats_meta_regression_result *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_stats_meta_regression_result_get_ci_low(wotan_stats_meta_regression_result *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_stats_meta_regression_result_get_ci_high(wotan_stats_meta_regression_result *h, int64_t *out_len);
+
+/* covariance of the coefficients, p x p row-major */
+WOTAN_API const double *wotan_stats_meta_regression_result_get_cov(wotan_stats_meta_regression_result *h, int64_t *out_len);
+
+/* k - p with Knapp-Hartung, 0 for z */
+WOTAN_API double wotan_stats_meta_regression_result_get_df(wotan_stats_meta_regression_result *h);
+
+/* residual heterogeneity (0 for the fixed-effect model) */
+WOTAN_API double wotan_stats_meta_regression_result_get_tau2(wotan_stats_meta_regression_result *h);
+
+WOTAN_API double wotan_stats_meta_regression_result_get_tau2_se(wotan_stats_meta_regression_result *h);
+
+/* Q-profile interval; NaN for the fixed-effect model */
+WOTAN_API double wotan_stats_meta_regression_result_get_tau2_ci_low(wotan_stats_meta_regression_result *h);
+
+WOTAN_API double wotan_stats_meta_regression_result_get_tau2_ci_high(wotan_stats_meta_regression_result *h);
+
+/* residual heterogeneity over the total variability, in % */
+WOTAN_API double wotan_stats_meta_regression_result_get_i2(wotan_stats_meta_regression_result *h);
+
+WOTAN_API double wotan_stats_meta_regression_result_get_h2(wotan_stats_meta_regression_result *h);
+
+/* % of τ² explained by the moderators; NaN without intercept or moderators */
+WOTAN_API double wotan_stats_meta_regression_result_get_r2(wotan_stats_meta_regression_result *h);
+
+/* test of residual heterogeneity (weights 1/vi) */
+WOTAN_API double wotan_stats_meta_regression_result_get_qe(wotan_stats_meta_regression_result *h);
+
+/* k - p */
+WOTAN_API double wotan_stats_meta_regression_result_get_qe_df(wotan_stats_meta_regression_result *h);
+
+WOTAN_API double wotan_stats_meta_regression_result_get_qe_p_value(wotan_stats_meta_regression_result *h);
+
+/* omnibus test of the moderators: chi-squared, or F with Knapp-Hartung */
+WOTAN_API double wotan_stats_meta_regression_result_get_qm(wotan_stats_meta_regression_result *h);
+
+/* number of coefficients tested */
+WOTAN_API double wotan_stats_meta_regression_result_get_qm_df(wotan_stats_meta_regression_result *h);
+
+/* k - p for the F test, 0 for chi-squared */
+WOTAN_API double wotan_stats_meta_regression_result_get_qm_df2(wotan_stats_meta_regression_result *h);
+
+WOTAN_API double wotan_stats_meta_regression_result_get_qm_p_value(wotan_stats_meta_regression_result *h);
+
+WOTAN_API int64_t wotan_stats_meta_regression_result_get_k(wotan_stats_meta_regression_result *h);
+
+WOTAN_API int32_t wotan_stats_meta_regression_result_get_intercept(wotan_stats_meta_regression_result *h);
+
+WOTAN_API int32_t wotan_stats_meta_regression_result_get_knapp_hartung(wotan_stats_meta_regression_result *h);
+
+WOTAN_API double wotan_stats_meta_regression_result_get_confidence(wotan_stats_meta_regression_result *h);
+
+/*
+ * Separate meta-analyses within subgroups and the test for subgroup
+ * differences: Cochran's Q of the subgroup estimates with weights 1/SE²,
+ * on G - 1 degrees of freedom (each subgroup with its own τ²). For a common
+ * τ², use meta_regression with the subgroup as a String moderator.
+ * A handle: read it with the wotan_stats_meta_subgroup_result_get_... functions, free it with wotan_stats_meta_subgroup_result_free.
+ */
+typedef struct wotan_stats_meta_subgroup_result wotan_stats_meta_subgroup_result;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_stats_meta_subgroup_result_free(wotan_stats_meta_subgroup_result *h);
+
+/* The number of elements of labels. */
+WOTAN_API int64_t wotan_stats_meta_subgroup_result_count_labels(wotan_stats_meta_subgroup_result *h);
+
+/* sorted */
+WOTAN_API int64_t wotan_stats_meta_subgroup_result_get_labels(
+    wotan_stats_meta_subgroup_result *h,
+    int64_t i,
+    char *out_buf,
+    int64_t buf_len);
+
+/* The number of elements of results. */
+WOTAN_API int64_t wotan_stats_meta_subgroup_result_count_results(wotan_stats_meta_subgroup_result *h);
+
+/* one per label */
+WOTAN_API wotan_status wotan_stats_meta_subgroup_result_get_results(
+    wotan_stats_meta_subgroup_result *h,
+    int64_t i,
+    wotan_stats_meta_result *out);
+
+WOTAN_API double wotan_stats_meta_subgroup_result_get_q_between(wotan_stats_meta_subgroup_result *h);
+
+WOTAN_API double wotan_stats_meta_subgroup_result_get_q_between_df(wotan_stats_meta_subgroup_result *h);
+
+WOTAN_API double wotan_stats_meta_subgroup_result_get_q_between_p_value(wotan_stats_meta_subgroup_result *h);
+
+/* A handle: read it with the wotan_stats_mixed_result_get_... functions, free it with wotan_stats_mixed_result_free. */
+typedef struct wotan_stats_mixed_result wotan_stats_mixed_result;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_stats_mixed_result_free(wotan_stats_mixed_result *h);
+
+WOTAN_API wotan_stats_mixed_method wotan_stats_mixed_result_get_method(wotan_stats_mixed_result *h);
+
+WOTAN_API int32_t wotan_stats_mixed_result_get_intercept(wotan_stats_mixed_result *h);
+
+WOTAN_API int32_t wotan_stats_mixed_result_get_random_intercept(wotan_stats_mixed_result *h);
+
+/* The number of elements of names. */
+WOTAN_API int64_t wotan_stats_mixed_result_count_names(wotan_stats_mixed_result *h);
+
+/* fixed effects: "Intercept" first, then the predictors */
+WOTAN_API int64_t wotan_stats_mixed_result_get_names(wotan_stats_mixed_result *h, int64_t i, char *out_buf, int64_t buf_len);
+
+/* beta */
+WOTAN_API const double *wotan_stats_mixed_result_get_params(wotan_stats_mixed_result *h, int64_t *out_len);
+
+/* sqrt of the diagonal of cov */
+WOTAN_API const double *wotan_stats_mixed_result_get_std_errors(wotan_stats_mixed_result *h, int64_t *out_len);
+
+/* z = params / std_errors */
+WOTAN_API const double *wotan_stats_mixed_result_get_statistics(wotan_stats_mixed_result *h, int64_t *out_len);
+
+/* two-sided, normal */
+WOTAN_API const double *wotan_stats_mixed_result_get_p_values(wotan_stats_mixed_result *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_stats_mixed_result_get_ci_low(wotan_stats_mixed_result *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_stats_mixed_result_get_ci_high(wotan_stats_mixed_result *h, int64_t *out_len);
+
+/* sigma² (Xᵀ V⁻¹ X)⁻¹ at the estimated variances, p x p row-major (lme4's vcov) */
+WOTAN_API const double *wotan_stats_mixed_result_get_cov(wotan_stats_mixed_result *h, int64_t *out_len);
+
+/* The number of elements of random_names. */
+WOTAN_API int64_t wotan_stats_mixed_result_count_random_names(wotan_stats_mixed_result *h);
+
+/* the random effects: "Intercept" (unless left out), then the slope columns */
+WOTAN_API int64_t wotan_stats_mixed_result_get_random_names(wotan_stats_mixed_result *h, int64_t i, char *out_buf, int64_t buf_len);
+
+/* Psi, the covariance of the random effects, q x q row-major */
+WOTAN_API const double *wotan_stats_mixed_result_get_cov_random(wotan_stats_mixed_result *h, int64_t *out_len);
+
+/* sigma², the residual variance */
+WOTAN_API double wotan_stats_mixed_result_get_scale(wotan_stats_mixed_result *h);
+
+/* Lambda's lower triangle by columns (lme4's theta), Psi = scale Lambda Lambdaᵀ */
+WOTAN_API const double *wotan_stats_mixed_result_get_theta(wotan_stats_mixed_result *h, int64_t *out_len);
+
+/* the groups in sorted order (codes 0, 1, ... for mixed_from_df) */
+WOTAN_API const int64_t *wotan_stats_mixed_result_get_group_ids(wotan_stats_mixed_result *h, int64_t *out_len);
+
+/* The number of elements of group_names. */
+WOTAN_API int64_t wotan_stats_mixed_result_count_group_names(wotan_stats_mixed_result *h);
+
+/* the groups as text (the labels of the group column for mixed_from_df) */
+WOTAN_API int64_t wotan_stats_mixed_result_get_group_names(wotan_stats_mixed_result *h, int64_t i, char *out_buf, int64_t buf_len);
+
+/* the predicted random effects (BLUPs), one row of q values per group, in group_ids order */
+WOTAN_API const double *wotan_stats_mixed_result_get_random_effects(wotan_stats_mixed_result *h, int64_t *out_len);
+
+/* X beta + Z b of every observation, in input order */
+WOTAN_API const double *wotan_stats_mixed_result_get_fitted(wotan_stats_mixed_result *h, int64_t *out_len);
+
+WOTAN_API int64_t wotan_stats_mixed_result_get_n(wotan_stats_mixed_result *h);
+
+WOTAN_API int64_t wotan_stats_mixed_result_get_n_groups(wotan_stats_mixed_result *h);
+
+/* the REML or ML log-likelihood at the estimate */
+WOTAN_API double wotan_stats_mixed_result_get_log_likelihood(wotan_stats_mixed_result *h);
+
+/* -2 llf + 2 k, k = p + q(q+1)/2 + 1 (as lme4, also for REML) */
+WOTAN_API double wotan_stats_mixed_result_get_aic(wotan_stats_mixed_result *h);
+
+/* -2 llf + k ln n */
+WOTAN_API double wotan_stats_mixed_result_get_bic(wotan_stats_mixed_result *h);
+
+WOTAN_API int64_t wotan_stats_mixed_result_get_iterations(wotan_stats_mixed_result *h);
+
+WOTAN_API int32_t wotan_stats_mixed_result_get_converged(wotan_stats_mixed_result *h);
+
+/* A handle: read it with the wotan_stats_mnlogit_result_get_... functions, free it with wotan_stats_mnlogit_result_free. */
+typedef struct wotan_stats_mnlogit_result wotan_stats_mnlogit_result;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_stats_mnlogit_result_free(wotan_stats_mnlogit_result *h);
+
+/* K, the number of categories */
+WOTAN_API int64_t wotan_stats_mnlogit_result_get_levels(wotan_stats_mnlogit_result *h);
+
+/* The number of elements of categories. */
+WOTAN_API int64_t wotan_stats_mnlogit_result_count_categories(wotan_stats_mnlogit_result *h);
+
+/* their labels; categories[0] is the baseline */
+WOTAN_API int64_t wotan_stats_mnlogit_result_get_categories(
+    wotan_stats_mnlogit_result *h,
+    int64_t i,
+    char *out_buf,
+    int64_t buf_len);
+
+/* The number of elements of names. */
+WOTAN_API int64_t wotan_stats_mnlogit_result_count_names(wotan_stats_mnlogit_result *h);
+
+/* "Intercept" first, then the predictors (p names) */
+WOTAN_API int64_t wotan_stats_mnlogit_result_get_names(
+    wotan_stats_mnlogit_result *h,
+    int64_t i,
+    char *out_buf,
+    int64_t buf_len);
+
+/* (K - 1) x p row-major: row k - 1 holds beta_k of category k */
+WOTAN_API const double *wotan_stats_mnlogit_result_get_params(wotan_stats_mnlogit_result *h, int64_t *out_len);
+
+/* same layout */
+WOTAN_API const double *wotan_stats_mnlogit_result_get_std_errors(wotan_stats_mnlogit_result *h, int64_t *out_len);
+
+/* params / std_errors, compared with the standard normal */
+WOTAN_API const double *wotan_stats_mnlogit_result_get_statistics(wotan_stats_mnlogit_result *h, int64_t *out_len);
+
+/* two-sided */
+WOTAN_API const double *wotan_stats_mnlogit_result_get_p_values(wotan_stats_mnlogit_result *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_stats_mnlogit_result_get_ci_low(wotan_stats_mnlogit_result *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_stats_mnlogit_result_get_ci_high(wotan_stats_mnlogit_result *h, int64_t *out_len);
+
+/* ((K - 1) p) square, row-major, in the order of params */
+WOTAN_API const double *wotan_stats_mnlogit_result_get_cov(wotan_stats_mnlogit_result *h, int64_t *out_len);
+
+/* n x K row-major: P(Y = k) of each observation */
+WOTAN_API const double *wotan_stats_mnlogit_result_get_fitted(wotan_stats_mnlogit_result *h, int64_t *out_len);
+
+/* observations (rows) */
+WOTAN_API int64_t wotan_stats_mnlogit_result_get_n(wotan_stats_mnlogit_result *h);
+
+/* sum of the weights */
+WOTAN_API double wotan_stats_mnlogit_result_get_nobs(wotan_stats_mnlogit_result *h);
+
+/* (K - 1) times the predictors besides the intercept */
+WOTAN_API double wotan_stats_mnlogit_result_get_df_model(wotan_stats_mnlogit_result *h);
+
+/* nobs - (K - 1) p */
+WOTAN_API double wotan_stats_mnlogit_result_get_df_resid(wotan_stats_mnlogit_result *h);
+
+WOTAN_API double wotan_stats_mnlogit_result_get_log_likelihood(wotan_stats_mnlogit_result *h);
+
+/* the intercept-only model (category proportions) */
+WOTAN_API double wotan_stats_mnlogit_result_get_null_log_likelihood(wotan_stats_mnlogit_result *h);
+
+/* 2 (llf - llf_null), chi-squared with df_model degrees of freedom */
+WOTAN_API double wotan_stats_mnlogit_result_get_lr_statistic(wotan_stats_mnlogit_result *h);
+
+WOTAN_API double wotan_stats_mnlogit_result_get_lr_p_value(wotan_stats_mnlogit_result *h);
+
+/* McFadden's 1 - llf / llf_null */
+WOTAN_API double wotan_stats_mnlogit_result_get_pseudo_r2(wotan_stats_mnlogit_result *h);
+
+WOTAN_API double wotan_stats_mnlogit_result_get_aic(wotan_stats_mnlogit_result *h);
+
+/* with log(nobs) */
+WOTAN_API double wotan_stats_mnlogit_result_get_bic(wotan_stats_mnlogit_result *h);
+
+WOTAN_API int64_t wotan_stats_mnlogit_result_get_iterations(wotan_stats_mnlogit_result *h);
+
+/* false when the maximum is at infinity (separation) */
+WOTAN_API int32_t wotan_stats_mnlogit_result_get_converged(wotan_stats_mnlogit_result *h);
+
+/* A handle: read it with the wotan_stats_step_result_get_... functions, free it with wotan_stats_step_result_free. */
+typedef struct wotan_stats_step_result wotan_stats_step_result;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_stats_step_result_free(wotan_stats_step_result *h);
+
+/* The number of elements of path. */
+WOTAN_API int64_t wotan_stats_step_result_count_path(wotan_stats_step_result *h);
+
+/* "" for the start, "- term" or "+ term" */
+WOTAN_API int64_t wotan_stats_step_result_get_path_change(wotan_stats_step_result *h, int64_t i, char *out_buf, int64_t buf_len);
+
+/* change of residual df (NaN at the start) */
+WOTAN_API double wotan_stats_step_result_get_path_df(wotan_stats_step_result *h, int64_t i);
+
+/* |change of deviance| (NaN at the start) */
+WOTAN_API double wotan_stats_step_result_get_path_deviance(wotan_stats_step_result *h, int64_t i);
+
+WOTAN_API double wotan_stats_step_result_get_path_residual_df(wotan_stats_step_result *h, int64_t i);
+
+WOTAN_API double wotan_stats_step_result_get_path_residual_deviance(wotan_stats_step_result *h, int64_t i);
+
+/* glm_extract_aic of the model, with k */
+WOTAN_API double wotan_stats_step_result_get_path_aic(wotan_stats_step_result *h, int64_t i);
+
+/* A handle: read it with the wotan_stats_polr_result_get_... functions, free it with wotan_stats_polr_result_free. */
+typedef struct wotan_stats_polr_result wotan_stats_polr_result;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_stats_polr_result_free(wotan_stats_polr_result *h);
+
+WOTAN_API wotan_stats_ordinal_link wotan_stats_polr_result_get_link(wotan_stats_polr_result *h);
+
+/* K, the number of categories */
+WOTAN_API int64_t wotan_stats_polr_result_get_levels(wotan_stats_polr_result *h);
+
+/* The number of elements of names. */
+WOTAN_API int64_t wotan_stats_polr_result_count_names(wotan_stats_polr_result *h);
+
+/* the predictors, then the thresholds "a|b" */
+WOTAN_API int64_t wotan_stats_polr_result_get_names(wotan_stats_polr_result *h, int64_t i, char *out_buf, int64_t buf_len);
+
+/* beta (len(x) values), then the K - 1 thresholds zeta */
+WOTAN_API const double *wotan_stats_polr_result_get_params(wotan_stats_polr_result *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_stats_polr_result_get_std_errors(wotan_stats_polr_result *h, int64_t *out_len);
+
+/* params / std_errors, compared with the standard normal */
+WOTAN_API const double *wotan_stats_polr_result_get_statistics(wotan_stats_polr_result *h, int64_t *out_len);
+
+/* two-sided */
+WOTAN_API const double *wotan_stats_polr_result_get_p_values(wotan_stats_polr_result *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_stats_polr_result_get_ci_low(wotan_stats_polr_result *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_stats_polr_result_get_ci_high(wotan_stats_polr_result *h, int64_t *out_len);
+
+/* (p + K - 1) square, row-major, inverse observed information */
+WOTAN_API const double *wotan_stats_polr_result_get_cov(wotan_stats_polr_result *h, int64_t *out_len);
+
+/* n x K row-major: P(Y = k) of each observation */
+WOTAN_API const double *wotan_stats_polr_result_get_fitted(wotan_stats_polr_result *h, int64_t *out_len);
+
+/* x beta + offset */
+WOTAN_API const double *wotan_stats_polr_result_get_linear_predictor(wotan_stats_polr_result *h, int64_t *out_len);
+
+/* observations (rows) */
+WOTAN_API int64_t wotan_stats_polr_result_get_n(wotan_stats_polr_result *h);
+
+/* sum of the weights */
+WOTAN_API double wotan_stats_polr_result_get_nobs(wotan_stats_polr_result *h);
+
+/* nobs - p - (K - 1) */
+WOTAN_API double wotan_stats_polr_result_get_df_resid(wotan_stats_polr_result *h);
+
+WOTAN_API double wotan_stats_polr_result_get_log_likelihood(wotan_stats_polr_result *h);
+
+/* -2 log_likelihood */
+WOTAN_API double wotan_stats_polr_result_get_deviance(wotan_stats_polr_result *h);
+
+WOTAN_API double wotan_stats_polr_result_get_aic(wotan_stats_polr_result *h);
+
+/* with log(nobs) */
+WOTAN_API double wotan_stats_polr_result_get_bic(wotan_stats_polr_result *h);
+
+/* thresholds only (with the offset) */
+WOTAN_API double wotan_stats_polr_result_get_null_log_likelihood(wotan_stats_polr_result *h);
+
+/* 2 (llf - llf_null), chi-squared with p degrees of freedom */
+WOTAN_API double wotan_stats_polr_result_get_lr_statistic(wotan_stats_polr_result *h);
+
+WOTAN_API double wotan_stats_polr_result_get_lr_p_value(wotan_stats_polr_result *h);
+
+WOTAN_API int64_t wotan_stats_polr_result_get_iterations(wotan_stats_polr_result *h);
+
+/* false when the maximum is at infinity (separation) */
+WOTAN_API int32_t wotan_stats_polr_result_get_converged(wotan_stats_polr_result *h);
+
+/* A handle: read it with the wotan_stats_games_howell_result_get_... functions, free it with wotan_stats_games_howell_result_free. */
+typedef struct wotan_stats_games_howell_result wotan_stats_games_howell_result;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_stats_games_howell_result_free(wotan_stats_games_howell_result *h);
+
+/* The number of elements of pairs. */
+WOTAN_API int64_t wotan_stats_games_howell_result_count_pairs(wotan_stats_games_howell_result *h);
+
+/* (0,1), (0,2), ..., (1,2), ... */
+WOTAN_API wotan_status wotan_stats_games_howell_result_get_pairs(
+    wotan_stats_games_howell_result *h,
+    int64_t i,
+    wotan_stats_games_howell_pair *out);
+
+/* A handle: read it with the wotan_stats_dunnett_result_get_... functions, free it with wotan_stats_dunnett_result_free. */
+typedef struct wotan_stats_dunnett_result wotan_stats_dunnett_result;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_stats_dunnett_result_free(wotan_stats_dunnett_result *h);
+
+/* The number of elements of comparisons. */
+WOTAN_API int64_t wotan_stats_dunnett_result_count_comparisons(wotan_stats_dunnett_result *h);
+
+/* in the order of the treatment groups */
+WOTAN_API wotan_status wotan_stats_dunnett_result_get_comparisons(
+    wotan_stats_dunnett_result *h,
+    int64_t i,
+    wotan_stats_dunnett_comparison *out);
+
+WOTAN_API int64_t wotan_stats_dunnett_result_get_control(wotan_stats_dunnett_result *h);
+
+/* N - k */
+WOTAN_API double wotan_stats_dunnett_result_get_df(wotan_stats_dunnett_result *h);
+
+/* pooled within-group variance */
+WOTAN_API double wotan_stats_dunnett_result_get_mse(wotan_stats_dunnett_result *h);
+
+/* the multivariate t quantile used for the intervals */
+WOTAN_API double wotan_stats_dunnett_result_get_critical(wotan_stats_dunnett_result *h);
+
+/* A handle: read it with the wotan_stats_pot_result_get_... functions, free it with wotan_stats_pot_result_free. */
+typedef struct wotan_stats_pot_result wotan_stats_pot_result;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_stats_pot_result_free(wotan_stats_pot_result *h);
+
+WOTAN_API double wotan_stats_pot_result_get_threshold(wotan_stats_pot_result *h);
+
+/* the values fitted: the exceedances, or the cluster peaks */
+WOTAN_API const double *wotan_stats_pot_result_get_peaks(wotan_stats_pot_result *h, int64_t *out_len);
+
+/* their indices in x */
+WOTAN_API const int64_t *wotan_stats_pot_result_get_peak_index(wotan_stats_pot_result *h, int64_t *out_len);
+
+/* observations */
+WOTAN_API int64_t wotan_stats_pot_result_get_n(wotan_stats_pot_result *h);
+
+/* values above the threshold */
+WOTAN_API int64_t wotan_stats_pot_result_get_n_exceed(wotan_stats_pot_result *h);
+
+/* values fitted (clusters when declustered) */
+WOTAN_API int64_t wotan_stats_pot_result_get_n_peaks(wotan_stats_pot_result *h);
+
+WOTAN_API int64_t wotan_stats_pot_result_get_run_length(wotan_stats_pot_result *h);
+
+/* n_peaks / n: peaks per observation (ζ_u, or ζ_u θ when declustered) */
+WOTAN_API double wotan_stats_pot_result_get_rate(wotan_stats_pot_result *h);
+
+/* sqrt(rate (1 - rate) / n) */
+WOTAN_API double wotan_stats_pot_result_get_rate_se(wotan_stats_pot_result *h);
+
+/* runs estimate n_peaks / n_exceed (1 without declustering) */
+WOTAN_API double wotan_stats_pot_result_get_extremal_index(wotan_stats_pot_result *h);
+
+WOTAN_API double wotan_stats_pot_result_get_block_size(wotan_stats_pot_result *h);
+
+/* A handle: read it with the wotan_stats_pca_result_get_... functions, free it with wotan_stats_pca_result_free. */
+typedef struct wotan_stats_pca_result wotan_stats_pca_result;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_stats_pca_result_free(wotan_stats_pca_result *h);
+
+/* standard deviations of all min(n, p) components, decreasing (R's sdev) */
+WOTAN_API const double *wotan_stats_pca_result_get_sdev(wotan_stats_pca_result *h, int64_t *out_len);
+
+/* share of the total variance per component (summary's "Proportion of Variance") */
+WOTAN_API const double *wotan_stats_pca_result_get_proportion(wotan_stats_pca_result *h, int64_t *out_len);
+
+/* the running sum of proportion (for a scree plot) */
+WOTAN_API const double *wotan_stats_pca_result_get_cumulative(wotan_stats_pca_result *h, int64_t *out_len);
+
+/* p x k row-major: column j is component j (R's rotation) */
+WOTAN_API const double *wotan_stats_pca_result_get_loadings(wotan_stats_pca_result *h, int64_t *out_len);
+
+/* n x k row-major (R's x); nil from pca_from_cov */
+WOTAN_API const double *wotan_stats_pca_result_get_scores(wotan_stats_pca_result *h, int64_t *out_len);
+
+/* the subtracted means (nil with no_center and from pca_from_cov) */
+WOTAN_API const double *wotan_stats_pca_result_get_center(wotan_stats_pca_result *h, int64_t *out_len);
+
+/* the divisors (nil without scale) */
+WOTAN_API const double *wotan_stats_pca_result_get_scale(wotan_stats_pca_result *h, int64_t *out_len);
+
+/* rows used (0 from pca_from_cov) */
+WOTAN_API int64_t wotan_stats_pca_result_get_n_obs(wotan_stats_pca_result *h);
+
+/* p */
+WOTAN_API int64_t wotan_stats_pca_result_get_n_vars(wotan_stats_pca_result *h);
+
+/* k, the columns of loadings and scores */
+WOTAN_API int64_t wotan_stats_pca_result_get_n_components(wotan_stats_pca_result *h);
+
+/* A handle: read it with the wotan_stats_quantreg_result_get_... functions, free it with wotan_stats_quantreg_result_free. */
+typedef struct wotan_stats_quantreg_result wotan_stats_quantreg_result;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_stats_quantreg_result_free(wotan_stats_quantreg_result *h);
+
+WOTAN_API double wotan_stats_quantreg_result_get_tau(wotan_stats_quantreg_result *h);
+
+WOTAN_API wotan_stats_quantreg_se wotan_stats_quantreg_result_get_se(wotan_stats_quantreg_result *h);
+
+WOTAN_API int32_t wotan_stats_quantreg_result_get_intercept(wotan_stats_quantreg_result *h);
+
+/* The number of elements of names. */
+WOTAN_API int64_t wotan_stats_quantreg_result_count_names(wotan_stats_quantreg_result *h);
+
+/* "Intercept" first, then the predictors */
+WOTAN_API int64_t wotan_stats_quantreg_result_get_names(
+    wotan_stats_quantreg_result *h,
+    int64_t i,
+    char *out_buf,
+    int64_t buf_len);
+
+WOTAN_API const double *wotan_stats_quantreg_result_get_params(wotan_stats_quantreg_result *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_stats_quantreg_result_get_std_errors(wotan_stats_quantreg_result *h, int64_t *out_len);
+
+/* params / std_errors, t with df_resid degrees of freedom */
+WOTAN_API const double *wotan_stats_quantreg_result_get_statistics(wotan_stats_quantreg_result *h, int64_t *out_len);
+
+/* two-sided */
+WOTAN_API const double *wotan_stats_quantreg_result_get_p_values(wotan_stats_quantreg_result *h, int64_t *out_len);
+
+/* params -+ t quantile * std_errors */
+WOTAN_API const double *wotan_stats_quantreg_result_get_ci_low(wotan_stats_quantreg_result *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_stats_quantreg_result_get_ci_high(wotan_stats_quantreg_result *h, int64_t *out_len);
+
+/* covariance of the parameters, p x p row-major */
+WOTAN_API const double *wotan_stats_quantreg_result_get_cov(wotan_stats_quantreg_result *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_stats_quantreg_result_get_fitted(wotan_stats_quantreg_result *h, int64_t *out_len);
+
+/* y - fitted (without weights) */
+WOTAN_API const double *wotan_stats_quantreg_result_get_residuals(wotan_stats_quantreg_result *h, int64_t *out_len);
+
+/* the p observations the fit passes through */
+WOTAN_API const int64_t *wotan_stats_quantreg_result_get_basis(wotan_stats_quantreg_result *h, int64_t *out_len);
+
+WOTAN_API int64_t wotan_stats_quantreg_result_get_n(wotan_stats_quantreg_result *h);
+
+/* n - parameters */
+WOTAN_API double wotan_stats_quantreg_result_get_df_resid(wotan_stats_quantreg_result *h);
+
+/* sum w_i rho_tau(residual_i), the minimum */
+WOTAN_API double wotan_stats_quantreg_result_get_objective(wotan_stats_quantreg_result *h);
+
+/* the minimum of the intercept-only model */
+WOTAN_API double wotan_stats_quantreg_result_get_objective_null(wotan_stats_quantreg_result *h);
+
+/* 1 - objective / objective_null (Koenker and Machado's R1) */
+WOTAN_API double wotan_stats_quantreg_result_get_pseudo_r2(wotan_stats_quantreg_result *h);
+
+/* h of the sparsity estimate (a quantile distance for Nid, Iid; a residual distance for Ker) */
+WOTAN_API double wotan_stats_quantreg_result_get_bandwidth(wotan_stats_quantreg_result *h);
+
+/* Iid: estimated 1 / f(F^-1(tau)); NaN otherwise */
+WOTAN_API double wotan_stats_quantreg_result_get_sparsity(wotan_stats_quantreg_result *h);
+
+/* false when other coefficients give the same minimum */
+WOTAN_API int32_t wotan_stats_quantreg_result_get_unique(wotan_stats_quantreg_result *h);
+
+/* simplex steps of the fit */
+WOTAN_API int64_t wotan_stats_quantreg_result_get_iterations(wotan_stats_quantreg_result *h);
+
+/* A handle: read it with the wotan_stats_alpha_result_get_... functions, free it with wotan_stats_alpha_result_free. */
+typedef struct wotan_stats_alpha_result wotan_stats_alpha_result;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_stats_alpha_result_free(wotan_stats_alpha_result *h);
+
+/* k/(k-1) (1 - tr C / sum C), C the item covariance matrix */
+WOTAN_API double wotan_stats_alpha_result_get_raw_alpha(wotan_stats_alpha_result *h);
+
+/* the same on the correlation matrix R */
+WOTAN_API double wotan_stats_alpha_result_get_std_alpha(wotan_stats_alpha_result *h);
+
+/* Guttman's lambda 6: 1 - Σ(1 - smc) / sum R */
+WOTAN_API double wotan_stats_alpha_result_get_g6(wotan_stats_alpha_result *h);
+
+/* mean inter-item correlation */
+WOTAN_API double wotan_stats_alpha_result_get_average_r(wotan_stats_alpha_result *h);
+
+/* k r̄ / (1 - r̄) */
+WOTAN_API double wotan_stats_alpha_result_get_signal_noise(wotan_stats_alpha_result *h);
+
+/* asymptotic standard error of raw_alpha (Duhachek and Iacobucci 2004) */
+WOTAN_API double wotan_stats_alpha_result_get_ase(wotan_stats_alpha_result *h);
+
+/* median inter-item correlation */
+WOTAN_API double wotan_stats_alpha_result_get_median_r(wotan_stats_alpha_result *h);
+
+/* variance of the inter-item correlations */
+WOTAN_API double wotan_stats_alpha_result_get_var_r(wotan_stats_alpha_result *h);
+
+/* mean of the scale score (the item mean per subject, psych's default) */
+WOTAN_API double wotan_stats_alpha_result_get_mean(wotan_stats_alpha_result *h);
+
+/* its standard deviation */
+WOTAN_API double wotan_stats_alpha_result_get_sd(wotan_stats_alpha_result *h);
+
+/* Feldt's interval: 1 - (1 - alpha) F quantiles on (n - 1, (n - 1)(k - 1)) df */
+WOTAN_API double wotan_stats_alpha_result_get_feldt_low(wotan_stats_alpha_result *h);
+
+WOTAN_API double wotan_stats_alpha_result_get_feldt_high(wotan_stats_alpha_result *h);
+
+/* raw_alpha ∓ z ase */
+WOTAN_API double wotan_stats_alpha_result_get_duhachek_low(wotan_stats_alpha_result *h);
+
+WOTAN_API double wotan_stats_alpha_result_get_duhachek_high(wotan_stats_alpha_result *h);
+
+/* The number of elements of drop. */
+WOTAN_API int64_t wotan_stats_alpha_result_count_drop(wotan_stats_alpha_result *h);
+
+/* per item, the statistics without it (NaN with two items) */
+WOTAN_API wotan_status wotan_stats_alpha_result_get_drop(wotan_stats_alpha_result *h, int64_t i, wotan_stats_alpha_drop *out);
+
+/* The number of elements of items. */
+WOTAN_API int64_t wotan_stats_alpha_result_count_items(wotan_stats_alpha_result *h);
+
+WOTAN_API wotan_status wotan_stats_alpha_result_get_items(wotan_stats_alpha_result *h, int64_t i, wotan_stats_alpha_item *out);
+
+WOTAN_API int64_t wotan_stats_alpha_result_get_n_obs(wotan_stats_alpha_result *h);
+
+WOTAN_API int64_t wotan_stats_alpha_result_get_n_items(wotan_stats_alpha_result *h);
+
+/*
+ * McDonald's omega from a maximum-likelihood factor model (factanal) of
+ * the standardised items, with psych's omega definitions: the total
+ * variance of the unit-weighted sum is V = 1ᵀR1, and
+ *
+ *     omega_total = (V - Σ ψ_i) / V          (any number of factors)
+ *     omega_h     = (Σ λ_i)² / V              (one factor only)
+ *
+ * omega_total is the share of the sum's variance that is common to the
+ * items; it does not depend on the rotation. With one factor omega_h is
+ * the share due to that factor; it differs from omega_total by the
+ * residual correlations the factor leaves. psych's omega fits by minimum
+ * residual instead, so its values differ in about the third decimal.
+ * Reverse-keyed items must be reversed beforehand, as for alpha.
+ * A handle: read it with the wotan_stats_omega_result_get_... functions, free it with wotan_stats_omega_result_free.
+ */
+typedef struct wotan_stats_omega_result wotan_stats_omega_result;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_stats_omega_result_free(wotan_stats_omega_result *h);
+
+WOTAN_API double wotan_stats_omega_result_get_omega_total(wotan_stats_omega_result *h);
+
+/* NaN with more than one factor (that needs a Schmid-Leiman solution) */
+WOTAN_API double wotan_stats_omega_result_get_omega_h(wotan_stats_omega_result *h);
+
+/* p x k of the fit (varimax-rotated when k > 1) */
+WOTAN_API const double *wotan_stats_omega_result_get_loadings(wotan_stats_omega_result *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_stats_omega_result_get_uniquenesses(wotan_stats_omega_result *h, int64_t *out_len);
+
+WOTAN_API int64_t wotan_stats_omega_result_get_n_factors(wotan_stats_omega_result *h);
+
+WOTAN_API int64_t wotan_stats_omega_result_get_n_items(wotan_stats_omega_result *h);
+
+WOTAN_API int64_t wotan_stats_omega_result_get_n_obs(wotan_stats_omega_result *h);
+
+/* A handle: read it with the wotan_stats_rm_anova_result_get_... functions, free it with wotan_stats_rm_anova_result_free. */
+typedef struct wotan_stats_rm_anova_result wotan_stats_rm_anova_result;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_stats_rm_anova_result_free(wotan_stats_rm_anova_result *h);
+
+/* The number of elements of terms. */
+WOTAN_API int64_t wotan_stats_rm_anova_result_count_terms(wotan_stats_rm_anova_result *h);
+
+/* factor name, "a:b" for an interaction */
+WOTAN_API int64_t wotan_stats_rm_anova_result_get_terms_name(
+    wotan_stats_rm_anova_result *h,
+    int64_t i,
+    char *out_buf,
+    int64_t buf_len);
+
+/* numerator degrees of freedom */
+WOTAN_API double wotan_stats_rm_anova_result_get_terms_df(wotan_stats_rm_anova_result *h, int64_t i);
+
+/* denominator (error) degrees of freedom, df (subjects - 1) */
+WOTAN_API double wotan_stats_rm_anova_result_get_terms_df2(wotan_stats_rm_anova_result *h, int64_t i);
+
+WOTAN_API double wotan_stats_rm_anova_result_get_terms_sum_sq(wotan_stats_rm_anova_result *h, int64_t i);
+
+/* sum of squares of the term-by-subject interaction */
+WOTAN_API double wotan_stats_rm_anova_result_get_terms_sum_sq_error(wotan_stats_rm_anova_result *h, int64_t i);
+
+WOTAN_API double wotan_stats_rm_anova_result_get_terms_f(wotan_stats_rm_anova_result *h, int64_t i);
+
+/* assuming sphericity */
+WOTAN_API double wotan_stats_rm_anova_result_get_terms_p_value(wotan_stats_rm_anova_result *h, int64_t i);
+
+/* Greenhouse-Geisser epsilon, 1 / df ..= 1 */
+WOTAN_API double wotan_stats_rm_anova_result_get_terms_gg_epsilon(wotan_stats_rm_anova_result *h, int64_t i);
+
+/* Huynh-Feldt epsilon as computed; may exceed 1 */
+WOTAN_API double wotan_stats_rm_anova_result_get_terms_hf_epsilon(wotan_stats_rm_anova_result *h, int64_t i);
+
+/* p-value with both df scaled by gg_epsilon */
+WOTAN_API double wotan_stats_rm_anova_result_get_terms_p_gg(wotan_stats_rm_anova_result *h, int64_t i);
+
+/* with both df scaled by min(hf_epsilon, 1) */
+WOTAN_API double wotan_stats_rm_anova_result_get_terms_p_hf(wotan_stats_rm_anova_result *h, int64_t i);
+
+/* Mauchly's W; NaN for a 1-df term or too few subjects */
+WOTAN_API double wotan_stats_rm_anova_result_get_terms_mauchly_w(wotan_stats_rm_anova_result *h, int64_t i);
+
+/* p-value of Mauchly's test of sphericity */
+WOTAN_API double wotan_stats_rm_anova_result_get_terms_mauchly_p(wotan_stats_rm_anova_result *h, int64_t i);
+
+/* sum_sq / (sum_sq + sum_sq_error) */
+WOTAN_API double wotan_stats_rm_anova_result_get_terms_partial_eta_squared(wotan_stats_rm_anova_result *h, int64_t i);
+
+/* sum_sq / (sum_sq + all error sums incl. subjects) */
+WOTAN_API double wotan_stats_rm_anova_result_get_terms_generalized_eta_squared(wotan_stats_rm_anova_result *h, int64_t i);
+
+WOTAN_API int64_t wotan_stats_rm_anova_result_get_n_subjects(wotan_stats_rm_anova_result *h);
+
+/* sum of squares between the subjects */
+WOTAN_API double wotan_stats_rm_anova_result_get_ss_subjects(wotan_stats_rm_anova_result *h);
+
+/* A handle: read it with the wotan_stats_rlm_result_get_... functions, free it with wotan_stats_rlm_result_free. */
+typedef struct wotan_stats_rlm_result wotan_stats_rlm_result;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_stats_rlm_result_free(wotan_stats_rlm_result *h);
+
+WOTAN_API wotan_stats_rlm_norm wotan_stats_rlm_result_get_norm(wotan_stats_rlm_result *h);
+
+WOTAN_API wotan_stats_rlm_scale wotan_stats_rlm_result_get_scale_est(wotan_stats_rlm_result *h);
+
+WOTAN_API wotan_stats_rlm_cov wotan_stats_rlm_result_get_cov_type(wotan_stats_rlm_result *h);
+
+WOTAN_API int32_t wotan_stats_rlm_result_get_intercept(wotan_stats_rlm_result *h);
+
+/* The number of elements of names. */
+WOTAN_API int64_t wotan_stats_rlm_result_count_names(wotan_stats_rlm_result *h);
+
+/* "Intercept" first, then the predictors */
+WOTAN_API int64_t wotan_stats_rlm_result_get_names(wotan_stats_rlm_result *h, int64_t i, char *out_buf, int64_t buf_len);
+
+WOTAN_API const double *wotan_stats_rlm_result_get_params(wotan_stats_rlm_result *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_stats_rlm_result_get_std_errors(wotan_stats_rlm_result *h, int64_t *out_len);
+
+/* params / std_errors, compared with the standard normal (as statsmodels) */
+WOTAN_API const double *wotan_stats_rlm_result_get_statistics(wotan_stats_rlm_result *h, int64_t *out_len);
+
+/* two-sided */
+WOTAN_API const double *wotan_stats_rlm_result_get_p_values(wotan_stats_rlm_result *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_stats_rlm_result_get_ci_low(wotan_stats_rlm_result *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_stats_rlm_result_get_ci_high(wotan_stats_rlm_result *h, int64_t *out_len);
+
+/* p x p row-major */
+WOTAN_API const double *wotan_stats_rlm_result_get_cov(wotan_stats_rlm_result *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_stats_rlm_result_get_fitted(wotan_stats_rlm_result *h, int64_t *out_len);
+
+/* y - fitted */
+WOTAN_API const double *wotan_stats_rlm_result_get_residuals(wotan_stats_rlm_result *h, int64_t *out_len);
+
+/* the final weights psi(u) / u of the observations, u = residual / scale */
+WOTAN_API const double *wotan_stats_rlm_result_get_weights(wotan_stats_rlm_result *h, int64_t *out_len);
+
+WOTAN_API double wotan_stats_rlm_result_get_scale(wotan_stats_rlm_result *h);
+
+WOTAN_API int64_t wotan_stats_rlm_result_get_n(wotan_stats_rlm_result *h);
+
+/* n - parameters */
+WOTAN_API double wotan_stats_rlm_result_get_df_resid(wotan_stats_rlm_result *h);
+
+/* reweighting iterations */
+WOTAN_API int64_t wotan_stats_rlm_result_get_iterations(wotan_stats_rlm_result *h);
+
+WOTAN_API int32_t wotan_stats_rlm_result_get_converged(wotan_stats_rlm_result *h);
+
+/* A handle: read it with the wotan_stats_rotation_result_get_... functions, free it with wotan_stats_rotation_result_free. */
+typedef struct wotan_stats_rotation_result wotan_stats_rotation_result;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_stats_rotation_result_free(wotan_stats_rotation_result *h);
+
+/* p x k row-major, the rotated loadings */
+WOTAN_API const double *wotan_stats_rotation_result_get_loadings(wotan_stats_rotation_result *h, int64_t *out_len);
+
+/* k x k: loadings = input · rotation (R's rotmat) */
+WOTAN_API const double *wotan_stats_rotation_result_get_rotation(wotan_stats_rotation_result *h, int64_t *out_len);
+
+/* k x k correlations of the rotated factors (identity for an orthogonal rotation) */
+WOTAN_API const double *wotan_stats_rotation_result_get_phi(wotan_stats_rotation_result *h, int64_t *out_len);
+
+/* of the orthomax step */
+WOTAN_API int64_t wotan_stats_rotation_result_get_iterations(wotan_stats_rotation_result *h);
+
+/* the criterion settled within max_iter */
+WOTAN_API int32_t wotan_stats_rotation_result_get_converged(wotan_stats_rotation_result *h);
+
+/* A handle: read it with the wotan_stats_smooth_spline_result_get_... functions, free it with wotan_stats_smooth_spline_result_free. */
+typedef struct wotan_stats_smooth_spline_result wotan_stats_smooth_spline_result;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_stats_smooth_spline_result_free(wotan_stats_smooth_spline_result *h);
+
+/* the distinct x values (within tol), increasing */
+WOTAN_API const double *wotan_stats_smooth_spline_result_get_x(wotan_stats_smooth_spline_result *h, int64_t *out_len);
+
+/* the smooth at x */
+WOTAN_API const double *wotan_stats_smooth_spline_result_get_y(wotan_stats_smooth_spline_result *h, int64_t *out_len);
+
+/* summed weights at each distinct x */
+WOTAN_API const double *wotan_stats_smooth_spline_result_get_w(wotan_stats_smooth_spline_result *h, int64_t *out_len);
+
+/* weighted mean response at each distinct x */
+WOTAN_API const double *wotan_stats_smooth_spline_result_get_yin(wotan_stats_smooth_spline_result *h, int64_t *out_len);
+
+/* leverages at each distinct x (nil with criterion None) */
+WOTAN_API const double *wotan_stats_smooth_spline_result_get_lev(wotan_stats_smooth_spline_result *h, int64_t *out_len);
+
+/* the smooth at each input point, in input order */
+WOTAN_API const double *wotan_stats_smooth_spline_result_get_fitted(wotan_stats_smooth_spline_result *h, int64_t *out_len);
+
+/* y - fitted, in input order */
+WOTAN_API const double *wotan_stats_smooth_spline_result_get_residuals(wotan_stats_smooth_spline_result *h, int64_t *out_len);
+
+/* group[i] = index in x of input point i */
+WOTAN_API const int64_t *wotan_stats_smooth_spline_result_get_group(wotan_stats_smooth_spline_result *h, int64_t *out_len);
+
+/* number of input points */
+WOTAN_API int64_t wotan_stats_smooth_spline_result_get_n(wotan_stats_smooth_spline_result *h);
+
+/* equivalent degrees of freedom: the sum of the leverages (NaN with None) */
+WOTAN_API double wotan_stats_smooth_spline_result_get_df(wotan_stats_smooth_spline_result *h);
+
+/* NaN when lambda was given */
+WOTAN_API double wotan_stats_smooth_spline_result_get_spar(wotan_stats_smooth_spline_result *h);
+
+WOTAN_API double wotan_stats_smooth_spline_result_get_lambda(wotan_stats_smooth_spline_result *h);
+
+/* tr(XᵀWX) / tr(Ω) (NaN when lambda was given) */
+WOTAN_API double wotan_stats_smooth_spline_result_get_ratio(wotan_stats_smooth_spline_result *h);
+
+/* the criterion of the fit: GCV, CV, or 3 + (df target - df)² (R's crit) */
+WOTAN_API double wotan_stats_smooth_spline_result_get_crit(wotan_stats_smooth_spline_result *h);
+
+/* GCV or leave-one-out CV score on the input points (NaN with None) */
+WOTAN_API double wotan_stats_smooth_spline_result_get_cv_crit(wotan_stats_smooth_spline_result *h);
+
+/* sum w (yin - y)² */
+WOTAN_API double wotan_stats_smooth_spline_result_get_pen_crit(wotan_stats_smooth_spline_result *h);
+
+WOTAN_API double wotan_stats_smooth_spline_result_get_tol(wotan_stats_smooth_spline_result *h);
+
+WOTAN_API wotan_stats_smooth_spline_criterion wotan_stats_smooth_spline_result_get_criterion(wotan_stats_smooth_spline_result *h);
+
+/* spar was chosen to match options.df */
+WOTAN_API int32_t wotan_stats_smooth_spline_result_get_df_matched(wotan_stats_smooth_spline_result *h);
+
+/* of the spar search (0 when spar or lambda was given) */
+WOTAN_API int64_t wotan_stats_smooth_spline_result_get_iterations(wotan_stats_smooth_spline_result *h);
+
+/* the search ran into a λ too large to factor: y is mean(y), df 1 (R warns) */
+WOTAN_API int32_t wotan_stats_smooth_spline_result_get_flat(wotan_stats_smooth_spline_result *h);
+
+WOTAN_API int32_t wotan_stats_smooth_spline_result_get_no_weights(wotan_stats_smooth_spline_result *h);
+
+/* knot sequence on the [0, 1] scale (len(coef) + 4) */
+WOTAN_API const double *wotan_stats_smooth_spline_result_get_knots(wotan_stats_smooth_spline_result *h, int64_t *out_len);
+
+/* B-spline coefficients */
+WOTAN_API const double *wotan_stats_smooth_spline_result_get_coef(wotan_stats_smooth_spline_result *h, int64_t *out_len);
+
+/* x scaled as (x - min) / range */
+WOTAN_API double wotan_stats_smooth_spline_result_get_min(wotan_stats_smooth_spline_result *h);
+
+/* x scaled as (x - min) / range */
+WOTAN_API double wotan_stats_smooth_spline_result_get_range(wotan_stats_smooth_spline_result *h);
+
+/* A handle: read it with the wotan_stats_loess_result_get_... functions, free it with wotan_stats_loess_result_free. */
+typedef struct wotan_stats_loess_result wotan_stats_loess_result;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_stats_loess_result_free(wotan_stats_loess_result *h);
+
+WOTAN_API int64_t wotan_stats_loess_result_get_n(wotan_stats_loess_result *h);
+
+WOTAN_API int64_t wotan_stats_loess_result_get_d(wotan_stats_loess_result *h);
+
+/* The number of elements of names. */
+WOTAN_API int64_t wotan_stats_loess_result_count_names(wotan_stats_loess_result *h);
+
+WOTAN_API int64_t wotan_stats_loess_result_get_names(wotan_stats_loess_result *h, int64_t i, char *out_buf, int64_t buf_len);
+
+WOTAN_API double wotan_stats_loess_result_get_span(wotan_stats_loess_result *h);
+
+WOTAN_API wotan_stats_loess_degree wotan_stats_loess_result_get_degree(wotan_stats_loess_result *h);
+
+WOTAN_API wotan_stats_loess_family wotan_stats_loess_result_get_family(wotan_stats_loess_result *h);
+
+WOTAN_API wotan_stats_loess_surface wotan_stats_loess_result_get_surface(wotan_stats_loess_result *h);
+
+WOTAN_API wotan_stats_loess_statistics wotan_stats_loess_result_get_statistics(wotan_stats_loess_result *h);
+
+WOTAN_API wotan_stats_loess_trace_hat wotan_stats_loess_result_get_trace_hat_kind(wotan_stats_loess_result *h);
+
+WOTAN_API double wotan_stats_loess_result_get_cell(wotan_stats_loess_result *h);
+
+WOTAN_API int64_t wotan_stats_loess_result_get_iterations(wotan_stats_loess_result *h);
+
+WOTAN_API int32_t wotan_stats_loess_result_get_normalize(wotan_stats_loess_result *h);
+
+WOTAN_API const double *wotan_stats_loess_result_get_fitted(wotan_stats_loess_result *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_stats_loess_result_get_residuals(wotan_stats_loess_result *h, int64_t *out_len);
+
+/* final robustness weights (all 1 with Gaussian) */
+WOTAN_API const double *wotan_stats_loess_result_get_robust_weights(wotan_stats_loess_result *h, int64_t *out_len);
+
+/* equivalent number of parameters: one_delta + 2 trace_hat - n */
+WOTAN_API double wotan_stats_loess_result_get_enp(wotan_stats_loess_result *h);
+
+/* R's s: sqrt(weighted RSS / one_delta), pseudovalues with Symmetric */
+WOTAN_API double wotan_stats_loess_result_get_residual_scale(wotan_stats_loess_result *h);
+
+/* tr((I-L)'(I-L)), exact or approximated */
+WOTAN_API double wotan_stats_loess_result_get_one_delta(wotan_stats_loess_result *h);
+
+/* tr(((I-L)'(I-L))^2) */
+WOTAN_API double wotan_stats_loess_result_get_two_delta(wotan_stats_loess_result *h);
+
+/* tr(L) */
+WOTAN_API double wotan_stats_loess_result_get_trace_hat(wotan_stats_loess_result *h);
+
+/* per predictor: the trimmed sd used for normalising (1 otherwise) */
+WOTAN_API const double *wotan_stats_loess_result_get_divisor(wotan_stats_loess_result *h, int64_t *out_len);
+
+/* local fits that needed a pseudoinverse */
+WOTAN_API int64_t wotan_stats_loess_result_get_singular_fits(wotan_stats_loess_result *h);
+
+/*
+ * prediction at new points, with standard errors when asked
+ * A handle: read it with the wotan_stats_loess_prediction_get_... functions, free it with wotan_stats_loess_prediction_free.
+ */
+typedef struct wotan_stats_loess_prediction wotan_stats_loess_prediction;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_stats_loess_prediction_free(wotan_stats_loess_prediction *h);
+
+/* NaN outside the range of the data with surface Interpolate */
+WOTAN_API const double *wotan_stats_loess_prediction_get_fit(wotan_stats_loess_prediction *h, int64_t *out_len);
+
+/* nil without se */
+WOTAN_API const double *wotan_stats_loess_prediction_get_se(wotan_stats_loess_prediction *h, int64_t *out_len);
+
+/* fit -+ t quantile (df) * se */
+WOTAN_API const double *wotan_stats_loess_prediction_get_ci_low(wotan_stats_loess_prediction *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_stats_loess_prediction_get_ci_high(wotan_stats_loess_prediction *h, int64_t *out_len);
+
+/* one_delta^2 / two_delta */
+WOTAN_API double wotan_stats_loess_prediction_get_df(wotan_stats_loess_prediction *h);
+
+WOTAN_API double wotan_stats_loess_prediction_get_residual_scale(wotan_stats_loess_prediction *h);
+
+/* A handle: read it with the wotan_stats_spectrum_get_... functions, free it with wotan_stats_spectrum_free. */
+typedef struct wotan_stats_spectrum wotan_stats_spectrum;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_stats_spectrum_free(wotan_stats_spectrum *h);
+
+WOTAN_API const double *wotan_stats_spectrum_get_freq(wotan_stats_spectrum *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_stats_spectrum_get_spec(wotan_stats_spectrum *h, int64_t *out_len);
+
+/* equivalent degrees of freedom of each estimate (0 when unknown: AR, Welch) */
+WOTAN_API double wotan_stats_spectrum_get_df(wotan_stats_spectrum *h);
+
+/* R's bandwidth (standard deviation of the smoothing kernel) in frequency units */
+WOTAN_API double wotan_stats_spectrum_get_bandwidth(wotan_stats_spectrum *h);
+
+/* length after padding */
+WOTAN_API int64_t wotan_stats_spectrum_get_n_used(wotan_stats_spectrum *h);
+
+WOTAN_API int64_t wotan_stats_spectrum_get_n_orig(wotan_stats_spectrum *h);
+
+WOTAN_API double wotan_stats_spectrum_get_taper(wotan_stats_spectrum *h);
+
+/* weights k[0 .. m] of the symmetric smoother (spec_pgram with spans) */
+WOTAN_API const double *wotan_stats_spectrum_get_kernel(wotan_stats_spectrum *h, int64_t *out_len);
+
+WOTAN_API wotan_stats_spectrum_method wotan_stats_spectrum_get_method(wotan_stats_spectrum *h);
+
+/* A handle: read it with the wotan_stats_cross_spectrum_result_get_... functions, free it with wotan_stats_cross_spectrum_result_free. */
+typedef struct wotan_stats_cross_spectrum_result wotan_stats_cross_spectrum_result;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_stats_cross_spectrum_result_free(wotan_stats_cross_spectrum_result *h);
+
+WOTAN_API const double *wotan_stats_cross_spectrum_result_get_freq(wotan_stats_cross_spectrum_result *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_stats_cross_spectrum_result_get_spec_x(wotan_stats_cross_spectrum_result *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_stats_cross_spectrum_result_get_spec_y(wotan_stats_cross_spectrum_result *h, int64_t *out_len);
+
+/* squared coherency |f_xy|² / (f_x f_y), in [0, 1] (1 everywhere without smoothing) */
+WOTAN_API const double *wotan_stats_cross_spectrum_result_get_coherency(wotan_stats_cross_spectrum_result *h, int64_t *out_len);
+
+/* arg f_xy in (-π, π]: positive when x leads y */
+WOTAN_API const double *wotan_stats_cross_spectrum_result_get_phase(wotan_stats_cross_spectrum_result *h, int64_t *out_len);
+
+WOTAN_API double wotan_stats_cross_spectrum_result_get_df(wotan_stats_cross_spectrum_result *h);
+
+WOTAN_API double wotan_stats_cross_spectrum_result_get_bandwidth(wotan_stats_cross_spectrum_result *h);
+
+WOTAN_API int64_t wotan_stats_cross_spectrum_result_get_n_used(wotan_stats_cross_spectrum_result *h);
+
+WOTAN_API int64_t wotan_stats_cross_spectrum_result_get_n_orig(wotan_stats_cross_spectrum_result *h);
+
+/* A handle: read it with the wotan_stats_ar_result_get_... functions, free it with wotan_stats_ar_result_free. */
+typedef struct wotan_stats_ar_result wotan_stats_ar_result;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_stats_ar_result_free(wotan_stats_ar_result *h);
+
+WOTAN_API int64_t wotan_stats_ar_result_get_order(wotan_stats_ar_result *h);
+
+/* φ_1 .. φ_p of x_t - μ = Σ φ_j (x_{t-j} - μ) + e_t */
+WOTAN_API const double *wotan_stats_ar_result_get_coef(wotan_stats_ar_result *h, int64_t *out_len);
+
+/* innovations variance, times n / (n - (p + 1)) as R */
+WOTAN_API double wotan_stats_ar_result_get_var_pred(wotan_stats_ar_result *h);
+
+/* the mean removed (0 without demean) */
+WOTAN_API double wotan_stats_ar_result_get_x_mean(wotan_stats_ar_result *h);
+
+/* AIC of orders 0 .. order_max, minus their minimum */
+WOTAN_API const double *wotan_stats_ar_result_get_aic(wotan_stats_ar_result *h, int64_t *out_len);
+
+/* lags 1 .. order_max */
+WOTAN_API const double *wotan_stats_ar_result_get_partial_acf(wotan_stats_ar_result *h, int64_t *out_len);
+
+WOTAN_API int64_t wotan_stats_ar_result_get_order_max(wotan_stats_ar_result *h);
+
+WOTAN_API int64_t wotan_stats_ar_result_get_n(wotan_stats_ar_result *h);
+
+/*
+ * The Kaplan-Meier estimate, one row per distinct time (event or censoring)
+ * in increasing order. Rows where only censorings happen repeat the
+ * survival of the row before.
+ * A handle: read it with the wotan_stats_km_result_get_... functions, free it with wotan_stats_km_result_free.
+ */
+typedef struct wotan_stats_km_result wotan_stats_km_result;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_stats_km_result_free(wotan_stats_km_result *h);
+
+WOTAN_API const double *wotan_stats_km_result_get_time(wotan_stats_km_result *h, int64_t *out_len);
+
+/* subjects at risk just before the time */
+WOTAN_API const double *wotan_stats_km_result_get_n_at_risk(wotan_stats_km_result *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_stats_km_result_get_n_events(wotan_stats_km_result *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_stats_km_result_get_n_censored(wotan_stats_km_result *h, int64_t *out_len);
+
+/* S(t), the probability of no event up to and including t */
+WOTAN_API const double *wotan_stats_km_result_get_survival(wotan_stats_km_result *h, int64_t *out_len);
+
+/* Greenwood's standard error of S(t); NaN once S(t) = 0 */
+WOTAN_API const double *wotan_stats_km_result_get_std_error(wotan_stats_km_result *h, int64_t *out_len);
+
+/* NaN once S(t) = 0 */
+WOTAN_API const double *wotan_stats_km_result_get_ci_low(wotan_stats_km_result *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_stats_km_result_get_ci_high(wotan_stats_km_result *h, int64_t *out_len);
+
+/* subjects */
+WOTAN_API int64_t wotan_stats_km_result_get_n(wotan_stats_km_result *h);
+
+/* events in total */
+WOTAN_API int64_t wotan_stats_km_result_get_events(wotan_stats_km_result *h);
+
+/* median survival time; NaN if S never falls below 0.5 */
+WOTAN_API double wotan_stats_km_result_get_median(wotan_stats_km_result *h);
+
+/* confidence interval of the median (R's rule); NaN when not reached */
+WOTAN_API double wotan_stats_km_result_get_median_low(wotan_stats_km_result *h);
+
+WOTAN_API double wotan_stats_km_result_get_median_high(wotan_stats_km_result *h);
+
+WOTAN_API double wotan_stats_km_result_get_confidence(wotan_stats_km_result *h);
+
+WOTAN_API wotan_stats_km_conf_type wotan_stats_km_result_get_conf_type(wotan_stats_km_result *h);
+
+/*
+ * The cumulative hazard estimate, one row per distinct time (event or
+ * censoring) in increasing order, as R's survfit(stype = 2).
+ * A handle: read it with the wotan_stats_na_result_get_... functions, free it with wotan_stats_na_result_free.
+ */
+typedef struct wotan_stats_na_result wotan_stats_na_result;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_stats_na_result_free(wotan_stats_na_result *h);
+
+WOTAN_API const double *wotan_stats_na_result_get_time(wotan_stats_na_result *h, int64_t *out_len);
+
+/* subjects at risk just before the time */
+WOTAN_API const double *wotan_stats_na_result_get_n_at_risk(wotan_stats_na_result *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_stats_na_result_get_n_events(wotan_stats_na_result *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_stats_na_result_get_n_censored(wotan_stats_na_result *h, int64_t *out_len);
+
+/* H(t), the cumulative hazard up to and including t */
+WOTAN_API const double *wotan_stats_na_result_get_cumhaz(wotan_stats_na_result *h, int64_t *out_len);
+
+/* standard error of H(t): √(Σ d / n²), Fleming-Harrington Σ_{l<d} 1 / (n - l)² */
+WOTAN_API const double *wotan_stats_na_result_get_std_error(wotan_stats_na_result *h, int64_t *out_len);
+
+/* exp(-H(t)), the Breslow (Fleming-Harrington) estimate of S(t) */
+WOTAN_API const double *wotan_stats_na_result_get_survival(wotan_stats_na_result *h, int64_t *out_len);
+
+/* interval of S(t); log S has standard error std_error */
+WOTAN_API const double *wotan_stats_na_result_get_ci_low(wotan_stats_na_result *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_stats_na_result_get_ci_high(wotan_stats_na_result *h, int64_t *out_len);
+
+WOTAN_API int64_t wotan_stats_na_result_get_n(wotan_stats_na_result *h);
+
+WOTAN_API int64_t wotan_stats_na_result_get_events(wotan_stats_na_result *h);
+
+/* median of exp(-H); NaN if it never falls below 0.5 */
+WOTAN_API double wotan_stats_na_result_get_median(wotan_stats_na_result *h);
+
+WOTAN_API double wotan_stats_na_result_get_median_low(wotan_stats_na_result *h);
+
+WOTAN_API double wotan_stats_na_result_get_median_high(wotan_stats_na_result *h);
+
+WOTAN_API double wotan_stats_na_result_get_confidence(wotan_stats_na_result *h);
+
+WOTAN_API wotan_stats_km_conf_type wotan_stats_na_result_get_conf_type(wotan_stats_na_result *h);
+
+/* A handle: read it with the wotan_stats_logrank_result_get_... functions, free it with wotan_stats_logrank_result_free. */
+typedef struct wotan_stats_logrank_result wotan_stats_logrank_result;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_stats_logrank_result_free(wotan_stats_logrank_result *h);
+
+/* chi-squared statistic with df = groups - 1 */
+WOTAN_API wotan_status wotan_stats_logrank_result_get_test(wotan_stats_logrank_result *h, wotan_stats_test_result *out);
+
+/* the group labels in increasing order */
+WOTAN_API const int64_t *wotan_stats_logrank_result_get_labels(wotan_stats_logrank_result *h, int64_t *out_len);
+
+/* subjects per group */
+WOTAN_API const int64_t *wotan_stats_logrank_result_get_n(wotan_stats_logrank_result *h, int64_t *out_len);
+
+/* events per group */
+WOTAN_API const double *wotan_stats_logrank_result_get_observed(wotan_stats_logrank_result *h, int64_t *out_len);
+
+/* events expected per group if the survival curves were equal */
+WOTAN_API const double *wotan_stats_logrank_result_get_expected(wotan_stats_logrank_result *h, int64_t *out_len);
+
+/* A handle: read it with the wotan_stats_survreg_result_get_... functions, free it with wotan_stats_survreg_result_free. */
+typedef struct wotan_stats_survreg_result wotan_stats_survreg_result;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_stats_survreg_result_free(wotan_stats_survreg_result *h);
+
+WOTAN_API wotan_stats_survreg_dist wotan_stats_survreg_result_get_dist(wotan_stats_survreg_result *h);
+
+/* The number of elements of names. */
+WOTAN_API int64_t wotan_stats_survreg_result_count_names(wotan_stats_survreg_result *h);
+
+WOTAN_API int64_t wotan_stats_survreg_result_get_names(
+    wotan_stats_survreg_result *h,
+    int64_t i,
+    char *out_buf,
+    int64_t buf_len);
+
+WOTAN_API const double *wotan_stats_survreg_result_get_params(wotan_stats_survreg_result *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_stats_survreg_result_get_std_errors(wotan_stats_survreg_result *h, int64_t *out_len);
+
+/* params / std_errors, compared with the standard normal */
+WOTAN_API const double *wotan_stats_survreg_result_get_statistics(wotan_stats_survreg_result *h, int64_t *out_len);
+
+/* two-sided */
+WOTAN_API const double *wotan_stats_survreg_result_get_p_values(wotan_stats_survreg_result *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_stats_survreg_result_get_ci_low(wotan_stats_survreg_result *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_stats_survreg_result_get_ci_high(wotan_stats_survreg_result *h, int64_t *out_len);
+
+/* square, row-major, in the order of params */
+WOTAN_API const double *wotan_stats_survreg_result_get_cov(wotan_stats_survreg_result *h, int64_t *out_len);
+
+/* sigma of each stratum */
+WOTAN_API const double *wotan_stats_survreg_result_get_scale(wotan_stats_survreg_result *h, int64_t *out_len);
+
+/* x beta + offset of each observation */
+WOTAN_API const double *wotan_stats_survreg_result_get_linear_predictor(wotan_stats_survreg_result *h, int64_t *out_len);
+
+/* observations (rows) */
+WOTAN_API int64_t wotan_stats_survreg_result_get_n(wotan_stats_survreg_result *h);
+
+/* sum of the weights */
+WOTAN_API double wotan_stats_survreg_result_get_nobs(wotan_stats_survreg_result *h);
+
+/* rows by status */
+WOTAN_API int64_t wotan_stats_survreg_result_get_n_event(wotan_stats_survreg_result *h);
+
+WOTAN_API int64_t wotan_stats_survreg_result_get_n_right(wotan_stats_survreg_result *h);
+
+WOTAN_API int64_t wotan_stats_survreg_result_get_n_left(wotan_stats_survreg_result *h);
+
+WOTAN_API int64_t wotan_stats_survreg_result_get_n_interval(wotan_stats_survreg_result *h);
+
+/* nobs - len(params) */
+WOTAN_API double wotan_stats_survreg_result_get_df_resid(wotan_stats_survreg_result *h);
+
+WOTAN_API double wotan_stats_survreg_result_get_log_likelihood(wotan_stats_survreg_result *h);
+
+/* intercept only, same strata (NaN without an intercept) */
+WOTAN_API double wotan_stats_survreg_result_get_null_log_likelihood(wotan_stats_survreg_result *h);
+
+/* 2 (llf - llf_null), chi-squared on the slopes' degrees of freedom */
+WOTAN_API double wotan_stats_survreg_result_get_lr_statistic(wotan_stats_survreg_result *h);
+
+WOTAN_API double wotan_stats_survreg_result_get_lr_p_value(wotan_stats_survreg_result *h);
+
+WOTAN_API double wotan_stats_survreg_result_get_aic(wotan_stats_survreg_result *h);
+
+/* with log(nobs) */
+WOTAN_API double wotan_stats_survreg_result_get_bic(wotan_stats_survreg_result *h);
+
+WOTAN_API int64_t wotan_stats_survreg_result_get_iterations(wotan_stats_survreg_result *h);
+
+/* false when the maximum is at infinity (a scale collapsing to 0) */
+WOTAN_API int32_t wotan_stats_survreg_result_get_converged(wotan_stats_survreg_result *h);
+
+/* A handle: read it with the wotan_stats_tobit_result_get_... functions, free it with wotan_stats_tobit_result_free. */
+typedef struct wotan_stats_tobit_result wotan_stats_tobit_result;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_stats_tobit_result_free(wotan_stats_tobit_result *h);
+
+/* The number of elements of names. */
+WOTAN_API int64_t wotan_stats_tobit_result_count_names(wotan_stats_tobit_result *h);
+
+/* "Intercept", the predictors, "log(scale)" */
+WOTAN_API int64_t wotan_stats_tobit_result_get_names(wotan_stats_tobit_result *h, int64_t i, char *out_buf, int64_t buf_len);
+
+/* beta, then log(sigma) */
+WOTAN_API const double *wotan_stats_tobit_result_get_params(wotan_stats_tobit_result *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_stats_tobit_result_get_std_errors(wotan_stats_tobit_result *h, int64_t *out_len);
+
+/* params / std_errors, compared with the standard normal */
+WOTAN_API const double *wotan_stats_tobit_result_get_statistics(wotan_stats_tobit_result *h, int64_t *out_len);
+
+/* two-sided */
+WOTAN_API const double *wotan_stats_tobit_result_get_p_values(wotan_stats_tobit_result *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_stats_tobit_result_get_ci_low(wotan_stats_tobit_result *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_stats_tobit_result_get_ci_high(wotan_stats_tobit_result *h, int64_t *out_len);
+
+/* square, row-major, in the order of params */
+WOTAN_API const double *wotan_stats_tobit_result_get_cov(wotan_stats_tobit_result *h, int64_t *out_len);
+
+/* sigma */
+WOTAN_API double wotan_stats_tobit_result_get_scale(wotan_stats_tobit_result *h);
+
+/* latent mean x beta + offset of each observation */
+WOTAN_API const double *wotan_stats_tobit_result_get_fitted(wotan_stats_tobit_result *h, int64_t *out_len);
+
+/* observations (rows) */
+WOTAN_API int64_t wotan_stats_tobit_result_get_n(wotan_stats_tobit_result *h);
+
+/* sum of the weights */
+WOTAN_API double wotan_stats_tobit_result_get_nobs(wotan_stats_tobit_result *h);
+
+/* rows censored from below */
+WOTAN_API int64_t wotan_stats_tobit_result_get_n_left(wotan_stats_tobit_result *h);
+
+/* rows censored from above */
+WOTAN_API int64_t wotan_stats_tobit_result_get_n_right(wotan_stats_tobit_result *h);
+
+WOTAN_API int64_t wotan_stats_tobit_result_get_n_uncensored(wotan_stats_tobit_result *h);
+
+/* nobs - len(params) */
+WOTAN_API double wotan_stats_tobit_result_get_df_resid(wotan_stats_tobit_result *h);
+
+WOTAN_API double wotan_stats_tobit_result_get_log_likelihood(wotan_stats_tobit_result *h);
+
+/* intercept only (NaN without an intercept) */
+WOTAN_API double wotan_stats_tobit_result_get_null_log_likelihood(wotan_stats_tobit_result *h);
+
+/* 2 (llf - llf_null), chi-squared on the slopes' degrees of freedom */
+WOTAN_API double wotan_stats_tobit_result_get_lr_statistic(wotan_stats_tobit_result *h);
+
+WOTAN_API double wotan_stats_tobit_result_get_lr_p_value(wotan_stats_tobit_result *h);
+
+/* all slopes zero (as AER's summary), same degrees of freedom */
+WOTAN_API double wotan_stats_tobit_result_get_wald_statistic(wotan_stats_tobit_result *h);
+
+WOTAN_API double wotan_stats_tobit_result_get_wald_p_value(wotan_stats_tobit_result *h);
+
+WOTAN_API double wotan_stats_tobit_result_get_aic(wotan_stats_tobit_result *h);
+
+/* with log(nobs) */
+WOTAN_API double wotan_stats_tobit_result_get_bic(wotan_stats_tobit_result *h);
+
+WOTAN_API int64_t wotan_stats_tobit_result_get_iterations(wotan_stats_tobit_result *h);
+
+/* false when the maximum is at infinity (sigma collapsing to 0) */
+WOTAN_API int32_t wotan_stats_tobit_result_get_converged(wotan_stats_tobit_result *h);
+
+/* A handle: read it with the wotan_stats_seasonal_mann_kendall_result_get_... functions, free it with wotan_stats_seasonal_mann_kendall_result_free. */
+typedef struct wotan_stats_seasonal_mann_kendall_result wotan_stats_seasonal_mann_kendall_result;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_stats_seasonal_mann_kendall_result_free(wotan_stats_seasonal_mann_kendall_result *h);
+
+WOTAN_API int64_t wotan_stats_seasonal_mann_kendall_result_get_n(wotan_stats_seasonal_mann_kendall_result *h);
+
+WOTAN_API int64_t wotan_stats_seasonal_mann_kendall_result_get_period(wotan_stats_seasonal_mann_kendall_result *h);
+
+/* Σ of the seasons' S */
+WOTAN_API double wotan_stats_seasonal_mann_kendall_result_get_s(wotan_stats_seasonal_mann_kendall_result *h);
+
+/* Σ of their variances (seasons taken as independent) */
+WOTAN_API double wotan_stats_seasonal_mann_kendall_result_get_var_s(wotan_stats_seasonal_mann_kendall_result *h);
+
+WOTAN_API double wotan_stats_seasonal_mann_kendall_result_get_z(wotan_stats_seasonal_mann_kendall_result *h);
+
+WOTAN_API double wotan_stats_seasonal_mann_kendall_result_get_p_value(wotan_stats_seasonal_mann_kendall_result *h);
+
+/* seasonal Sen slope per cycle: the median of the within-season slopes */
+WOTAN_API double wotan_stats_seasonal_mann_kendall_result_get_slope(wotan_stats_seasonal_mann_kendall_result *h);
+
+/* The number of elements of season. */
+WOTAN_API int64_t wotan_stats_seasonal_mann_kendall_result_count_season(wotan_stats_seasonal_mann_kendall_result *h);
+
+WOTAN_API wotan_status wotan_stats_seasonal_mann_kendall_result_get_season(
+    wotan_stats_seasonal_mann_kendall_result *h,
+    int64_t i,
+    wotan_stats_mann_kendall_result *out);
+
+/* Sen's slope of each season, per cycle */
+WOTAN_API const double *wotan_stats_seasonal_mann_kendall_result_get_slopes(wotan_stats_seasonal_mann_kendall_result *h, int64_t *out_len);
+
+/* A handle: read it with the wotan_stats_zero_count_result_get_... functions, free it with wotan_stats_zero_count_result_free. */
+typedef struct wotan_stats_zero_count_result wotan_stats_zero_count_result;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_stats_zero_count_result_free(wotan_stats_zero_count_result *h);
+
+/* true for hurdle, false for zeroinfl */
+WOTAN_API int32_t wotan_stats_zero_count_result_get_hurdle(wotan_stats_zero_count_result *h);
+
+WOTAN_API wotan_stats_count_dist wotan_stats_zero_count_result_get_dist(wotan_stats_zero_count_result *h);
+
+WOTAN_API wotan_stats_ordinal_link wotan_stats_zero_count_result_get_link(wotan_stats_zero_count_result *h);
+
+/* The number of elements of names. */
+WOTAN_API int64_t wotan_stats_zero_count_result_count_names(wotan_stats_zero_count_result *h);
+
+WOTAN_API int64_t wotan_stats_zero_count_result_get_names(
+    wotan_stats_zero_count_result *h,
+    int64_t i,
+    char *out_buf,
+    int64_t buf_len);
+
+/* coefficients of the count part (the first n_count params) */
+WOTAN_API int64_t wotan_stats_zero_count_result_get_n_count(wotan_stats_zero_count_result *h);
+
+/* coefficients of the zero part (the next n_zero) */
+WOTAN_API int64_t wotan_stats_zero_count_result_get_n_zero(wotan_stats_zero_count_result *h);
+
+WOTAN_API const double *wotan_stats_zero_count_result_get_params(wotan_stats_zero_count_result *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_stats_zero_count_result_get_std_errors(wotan_stats_zero_count_result *h, int64_t *out_len);
+
+/* params / std_errors, compared with the standard normal */
+WOTAN_API const double *wotan_stats_zero_count_result_get_statistics(wotan_stats_zero_count_result *h, int64_t *out_len);
+
+/* two-sided */
+WOTAN_API const double *wotan_stats_zero_count_result_get_p_values(wotan_stats_zero_count_result *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_stats_zero_count_result_get_ci_low(wotan_stats_zero_count_result *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_stats_zero_count_result_get_ci_high(wotan_stats_zero_count_result *h, int64_t *out_len);
+
+/* square, row-major, in the order of params */
+WOTAN_API const double *wotan_stats_zero_count_result_get_cov(wotan_stats_zero_count_result *h, int64_t *out_len);
+
+/* negative binomial size (1 for geometric, +Inf for Poisson) */
+WOTAN_API double wotan_stats_zero_count_result_get_theta(wotan_stats_zero_count_result *h);
+
+/* E(Y) of each observation */
+WOTAN_API const double *wotan_stats_zero_count_result_get_fitted(wotan_stats_zero_count_result *h, int64_t *out_len);
+
+/* P(Y = 0) of each observation */
+WOTAN_API const double *wotan_stats_zero_count_result_get_zero_prob(wotan_stats_zero_count_result *h, int64_t *out_len);
+
+/* mu = exp(x beta + offset) */
+WOTAN_API const double *wotan_stats_zero_count_result_get_count_mean(wotan_stats_zero_count_result *h, int64_t *out_len);
+
+/* observations (rows) */
+WOTAN_API int64_t wotan_stats_zero_count_result_get_n(wotan_stats_zero_count_result *h);
+
+/* sum of the weights */
+WOTAN_API double wotan_stats_zero_count_result_get_nobs(wotan_stats_zero_count_result *h);
+
+/* nobs - len(params) */
+WOTAN_API double wotan_stats_zero_count_result_get_df_resid(wotan_stats_zero_count_result *h);
+
+WOTAN_API double wotan_stats_zero_count_result_get_log_likelihood(wotan_stats_zero_count_result *h);
+
+/* -2 llf + 2 len(params) */
+WOTAN_API double wotan_stats_zero_count_result_get_aic(wotan_stats_zero_count_result *h);
+
+/* with log(nobs) */
+WOTAN_API double wotan_stats_zero_count_result_get_bic(wotan_stats_zero_count_result *h);
+
+WOTAN_API int64_t wotan_stats_zero_count_result_get_iterations(wotan_stats_zero_count_result *h);
+
+/* false when the maximum is at infinity */
+WOTAN_API int32_t wotan_stats_zero_count_result_get_converged(wotan_stats_zero_count_result *h);
+
+/*
  * Cohen's kappa for two raters, from the k x k table of their ratings
  * (row-major: table[i * k + j] counts the subjects that the first rater put
  * in category i and the second in j), with its standard errors, the z test
@@ -654,7 +5061,7 @@ typedef struct wotan_stats_pettitt_result {
  * counts, no subjects, invalid scores or confidence level. kappa is NaN
  * when both raters use one and the same category for every subject.
  *
- * Wraps stats.cohen_kappa. Defaults in Odin: weights = WOTAN_STATS_KAPPA_WEIGHTS_NONE, scores = nil, alternative = WOTAN_STATS_ALTERNATIVE_TWO_SIDED, confidence = 0.95.
+ * Wraps stats.cohen_kappa. Defaults in Odin: weights = WOTAN_STATS_KAPPA_WEIGHTS_NONE, alternative = WOTAN_STATS_ALTERNATIVE_TWO_SIDED, confidence = 0.95.
  */
 WOTAN_API wotan_status wotan_stats_cohen_kappa(
     const double *table,
@@ -662,6 +5069,24 @@ WOTAN_API wotan_status wotan_stats_cohen_kappa(
     wotan_stats_kappa_weights weights,
     const double *scores,
     int64_t scores_len,
+    wotan_stats_alternative alternative,
+    double confidence,
+    wotan_stats_kappa_result *out_res);
+
+/*
+ * Cohen's kappa of two DataFrame columns holding the ratings of the two
+ * raters (both String, or both Int / Bool); rows with a null in either are
+ * left out. The categories are those of paired_table, sorted, so a weighted
+ * kappa uses equally spaced scores in sorted order: numeric order for Int
+ * columns, alphabetical for String ones.
+ *
+ * Wraps stats.cohen_kappa_from_df. Defaults in Odin: weights = WOTAN_STATS_KAPPA_WEIGHTS_NONE, alternative = WOTAN_STATS_ALTERNATIVE_TWO_SIDED, confidence = 0.95.
+ */
+WOTAN_API wotan_status wotan_stats_cohen_kappa_from_df(
+    wotan_core_dataframe *df,
+    const char *first,
+    const char *second,
+    wotan_stats_kappa_weights weights,
     wotan_stats_alternative alternative,
     double confidence,
     wotan_stats_kappa_result *out_res);
@@ -685,6 +5110,21 @@ WOTAN_API wotan_status wotan_stats_fleiss_kappa(
     wotan_stats_fleiss_result *out_res);
 
 /*
+ * Fleiss' kappa from DataFrame columns, one per rater, each row a subject
+ * (all String, or all Int / Bool). Rows with a null in any of the columns
+ * are left out, since every subject needs the same number of raters.
+ *
+ * Wraps stats.fleiss_kappa_from_df. Defaults in Odin: method = WOTAN_STATS_FLEISS_METHOD_FLEISS, alternative = WOTAN_STATS_ALTERNATIVE_TWO_SIDED.
+ */
+WOTAN_API wotan_status wotan_stats_fleiss_kappa_from_df(
+    wotan_core_dataframe *df,
+    const char * const *raters,
+    int64_t raters_len,
+    wotan_stats_fleiss_method method,
+    wotan_stats_alternative alternative,
+    wotan_stats_fleiss_result *out_res);
+
+/*
  * Krippendorff's alpha. x[u] holds the values that the raters gave to unit
  * u, NaN for a missing rating; rows may differ in length. Units with fewer
  * than two values are left out, as alpha is computed from the pairs of
@@ -701,6 +5141,39 @@ WOTAN_API wotan_status wotan_stats_krippendorff_alpha(
     int64_t x_count,
     wotan_stats_alpha_metric metric,
     double *out_alpha);
+
+/*
+ * Krippendorff's alpha from DataFrame columns, one per rater, each row a
+ * unit; nulls (and NaN) are missing ratings. Int, Float and Bool columns
+ * give their values; String columns, all of them, are coded by their sorted
+ * labels and allowed only with the Nominal metric.
+ *
+ * Wraps stats.krippendorff_alpha_from_df. Defaults in Odin: metric = WOTAN_STATS_ALPHA_METRIC_NOMINAL.
+ */
+WOTAN_API wotan_status wotan_stats_krippendorff_alpha_from_df(
+    wotan_core_dataframe *df,
+    const char * const *raters,
+    int64_t raters_len,
+    wotan_stats_alpha_metric metric,
+    double *out_alpha);
+
+/*
+ * Dunn's test (1964): the pairwise comparisons that follow a Kruskal-Wallis
+ * test. Ranks all values together (ties get their mean rank) and compares
+ * the mean ranks of every pair of groups with a z test whose variance is
+ * corrected for ties, as R's FSA::dunnTest and PMCMRplus. The p-values are
+ * adjusted with p_adjust (Holm by default, as FSA). Needs two groups, each
+ * with a value; ok is false for an empty group or a non-finite value. All
+ * values equal give NaN statistics. Free with dunn_destroy.
+ *
+ * Wraps stats.dunn_test. Defaults in Odin: adjust = WOTAN_STATS_P_ADJUST_KIND_HOLM.
+ */
+WOTAN_API wotan_status wotan_stats_dunn_test(
+    const double * const *samples,
+    const int64_t *samples_lens,
+    int64_t samples_count,
+    wotan_stats_p_adjust_kind adjust,
+    wotan_stats_dunn_result **out_res);
 
 /*
  * Do k groups have the same mean? Equal is scipy's f_oneway, Welch is
@@ -723,13 +5196,300 @@ WOTAN_API wotan_status wotan_stats_anova_oneway(
     wotan_stats_oneway_result *out_res);
 
 /*
+ * Factorial ANOVA of y on one or more factors. factors[f][i] is the level
+ * of observation i in factor f: any non-negative integers, one per level
+ * (data.odin's helpers and anova_from_df produce them). With interactions,
+ * the model holds every interaction of the factors (a, b, a:b for two),
+ * otherwise main effects only. Terms come in order of size, then in the
+ * order of the factors.
+ *
+ * The sums of squares come from a QR decomposition of the design in
+ * sum-to-zero coding, not from differences of residual sums, so a small
+ * effect beside a large residual keeps its digits. Type III uses the sum
+ * coding statsmodels needs `C(a, Sum)` for; Types I and II do not depend on
+ * the coding. Unbalanced designs and empty cells are fine; terms whose
+ * columns are aliased lose those degrees of freedom, as in R.
+ *
+ * Matches statsmodels' anova_lm(typ = 1, 2, 3) and R's anova / car::Anova.
+ * Needs a finite y, every factor with two or more levels, and more
+ * observations than model parameters.
+ *
+ * Wraps stats.anova. Defaults in Odin: interactions = 1, type = WOTAN_STATS_ANOVA_TYPE_II.
+ */
+WOTAN_API wotan_status wotan_stats_anova(
+    const double *y,
+    int64_t y_len,
+    const int64_t * const *factors,
+    const int64_t *factors_lens,
+    int64_t factors_count,
+    const char * const *names,
+    int64_t names_len,
+    int32_t interactions,
+    wotan_stats_anova_type type,
+    wotan_stats_anova_table **out_table);
+
+/*
+ * anova on columns of a DataFrame: `response` numeric, each factor a String,
+ * Int or Bool column. Rows with a null in any of them are left out.
+ *
+ *     t, _ := stats.anova_from_df(&df, "yield", {"fertilizer", "field"})
+ *     defer stats.anova_table_destroy(&t)
+ *
+ * Wraps stats.anova_from_df. Defaults in Odin: interactions = 1, type = WOTAN_STATS_ANOVA_TYPE_II.
+ */
+WOTAN_API wotan_status wotan_stats_anova_from_df(
+    wotan_core_dataframe *df,
+    const char *response,
+    const char * const *factors,
+    int64_t factors_len,
+    int32_t interactions,
+    wotan_stats_anova_type type,
+    wotan_stats_anova_table **out_table);
+
+/*
+ * Tukey's honestly significant difference test (Tukey-Kramer for unequal
+ * group sizes): compares the means of every pair of groups with p-values
+ * and simultaneous confidence intervals that hold for all pairs together
+ * (scipy's tukey_hsd, R's TukeyHSD). Needs two groups, more values than
+ * groups, and a confidence level in (0, 1).
+ *
+ * Wraps stats.tukey_hsd. Defaults in Odin: confidence = 0.95.
+ */
+WOTAN_API wotan_status wotan_stats_tukey_hsd(
+    const double * const *samples,
+    const int64_t *samples_lens,
+    int64_t samples_count,
+    double confidence,
+    wotan_stats_tukey_result **out_res);
+
+/*
+ * Fits y (all in (0, 1)) with mean regressors x[j] named names[j] and
+ * precision regressors z[j] named precision_names[j] (nil for a constant
+ * precision). Returns ok = false for invalid input: lengths that differ,
+ * non-finite values, y outside (0, 1), negative weights, collinear
+ * columns, fewer observations than parameters.
+ *
+ *     res, _ := stats.betareg(share, {income, persons}, {"income", "persons"}, nil, nil)
+ *     defer stats.betareg_destroy(&res)
+ *
+ * Wraps stats.betareg. options NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_stats_betareg(
+    const double *y,
+    int64_t y_len,
+    const double * const *x,
+    const int64_t *x_lens,
+    int64_t x_count,
+    const char * const *names,
+    int64_t names_len,
+    const double * const *z,
+    const int64_t *z_lens,
+    int64_t z_count,
+    const char * const *precision_names,
+    int64_t precision_names_len,
+    const wotan_stats_betareg_options *options,
+    wotan_stats_betareg_result **out_res);
+
+/*
+ * betareg on DataFrame columns: response is a numeric column with values in
+ * (0, 1); predictors and precision_predictors name the columns of the two
+ * models (String columns become dummy columns name[T.label]); weights and
+ * offset name optional numeric columns, whose options are then ignored.
+ * Rows with a null in any used column are dropped.
+ *
+ * Wraps stats.betareg_from_df. Defaults in Odin: weights = NULL, offset = NULL. options NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_stats_betareg_from_df(
+    wotan_core_dataframe *df,
+    const char *response,
+    const char * const *predictors,
+    int64_t predictors_len,
+    const char * const *precision_predictors,
+    int64_t precision_predictors_len,
+    const wotan_stats_betareg_options *options,
+    const char *weights,
+    const char *offset,
+    wotan_stats_betareg_result **out_res);
+
+/*
+ * Means and precisions for new observations: x and z hold the regressors
+ * of the two models as in the fit (without intercept columns); offset is
+ * nil or one value per observation.
+ *
+ * Wraps stats.betareg_predict.
+ */
+WOTAN_API wotan_status wotan_stats_betareg_predict(
+    wotan_stats_betareg_result *r,
+    const double * const *x,
+    const int64_t *x_lens,
+    int64_t x_count,
+    const double * const *z,
+    const int64_t *z_lens,
+    int64_t z_count,
+    const double *offset,
+    int64_t offset_len,
+    wotan_array_f64 **out_mean,
+    wotan_array_f64 **out_precision);
+
+/*
+ * Canonical correlations of the rows of x and y (the same observations).
+ * ok is false for ragged or non-finite rows, different row counts, fewer
+ * than 2 rows, or a block of rank 0.
+ *
+ * Wraps stats.cancor. options NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_stats_cancor(
+    const double * const *x,
+    const int64_t *x_lens,
+    int64_t x_count,
+    const double * const *y,
+    const int64_t *y_lens,
+    int64_t y_count,
+    const wotan_stats_cancor_options *options,
+    wotan_stats_cancor_result **out_res);
+
+/*
+ * cancor on two sets of numeric DataFrame columns, leaving out rows with a
+ * null or NaN in any of them.
+ *
+ * Wraps stats.cancor_from_df. options NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_stats_cancor_from_df(
+    wotan_core_dataframe *df,
+    const char * const *x_names,
+    int64_t x_names_len,
+    const char * const *y_names,
+    int64_t y_names_len,
+    const wotan_stats_cancor_options *options,
+    wotan_stats_cancor_result **out_res);
+
+/*
+ * Change points of x (R's cpt.mean, cpt.var, cpt.meanvar). ok is false for
+ * a non-finite value, fewer than 2 min_segment values (4 for the AMOC
+ * variance tests), negative values for Poisson or Exponential (or
+ * non-integers for Poisson), a negative manual penalty, or max_changes
+ * above n / min_segment + 1.
+ *
+ * Wraps stats.changepoints. options NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_stats_changepoints(
+    const double *x,
+    int64_t x_len,
+    const wotan_stats_changepoint_options *options,
+    wotan_stats_changepoint_result **out_res);
+
+/*
+ * Structural breaks in the regression of y on an intercept and the columns
+ * of x (x = nil: breaks in the mean), as R's strucchange::breakpoints(y ~ x)
+ * and confint(..., het.reg = TRUE, het.err = TRUE): the partition with the
+ * smallest residual sum of squares for every number of breaks up to
+ * max_breaks (dynamic programming over all segments of at least h
+ * observations, Bai and Perron 2003), the number chosen by BIC unless
+ * options.breaks fixes it, and Bai's (1997) intervals for the break dates,
+ * which allow the regressors' distribution and the error variance to
+ * differ between segments. ok is false for a non-finite value, columns of
+ * another length, h <= k or h > n / 2, or a singular segment.
+ *
+ * Wraps stats.breakpoints. options NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_stats_breakpoints(
+    const double *y,
+    int64_t y_len,
+    const double * const *x,
+    const int64_t *x_lens,
+    int64_t x_count,
+    const wotan_stats_breakpoints_options *options,
+    wotan_stats_breakpoints_result **out_res);
+
+/*
+ * Cumulative incidence functions of every cause (R's cmprsk::cuminc), per
+ * group with options.group, and Gray's test of equal curves per cause when
+ * there are several groups. Returns ok = false when the lengths differ, a
+ * time is not finite, or no subject failed.
+ *
+ *     ci, _ := stats.cumulative_incidence(months, cause, {group = treatment})
+ *     defer stats.cif_destroy(&ci)
+ *     for t in ci.tests {fmt.println(t.cause, t.statistic, t.p_value)}
+ *     est, v := stats.cif_at(&ci.curves[0], 24)
+ *
+ * Wraps stats.cumulative_incidence. options NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_stats_cumulative_incidence(
+    const double *time,
+    int64_t time_len,
+    const int64_t *cause,
+    int64_t cause_len,
+    const wotan_stats_cif_options *options,
+    wotan_stats_cif_result **out_res);
+
+/*
+ * Fits the Fine-Gray proportional subdistribution hazards model (R's
+ * cmprsk::crr with one censoring group): subjects that failed from a
+ * competing cause stay in the risk sets with weight G(t-)/G(T-), G the
+ * Kaplan-Meier estimate of the censoring distribution; ties by Breslow.
+ * The standard errors are cmprsk's sandwich, which includes the variation
+ * from estimating G. Returns ok = false for invalid input: lengths that
+ * differ, non-finite values, no failure from the cause, collinear columns.
+ *
+ *     fg, _ := stats.fine_gray(months, cause, {age, treated}, {"age", "treated"}, {cause = 1})
+ *     defer stats.fine_gray_destroy(&fg)
+ *     fmt.println(fg.hazard_ratios, fg.p_values)
+ *     fmt.println(stats.fine_gray_cif(&fg, {60, 1}, 24))
+ *
+ * Wraps stats.fine_gray. options NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_stats_fine_gray(
+    const double *time,
+    int64_t time_len,
+    const int64_t *cause,
+    int64_t cause_len,
+    const double * const *x,
+    const int64_t *x_lens,
+    int64_t x_count,
+    const char * const *names,
+    int64_t names_len,
+    const wotan_stats_fine_gray_options *options,
+    wotan_stats_fine_gray_result **out_res);
+
+/*
+ * The cumulative incidence F(t | x) = 1 - exp(-exp(xᵀβ) H0(t)) of the cause
+ * for a subject with covariates x (R's predict.crr). 0 before the first
+ * failure time; NaN for a wrong number of covariates.
+ *
+ * Wraps stats.fine_gray_cif.
+ */
+WOTAN_API wotan_status wotan_stats_fine_gray_cif(
+    wotan_stats_fine_gray_result *r,
+    const double *x,
+    int64_t x_len,
+    double t,
+    double *out_result);
+
+/*
+ * fine_gray on DataFrame columns: time numeric, cause Int or Float with
+ * whole-number codes (0 = censored); covariates as in cox_ph_from_df (a
+ * String column enters as indicator columns "name[T.label]"). Rows with a
+ * null in any column used are left out.
+ *
+ * Wraps stats.fine_gray_from_df. options NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_stats_fine_gray_from_df(
+    wotan_core_dataframe *df,
+    const char *time,
+    const char *cause,
+    const char * const *covariates,
+    int64_t covariates_len,
+    const wotan_stats_fine_gray_options *options,
+    wotan_stats_fine_gray_result **out_res);
+
+/*
  * Chi-squared goodness-of-fit test: do the observed counts follow the
  * expected ones? expected = nil means equal frequencies; otherwise it must
  * have the same total as observed (relative difference at most 1e-8). ddof
  * reduces the degrees of freedom len(observed) - 1, for parameters
  * estimated from the data.
  *
- * Wraps stats.chi_square_test. Defaults in Odin: expected = nil, ddof = 0, divergence = WOTAN_STATS_DIVERGENCE_PEARSON.
+ * Wraps stats.chi_square_test. Defaults in Odin: ddof = 0, divergence = WOTAN_STATS_DIVERGENCE_PEARSON.
  */
 WOTAN_API wotan_status wotan_stats_chi_square_test(
     const double *observed,
@@ -749,7 +5509,7 @@ WOTAN_API wotan_status wotan_stats_chi_square_test(
  * (rows * cols), it receives the expected counts. Every row and column must
  * have a positive total. As scipy's chi2_contingency.
  *
- * Wraps stats.chi_square_contingency. Defaults in Odin: correction = 1, divergence = WOTAN_STATS_DIVERGENCE_PEARSON, out_expected = nil.
+ * Wraps stats.chi_square_contingency. Defaults in Odin: correction = 1, divergence = WOTAN_STATS_DIVERGENCE_PEARSON.
  */
 WOTAN_API wotan_status wotan_stats_chi_square_contingency(
     const double *observed,
@@ -760,6 +5520,21 @@ WOTAN_API wotan_status wotan_stats_chi_square_contingency(
     double *out_expected,
     int64_t out_expected_len,
     wotan_stats_test_result *out_res);
+
+/*
+ * Fisher's exact test on the 2 x 2 table {{a, b}, {c, d}}: are rows and
+ * columns independent? The p-value comes from the hypergeometric
+ * distribution of the top-left count given the margins; the two-sided one
+ * adds all tables no more likely than the observed one. Less tests for an
+ * odds ratio below 1. As scipy's fisher_exact; a table with a zero row or
+ * column total gives p = 1.
+ *
+ * Wraps stats.fisher_exact. Defaults in Odin: alternative = WOTAN_STATS_ALTERNATIVE_TWO_SIDED. table: 2 x 2 values, row-major.
+ */
+WOTAN_API wotan_status wotan_stats_fisher_exact(
+    const int64_t *table,
+    wotan_stats_alternative alternative,
+    wotan_stats_fisher_result *out_res);
 
 /* Wraps stats.normal_pdf. */
 WOTAN_API wotan_status wotan_stats_normal_pdf(double d_mu, double d_sigma, double x, double *out_result);
@@ -1015,6 +5790,13 @@ WOTAN_API wotan_status wotan_stats_inverse_gamma_variance(double d_shape, double
 /* Wraps stats.inverse_gamma_random. */
 WOTAN_API wotan_status wotan_stats_inverse_gamma_random(double d_shape, double d_scale, double *out_result);
 
+/* Wraps stats.inverse_gamma_sample. */
+WOTAN_API wotan_status wotan_stats_inverse_gamma_sample(
+    double d_shape,
+    double d_scale,
+    int64_t n,
+    wotan_array_f64 **out_result);
+
 /* Wraps stats.scaled_t_pdf. */
 WOTAN_API wotan_status wotan_stats_scaled_t_pdf(
     double d_df,
@@ -1071,6 +5853,14 @@ WOTAN_API wotan_status wotan_stats_scaled_t_variance(double d_df, double d_loc, 
 
 /* Wraps stats.scaled_t_random. */
 WOTAN_API wotan_status wotan_stats_scaled_t_random(double d_df, double d_loc, double d_scale, double *out_result);
+
+/* Wraps stats.scaled_t_sample. */
+WOTAN_API wotan_status wotan_stats_scaled_t_sample(
+    double d_df,
+    double d_loc,
+    double d_scale,
+    int64_t n,
+    wotan_array_f64 **out_result);
 
 /*
  * Pearson's correlation r of the pairs (x[i], y[i]), with the exact test of
@@ -1256,7 +6046,7 @@ WOTAN_API wotan_status wotan_stats_poisson_test_two_sample(
  * false for fewer than 2 groups, slices of different lengths, x < 0,
  * x > n, n < 1, or a non-finite score.
  *
- * Wraps stats.cochran_armitage_test. Defaults in Odin: scores = nil, alternative = WOTAN_STATS_ALTERNATIVE_TWO_SIDED.
+ * Wraps stats.cochran_armitage_test. Defaults in Odin: alternative = WOTAN_STATS_ALTERNATIVE_TWO_SIDED.
  */
 WOTAN_API wotan_status wotan_stats_cochran_armitage_test(
     const int64_t *x,
@@ -1269,11 +6059,271 @@ WOTAN_API wotan_status wotan_stats_cochran_armitage_test(
     wotan_stats_test_result *out_res);
 
 /*
+ * Fits a Cox model of the survival times on the columns x[j] (one slice per
+ * covariate, no intercept) named names[j]. Returns ok = false for invalid
+ * input: lengths that differ, non-finite values, an entry not below its
+ * time, a weight not above 0, no events, collinear columns. A fit whose
+ * coefficients run off to infinity (a covariate that
+ * separates events from non-events) returns ok = true with converged =
+ * false, the last iterate and NaN standard errors.
+ *
+ *     res, _ := stats.cox_ph(weeks, relapsed, {placebo, log_wbc}, {"placebo", "log_wbc"})
+ *     defer stats.cox_destroy(&res)
+ *     fmt.println(stats.cox_summary(&res, context.temp_allocator))
+ *
+ * Wraps stats.cox_ph. options NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_stats_cox_ph(
+    const double *time,
+    int64_t time_len,
+    const int32_t *event,
+    int64_t event_len,
+    const double * const *x,
+    const int64_t *x_lens,
+    int64_t x_count,
+    const char * const *names,
+    int64_t names_len,
+    const wotan_stats_cox_options *options,
+    wotan_stats_cox_result **out_res);
+
+/*
+ * cox_ph on DataFrame columns. time is numeric, event Bool or numeric
+ * (nonzero = event). Int, Float and Bool covariates enter as numbers; a
+ * String covariate with L labels enters as L - 1 indicator columns named
+ * "name[T.label]" against its first label in sorted order. strata names an
+ * optional Int, Bool or String column (its labels are numbered in sorted
+ * order); entry and weights name optional numeric columns; cluster an
+ * optional Int, Bool or String column of subject ids for the robust
+ * variance. The data frame columns take the place of options.strata,
+ * options.entry, options.weights and options.cluster, which are ignored. Rows with a null in any column used
+ * are left out.
+ *
+ *     // time-varying covariates: one row per (start, stop] interval
+ *     res, _ := stats.cox_ph_from_df(&df, "stop", "event", {"transplant", "age"}, entry = "start")
+ *
+ * Wraps stats.cox_ph_from_df. Defaults in Odin: strata = NULL, entry = NULL, weights = NULL, cluster = NULL. options NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_stats_cox_ph_from_df(
+    wotan_core_dataframe *df,
+    const char *time,
+    const char *event,
+    const char * const *covariates,
+    int64_t covariates_len,
+    const wotan_stats_cox_options *options,
+    const char *strata,
+    const char *entry,
+    const char *weights,
+    const char *cluster,
+    wotan_stats_cox_result **out_res);
+
+/*
+ * Relative risks exp(xᵀβ) of new subjects, x[j] holding covariate j as in
+ * the fit; the hazard of a subject is h0(t) times its relative risk.
+ *
+ * Wraps stats.cox_predict.
+ */
+WOTAN_API wotan_status wotan_stats_cox_predict(
+    wotan_stats_cox_result *r,
+    const double * const *x,
+    const int64_t *x_lens,
+    int64_t x_count,
+    wotan_array_f64 **out_risk);
+
+/*
+ * Survival probability S(t | x) = exp(-H0(t) exp(xᵀβ)) of a subject with
+ * covariates x (one value per covariate) in the given stratum, from
+ * Breslow's baseline. 1 before the first event time of the stratum; NaN for
+ * an unknown stratum or a wrong number of covariates.
+ *
+ * Wraps stats.cox_survival. Defaults in Odin: stratum = 0.
+ */
+WOTAN_API wotan_status wotan_stats_cox_survival(
+    wotan_stats_cox_result *r,
+    const double *x,
+    int64_t x_len,
+    double t,
+    int64_t stratum,
+    double *out_result);
+
+/*
+ * Harrell's concordance index of any risk scores, e.g. the linear predictor
+ * of a Cox model on patients it was not fitted to (external validation): an
+ * event at time t is compared with every subject at risk at t that has a
+ * later time or is censored at t; the pair is concordant when the event has
+ * the higher score, and counts one half when the scores are equal. A higher
+ * score means a higher risk, as R's concordance(fit, newdata = ...) and
+ * Cox_Result.concordance. options.entry, options.strata and options.weights
+ * act as in cox_ph (pairs are formed within strata and weigh the product of
+ * the weights); the other fields are ignored. 0.5 is no better than chance.
+ * Returns ok = false for different lengths, non-finite values, an entry not
+ * below its time, a weight not above 0, or no comparable pair.
+ *
+ *     lp := ...                       // xᵀβ of the new patients
+ *     c, _ := stats.concordance_index(years, died, lp)
+ *
+ * Wraps stats.concordance_index. options NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_stats_concordance_index(
+    const double *time,
+    int64_t time_len,
+    const int32_t *event,
+    int64_t event_len,
+    const double *risk,
+    int64_t risk_len,
+    const wotan_stats_cox_options *options,
+    double *out_c);
+
+/*
+ * Residuals of a Cox fit, one row per fitted row (cox_ph_from_df: see
+ * r.data.rows for the data frame rows). collapse sums the rows of each
+ * label, e.g. the rows of one subject in (start, stop] data; the result
+ * rows are then the labels in increasing order, and deviance residuals are
+ * formed from the summed martingale residuals and events as in R. The
+ * Schoenfeld kinds have one row per event, by stratum then time, and take
+ * no collapse. Returns ok = false for a collapse of the wrong length or
+ * with a Schoenfeld kind, or a result without its data.
+ *
+ *     mart, _ := stats.cox_residuals(&res, .Martingale)
+ *     defer stats.cox_residuals_destroy(&mart)
+ *
+ * Wraps stats.cox_residuals.
+ */
+WOTAN_API wotan_status wotan_stats_cox_residuals(
+    wotan_stats_cox_result *r,
+    wotan_stats_cox_residual_type type,
+    const int64_t *collapse,
+    int64_t collapse_len,
+    wotan_stats_cox_residuals_result **out_res);
+
+/*
+ * Tests the proportional hazards assumption of a Cox fit (R's cox.zph with
+ * terms = FALSE): for each covariate, the score test of adding
+ * x · g(t) to the model, with g the transformed time centred at its mean over
+ * the events; the global test adds all of them at once. A small p-value
+ * means the covariate's effect changes with time. Returns ok = false for a
+ * result without its data, or log transform with a time not above 0.
+ *
+ *     zph, _ := stats.cox_zph(&res)
+ *     defer stats.cox_zph_destroy(&zph)
+ *     for t, j in zph.tests {fmt.println(zph.names[j], t.statistic, t.p_value)}
+ *
+ * Wraps stats.cox_zph. Defaults in Odin: transform = WOTAN_STATS_COX_ZPH_TRANSFORM_KM.
+ */
+WOTAN_API wotan_status wotan_stats_cox_zph(
+    wotan_stats_cox_result *r,
+    wotan_stats_cox_zph_transform transform,
+    wotan_stats_cox_zph_result **out_res);
+
+/*
+ * The numeric values of a column, without nulls and NaN.
+ *
+ * Wraps stats.column_values.
+ */
+WOTAN_API wotan_status wotan_stats_column_values(
+    wotan_core_dataframe *df,
+    const char *name,
+    wotan_array_f64 **out_values);
+
+/*
+ * The rows where both columns hold a number, as two slices of equal length
+ * (for paired tests and correlations).
+ *
+ * Wraps stats.paired_values.
+ */
+WOTAN_API wotan_status wotan_stats_paired_values(
+    wotan_core_dataframe *df,
+    const char *a,
+    const char *b,
+    wotan_array_f64 **out_x,
+    wotan_array_f64 **out_y);
+
+/*
+ * Splits the numeric column `value` by the labels in column `group` (rows
+ * with a null in either are left out), for k-sample tests:
+ *
+ *     g, _ := stats.grouped_values(&df, "yield", "fertilizer")
+ *     defer stats.groups_destroy(&g)
+ *     res, _ := stats.kruskal_wallis(g.samples)
+ *
+ * Wraps stats.grouped_values.
+ */
+WOTAN_API wotan_status wotan_stats_grouped_values(
+    wotan_core_dataframe *df,
+    const char *value,
+    const char *group,
+    wotan_stats_groups **out_g);
+
+/*
+ * Counts of the label pairs of two columns (rows with a null in either are
+ * left out), for chi_square_contingency and fisher_exact.
+ *
+ * Wraps stats.crosstab.
+ */
+WOTAN_API wotan_status wotan_stats_crosstab(
+    wotan_core_dataframe *df,
+    const char *row,
+    const char *col,
+    wotan_stats_table **out_t);
+
+/*
+ * Quantile of x at probability p, of the given type (1-9, see above).
+ * p within 100 eps of [0, 1] is clamped; a NaN p gives NaN. Infinite
+ * values are allowed (as in R).
+ *
+ * Wraps stats.quantile. Defaults in Odin: type = 7.
+ */
+WOTAN_API wotan_status wotan_stats_quantile(const double *x, int64_t x_len, double p, int64_t type, double *out_q);
+
+/*
+ * Quantiles of x at each of probs (sorts x once).
+ *
+ * Wraps stats.quantiles. Defaults in Odin: type = 7.
+ */
+WOTAN_API wotan_status wotan_stats_quantiles(
+    const double *x,
+    int64_t x_len,
+    const double *probs,
+    int64_t probs_len,
+    int64_t type,
+    wotan_array_f64 **out_q);
+
+/*
+ * Quantile of values already sorted ascending (no NaN; not checked), for
+ * repeated use on one sample. type must be in 1..9; p outside [0, 1] is
+ * clamped.
+ *
+ * Wraps stats.quantile_sorted. Defaults in Odin: type = 7.
+ */
+WOTAN_API wotan_status wotan_stats_quantile_sorted(
+    const double *s,
+    int64_t s_len,
+    double p,
+    int64_t type,
+    double *out_result);
+
+/*
  * Median of x (the mean of the two middle values for even n).
  *
  * Wraps stats.median.
  */
 WOTAN_API wotan_status wotan_stats_median(const double *x, int64_t x_len, double *out_med);
+
+/*
+ * Interquartile range: quantile(0.75) - quantile(0.25) of the given type
+ * (R's IQR).
+ *
+ * Wraps stats.iqr. Defaults in Odin: type = 7.
+ */
+WOTAN_API wotan_status wotan_stats_iqr(const double *x, int64_t x_len, int64_t type, double *out_range);
+
+/*
+ * Tukey's five-number summary: minimum, lower hinge, median, upper hinge,
+ * maximum (R's fivenum). The hinges are medians of the lower and upper
+ * halves, the median included in both for odd n.
+ *
+ * Wraps stats.fivenum. out_summary receives 5 values.
+ */
+WOTAN_API wotan_status wotan_stats_fivenum(const double *x, int64_t x_len, double *out_summary);
 
 /*
  * Sample skewness. Needs 3 values for Adjusted, 2 otherwise; NaN for
@@ -1318,6 +6368,22 @@ WOTAN_API wotan_status wotan_stats_skewness_se(int64_t n, double *out_result);
 WOTAN_API wotan_status wotan_stats_kurtosis_se(int64_t n, double *out_result);
 
 /*
+ * Empirical CDF of x (no NaN; infinite values allowed). Free with
+ * ecdf_destroy.
+ *
+ * Wraps stats.ecdf.
+ */
+WOTAN_API wotan_status wotan_stats_ecdf(const double *x, int64_t x_len, wotan_stats_ecdf_result **out_e);
+
+/*
+ * F(t): the fraction of the sample at or below t (a right-continuous
+ * step function; NaN for NaN t).
+ *
+ * Wraps stats.ecdf_eval.
+ */
+WOTAN_API wotan_status wotan_stats_ecdf_eval(wotan_stats_ecdf_result *e, double t, double *out_result);
+
+/*
  * Σ w x / Σ w (R's weighted.mean). Weights must be finite and >= 0 with a
  * positive sum; values with weight 0 may be anything but NaN.
  *
@@ -1343,6 +6409,38 @@ WOTAN_API wotan_status wotan_stats_weighted_variance(
     int64_t weights_len,
     wotan_stats_weights_kind kind,
     double *out_variance);
+
+/*
+ * Summary statistics of x, leaving out NaN values (counted in missing).
+ * ok is false for an infinite value, no values left, or an option out of
+ * range.
+ *
+ * Wraps stats.describe. options NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_stats_describe(
+    const double *x,
+    int64_t x_len,
+    const wotan_stats_describe_options *options,
+    wotan_stats_description *out_d);
+
+/*
+ * describe() for numeric DataFrame columns (all Int, Float and Bool
+ * columns when names is nil), one row per column like R psych's describe:
+ * a String column "variable", Int columns "n" and "missing" (nulls and
+ * NaN), and Float columns mean, sd, se_mean, min, q1, median, q3, max,
+ * range, iqr, mad, trimmed_mean, skewness, kurtosis. A column with no
+ * values gives a row of NaN. ok is false for an unknown or non-numeric
+ * column, an infinite value, or an option out of range. Free with
+ * core's destroy_dataframe.
+ *
+ * Wraps stats.describe_from_df. options NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_stats_describe_from_df(
+    wotan_core_dataframe *df,
+    const char * const *names,
+    int64_t names_len,
+    const wotan_stats_describe_options *options,
+    wotan_core_dataframe **out_out);
 
 /* Wraps stats.binomial_pmf. */
 WOTAN_API wotan_status wotan_stats_binomial_pmf(int64_t d_n, double d_p, double k, double *out_result);
@@ -1451,6 +6549,9 @@ WOTAN_API wotan_status wotan_stats_geometric_variance(double d_p, double *out_re
 /* Wraps stats.geometric_random. */
 WOTAN_API wotan_status wotan_stats_geometric_random(double d_p, int64_t *out_result);
 
+/* Wraps stats.geometric_sample. */
+WOTAN_API wotan_status wotan_stats_geometric_sample(double d_p, int64_t n, wotan_array_i64 **out_result);
+
 /* Wraps stats.hypergeometric_pmf. */
 WOTAN_API wotan_status wotan_stats_hypergeometric_pmf(
     int64_t d_population,
@@ -1528,6 +6629,14 @@ WOTAN_API wotan_status wotan_stats_hypergeometric_random(
     int64_t d_draws,
     int64_t *out_result);
 
+/* Wraps stats.hypergeometric_sample. */
+WOTAN_API wotan_status wotan_stats_hypergeometric_sample(
+    int64_t d_population,
+    int64_t d_successes,
+    int64_t d_draws,
+    int64_t n,
+    wotan_array_i64 **out_result);
+
 /* Wraps stats.beta_binomial_pmf. */
 WOTAN_API wotan_status wotan_stats_beta_binomial_pmf(int64_t d_n, double d_a, double d_b, double k, double *out_result);
 
@@ -1567,6 +6676,22 @@ WOTAN_API wotan_status wotan_stats_beta_binomial_variance(int64_t d_n, double d_
  * Wraps stats.beta_binomial_random.
  */
 WOTAN_API wotan_status wotan_stats_beta_binomial_random(int64_t d_n, double d_a, double d_b, int64_t *out_result);
+
+/* Wraps stats.beta_binomial_sample. */
+WOTAN_API wotan_status wotan_stats_beta_binomial_sample(
+    int64_t d_n,
+    double d_a,
+    double d_b,
+    int64_t n,
+    wotan_array_i64 **out_result);
+
+/* Wraps stats.ecdf_band. Defaults in Odin: prob = 0.95. */
+WOTAN_API wotan_status wotan_stats_ecdf_band(
+    int64_t n,
+    const double *cdf,
+    int64_t cdf_len,
+    double prob,
+    wotan_stats_ecdf_band_result **out_band);
 
 /*
  * Standardized difference of the means of two samples, (mean(x) - mean(y) -
@@ -1690,6 +6815,57 @@ WOTAN_API wotan_status wotan_stats_cramers_v(
     double confidence,
     wotan_stats_effect_size *out_res);
 
+/*
+ * Odds ratio of the 2 x 2 table {{a, b}, {c, d}}: the odds a / b in the
+ * first row over the odds c / d in the second. Wald gives the sample odds
+ * ratio with the interval exp(log OR ± z √(1/a + 1/b + 1/c + 1/d))
+ * (effectsize's oddsratio, statsmodels' Table2x2); with a zero count the
+ * interval is [0, +Inf]. Conditional gives the estimate and interval of R's
+ * fisher.test, from the noncentral hypergeometric distribution of a given
+ * the margins; it is finite where the data allow. Needs no empty row or
+ * column.
+ *
+ * Wraps stats.odds_ratio. Defaults in Odin: method = WOTAN_STATS_ODDS_RATIO_METHOD_WALD, alternative = WOTAN_STATS_ALTERNATIVE_TWO_SIDED, confidence = 0.95. table: 2 x 2 values, row-major.
+ */
+WOTAN_API wotan_status wotan_stats_odds_ratio(
+    const int64_t *table,
+    wotan_stats_odds_ratio_method method,
+    wotan_stats_alternative alternative,
+    double confidence,
+    wotan_stats_effect_size *out_res);
+
+/*
+ * Risk ratio of the 2 x 2 table {{a, b}, {c, d}} with the groups in the
+ * rows and the event in the first column: (a / (a + b)) / (c / (c + d)).
+ * The interval is exp(log RR ± z √(1/a - 1/(a + b) + 1/c - 1/(c + d)))
+ * (statsmodels' Table2x2.riskratio_confint); with no events in a row it is
+ * [0, +Inf]. Needs no empty row or column.
+ *
+ * Wraps stats.risk_ratio. Defaults in Odin: alternative = WOTAN_STATS_ALTERNATIVE_TWO_SIDED, confidence = 0.95. table: 2 x 2 values, row-major.
+ */
+WOTAN_API wotan_status wotan_stats_risk_ratio(
+    const int64_t *table,
+    wotan_stats_alternative alternative,
+    double confidence,
+    wotan_stats_effect_size *out_res);
+
+/*
+ * Risk difference a / (a + b) - c / (c + d) of the 2 x 2 table {{a, b},
+ * {c, d}} (groups in the rows, the event in the first column), with
+ * Newcombe's or Wald's interval (statsmodels' confint_proportions_2indep,
+ * compare = "diff", methods "newcomb" and "wald"). A one-sided interval is
+ * the matching end of the two-sided one at level 2 confidence - 1. Needs no
+ * empty row.
+ *
+ * Wraps stats.risk_difference. Defaults in Odin: method = WOTAN_STATS_RISK_DIFFERENCE_METHOD_NEWCOMBE, alternative = WOTAN_STATS_ALTERNATIVE_TWO_SIDED, confidence = 0.95. table: 2 x 2 values, row-major.
+ */
+WOTAN_API wotan_status wotan_stats_risk_difference(
+    const int64_t *table,
+    wotan_stats_risk_difference_method method,
+    wotan_stats_alternative alternative,
+    double confidence,
+    wotan_stats_effect_size *out_res);
+
 /* Wraps stats.weibull_pdf. */
 WOTAN_API wotan_status wotan_stats_weibull_pdf(double d_shape, double d_scale, double x, double *out_result);
 
@@ -1716,6 +6892,13 @@ WOTAN_API wotan_status wotan_stats_weibull_variance(double d_shape, double d_sca
 
 /* Wraps stats.weibull_random. */
 WOTAN_API wotan_status wotan_stats_weibull_random(double d_shape, double d_scale, double *out_result);
+
+/* Wraps stats.weibull_sample. */
+WOTAN_API wotan_status wotan_stats_weibull_sample(
+    double d_shape,
+    double d_scale,
+    int64_t n,
+    wotan_array_f64 **out_result);
 
 /* Wraps stats.gen_extreme_pdf. */
 WOTAN_API wotan_status wotan_stats_gen_extreme_pdf(
@@ -1782,6 +6965,14 @@ WOTAN_API wotan_status wotan_stats_gen_extreme_variance(double d_shape, double d
 /* Wraps stats.gen_extreme_random. */
 WOTAN_API wotan_status wotan_stats_gen_extreme_random(double d_shape, double d_loc, double d_scale, double *out_result);
 
+/* Wraps stats.gen_extreme_sample. */
+WOTAN_API wotan_status wotan_stats_gen_extreme_sample(
+    double d_shape,
+    double d_loc,
+    double d_scale,
+    int64_t n,
+    wotan_array_f64 **out_result);
+
 /* Wraps stats.pareto_pdf. */
 WOTAN_API wotan_status wotan_stats_pareto_pdf(double d_shape, double d_scale, double x, double *out_result);
 
@@ -1816,6 +7007,13 @@ WOTAN_API wotan_status wotan_stats_pareto_variance(double d_shape, double d_scal
 
 /* Wraps stats.pareto_random. */
 WOTAN_API wotan_status wotan_stats_pareto_random(double d_shape, double d_scale, double *out_result);
+
+/* Wraps stats.pareto_sample. */
+WOTAN_API wotan_status wotan_stats_pareto_sample(
+    double d_shape,
+    double d_scale,
+    int64_t n,
+    wotan_array_f64 **out_result);
 
 /* Wraps stats.gen_pareto_pdf. */
 WOTAN_API wotan_status wotan_stats_gen_pareto_pdf(
@@ -1882,6 +7080,489 @@ WOTAN_API wotan_status wotan_stats_gen_pareto_variance(double d_shape, double d_
 /* Wraps stats.gen_pareto_random. */
 WOTAN_API wotan_status wotan_stats_gen_pareto_random(double d_shape, double d_loc, double d_scale, double *out_result);
 
+/* Wraps stats.gen_pareto_sample. */
+WOTAN_API wotan_status wotan_stats_gen_pareto_sample(
+    double d_shape,
+    double d_loc,
+    double d_scale,
+    int64_t n,
+    wotan_array_f64 **out_result);
+
+/*
+ * GEV regression of block maxima y: the location is x beta and the log
+ * scale z gamma (each with an intercept; z = nil for a constant scale), the
+ * shape is constant. Maximum likelihood by Newton's method from the
+ * stationary fit, with standard errors from the observed information
+ * (central differences of the analytic gradient), as ismev and extRemes.
+ * Returns ok = false for invalid input: lengths that differ, non-finite
+ * values, collinear columns, fewer than 3 observations per parameter's worth
+ * (n <= parameters + 2), or a stationary fit that fails.
+ *
+ *     yr := [][]f64{years}
+ *     res, _ := stats.gev_regression(annual_max, yr, {"year"}, nil, nil)
+ *     defer stats.gev_regression_destroy(&res)
+ *
+ * Wraps stats.gev_regression. options NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_stats_gev_regression(
+    const double *y,
+    int64_t y_len,
+    const double * const *x,
+    const int64_t *x_lens,
+    int64_t x_count,
+    const char * const *names,
+    int64_t names_len,
+    const double * const *z,
+    const int64_t *z_lens,
+    int64_t z_count,
+    const char * const *scale_names,
+    int64_t scale_names_len,
+    const wotan_stats_gev_regression_options *options,
+    wotan_stats_gev_regression_result **out_res);
+
+/*
+ * The GEV distribution of an observation with location predictors x_row
+ * (in the order of the fit's x, without the intercept) and scale predictors
+ * z_row (nil for a constant scale).
+ *
+ * Wraps stats.gev_regression_distribution.
+ */
+WOTAN_API wotan_status wotan_stats_gev_regression_distribution(
+    wotan_stats_gev_regression_result *r,
+    const double *x_row,
+    int64_t x_row_len,
+    const double *z_row,
+    int64_t z_row_len,
+    wotan_stats_gen_extreme *out_d);
+
+/*
+ * The T-block return level at the predictors x_row, z_row (as
+ * gev_regression_distribution) with its delta-method interval: the
+ * "effective" return level of that year's climate, say.
+ *
+ * Wraps stats.gev_regression_return_level. Defaults in Odin: confidence = 0.95.
+ */
+WOTAN_API wotan_status wotan_stats_gev_regression_return_level(
+    wotan_stats_gev_regression_result *r,
+    double period,
+    const double *x_row,
+    int64_t x_row_len,
+    const double *z_row,
+    int64_t z_row_len,
+    double confidence,
+    wotan_stats_return_level *out_res);
+
+/*
+ * Parallel analysis of the rows of x (n observations of p variables).
+ * The simulated data sets are generated on several threads, each from its
+ * own generator seeded from context.random_generator: seed it for the same
+ * result every run, with any number of threads. ok is false for ragged or non-finite rows, a
+ * constant column, n < 3, p < 2, iterations < 0 or a quantile outside
+ * (0, 1).
+ *
+ * Wraps stats.parallel_analysis. options NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_stats_parallel_analysis(
+    const double * const *x,
+    const int64_t *x_lens,
+    int64_t x_count,
+    const wotan_stats_parallel_options *options,
+    wotan_stats_parallel_result **out_res);
+
+/*
+ * Parallel analysis from a p x p correlation matrix of n_obs observations
+ * (psych's fa.parallel(r, n.obs = )). ok is false besides for a matrix
+ * that is not a symmetric correlation matrix.
+ *
+ * Wraps stats.parallel_analysis_from_cor. options NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_stats_parallel_analysis_from_cor(
+    const double * const *r,
+    const int64_t *r_lens,
+    int64_t r_count,
+    int64_t n_obs,
+    const wotan_stats_parallel_options *options,
+    wotan_stats_parallel_result **out_res);
+
+/*
+ * Velicer's MAP test on the rows of x. ok is false for ragged or
+ * non-finite rows, a constant column, n < 3 or p < 3.
+ *
+ * Wraps stats.map_test.
+ */
+WOTAN_API wotan_status wotan_stats_map_test(
+    const double * const *x,
+    const int64_t *x_lens,
+    int64_t x_count,
+    wotan_stats_map_result **out_res);
+
+/*
+ * Velicer's MAP test on a p x p correlation matrix.
+ *
+ * Wraps stats.map_test_from_cor.
+ */
+WOTAN_API wotan_status wotan_stats_map_test_from_cor(
+    const double * const *r,
+    const int64_t *r_lens,
+    int64_t r_count,
+    wotan_stats_map_result **out_res);
+
+/*
+ * Tucker's congruence between the columns of two loading matrices a (p x
+ * ka) and b (p x kb), row-major: the ka x kb matrix of Σ a_i b_i /
+ * sqrt(Σ a_i² Σ b_i²). A column of zeros gives NaN. ok is false for p < 1
+ * or lengths that are not positive multiples of p.
+ *
+ * Wraps stats.factor_congruence.
+ */
+WOTAN_API wotan_status wotan_stats_factor_congruence(
+    const double *a,
+    int64_t a_len,
+    const double *b,
+    int64_t b_len,
+    int64_t p,
+    wotan_array_f64 **out_phi);
+
+/*
+ * R's gam(y ~ ..., family): predictor j enters as s(x_j, df[j]) when
+ * df[j] > 0 (a cubic smoothing spline with df[j] degrees of freedom, R's
+ * s(x, df) whose nonlinear part has df[j] - 1), linearly when df[j] = 0.
+ * As R's gam, the smoothed predictors are rounded to 6 significant digits.
+ *
+ *     res, _ := stats.gam(y, {age, number}, {"age", "number"}, {4, 0}, .Binomial)
+ *     defer stats.gam_destroy(&res)
+ *
+ * Wraps stats.gam. options NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_stats_gam(
+    const double *y,
+    int64_t y_len,
+    const double * const *x,
+    const int64_t *x_lens,
+    int64_t x_count,
+    const char * const *names,
+    int64_t names_len,
+    const double *df,
+    int64_t df_len,
+    wotan_stats_family family,
+    const wotan_stats_gam_options *options,
+    wotan_stats_gam_result **out_res);
+
+/*
+ * gam on DataFrame columns: df[j] belongs to predictors[j]. A String
+ * predictor enters linearly as indicator columns (as glm_from_df) and
+ * cannot be smoothed. Rows with a null in any column used are left out.
+ *
+ * Wraps stats.gam_from_df. Defaults in Odin: weights = NULL, offset = NULL. options NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_stats_gam_from_df(
+    wotan_core_dataframe *data,
+    const char *response,
+    const char * const *predictors,
+    int64_t predictors_len,
+    const double *df,
+    int64_t df_len,
+    wotan_stats_family family,
+    const wotan_stats_gam_options *options,
+    const char *weights,
+    const char *offset,
+    wotan_stats_gam_result **out_res);
+
+/*
+ * Predictions at new points (columns in the order of the fit): the additive
+ * predictor, or the mean with response. As R's predict.Gam with newdata,
+ * each smooth is the smoothing spline refitted to its partial residuals,
+ * linear beyond the range of the data; offsets are not added.
+ *
+ * Wraps stats.gam_predict. Defaults in Odin: response = 0.
+ */
+WOTAN_API wotan_status wotan_stats_gam_predict(
+    wotan_stats_gam_result *r,
+    const double * const *x,
+    const int64_t *x_lens,
+    int64_t x_count,
+    int32_t response,
+    wotan_array_f64 **out_out);
+
+/*
+ * R's summary.Gam tables: the anova for parametric effects (sequential sums
+ * of squares of the linear part from the working fit) and the anova for
+ * nonparametric effects (Npar F with the estimated dispersion, or Npar
+ * Chisq for Binomial and Poisson).
+ *
+ * Wraps stats.gam_anova.
+ */
+WOTAN_API wotan_status wotan_stats_gam_anova(wotan_stats_gam_result *r, wotan_stats_gam_anova_result **out_result);
+
+/*
+ * Fits y on the columns x[j] named names[j] with observations grouped
+ * into clusters by groups (any integer ids; the order within a cluster is
+ * the data order). Returns ok = false for invalid input: lengths that
+ * differ, non-finite values, responses outside the family's range,
+ * collinear columns, fewer observations than parameters, a fixed scale
+ * <= 0, or a starting GLM fit that fails.
+ *
+ *     res, _ := stats.gee(seizures, {treatment, age}, {"treatment", "age"}, patient, .Poisson, {correlation = .Exchangeable})
+ *     defer stats.gee_destroy(&res)
+ *
+ * Wraps stats.gee. options NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_stats_gee(
+    const double *y,
+    int64_t y_len,
+    const double * const *x,
+    const int64_t *x_lens,
+    int64_t x_count,
+    const char * const *names,
+    int64_t names_len,
+    const int64_t *groups,
+    int64_t groups_len,
+    wotan_stats_family family,
+    const wotan_stats_gee_options *options,
+    wotan_stats_gee_result **out_res);
+
+/*
+ * gee on DataFrame columns: response and predictors as in glm_from_df
+ * (String predictors become dummy columns name[T.label]); groups names the
+ * cluster column (String, Int or Bool); offset optionally a numeric
+ * column, whose option is then ignored. Rows with a null in any used
+ * column are dropped.
+ *
+ * Wraps stats.gee_from_df. Defaults in Odin: offset = NULL. options NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_stats_gee_from_df(
+    wotan_core_dataframe *df,
+    const char *response,
+    const char * const *predictors,
+    int64_t predictors_len,
+    const char *groups,
+    wotan_stats_family family,
+    const wotan_stats_gee_options *options,
+    const char *offset,
+    wotan_stats_gee_result **out_res);
+
+/*
+ * Means mu = g^-1(x beta + offset) for new observations: x[j] holds
+ * predictor j as in the fit (without the intercept column).
+ *
+ * Wraps stats.gee_predict.
+ */
+WOTAN_API wotan_status wotan_stats_gee_predict(
+    wotan_stats_gee_result *r,
+    const double * const *x,
+    const int64_t *x_lens,
+    int64_t x_count,
+    const double *offset,
+    int64_t offset_len,
+    wotan_array_f64 **out_mean);
+
+/*
+ * Fits a GLM of y on the columns x[j] (one slice per predictor, all of
+ * length len(y)) named names[j]. Returns ok = false for invalid input:
+ * lengths that differ, non-finite values, y outside the family's support,
+ * collinear columns, more parameters than observations. A fit that does
+ * not converge (complete separation in a logistic model, say) returns
+ * ok = true with converged = false.
+ *
+ *     res, _ := stats.glm(deaths, {age, smoker}, {"age", "smoker"}, .Poisson,
+ *                         {offset = log_person_years})
+ *     defer stats.glm_destroy(&res)
+ *     fmt.println(stats.glm_summary(&res, context.temp_allocator))
+ *
+ * Wraps stats.glm. options NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_stats_glm(
+    const double *y,
+    int64_t y_len,
+    const double * const *x,
+    const int64_t *x_lens,
+    int64_t x_count,
+    const char * const *names,
+    int64_t names_len,
+    wotan_stats_family family,
+    const wotan_stats_glm_options *options,
+    wotan_stats_glm_result **out_res);
+
+/*
+ * glm on DataFrame columns. predictors are terms of model_matrix, in the
+ * order given: Int, Float and Bool columns enter as numbers; a String column
+ * with L labels enters as L - 1 indicator columns named "name[T.label]"
+ * against its first label in sorted order (patsy's treatment coding);
+ * "a:b" is an interaction and "a*b" stands for a, b and a:b. `trials` and
+ * `offset` name optional columns for options.trials and options.offset (any
+ * slices in options are ignored). Rows with a null in any column used are
+ * left out.
+ *
+ * Wraps stats.glm_from_df. Defaults in Odin: trials = NULL, offset = NULL. options NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_stats_glm_from_df(
+    wotan_core_dataframe *df,
+    const char *response,
+    const char * const *predictors,
+    int64_t predictors_len,
+    wotan_stats_family family,
+    const wotan_stats_glm_options *options,
+    const char *trials,
+    const char *offset,
+    wotan_stats_glm_result **out_res);
+
+/*
+ * Mean response for new observations: x[j] holds predictor j as in the fit
+ * (without the intercept column), offset is optional.
+ *
+ * Wraps stats.glm_predict.
+ */
+WOTAN_API wotan_status wotan_stats_glm_predict(
+    wotan_stats_glm_result *r,
+    const double * const *x,
+    const int64_t *x_lens,
+    int64_t x_count,
+    const double *offset,
+    int64_t offset_len,
+    wotan_array_f64 **out_mu);
+
+/*
+ * Predictions for new observations with standard errors and intervals (R's
+ * predict.glm(se.fit = TRUE), predict.lm(interval = ), statsmodels'
+ * get_prediction). x[j] holds predictor j as in the fit (without the
+ * intercept column); options.offset gives the offsets.
+ *
+ * se_linear = √(xᵀ V x) with V the parameter covariance (the fit's or
+ * options.cov), se_fit = |dμ/dη| se_linear. Confidence intervals are
+ * η ± q se_linear mapped through the inverse link, so they stay inside the
+ * range of the mean; q is the t quantile with use_t (on df_resid, or
+ * clusters - 1 after a Cluster glm_set_robust_cov), else the normal one.
+ * Prediction intervals (Gaussian family with identity link only, as
+ * predict.lm) are μ ± t √(se_fit² + σ²/w), t on df_resid. ok is
+ * false for columns or options of the wrong length, negative weights
+ * or a prediction interval for another model.
+ *
+ * Wraps stats.glm_prediction. options NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_stats_glm_prediction(
+    wotan_stats_glm_result *r,
+    const double * const *x,
+    const int64_t *x_lens,
+    int64_t x_count,
+    const wotan_stats_predict_options *options,
+    wotan_stats_model_prediction **out_pred);
+
+/*
+ * Likelihood-ratio test of a model against a larger one that contains it:
+ * 2 (llf_full - llf_restricted), chi-squared with the difference in the
+ * number of parameters (statsmodels' compare_lr_test, R's anova(test =
+ * "LRT") for a known scale). Both fits need the same family and
+ * observations.
+ *
+ * Wraps stats.glm_lr_test.
+ */
+WOTAN_API wotan_status wotan_stats_glm_lr_test(
+    wotan_stats_glm_result *restricted,
+    wotan_stats_glm_result *full,
+    wotan_stats_test_result *out_res);
+
+/*
+ * Fits a GLMM of y on the fixed predictors x[j] (named names[j]) with
+ * observations grouped by groups[i] (any integers). Each group has a random
+ * intercept and random slopes on the columns z[k] (named z_names[k]); Psi is
+ * unstructured. family is Binomial or Poisson. Returns ok = false for
+ * invalid input: lengths that differ, non-finite values, y outside the
+ * family's support, another family or link, fewer than two groups,
+ * collinear fixed predictors, no random effect, n_agq > 1 with more than one
+ * random effect. A fit that does not converge returns ok = true with
+ * converged = false.
+ *
+ *     res, _ := stats.glmm(incidence, {p2, p3, p4}, {"period2", "period3", "period4"},
+ *                          herd, nil, nil, .Binomial, {trials = size})
+ *     defer stats.glmm_destroy(&res)
+ *     fmt.println(stats.glmm_summary(&res, context.temp_allocator))
+ *
+ * Wraps stats.glmm. options NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_stats_glmm(
+    const double *y,
+    int64_t y_len,
+    const double * const *x,
+    const int64_t *x_lens,
+    int64_t x_count,
+    const char * const *names,
+    int64_t names_len,
+    const int64_t *groups,
+    int64_t groups_len,
+    const double * const *z,
+    const int64_t *z_lens,
+    int64_t z_count,
+    const char * const *z_names,
+    int64_t z_names_len,
+    wotan_stats_family family,
+    const wotan_stats_glmm_options *options,
+    wotan_stats_glmm_result **out_res);
+
+/*
+ * glmm on DataFrame columns, as mixed_from_df: Int, Float and Bool
+ * predictors enter as numbers, a String predictor with L labels as L - 1
+ * indicator columns "name[T.label]"; `group` names a String, Int or Bool
+ * column (group_ids are then the codes 0, 1, ... of its sorted labels and
+ * group_names the labels); `random_slopes` name numeric columns. `trials`
+ * and `offset` name optional columns for options.trials and options.offset
+ * (slices in options are ignored). Rows with a null in any column used are
+ * left out.
+ *
+ * Wraps stats.glmm_from_df. Defaults in Odin: trials = NULL, offset = NULL. options NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_stats_glmm_from_df(
+    wotan_core_dataframe *df,
+    const char *response,
+    const char * const *predictors,
+    int64_t predictors_len,
+    const char *group,
+    const char * const *random_slopes,
+    int64_t random_slopes_len,
+    wotan_stats_family family,
+    const wotan_stats_glmm_options *options,
+    const char *trials,
+    const char *offset,
+    wotan_stats_glmm_result **out_res);
+
+/*
+ * Predictions for new observations: x[j] holds fixed predictor j as in the
+ * fit (without the intercept column). With groups (ids as in the fit) and
+ * the random-slope columns z, the conditional modes of each row's group are
+ * added; a group not in the fit gets b = 0, as without groups (the
+ * prediction for a typical group, b = 0). offset is added when given.
+ * response = true gives mu (proportions for Binomial), false eta.
+ *
+ * Wraps stats.glmm_predict. Defaults in Odin: z = nil, response = 1.
+ */
+WOTAN_API wotan_status wotan_stats_glmm_predict(
+    wotan_stats_glmm_result *r,
+    const double * const *x,
+    const int64_t *x_lens,
+    int64_t x_count,
+    const int64_t *groups,
+    int64_t groups_len,
+    const double * const *z,
+    const int64_t *z_lens,
+    int64_t z_count,
+    const double *offset,
+    int64_t offset_len,
+    int32_t response,
+    wotan_array_f64 **out_pred);
+
+/*
+ * Likelihood-ratio test of a GLMM against a larger one that contains it:
+ * 2 (llf_full - llf_restricted), chi-squared with the difference in the
+ * number of parameters (fixed effects and theta). Both fits need the same
+ * observations, family, link and approximation. For a variance tested at
+ * its boundary 0 the p-value is conservative.
+ *
+ * Wraps stats.glmm_lr_test.
+ */
+WOTAN_API wotan_status wotan_stats_glmm_lr_test(
+    wotan_stats_glmm_result *restricted,
+    wotan_stats_glmm_result *full,
+    wotan_stats_test_result *out_res);
+
 /*
  * Cramér-von Mises test that x and y come from the same distribution:
  * T = U / (m n N) - (4 m n - 1)/(6 N) with U = m Σ (r_i - i)² + n Σ (s_j - j)²
@@ -1922,6 +7603,169 @@ WOTAN_API wotan_status wotan_stats_anderson_ksamp(
     wotan_stats_anderson_ksamp_result *out_res);
 
 /*
+ * Wald-Wolfowitz runs test for randomness of a sequence: x is split at
+ * threshold (NaN, the default, means the median); values equal to it are
+ * dropped, as R's randtests::runs.test. Less means fewer runs than expected
+ * (clustering, trend), Greater more (alternation). Method Auto is exact up
+ * to 50 values left, otherwise the normal approximation; correction
+ * subtracts 1/2 from |R - E[R]| in the normal approximation (towards 0).
+ * statsmodels' runstest_1samp splits at x >= the mean instead, and its
+ * correction moves the statistic away from 0 when 0 < R - E[R] < 1/2.
+ * The statistic is NaN when every value lies on one side. ok is false for
+ * fewer than 2 values or a non-finite value or threshold.
+ *
+ * Wraps stats.runs_test. Defaults in Odin: threshold = NAN, alternative = WOTAN_STATS_ALTERNATIVE_TWO_SIDED, method = WOTAN_STATS_METHOD_AUTO, correction = 0.
+ */
+WOTAN_API wotan_status wotan_stats_runs_test(
+    const double *x,
+    int64_t x_len,
+    double threshold,
+    wotan_stats_alternative alternative,
+    wotan_stats_method method,
+    int32_t correction,
+    wotan_stats_runs_test_result *out_res);
+
+/*
+ * Condensed dissimilarities between the rows of x (R's dist). p is the
+ * Minkowski power. ok is false for ragged or non-finite rows, fewer than
+ * 2 rows, or p <= 0.
+ *
+ * Wraps stats.distances. Defaults in Odin: metric = WOTAN_STATS_DISTANCE_METRIC_EUCLIDEAN, p = 2.0.
+ */
+WOTAN_API wotan_status wotan_stats_distances(
+    const double * const *x,
+    const int64_t *x_lens,
+    int64_t x_count,
+    wotan_stats_distance_metric metric,
+    double p,
+    wotan_array_f64 **out_d);
+
+/*
+ * Agglomerative clustering of n objects from their condensed
+ * dissimilarities d (length n(n-1)/2). members (nil = all 1) gives the
+ * sizes of objects that are themselves clusters (R's members). Ward_D2
+ * squares d internally and reports heights on the distance scale; Median
+ * and Centroid use d as given (pass squared Euclidean distances, as in
+ * R). ok is false for a length that is not n(n-1)/2 with n >= 2, NaN
+ * dissimilarities, or members of the wrong length or not positive.
+ *
+ * Wraps stats.hclust. Defaults in Odin: method = WOTAN_STATS_LINKAGE_COMPLETE.
+ */
+WOTAN_API wotan_status wotan_stats_hclust(
+    const double *d,
+    int64_t d_len,
+    wotan_stats_linkage method,
+    const double *members,
+    int64_t members_len,
+    wotan_stats_hclust_result **out_res);
+
+/*
+ * hclust of the rows of x with the dissimilarities of distances(x, metric)
+ * (Euclidean by default), for Median and Centroid the squared ones.
+ *
+ * Wraps stats.hclust_rows. Defaults in Odin: method = WOTAN_STATS_LINKAGE_COMPLETE, metric = WOTAN_STATS_DISTANCE_METRIC_EUCLIDEAN.
+ */
+WOTAN_API wotan_status wotan_stats_hclust_rows(
+    const double * const *x,
+    const int64_t *x_lens,
+    int64_t x_count,
+    wotan_stats_linkage method,
+    wotan_stats_distance_metric metric,
+    wotan_stats_hclust_result **out_res);
+
+/*
+ * Cluster of each observation (0-based, numbered by first appearance in
+ * observation order: R's cutree - 1) when the tree is cut into k groups.
+ * ok is false for k outside 1 .. n.
+ *
+ * Wraps stats.cutree.
+ */
+WOTAN_API wotan_status wotan_stats_cutree(wotan_stats_hclust_result *r, int64_t k, wotan_array_i64 **out_groups);
+
+/*
+ * cutree at height h: the merges with height <= h are kept (R's cutree(h
+ * = )). ok is false for heights that decrease (centroid / median trees,
+ * R: "the 'height' component of 'tree' is not sorted").
+ *
+ * Wraps stats.cutree_height.
+ */
+WOTAN_API wotan_status wotan_stats_cutree_height(wotan_stats_hclust_result *r, double h, wotan_array_i64 **out_groups);
+
+/*
+ * Cophenetic dissimilarities (R's cophenetic, scipy's cophenet): for each
+ * pair the height of the merge that first joins them, condensed.
+ *
+ * Wraps stats.cophenetic.
+ */
+WOTAN_API wotan_status wotan_stats_cophenetic(wotan_stats_hclust_result *r, wotan_array_f64 **out_result);
+
+/*
+ * The tree as scipy's linkage matrix Z ((n-1) x 4 row-major): the two
+ * cluster ids (observations 0 .. n-1, merge k is n + k), smaller first,
+ * the height and the size of the new cluster.
+ *
+ * Wraps stats.hclust_scipy_linkage.
+ */
+WOTAN_API wotan_status wotan_stats_hclust_scipy_linkage(wotan_stats_hclust_result *r, wotan_array_f64 **out_result);
+
+/*
+ * One-sample Hotelling T² test: is the mean vector of x equal to mu? x[i]
+ * is observation i (every row the same length p); mu = nil tests the zero
+ * vector. With the sample mean x̄ and covariance S,
+ * T² = n (x̄ - mu)' S⁻¹ (x̄ - mu), and (n - p) / (p (n - 1)) T² follows
+ * F(p, n - p) under the null (statsmodels' test_mvmean). The intervals are
+ * for the components of the mean (Scheffé's as statsmodels'
+ * confint_mvmean with simult = true).
+ *
+ * Needs more observations than variables and a nonsingular covariance.
+ *
+ * Wraps stats.hotelling_one_sample. Defaults in Odin: confidence = 0.95, intervals = WOTAN_STATS_HOTELLING_INTERVAL_SCHEFFE.
+ */
+WOTAN_API wotan_status wotan_stats_hotelling_one_sample(
+    const double * const *x,
+    const int64_t *x_lens,
+    int64_t x_count,
+    const double *mu,
+    int64_t mu_len,
+    double confidence,
+    wotan_stats_hotelling_interval intervals,
+    wotan_stats_hotelling_result **out_res);
+
+/*
+ * Two-sample Hotelling T² test: is mean(x) - mean(y) equal to mu (nil: the
+ * zero vector)? Rows are observations, all of the same length p.
+ *
+ * With equal_cov (the default) the covariances are pooled:
+ * T² = d' (S_p (1/n1 + 1/n2))⁻¹ d, d the difference of means minus mu,
+ * and (n1 + n2 - p - 1) / (p (n1 + n2 - 2)) T² follows
+ * F(p, n1 + n2 - p - 1) (statsmodels' test_mvmean_2indep).
+ *
+ * Without it, the covariances may differ (the multivariate Behrens-Fisher
+ * problem): T² = d' (S1/n1 + S2/n2)⁻¹ d with Krishnamoorthy and Yu's (2004)
+ * degrees of freedom ν; (ν - p + 1) / (ν p) T² is referred to
+ * F(p, ν - p + 1). For p = 1 this is Welch's t-test. The Bonferroni
+ * intervals then use Welch's degrees of freedom for each component.
+ *
+ * Needs at least two observations in each sample, a nonsingular
+ * covariance, and with equal_cov n1 + n2 > p + 1.
+ *
+ * Wraps stats.hotelling_two_sample. Defaults in Odin: equal_cov = 1, confidence = 0.95, intervals = WOTAN_STATS_HOTELLING_INTERVAL_SCHEFFE.
+ */
+WOTAN_API wotan_status wotan_stats_hotelling_two_sample(
+    const double * const *x,
+    const int64_t *x_lens,
+    int64_t x_count,
+    const double * const *y,
+    const int64_t *y_lens,
+    int64_t y_count,
+    const double *mu,
+    int64_t mu_len,
+    int32_t equal_cov,
+    double confidence,
+    wotan_stats_hotelling_interval intervals,
+    wotan_stats_hotelling_result **out_res);
+
+/*
  * The Wald test of Lβ = c for parameters params (p) with covariance cov
  * (p x p row-major): L is q x p row-major, c has q values (nil = 0). With
  * df = 0 the statistic W = (Lβ - c)ᵀ (L V Lᵀ)⁻ (Lβ - c) is chi-squared on
@@ -1930,7 +7774,7 @@ WOTAN_API wotan_status wotan_stats_anderson_ksamp(
  * inverse (redundant rows count once). ok is false for sizes that do not
  * fit, negative df or a zero L V Lᵀ.
  *
- * Wraps stats.wald_test. Defaults in Odin: c = nil, df = 0.0.
+ * Wraps stats.wald_test. Defaults in Odin: df = 0.0.
  */
 WOTAN_API wotan_status wotan_stats_wald_test(
     const double *params,
@@ -1945,6 +7789,114 @@ WOTAN_API wotan_status wotan_stats_wald_test(
     wotan_stats_test_result *out_res);
 
 /*
+ * The Wald test of Lβ = c on a GLM (car::linearHypothesis): F on the
+ * fit's t degrees of freedom when it uses t statistics (df_resid, or
+ * clusters - 1 after a Cluster glm_set_robust_cov), else chi-squared.
+ *
+ * Wraps stats.glm_wald_test.
+ */
+WOTAN_API wotan_status wotan_stats_glm_wald_test(
+    wotan_stats_glm_result *r,
+    const double *L,
+    int64_t L_len,
+    const double *c,
+    int64_t c_len,
+    wotan_stats_test_result *out_res);
+
+/*
+ * The Wald test of Lβ = c on an nls fit: F on df_resid (clusters - 1
+ * after a Cluster nls_set_robust_cov).
+ *
+ * Wraps stats.nls_wald_test.
+ */
+WOTAN_API wotan_status wotan_stats_nls_wald_test(
+    wotan_stats_nls_result *r,
+    const double *L,
+    int64_t L_len,
+    const double *c,
+    int64_t c_len,
+    wotan_stats_test_result *out_res);
+
+/*
+ * Joint Wald tests that all coefficients of a term are 0, one row per term
+ * in the order of the columns (statsmodels' wald_test_terms, R's
+ * car::Anova(type = 3, test.statistic = "Wald") for treatment contrasts):
+ * the columns "g[T.a]", "g[T.b]" form the term g, "a:b" an interaction
+ * (glm_drop1's grouping); the intercept is a term of its own. statistic
+ * is chi-squared, or F with use_t (as glm_wald_test); deviance and aic of
+ * the rows are NaN.
+ *
+ * Wraps stats.glm_wald_terms.
+ */
+WOTAN_API wotan_status wotan_stats_glm_wald_terms(wotan_stats_glm_result *r, wotan_stats_term_table **out_t);
+
+/*
+ * Residuals of a GLM fit, on the family's scale (proportions for Binomial
+ * with trials). Deviance residuals are 0 when the model has no residual
+ * degrees of freedom (as R).
+ *
+ * Wraps stats.glm_residuals. Defaults in Odin: kind = WOTAN_STATS_GLM_RESIDUAL_DEVIANCE.
+ */
+WOTAN_API wotan_status wotan_stats_glm_residuals(
+    wotan_stats_glm_result *r,
+    wotan_stats_glm_residual kind,
+    wotan_array_f64 **out_res);
+
+/*
+ * Influence measures of a GLM fit. ok is false when the fit kept no data
+ * (a zero Glm_Result) or the working weights make √W X rank deficient.
+ *
+ *     infl, _ := stats.glm_influence(&fit)
+ *     defer stats.glm_influence_destroy(&infl)
+ *     for f, i in infl.flags {if f != {} {fmt.println(i, f, infl.cooks_distance[i])}}
+ *
+ * Wraps stats.glm_influence.
+ */
+WOTAN_API wotan_status wotan_stats_glm_influence(wotan_stats_glm_result *r, wotan_stats_glm_influence_result **out_infl);
+
+/*
+ * Variance inflation factors of the columns x[j]: 1 / (1 - R²_j), R²_j of
+ * the regression of x[j] on the other columns and a constant (the
+ * diagonal of the inverse correlation matrix; R car's vif of an unweighted
+ * linear model). Needs 2 columns and more rows than columns; ok is false
+ * for a constant column or columns that are linearly dependent.
+ *
+ * Wraps stats.vif.
+ */
+WOTAN_API wotan_status wotan_stats_vif(
+    const double * const *x,
+    const int64_t *x_lens,
+    int64_t x_count,
+    wotan_array_f64 **out_v);
+
+/*
+ * Needs 2 terms besides the intercept; ok is false for a fit without
+ * finite standard errors.
+ *
+ * Wraps stats.glm_vif.
+ */
+WOTAN_API wotan_status wotan_stats_glm_vif(wotan_stats_glm_result *r, wotan_stats_vif_result **out_v);
+
+/*
+ * Kernel density estimate of x. ok is false for an empty or non-finite x,
+ * weights of the wrong length, negative or all zero, a bandwidth or adjust
+ * that is negative or not finite, or a rule that cannot be computed (see
+ * kde_bandwidth).
+ *
+ *     k, _ := stats.kde(returns)                     // Gaussian, Silverman
+ *     defer stats.kde_destroy(&k)
+ *     fmt.println(stats.kde_pdf(&k, 0), stats.kde_cdf(&k, -0.02))
+ *     xs, ys := stats.kde_grid(&k)                   // 512 points, as density()
+ *
+ * Wraps stats.kde. options NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_stats_kde(
+    const double *x,
+    int64_t x_len,
+    const wotan_stats_kde_options *options,
+    wotan_stats_kde_result **out_k);
+
+/*
  * Standard deviation of a kernel in its usual form on [-1, 1] (1 for the
  * Gaussian). A statsmodels bandwidth h (the half-width) is the bandwidth
  * h * kernel_std(kernel) here.
@@ -1952,6 +7904,68 @@ WOTAN_API wotan_status wotan_stats_wald_test(
  * Wraps stats.kernel_std.
  */
 WOTAN_API wotan_status wotan_stats_kernel_std(wotan_stats_kernel kernel, double *out_result);
+
+/*
+ * Estimated density at x.
+ *
+ * Wraps stats.kde_pdf.
+ */
+WOTAN_API wotan_status wotan_stats_kde_pdf(wotan_stats_kde_result *k, double x, double *out_result);
+
+/*
+ * Logarithm of the estimated density at x; for the Gaussian kernel finite
+ * even where the density underflows to 0 far from the data.
+ *
+ * Wraps stats.kde_logpdf.
+ */
+WOTAN_API wotan_status wotan_stats_kde_logpdf(wotan_stats_kde_result *k, double x, double *out_result);
+
+/*
+ * Estimated distribution function P(X <= x).
+ *
+ * Wraps stats.kde_cdf.
+ */
+WOTAN_API wotan_status wotan_stats_kde_cdf(wotan_stats_kde_result *k, double x, double *out_result);
+
+/*
+ * Estimated upper tail P(X > x), accurate where it is small.
+ *
+ * Wraps stats.kde_sf.
+ */
+WOTAN_API wotan_status wotan_stats_kde_sf(wotan_stats_kde_result *k, double x, double *out_result);
+
+/*
+ * The density at each of the points (delete the result). Large problems
+ * run on several threads, with the same result.
+ *
+ * Wraps stats.kde_evaluate.
+ */
+WOTAN_API wotan_status wotan_stats_kde_evaluate(
+    wotan_stats_kde_result *k,
+    const double *points,
+    int64_t points_len,
+    wotan_array_f64 **out_result);
+
+/*
+ * The density on n equally spaced points from min(x) - cut * bandwidth to
+ * max(x) + cut * bandwidth, the grid of R's density(). Delete both slices.
+ *
+ * Wraps stats.kde_grid. Defaults in Odin: n = 512, cut = 3.0.
+ */
+WOTAN_API wotan_status wotan_stats_kde_grid(
+    wotan_stats_kde_result *k,
+    int64_t n,
+    double cut,
+    wotan_array_f64 **out_x,
+    wotan_array_f64 **out_density);
+
+/*
+ * n draws from the estimated density: an observation picked by weight plus
+ * a draw from the kernel (delete the result). Uses context.random_generator.
+ *
+ * Wraps stats.kde_sample.
+ */
+WOTAN_API wotan_status wotan_stats_kde_sample(wotan_stats_kde_result *k, int64_t n, wotan_array_f64 **out_result);
 
 /*
  * Bandwidth of a rule for the data x, the standard deviation of the kernel
@@ -1988,6 +8002,72 @@ WOTAN_API wotan_status wotan_stats_kde_bandwidth(
     double *out_bw);
 
 /*
+ * Gaussian KDE of points, one observation per row, all rows the same length
+ * d. factor gives the bandwidth factor rule; bw_factor > 0 sets it
+ * directly (scipy's scalar bw_method). The data covariance is weighted as
+ * numpy's cov with aweights. ok is false with no rows, rows of different
+ * lengths, non-finite values, invalid weights, or a singular covariance
+ * (n <= d, or points on a line or plane).
+ *
+ * Wraps stats.gaussian_kde. Defaults in Odin: factor = WOTAN_STATS_KDE_FACTOR_SCOTT, bw_factor = 0.0.
+ */
+WOTAN_API wotan_status wotan_stats_gaussian_kde(
+    const double * const *points,
+    const int64_t *points_lens,
+    int64_t points_count,
+    wotan_stats_kde_factor factor,
+    double bw_factor,
+    const double *weights,
+    int64_t weights_len,
+    wotan_stats_gaussian_kde_result **out_k);
+
+/*
+ * Estimated density at the point x (length d).
+ *
+ * Wraps stats.gaussian_kde_pdf.
+ */
+WOTAN_API wotan_status wotan_stats_gaussian_kde_pdf(
+    wotan_stats_gaussian_kde_result *k,
+    const double *x,
+    int64_t x_len,
+    double *out_result);
+
+/*
+ * Logarithm of the estimated density at x, finite far from the data.
+ *
+ * Wraps stats.gaussian_kde_logpdf.
+ */
+WOTAN_API wotan_status wotan_stats_gaussian_kde_logpdf(
+    wotan_stats_gaussian_kde_result *k,
+    const double *x,
+    int64_t x_len,
+    double *out_result);
+
+/*
+ * The density at each row of points (delete the result). Large problems run
+ * on several threads, with the same result.
+ *
+ * Wraps stats.gaussian_kde_evaluate.
+ */
+WOTAN_API wotan_status wotan_stats_gaussian_kde_evaluate(
+    wotan_stats_gaussian_kde_result *k,
+    const double * const *points,
+    const int64_t *points_lens,
+    int64_t points_count,
+    wotan_array_f64 **out_result);
+
+/*
+ * n draws from the estimate, n x d row-major: draw i is out[i*d:(i+1)*d]
+ * (delete the result). Uses context.random_generator.
+ *
+ * Wraps stats.gaussian_kde_sample.
+ */
+WOTAN_API wotan_status wotan_stats_gaussian_kde_sample(
+    wotan_stats_gaussian_kde_result *k,
+    int64_t n,
+    wotan_array_f64 **out_result);
+
+/*
  * Two-sample Kolmogorov-Smirnov test: do x and y come from the same
  * continuous distribution? D = sup |F_x - F_y|; for Greater D+ = sup
  * (F_x - F_y), large when x tends to be smaller than y, for Less
@@ -2006,6 +8086,59 @@ WOTAN_API wotan_status wotan_stats_ks_test_two_sample(
     wotan_stats_alternative alternative,
     wotan_stats_method method,
     wotan_stats_test_result *out_res);
+
+/*
+ * LDA of the rows of x with group codes groups (any ints; the groups are
+ * their sorted distinct values, R's factor levels). ok is false for ragged
+ * or non-finite rows, fewer than 2 groups, a variable constant within
+ * groups (R: "variable appears to be constant within groups"), group
+ * means that coincide, an invalid prior (negative, wrong length or not
+ * summing to 1 within 1e-5) or n <= g.
+ *
+ * Wraps stats.lda. options NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_stats_lda(
+    const double * const *x,
+    const int64_t *x_lens,
+    int64_t x_count,
+    const int64_t *groups,
+    int64_t groups_len,
+    const wotan_stats_lda_options *options,
+    wotan_stats_lda_result **out_res);
+
+/*
+ * lda with the groups in the column group (String, Int or Bool) and the
+ * numeric columns names (nil = all other Int, Float and Bool columns);
+ * rows with a null group or a null / NaN value are left out.
+ *
+ * Wraps stats.lda_from_df. options NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_stats_lda_from_df(
+    wotan_core_dataframe *df,
+    const char *group,
+    const char * const *names,
+    int64_t names_len,
+    const wotan_stats_lda_options *options,
+    wotan_stats_lda_result **out_res);
+
+/*
+ * Classifies newdata (R's predict.lda with method "plug-in"): scores
+ * centred at the prior-weighted mean of the group means, posteriors from
+ * the first dimen discriminants (0 = all; fewer give the reduced-rank
+ * rule). prior nil keeps the fit's. ok is false for rows of the wrong
+ * length or not finite, dimen out of range, or an invalid prior.
+ *
+ * Wraps stats.lda_predict. Defaults in Odin: dimen = 0.
+ */
+WOTAN_API wotan_status wotan_stats_lda_predict(
+    wotan_stats_lda_result *r,
+    const double * const *newdata,
+    const int64_t *newdata_lens,
+    int64_t newdata_count,
+    const double *prior,
+    int64_t prior_len,
+    int64_t dimen,
+    wotan_stats_lda_prediction **out_pred);
 
 /* Wraps stats.uniform_pdf. */
 WOTAN_API wotan_status wotan_stats_uniform_pdf(double d_low, double d_high, double x, double *out_result);
@@ -2033,6 +8166,9 @@ WOTAN_API wotan_status wotan_stats_uniform_variance(double d_low, double d_high,
 
 /* Wraps stats.uniform_random. */
 WOTAN_API wotan_status wotan_stats_uniform_random(double d_low, double d_high, double *out_result);
+
+/* Wraps stats.uniform_sample. */
+WOTAN_API wotan_status wotan_stats_uniform_sample(double d_low, double d_high, int64_t n, wotan_array_f64 **out_result);
 
 /* Wraps stats.cauchy_pdf. */
 WOTAN_API wotan_status wotan_stats_cauchy_pdf(double d_loc, double d_scale, double x, double *out_result);
@@ -2066,6 +8202,9 @@ WOTAN_API wotan_status wotan_stats_cauchy_variance(double d_loc, double d_scale,
 /* Wraps stats.cauchy_random. */
 WOTAN_API wotan_status wotan_stats_cauchy_random(double d_loc, double d_scale, double *out_result);
 
+/* Wraps stats.cauchy_sample. */
+WOTAN_API wotan_status wotan_stats_cauchy_sample(double d_loc, double d_scale, int64_t n, wotan_array_f64 **out_result);
+
 /* Wraps stats.laplace_pdf. */
 WOTAN_API wotan_status wotan_stats_laplace_pdf(double d_loc, double d_scale, double x, double *out_result);
 
@@ -2092,6 +8231,9 @@ WOTAN_API wotan_status wotan_stats_laplace_variance(double d_loc, double d_scale
 
 /* Wraps stats.laplace_random. */
 WOTAN_API wotan_status wotan_stats_laplace_random(double d_loc, double d_scale, double *out_result);
+
+/* Wraps stats.laplace_sample. */
+WOTAN_API wotan_status wotan_stats_laplace_sample(double d_loc, double d_scale, int64_t n, wotan_array_f64 **out_result);
 
 /* Wraps stats.logistic_pdf. */
 WOTAN_API wotan_status wotan_stats_logistic_pdf(double d_loc, double d_scale, double x, double *out_result);
@@ -2120,6 +8262,9 @@ WOTAN_API wotan_status wotan_stats_logistic_variance(double d_loc, double d_scal
 /* Wraps stats.logistic_random. */
 WOTAN_API wotan_status wotan_stats_logistic_random(double d_loc, double d_scale, double *out_result);
 
+/* Wraps stats.logistic_sample. */
+WOTAN_API wotan_status wotan_stats_logistic_sample(double d_loc, double d_scale, int64_t n, wotan_array_f64 **out_result);
+
 /* Wraps stats.gumbel_pdf. */
 WOTAN_API wotan_status wotan_stats_gumbel_pdf(double d_loc, double d_scale, double x, double *out_result);
 
@@ -2146,6 +8291,9 @@ WOTAN_API wotan_status wotan_stats_gumbel_variance(double d_loc, double d_scale,
 
 /* Wraps stats.gumbel_random. */
 WOTAN_API wotan_status wotan_stats_gumbel_random(double d_loc, double d_scale, double *out_result);
+
+/* Wraps stats.gumbel_sample. */
+WOTAN_API wotan_status wotan_stats_gumbel_sample(double d_loc, double d_scale, int64_t n, wotan_array_f64 **out_result);
 
 /*
  * Mood's median test: do k samples share a median? Counts the values of
@@ -2216,6 +8364,43 @@ WOTAN_API wotan_status wotan_stats_jonckheere_terpstra_test(
     wotan_stats_test_result *out_res);
 
 /*
+ * Pools the estimates yi with sampling variances vi. ok is false for no
+ * studies, slices of different lengths, a non-finite value, a variance that
+ * is not positive or a confidence level outside (0, 1).
+ *
+ * With one study τ² is 0, Q is 0 with p = 1, I² is 0 and H² is 1, as in
+ * metafor; the τ² interval is NaN.
+ *
+ * Wraps stats.meta_analysis. options NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_stats_meta_analysis(
+    const double *yi,
+    int64_t yi_len,
+    const double *vi,
+    int64_t vi_len,
+    const wotan_stats_meta_options *options,
+    wotan_stats_meta_result *out_res);
+
+/*
+ * Egger's regression test for funnel plot asymmetry: the meta-regression of
+ * yi on the standard errors √vi (metafor's regtest, predictor "sei"). By
+ * default the mixed-effects model of options (regtest's model = "rma");
+ * classic = true is Egger's original weighted least squares with weights
+ * 1/vi and a t test on k - 2 df (model = "lm"), and ignores options.method.
+ * ok is false for invalid input (as meta_analysis) or fewer than 3 studies.
+ *
+ * Wraps stats.egger_test. Defaults in Odin: classic = 0. options NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_stats_egger_test(
+    const double *yi,
+    int64_t yi_len,
+    const double *vi,
+    int64_t vi_len,
+    const wotan_stats_meta_options *options,
+    int32_t classic,
+    wotan_stats_egger_result *out_res);
+
+/*
  * Begg and Mazumdar's rank correlation test: Kendall's τ between the
  * standardized estimates (yi - θ)/√(vi - 1/Σw), θ the fixed-effect
  * estimate, and the variances vi (metafor's ranktest). The p-value is exact
@@ -2230,6 +8415,105 @@ WOTAN_API wotan_status wotan_stats_begg_test(
     const double *vi,
     int64_t vi_len,
     wotan_stats_correlation_result *out_res);
+
+/*
+ * Duval and Tweedie's trim-and-fill method as metafor's trimfill: studies
+ * are trimmed from the side with too many (the right when side = Left),
+ * the estimate recomputed until the number k0 of trimmed studies settles,
+ * and the k0 mirror images about the trimmed estimate added. options
+ * applies to every fit (metafor drops the Knapp-Hartung test from the
+ * final one; wotan keeps it). ok is false for invalid input (as
+ * meta_analysis), fewer than 3 studies, no convergence in 100 rounds, or
+ * (Q0) an estimate of k0 that is not real.
+ *
+ * Wraps stats.trim_and_fill. Defaults in Odin: estimator = WOTAN_STATS_TRIM_FILL_ESTIMATOR_L0, side = WOTAN_STATS_TRIM_FILL_SIDE_AUTO. options NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_stats_trim_and_fill(
+    const double *yi,
+    int64_t yi_len,
+    const double *vi,
+    int64_t vi_len,
+    const wotan_stats_meta_options *options,
+    wotan_stats_trim_fill_estimator estimator,
+    wotan_stats_trim_fill_side side,
+    wotan_stats_trim_fill_result **out_res);
+
+/*
+ * Effect sizes of two groups with means m, standard deviations sd and sizes
+ * n. ok is false for slices of different lengths, a non-finite value, a
+ * negative SD or a size below 1.
+ *
+ * Wraps stats.effect_sizes_means.
+ */
+WOTAN_API wotan_status wotan_stats_effect_sizes_means(
+    const double *m1,
+    int64_t m1_len,
+    const double *sd1,
+    int64_t sd1_len,
+    const double *n1,
+    int64_t n1_len,
+    const double *m2,
+    int64_t m2_len,
+    const double *sd2,
+    int64_t sd2_len,
+    const double *n2,
+    int64_t n2_len,
+    wotan_stats_mean_measure measure,
+    wotan_array_f64 **out_yi,
+    wotan_array_f64 **out_vi);
+
+/*
+ * Correlations r of samples of size n: Fisher's z = atanh(r) with variance
+ * 1/(n - 3) (NaN for n <= 3), or r itself with (1 - r²)²/(n - 1). ok is
+ * false for slices of different lengths, |r| > 1 or n < 1.
+ *
+ * Wraps stats.effect_sizes_correlations. Defaults in Odin: fisher_z = 1.
+ */
+WOTAN_API wotan_status wotan_stats_effect_sizes_correlations(
+    const double *r,
+    int64_t r_len,
+    const double *n,
+    int64_t n_len,
+    int32_t fisher_z,
+    wotan_array_f64 **out_yi,
+    wotan_array_f64 **out_vi);
+
+/*
+ * Proportions of x events in n trials. ok is false for slices of
+ * different lengths, x < 0, x > n, n < 1 or add < 0.
+ *
+ * Wraps stats.effect_sizes_proportions. Defaults in Odin: add = 0.5.
+ */
+WOTAN_API wotan_status wotan_stats_effect_sizes_proportions(
+    const int64_t *x,
+    int64_t x_len,
+    const int64_t *n,
+    int64_t n_len,
+    wotan_stats_proportion_measure measure,
+    double add,
+    wotan_array_f64 **out_yi,
+    wotan_array_f64 **out_vi);
+
+/*
+ * Incidence rates: x1 events in person-time t1 against x2 in t2. ok is
+ * false for slices of different lengths, a negative count, a person-time
+ * that is not positive and finite, or add < 0.
+ *
+ * Wraps stats.effect_sizes_rates. Defaults in Odin: add = 0.5.
+ */
+WOTAN_API wotan_status wotan_stats_effect_sizes_rates(
+    const int64_t *x1,
+    int64_t x1_len,
+    const double *t1,
+    int64_t t1_len,
+    const int64_t *x2,
+    int64_t x2_len,
+    const double *t2,
+    int64_t t2_len,
+    wotan_stats_rate_measure measure,
+    double add,
+    wotan_array_f64 **out_yi,
+    wotan_array_f64 **out_vi);
 
 /*
  * Mantel-Haenszel pooling of person-time data (x1 events in t1 against x2
@@ -2254,6 +8538,231 @@ WOTAN_API wotan_status wotan_stats_meta_mantel_haenszel_rates(
     wotan_stats_meta_mh_result *out_res);
 
 /*
+ * Fits the meta-regression of yi (sampling variances vi) on the moderator
+ * columns x (x[j] holds moderator j for every study). An intercept is added
+ * unless no_intercept. The omnibus test QM covers every coefficient but the
+ * intercept (all of them without intercept). ok is false for invalid input
+ * (as meta_analysis), columns of the wrong length, collinear columns or no
+ * more studies than coefficients.
+ *
+ * metafor estimates τ² from the centred yi even without intercept, which
+ * changes the model when the constant is not a combination of the columns;
+ * wotan uses yi itself, so models without intercept can differ from it.
+ *
+ * Wraps stats.meta_regression. Defaults in Odin: no_intercept = 0. options NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_stats_meta_regression(
+    const double *yi,
+    int64_t yi_len,
+    const double *vi,
+    int64_t vi_len,
+    const double * const *x,
+    const int64_t *x_lens,
+    int64_t x_count,
+    const char * const *names,
+    int64_t names_len,
+    const wotan_stats_meta_options *options,
+    int32_t no_intercept,
+    wotan_stats_meta_regression_result **out_res);
+
+/*
+ * meta_regression on DataFrame columns: yi and vi name the estimate and
+ * variance columns. Int, Float and Bool moderators enter as numbers; a String
+ * moderator with L labels enters as L - 1 indicator columns named
+ * "name[T.label]" against its first label in sorted order. Rows with a null
+ * in any column used are left out.
+ *
+ * Wraps stats.meta_regression_from_df. Defaults in Odin: no_intercept = 0. options NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_stats_meta_regression_from_df(
+    wotan_core_dataframe *df,
+    const char *yi,
+    const char *vi,
+    const char * const *moderators,
+    int64_t moderators_len,
+    const wotan_stats_meta_options *options,
+    int32_t no_intercept,
+    wotan_stats_meta_regression_result **out_res);
+
+/*
+ * Subgroups by label. ok is false for invalid input (as meta_analysis), a
+ * groups slice of a different length or fewer than two subgroups.
+ *
+ * Wraps stats.meta_subgroups. options NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_stats_meta_subgroups(
+    const double *yi,
+    int64_t yi_len,
+    const double *vi,
+    int64_t vi_len,
+    const char * const *groups,
+    int64_t groups_len,
+    const wotan_stats_meta_options *options,
+    wotan_stats_meta_subgroup_result **out_res);
+
+/*
+ * meta_subgroups on DataFrame columns; group may be a String, Int or Bool
+ * column. Rows with a null in any column used are left out.
+ *
+ * Wraps stats.meta_subgroups_from_df. options NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_stats_meta_subgroups_from_df(
+    wotan_core_dataframe *df,
+    const char *yi,
+    const char *vi,
+    const char *group,
+    const wotan_stats_meta_options *options,
+    wotan_stats_meta_subgroup_result **out_res);
+
+/*
+ * Fits a linear mixed model of y on the fixed predictors x[j] (named
+ * names[j]) with observations grouped by groups[i] (any integers). Each group
+ * has a random intercept and random slopes on the columns z[k] (named
+ * z_names[k]); Psi is unstructured. Returns ok = false for invalid input:
+ * lengths that differ, non-finite values, fewer than two groups, collinear
+ * fixed predictors, no residual degrees of freedom, no random effect. A fit
+ * that does not converge returns ok = true with converged = false.
+ *
+ *     res, _ := stats.mixed_lm(weight, {time}, {"Time"}, pig, {time}, {"Time"})
+ *     defer stats.mixed_destroy(&res)
+ *     fmt.println(stats.mixed_summary(&res, context.temp_allocator))
+ *
+ * Wraps stats.mixed_lm. Defaults in Odin: z = nil. options NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_stats_mixed_lm(
+    const double *y,
+    int64_t y_len,
+    const double * const *x,
+    const int64_t *x_lens,
+    int64_t x_count,
+    const char * const *names,
+    int64_t names_len,
+    const int64_t *groups,
+    int64_t groups_len,
+    const double * const *z,
+    const int64_t *z_lens,
+    int64_t z_count,
+    const char * const *z_names,
+    int64_t z_names_len,
+    const wotan_stats_mixed_options *options,
+    wotan_stats_mixed_result **out_res);
+
+/*
+ * mixed_lm on DataFrame columns. Int, Float and Bool predictors enter as
+ * numbers; a String predictor with L labels enters as L - 1 indicator columns
+ * named "name[T.label]" against its first label in sorted order (patsy's
+ * treatment coding). `group` names a String, Int or Bool column; group_ids
+ * are then the codes 0, 1, ... of its sorted labels (of the rows used) and
+ * group_names the labels. `random_slopes` name numeric columns. Rows with a null in any
+ * column used are left out.
+ *
+ * Wraps stats.mixed_from_df. options NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_stats_mixed_from_df(
+    wotan_core_dataframe *df,
+    const char *response,
+    const char * const *predictors,
+    int64_t predictors_len,
+    const char *group,
+    const char * const *random_slopes,
+    int64_t random_slopes_len,
+    const wotan_stats_mixed_options *options,
+    wotan_stats_mixed_result **out_res);
+
+/*
+ * Predictions for new observations: x[j] holds fixed predictor j as in the
+ * fit (without the intercept column). With groups (ids as in the fit) and the
+ * random-slope columns z, the predicted random effects of each row's group
+ * are added (X beta + Z b); a group not in the fit gets b = 0. Without groups
+ * the prediction is the population mean X beta.
+ *
+ * Wraps stats.mixed_predict. Defaults in Odin: z = nil.
+ */
+WOTAN_API wotan_status wotan_stats_mixed_predict(
+    wotan_stats_mixed_result *r,
+    const double * const *x,
+    const int64_t *x_lens,
+    int64_t x_count,
+    const int64_t *groups,
+    int64_t groups_len,
+    const double * const *z,
+    const int64_t *z_lens,
+    int64_t z_count,
+    wotan_array_f64 **out_pred);
+
+/*
+ * Likelihood-ratio test of a mixed model against a larger one that contains
+ * it: 2 (llf_full - llf_restricted), chi-squared with the difference in the
+ * number of parameters. Compare fixed effects with ML fits; REML fits are
+ * comparable only with the same fixed effects (testing random effects; the
+ * p-value is then conservative, since a variance on the boundary 0 makes the
+ * null distribution a mixture). Both fits need the same observations.
+ *
+ * Wraps stats.mixed_lr_test.
+ */
+WOTAN_API wotan_status wotan_stats_mixed_lr_test(
+    wotan_stats_mixed_result *restricted,
+    wotan_stats_mixed_result *full,
+    wotan_stats_test_result *out_res);
+
+/*
+ * Fits the categories y (0 .. K-1, every category present; K >= 2) on
+ * the columns x[j] named names[j]. Returns ok = false for invalid input:
+ * lengths that differ, non-finite values, codes out of range or a category
+ * without observations, negative weights, collinear columns, fewer
+ * observations than parameters per category.
+ *
+ *     res, _ := stats.mnlogit(party, {age, educ, income}, {"age", "educ", "income"})
+ *     defer stats.mnlogit_destroy(&res)
+ *
+ * Wraps stats.mnlogit. options NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_stats_mnlogit(
+    const int64_t *y,
+    int64_t y_len,
+    const double * const *x,
+    const int64_t *x_lens,
+    int64_t x_count,
+    const char * const *names,
+    int64_t names_len,
+    const wotan_stats_mnlogit_options *options,
+    wotan_stats_mnlogit_result **out_res);
+
+/*
+ * mnlogit on DataFrame columns. The response is a String, Int or Bool
+ * column; levels orders its labels (nil = sorted), the first being the
+ * baseline. String predictors become dummy columns name[T.label] against
+ * their first label. Rows with a null in any used column, or a response
+ * label not in levels, are dropped. weights names an optional weight
+ * column; options.weights is ignored.
+ *
+ * Wraps stats.mnlogit_from_df. Defaults in Odin: weights = NULL. options NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_stats_mnlogit_from_df(
+    wotan_core_dataframe *df,
+    const char *response,
+    const char * const *predictors,
+    int64_t predictors_len,
+    const wotan_stats_mnlogit_options *options,
+    const char * const *levels,
+    int64_t levels_len,
+    const char *weights,
+    wotan_stats_mnlogit_result **out_res);
+
+/*
+ * Category probabilities for new observations: x[j] holds predictor j as in
+ * the fit (without the intercept column); returns n x K row-major.
+ *
+ * Wraps stats.mnlogit_predict.
+ */
+WOTAN_API wotan_status wotan_stats_mnlogit_predict(
+    wotan_stats_mnlogit_result *r,
+    const double * const *x,
+    const int64_t *x_lens,
+    int64_t x_count,
+    wotan_array_f64 **out_probs);
+
+/*
  * AIC = -2 llf + 2 k, AICc = AIC + 2 k (k + 1) / (n - k - 1) (Inf when
  * n <= k + 1), BIC = -2 llf + k ln n, HQIC = -2 llf + 2 k ln ln n, for a
  * log-likelihood with k estimated parameters from n observations.
@@ -2270,12 +8779,282 @@ WOTAN_API wotan_status wotan_stats_information_criteria(
     double *out_hqic);
 
 /*
+ * Akaike weights of competing models from their information criteria
+ * (AIC, BIC, ...): exp(-Δ_i / 2) / Σ exp(-Δ_j / 2), Δ_i = IC_i - min IC.
+ * NaN entries get weight 0; ok is false when all are NaN or Inf.
+ *
+ * Wraps stats.akaike_weights.
+ */
+WOTAN_API wotan_status wotan_stats_akaike_weights(
+    const double *criteria,
+    int64_t criteria_len,
+    wotan_array_f64 **out_weights);
+
+/*
+ * R's extractAIC of a GLM: (edf, AIC_k) with edf the number of
+ * coefficients and AIC_k = -2 llf + k edf (+ 2 for an estimated
+ * dispersion), the log-likelihood as R's family aic computes it (Gamma,
+ * inverse Gaussian and non-identity Gaussian with the dispersion
+ * deviance / n; for the negative binomial theta is not counted, as
+ * MASS's extractAIC.negbin). k = 2 gives AIC, k = ln n BIC. For Gaussian,
+ * binomial and Poisson fits AIC_2 is the fit's aic; for Gamma and inverse
+ * Gaussian fits it differs (the fit's log-likelihood uses the Pearson
+ * dispersion, as statsmodels).
+ *
+ * Wraps stats.glm_extract_aic. Defaults in Odin: k = 2.0.
+ */
+WOTAN_API wotan_status wotan_stats_glm_extract_aic(wotan_stats_glm_result *r, double k, double *out_edf, double *out_aic);
+
+/*
+ * Single-term deletions (R's drop1.glm): the fit refitted without each
+ * term that marginality allows to drop. As in R, the AIC of a refit is the
+ * fit's AIC plus the change of n ln(deviance / n) (Gaussian) or
+ * deviance / dispersion (the fit's dispersion) plus k times the change of
+ * coefficients; for a negative binomial alpha is held at the fit's value.
+ * A term whose refit has collinear columns (which glm refuses; R drops the
+ * aliased ones) gets a row of NaN, and glm_step passes over it.
+ *
+ * Wraps stats.glm_drop1. Defaults in Odin: test = WOTAN_STATS_TERM_TEST_NONE, k = 2.0.
+ */
+WOTAN_API wotan_status wotan_stats_glm_drop1(
+    wotan_stats_glm_result *r,
+    wotan_stats_term_test test,
+    double k,
+    wotan_stats_term_table **out_table);
+
+/*
+ * Single-term additions (R's add1.glm): the fit refitted with each term of
+ * the candidate columns x (named by names, grouped into terms as above)
+ * that marginality allows to add. AIC as in glm_drop1.
+ *
+ * Wraps stats.glm_add1. Defaults in Odin: test = WOTAN_STATS_TERM_TEST_NONE, k = 2.0.
+ */
+WOTAN_API wotan_status wotan_stats_glm_add1(
+    wotan_stats_glm_result *r,
+    const double * const *x,
+    const int64_t *x_lens,
+    int64_t x_count,
+    const char * const *names,
+    int64_t names_len,
+    wotan_stats_term_test test,
+    double k,
+    wotan_stats_term_table **out_table);
+
+/*
+ * Stepwise selection by AIC (R's step, MASS's stepAIC) from the fit r: at
+ * each step the deletion or addition with the lowest AIC (glm_drop1 /
+ * glm_add1) is made, until no change lowers it. The candidates for
+ * addition are the fit's own terms and the terms of the columns x (named
+ * by names); terms in options.keep are never dropped. Use options.k =
+ * ln n for BIC.
+ *
+ *     sel, _ := stats.glm_step(&full)
+ *     defer stats.step_result_destroy(&sel)
+ *     fmt.println(sel.fit.names)
+ *
+ * Wraps stats.glm_step. Defaults in Odin: x = nil. options NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_stats_glm_step(
+    wotan_stats_glm_result *r,
+    const double * const *x,
+    const int64_t *x_lens,
+    int64_t x_count,
+    const char * const *names,
+    int64_t names_len,
+    const wotan_stats_step_options *options,
+    wotan_stats_step_result **out_res);
+
+/*
+ * Adjusted p-values for the m p-values p, in their original order: reject
+ * hypothesis i at level alpha when the adjusted value is at most alpha. As
+ * statsmodels' multipletests (R's p.adjust). p-values must lie in [0, 1].
+ *
+ * Wraps stats.p_adjust. Defaults in Odin: method = WOTAN_STATS_P_ADJUST_KIND_HOLM.
+ */
+WOTAN_API wotan_status wotan_stats_p_adjust(
+    const double *p,
+    int64_t p_len,
+    wotan_stats_p_adjust_kind method,
+    wotan_array_f64 **out_adjusted);
+
+/*
  * log of the multivariate gamma function Γ_p(a) = π^(p(p-1)/4) Π_j
  * Γ(a - j/2), j = 0 .. p-1 (scipy's multigammaln); a > (p - 1) / 2
  *
  * Wraps stats.log_multigamma.
  */
 WOTAN_API wotan_status wotan_stats_log_multigamma(double a, int64_t p, double *out_result);
+
+/* Wraps stats.dirichlet_pdf. d NULL = defaults. */
+WOTAN_API wotan_status wotan_stats_dirichlet_pdf(
+    const wotan_stats_dirichlet *d,
+    const double *x,
+    int64_t x_len,
+    double *out_result);
+
+/*
+ * -Inf off the simplex (a negative x_i, or a sum more than 1e-9 from 1, as
+ * scipy); a zero x_i gives -Inf for α_i > 1 and +Inf for α_i < 1
+ *
+ * Wraps stats.dirichlet_logpdf. d NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_stats_dirichlet_logpdf(
+    const wotan_stats_dirichlet *d,
+    const double *x,
+    int64_t x_len,
+    double *out_result);
+
+/*
+ * α / Σα; nil for invalid parameters
+ *
+ * Wraps stats.dirichlet_mean. d NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_stats_dirichlet_mean(const wotan_stats_dirichlet *d, wotan_array_f64 **out_result);
+
+/*
+ * the k x k covariance matrix (δ_ij m_i - m_i m_j) / (Σα + 1), m = α / Σα;
+ * nil for invalid parameters
+ *
+ * Wraps stats.dirichlet_covariance. d NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_stats_dirichlet_covariance(const wotan_stats_dirichlet *d, wotan_array_f64 **out_result);
+
+/*
+ * normalized gamma draws, on the log scale against underflow
+ *
+ * Wraps stats.dirichlet_random. d NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_stats_dirichlet_random(
+    const wotan_stats_dirichlet *d,
+    double *out,
+    int64_t out_len,
+    int32_t *out_result);
+
+/* Wraps stats.dirichlet_sample. d NULL = defaults. */
+WOTAN_API wotan_status wotan_stats_dirichlet_sample(const wotan_stats_dirichlet *d, int64_t n, wotan_array_f64 **out_draws);
+
+/* Wraps stats.mv_normal_pdf. d NULL = defaults. */
+WOTAN_API wotan_status wotan_stats_mv_normal_pdf(
+    const wotan_stats_mv_normal *d,
+    const double *x,
+    int64_t x_len,
+    double *out_result);
+
+/* Wraps stats.mv_normal_logpdf. d NULL = defaults. */
+WOTAN_API wotan_status wotan_stats_mv_normal_logpdf(
+    const wotan_stats_mv_normal *d,
+    const double *x,
+    int64_t x_len,
+    double *out_result);
+
+/* Wraps stats.mv_normal_random. d NULL = defaults. */
+WOTAN_API wotan_status wotan_stats_mv_normal_random(
+    const wotan_stats_mv_normal *d,
+    double *out,
+    int64_t out_len,
+    int32_t *out_result);
+
+/* Wraps stats.mv_normal_sample. d NULL = defaults. */
+WOTAN_API wotan_status wotan_stats_mv_normal_sample(const wotan_stats_mv_normal *d, int64_t n, wotan_array_f64 **out_draws);
+
+/* Wraps stats.mv_t_pdf. d NULL = defaults. */
+WOTAN_API wotan_status wotan_stats_mv_t_pdf(
+    const wotan_stats_mv_t *d,
+    const double *x,
+    int64_t x_len,
+    double *out_result);
+
+/* Wraps stats.mv_t_logpdf. d NULL = defaults. */
+WOTAN_API wotan_status wotan_stats_mv_t_logpdf(
+    const wotan_stats_mv_t *d,
+    const double *x,
+    int64_t x_len,
+    double *out_result);
+
+/* Wraps stats.mv_t_random. d NULL = defaults. */
+WOTAN_API wotan_status wotan_stats_mv_t_random(
+    const wotan_stats_mv_t *d,
+    double *out,
+    int64_t out_len,
+    int32_t *out_result);
+
+/* Wraps stats.mv_t_sample. d NULL = defaults. */
+WOTAN_API wotan_status wotan_stats_mv_t_sample(const wotan_stats_mv_t *d, int64_t n, wotan_array_f64 **out_draws);
+
+/* Wraps stats.wishart_pdf. d NULL = defaults. */
+WOTAN_API wotan_status wotan_stats_wishart_pdf(
+    const wotan_stats_wishart *d,
+    const double *x,
+    int64_t x_len,
+    double *out_result);
+
+/*
+ * (df - p - 1)/2 log|X| - tr(S⁻¹X)/2 - df p/2 log 2 - df/2 log|S| - log Γ_p(df/2);
+ * -Inf when X is not symmetric positive definite
+ *
+ * Wraps stats.wishart_logpdf. d NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_stats_wishart_logpdf(
+    const wotan_stats_wishart *d,
+    const double *x,
+    int64_t x_len,
+    double *out_result);
+
+/* Wraps stats.inverse_wishart_pdf. d NULL = defaults. */
+WOTAN_API wotan_status wotan_stats_inverse_wishart_pdf(
+    const wotan_stats_inverse_wishart *d,
+    const double *x,
+    int64_t x_len,
+    double *out_result);
+
+/*
+ * df/2 log|Ψ| - (df + p + 1)/2 log|X| - tr(Ψ X⁻¹)/2 - df p/2 log 2 - log Γ_p(df/2);
+ * -Inf when X is not symmetric positive definite
+ *
+ * Wraps stats.inverse_wishart_logpdf. d NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_stats_inverse_wishart_logpdf(
+    const wotan_stats_inverse_wishart *d,
+    const double *x,
+    int64_t x_len,
+    double *out_result);
+
+/*
+ * df S; nil for invalid parameters
+ *
+ * Wraps stats.wishart_mean. d NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_stats_wishart_mean(const wotan_stats_wishart *d, wotan_array_f64 **out_result);
+
+/*
+ * Ψ / (df - p - 1), +Inf entries for df <= p + 1; nil for invalid parameters
+ *
+ * Wraps stats.inverse_wishart_mean. d NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_stats_inverse_wishart_mean(const wotan_stats_inverse_wishart *d, wotan_array_f64 **out_result);
+
+/* Wraps stats.wishart_random. d NULL = defaults. */
+WOTAN_API wotan_status wotan_stats_wishart_random(
+    const wotan_stats_wishart *d,
+    double *out,
+    int64_t out_len,
+    int32_t *out_result);
+
+/* Wraps stats.inverse_wishart_random. d NULL = defaults. */
+WOTAN_API wotan_status wotan_stats_inverse_wishart_random(
+    const wotan_stats_inverse_wishart *d,
+    double *out,
+    int64_t out_len,
+    int32_t *out_result);
+
+/* Wraps stats.wishart_sample. d NULL = defaults. */
+WOTAN_API wotan_status wotan_stats_wishart_sample(const wotan_stats_wishart *d, int64_t n, wotan_array_f64 **out_draws);
+
+/* Wraps stats.inverse_wishart_sample. d NULL = defaults. */
+WOTAN_API wotan_status wotan_stats_inverse_wishart_sample(
+    const wotan_stats_inverse_wishart *d,
+    int64_t n,
+    wotan_array_f64 **out_draws);
 
 /*
  * Mardia's tests of multivariate skewness and kurtosis, as R's MVN::mvn
@@ -2360,6 +9139,78 @@ WOTAN_API wotan_status wotan_stats_bartlett_sphericity(
     const double * const *x,
     const int64_t *x_lens,
     int64_t x_count,
+    wotan_stats_test_result *out_res);
+
+/*
+ * Profile-t confidence intervals (R's confint.nls, Bates and Watts 1988):
+ * for parameter j the limits are the values c where the profile statistic
+ * τ(c) = sign(c - θ_j) √(S(c) - S(θ)) / σ, S(c) the residual sum of
+ * squares minimized over the other parameters with θ_j = c, equals the
+ * t quantile on df_resid degrees of freedom. Unlike Wald intervals they
+ * follow the curvature of the model. The limits are solved exactly (R
+ * interpolates a spline through a sampled profile, good to about 3
+ * digits); a limit the profile never reaches (within the bounds, or 1000
+ * standard errors) is NaN. Uses the model and user_data of the fit.
+ *
+ * Wraps stats.nls_profile_intervals. Defaults in Odin: level = 0.95.
+ */
+WOTAN_API wotan_status wotan_stats_nls_profile_intervals(
+    wotan_stats_nls_result *r,
+    double level,
+    wotan_array_f64 **out_low,
+    wotan_array_f64 **out_high);
+
+/*
+ * One point of the profile of parameter j: the other parameters refitted
+ * with θ_j = value, and τ = sign(value - θ_j) √(S(value) - S(θ)) / σ (a
+ * row of R's profile.nls). params has all parameters, value at j.
+ *
+ * Wraps stats.nls_profile_point.
+ */
+WOTAN_API wotan_status wotan_stats_nls_profile_point(
+    wotan_stats_nls_result *r,
+    int64_t j,
+    double value,
+    double *out_tau,
+    wotan_array_f64 **out_params);
+
+/*
+ * The sandwich covariance of the parameters (R's sandwich::vcovHC and
+ * friends on an nls fit; see sandwich_cov): bread (Jᵀ W J)⁻¹, scores
+ * w_i e_i J_i, leverages of √W J. Observations with weight 0 are left out
+ * (groups are given for all observations of the fit); cluster_adjust
+ * Default is Full. .Model gives the fit's σ² (Jᵀ W J)⁻¹. Uses the model
+ * and user_data of the fit.
+ *
+ * Wraps stats.nls_robust_cov. options NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_stats_nls_robust_cov(
+    wotan_stats_nls_result *r,
+    const wotan_stats_robust_cov_options *options,
+    wotan_array_f64 **out_cov);
+
+/*
+ * Replaces the covariance of the fit by a sandwich (or, with .Model, the
+ * model-based one again) and recomputes std_errors, statistics, p_values
+ * and the Wald intervals (t on df_resid, clusters - 1 for Cluster). Sets
+ * cov_type and clusters; nls_prediction uses the new covariance. Leaves
+ * the fit unchanged when ok is false.
+ *
+ * Wraps stats.nls_set_robust_cov. options NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_stats_nls_set_robust_cov(
+    wotan_stats_nls_result *r,
+    const wotan_stats_robust_cov_options *options);
+
+/*
+ * F test of nested fits to the same data (R's anova.nls): restricted has
+ * fewer parameters. F = ((RSS_r - RSS_f) / (p_f - p_r)) / (RSS_f / df_f).
+ *
+ * Wraps stats.nls_anova.
+ */
+WOTAN_API wotan_status wotan_stats_nls_anova(
+    wotan_stats_nls_result *restricted,
+    wotan_stats_nls_result *full,
     wotan_stats_test_result *out_res);
 
 /* Wraps stats.noncentral_chi_squared_pdf. */
@@ -2459,6 +9310,20 @@ WOTAN_API wotan_status wotan_stats_noncentral_f_random(double d_d1, double d_d2,
 /* Wraps stats.noncentral_t_random. */
 WOTAN_API wotan_status wotan_stats_noncentral_t_random(double d_df, double d_nc, double *out_result);
 
+/* Wraps stats.noncentral_chi_squared_sample. */
+WOTAN_API wotan_status wotan_stats_noncentral_chi_squared_sample(double d_df, double d_nc, int64_t n, wotan_array_f64 **out_result);
+
+/* Wraps stats.noncentral_f_sample. */
+WOTAN_API wotan_status wotan_stats_noncentral_f_sample(
+    double d_d1,
+    double d_d2,
+    double d_nc,
+    int64_t n,
+    wotan_array_f64 **out_result);
+
+/* Wraps stats.noncentral_t_sample. */
+WOTAN_API wotan_status wotan_stats_noncentral_t_sample(double d_df, double d_nc, int64_t n, wotan_array_f64 **out_result);
+
 /*
  * Shapiro-Wilk test of normality, by Royston's algorithm AS R94 for 3 to
  * 5000 values (larger samples are accepted, their p-values less accurate).
@@ -2521,6 +9386,67 @@ WOTAN_API wotan_status wotan_stats_dagostino_pearson(const double *x, int64_t x_
  * Wraps stats.jarque_bera.
  */
 WOTAN_API wotan_status wotan_stats_jarque_bera(const double *x, int64_t x_len, wotan_stats_test_result *out_res);
+
+/*
+ * Fits the cumulative link model of the categories y (0 .. K-1, every
+ * category present; K >= 2) on the columns x[j] named names[j]. There is
+ * no intercept: the thresholds take its place. Returns ok = false for
+ * invalid input: lengths that differ, non-finite values, codes out of
+ * range or a category without observations, negative weights, a constant
+ * or collinear column.
+ *
+ *     res, _ := stats.polr(apply, {pared, public, gpa}, {"pared", "public", "gpa"})
+ *     defer stats.polr_destroy(&res)
+ *
+ * Wraps stats.polr. options NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_stats_polr(
+    const int64_t *y,
+    int64_t y_len,
+    const double * const *x,
+    const int64_t *x_lens,
+    int64_t x_count,
+    const char * const *names,
+    int64_t names_len,
+    const wotan_stats_polr_options *options,
+    wotan_stats_polr_result **out_res);
+
+/*
+ * polr on DataFrame columns. The response is a String, Int or Bool column
+ * whose categories are ordered by levels (labels of the response; nil =
+ * sorted labels); String predictors become dummy columns name[T.label]
+ * against their first label. Rows with a null in any used column, or a
+ * response label not in levels, are dropped. weights and offset name
+ * optional columns; the options' slices are ignored.
+ *
+ * Wraps stats.polr_from_df. Defaults in Odin: weights = NULL, offset = NULL. options NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_stats_polr_from_df(
+    wotan_core_dataframe *df,
+    const char *response,
+    const char * const *predictors,
+    int64_t predictors_len,
+    const wotan_stats_polr_options *options,
+    const char * const *levels,
+    int64_t levels_len,
+    const char *weights,
+    const char *offset,
+    wotan_stats_polr_result **out_res);
+
+/*
+ * Category probabilities for new observations: x[j] holds predictor j as in
+ * the fit; returns n x K row-major.
+ *
+ * Wraps stats.polr_predict.
+ */
+WOTAN_API wotan_status wotan_stats_polr_predict(
+    wotan_stats_polr_result *r,
+    const double * const *x,
+    const int64_t *x_lens,
+    int64_t x_count,
+    const double *offset,
+    int64_t offset_len,
+    wotan_array_f64 **out_probs);
 
 /*
  * Sign test: is the median of x equal to mu? Counts the values above and
@@ -2628,6 +9554,79 @@ WOTAN_API wotan_status wotan_stats_cochran_q(
     wotan_stats_test_result *out_res);
 
 /*
+ * Cochran's Q test on DataFrame columns, one per treatment, each Bool or
+ * numeric with values 0 and 1. Rows with a null or NaN in any of the
+ * columns are left out.
+ *
+ * Wraps stats.cochran_q_from_df.
+ */
+WOTAN_API wotan_status wotan_stats_cochran_q_from_df(
+    wotan_core_dataframe *df,
+    const char * const *columns,
+    int64_t columns_len,
+    wotan_stats_test_result *out_res);
+
+/*
+ * The square table of paired outcomes from two DataFrame columns holding
+ * the first and second measurement (both String, or both Int / Bool). Rows
+ * with a null in either column are left out; the labels are the categories
+ * found in either column of the remaining rows, sorted, so that row i and
+ * column i are the same category. For mcnemar, bowker and
+ * marginal_homogeneity:
+ *
+ *     t, _ := stats.paired_table(&df, "before", "after")
+ *     defer stats.table_destroy(&t)
+ *     res, _ := stats.bowker(t.counts)
+ *
+ * Wraps stats.paired_table.
+ */
+WOTAN_API wotan_status wotan_stats_paired_table(
+    wotan_core_dataframe *df,
+    const char *first,
+    const char *second,
+    wotan_stats_table **out_t);
+
+/*
+ * The Games-Howell test: Tukey's comparison of every pair of group means
+ * without assuming equal variances. Each pair has its own Welch standard
+ * error and degrees of freedom; p-values and simultaneous confidence
+ * intervals come from the studentized range for k groups at those degrees
+ * of freedom (R's rstatix games_howell_test, PMCMRplus gamesHowellTest).
+ * Needs two groups, two values in every group, and a confidence level in
+ * (0, 1). A pair of groups that are both constant gives NaN.
+ *
+ * Wraps stats.games_howell. Defaults in Odin: confidence = 0.95.
+ */
+WOTAN_API wotan_status wotan_stats_games_howell(
+    const double * const *samples,
+    const int64_t *samples_lens,
+    int64_t samples_count,
+    double confidence,
+    wotan_stats_games_howell_result **out_res);
+
+/*
+ * Dunnett's test: compares the mean of every group with the mean of the
+ * control group samples[control], with the pooled variance of all groups
+ * (as one-way ANOVA). The p-values and simultaneous confidence intervals hold
+ * for all comparisons together; they come from the multivariate t
+ * distribution of the statistics, computed by numerical integration to
+ * about 13 digits (scipy's dunnett and R's multcomp use randomized
+ * integration). alternative .Greater tests whether treatments have larger
+ * means than the control. Needs two groups, more values than groups, and a
+ * confidence level in (0, 1).
+ *
+ * Wraps stats.dunnett. Defaults in Odin: control = 0, alternative = WOTAN_STATS_ALTERNATIVE_TWO_SIDED, confidence = 0.95.
+ */
+WOTAN_API wotan_status wotan_stats_dunnett(
+    const double * const *samples,
+    const int64_t *samples_lens,
+    int64_t samples_count,
+    int64_t control,
+    wotan_stats_alternative alternative,
+    double confidence,
+    wotan_stats_dunnett_result **out_res);
+
+/*
  * Ferro and Segers' (2003) intervals estimator of the extremal index, from
  * the gaps T_i between successive exceedances of the threshold:
  * θ̂ = 2 (Σ T)² / ((N - 1) Σ T²) when every gap is 1 or 2, else
@@ -2644,6 +9643,60 @@ WOTAN_API wotan_status wotan_stats_extremal_index(
     int64_t x_len,
     double threshold,
     wotan_stats_extremal_index_result *out_res);
+
+/*
+ * Fits the generalized Pareto distribution to the values of x above
+ * `threshold` (or, with options.run_length > 0, to the peaks of their
+ * clusters, as in Coles section 5.3.2), by maximum likelihood with
+ * standard errors from the observed information (fit_gen_pareto). The
+ * rate at which peaks occur turns the fit into return levels. ok is false
+ * for a non-finite value or threshold, fewer than 3 peaks, or a failed fit.
+ * Free with pot_destroy.
+ *
+ *     r, _ := stats.pot_fit(daily_rain, 30, {run_length = 1})
+ *     defer stats.pot_destroy(&r)
+ *     rl, _ := stats.pot_return_level(&r, 100)   // the 100-year daily rainfall
+ *
+ * Wraps stats.pot_fit. options NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_stats_pot_fit(
+    const double *x,
+    int64_t x_len,
+    double threshold,
+    const wotan_stats_pot_options *options,
+    wotan_stats_pot_result **out_res);
+
+/*
+ * The level exceeded once in `period` blocks on average (with the default
+ * block size, the T-year level of daily data): with m = period block_size
+ * observations and rate ζ, x_m = u + σ ((m ζ)^ξ - 1) / ξ (Coles eq. 4.13).
+ * The interval:
+ * - .Profile (the default): the levels whose profile log-likelihood, with
+ *   the scale tied to the level and the shape refitted, is within
+ *   χ²₁(confidence) / 2 of the maximum, the rate held at its estimate
+ *   (ismev's gpd.prof)
+ * - .Delta: level -+ z(1 - a/2) se, the delta method over the rate (variance
+ *   ζ (1 - ζ) / n), the scale and the shape (ismev's gpd.rl)
+ * The standard error is the delta method's in both. ok is false when the
+ * period is too short for the level to exceed the threshold (m ζ <= 1).
+ *
+ * Wraps stats.pot_return_level. Defaults in Odin: confidence = 0.95, method = WOTAN_STATS_RETURN_LEVEL_METHOD_PROFILE.
+ */
+WOTAN_API wotan_status wotan_stats_pot_return_level(
+    wotan_stats_pot_result *r,
+    double period,
+    double confidence,
+    wotan_stats_return_level_method method,
+    wotan_stats_return_level *out_res);
+
+/*
+ * The return period (in blocks) of `level`: 1 / (block_size ζ P(X > level | X > u)).
+ * +Inf above the upper end of a fit with shape < 0; NaN for a level at or
+ * below the threshold, where the GPD says nothing.
+ *
+ * Wraps stats.pot_return_period.
+ */
+WOTAN_API wotan_status wotan_stats_pot_return_period(wotan_stats_pot_result *r, double level, double *out_result);
 
 /*
  * one-sample or paired t test with nobs observations (pairs), d = (mean -
@@ -2744,6 +9797,77 @@ WOTAN_API wotan_status wotan_stats_power_f_test(
     double ncc,
     double *out_result);
 
+/* Wraps stats.solve_power_t_one_sample. Defaults in Odin: effect_size = NAN, nobs = NAN, alpha = 0.05, power = NAN, alternative = WOTAN_STATS_ALTERNATIVE_TWO_SIDED. */
+WOTAN_API wotan_status wotan_stats_solve_power_t_one_sample(
+    double effect_size,
+    double nobs,
+    double alpha,
+    double power,
+    wotan_stats_alternative alternative,
+    double *out_value);
+
+/* Wraps stats.solve_power_t_two_sample. Defaults in Odin: effect_size = NAN, nobs1 = NAN, alpha = 0.05, power = NAN, ratio = 1.0, alternative = WOTAN_STATS_ALTERNATIVE_TWO_SIDED. */
+WOTAN_API wotan_status wotan_stats_solve_power_t_two_sample(
+    double effect_size,
+    double nobs1,
+    double alpha,
+    double power,
+    double ratio,
+    wotan_stats_alternative alternative,
+    double *out_value);
+
+/* Wraps stats.solve_power_z_one_sample. Defaults in Odin: effect_size = NAN, nobs = NAN, alpha = 0.05, power = NAN, alternative = WOTAN_STATS_ALTERNATIVE_TWO_SIDED. */
+WOTAN_API wotan_status wotan_stats_solve_power_z_one_sample(
+    double effect_size,
+    double nobs,
+    double alpha,
+    double power,
+    wotan_stats_alternative alternative,
+    double *out_value);
+
+/* Wraps stats.solve_power_z_two_sample. Defaults in Odin: effect_size = NAN, nobs1 = NAN, alpha = 0.05, power = NAN, ratio = 1.0, alternative = WOTAN_STATS_ALTERNATIVE_TWO_SIDED. */
+WOTAN_API wotan_status wotan_stats_solve_power_z_two_sample(
+    double effect_size,
+    double nobs1,
+    double alpha,
+    double power,
+    double ratio,
+    wotan_stats_alternative alternative,
+    double *out_value);
+
+/* Wraps stats.solve_power_anova. Defaults in Odin: effect_size = NAN, nobs = NAN, alpha = 0.05, power = NAN, k_groups = 2.0. */
+WOTAN_API wotan_status wotan_stats_solve_power_anova(
+    double effect_size,
+    double nobs,
+    double alpha,
+    double power,
+    double k_groups,
+    double *out_value);
+
+/* Wraps stats.solve_power_chi2_gof. Defaults in Odin: effect_size = NAN, nobs = NAN, alpha = 0.05, power = NAN, n_bins = 2.0, ddof = 0.0. */
+WOTAN_API wotan_status wotan_stats_solve_power_chi2_gof(
+    double effect_size,
+    double nobs,
+    double alpha,
+    double power,
+    double n_bins,
+    double ddof,
+    double *out_value);
+
+/*
+ * solves for effect_size, df_denom, alpha or power; df_num is given
+ *
+ * Wraps stats.solve_power_f_test. Defaults in Odin: effect_size = NAN, df_denom = NAN, alpha = 0.05, power = NAN, ncc = 1.0.
+ */
+WOTAN_API wotan_status wotan_stats_solve_power_f_test(
+    double df_num,
+    double effect_size,
+    double df_denom,
+    double alpha,
+    double power,
+    double ncc,
+    double *out_value);
+
 /*
  * Power of the log-rank test (two groups) with `events` events in total
  * when the hazard ratio of group 1 against group 0 is hazard_ratio and a
@@ -2762,6 +9886,27 @@ WOTAN_API wotan_status wotan_stats_power_logrank(
     wotan_stats_logrank_power_method method,
     wotan_stats_alternative alternative,
     double *out_result);
+
+/*
+ * Solves for the one of hazard_ratio, events, alpha and power left at NaN
+ * (see the head of this file). Solved for the hazard ratio, it returns the
+ * ratio below 1 for Two_Sided and Less, above 1 for Greater; with Schoenfeld's
+ * method and Two_Sided its reciprocal has the same power. ok = false when no
+ * hazard ratio reaches the power (Freedman's mean is bounded).
+ *
+ *     d, _ := stats.solve_power_logrank(hazard_ratio = 0.75, power = 0.8)   // 379.4 events
+ *
+ * Wraps stats.solve_power_logrank. Defaults in Odin: hazard_ratio = NAN, events = NAN, alpha = 0.05, power = NAN, allocation = 0.5, method = WOTAN_STATS_LOGRANK_POWER_METHOD_SCHOENFELD, alternative = WOTAN_STATS_ALTERNATIVE_TWO_SIDED.
+ */
+WOTAN_API wotan_status wotan_stats_solve_power_logrank(
+    double hazard_ratio,
+    double events,
+    double alpha,
+    double power,
+    double allocation,
+    wotan_stats_logrank_power_method method,
+    wotan_stats_alternative alternative,
+    double *out_value);
 
 /*
  * Cohen's h for two proportions: 2 asin(sqrt(p1)) - 2 asin(sqrt(p2))
@@ -2817,6 +9962,33 @@ WOTAN_API wotan_status wotan_stats_cohen_w(
     double *out_w);
 
 /*
+ * The transformed values of x. ok is false for non-finite values or, for
+ * Box-Cox, values <= 0.
+ *
+ * Wraps stats.power_transform. Defaults in Odin: family = WOTAN_STATS_POWER_FAMILY_BOX_COX.
+ */
+WOTAN_API wotan_status wotan_stats_power_transform(
+    const double *x,
+    int64_t x_len,
+    double lambda,
+    wotan_stats_power_family family,
+    wotan_array_f64 **out_y);
+
+/*
+ * The inverse of power_transform (scipy.special.inv_boxcox; the inverse
+ * Yeo-Johnson of sklearn's PowerTransformer). Values outside the range of
+ * the transform (y <= -1/λ for Box-Cox with λ > 0, say) give NaN.
+ *
+ * Wraps stats.power_transform_inverse. Defaults in Odin: family = WOTAN_STATS_POWER_FAMILY_BOX_COX.
+ */
+WOTAN_API wotan_status wotan_stats_power_transform_inverse(
+    const double *y,
+    int64_t y_len,
+    double lambda,
+    wotan_stats_power_family family,
+    wotan_array_f64 **out_x);
+
+/*
  * The profile log-likelihood of λ, up to a constant: (λ - 1) Σ J(x_i) -
  * n/2 log(RSS(λ) / n), J the log of the transform's derivative (log x for
  * Box-Cox, sign(x) log(1 + |x|) for Yeo-Johnson) and RSS the residual sum
@@ -2837,6 +10009,77 @@ WOTAN_API wotan_status wotan_stats_power_log_likelihood(
     int64_t design_count,
     int32_t no_intercept,
     double *out_result);
+
+/*
+ * PCA of the rows of x (n observations of p variables, all finite). ok is
+ * false for fewer than 2 rows, ragged or non-finite rows, a constant
+ * column with scale (R: "cannot rescale a constant/zero column"), or a
+ * negative rank or tol.
+ *
+ * Wraps stats.pca. options NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_stats_pca(
+    const double * const *x,
+    const int64_t *x_lens,
+    int64_t x_count,
+    const wotan_stats_pca_options *options,
+    wotan_stats_pca_result **out_res);
+
+/*
+ * PCA from a p x p covariance matrix (princomp(covmat = )), or from the
+ * correlation matrix it implies with options.scale (then res.scale holds
+ * the standard deviations sqrt(cov_ii)). The eigenvalues are the component
+ * variances. No scores and no center; pca_predict then only scales and
+ * rotates. no_center and population are ignored. ok is false for a
+ * non-square, non-symmetric or non-finite matrix, a zero variance with
+ * scale, or an eigenvalue below -10 eps · the largest (princomp: "not
+ * non-negative definite"); smaller negative ones count as 0.
+ *
+ * Wraps stats.pca_from_cov. options NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_stats_pca_from_cov(
+    const double * const *cov,
+    const int64_t *cov_lens,
+    int64_t cov_count,
+    const wotan_stats_pca_options *options,
+    wotan_stats_pca_result **out_res);
+
+/*
+ * pca on numeric DataFrame columns (all Int, Float and Bool columns when
+ * names is nil), leaving out rows with a null or NaN (R's na.omit).
+ *
+ * Wraps stats.pca_from_df. options NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_stats_pca_from_df(
+    wotan_core_dataframe *df,
+    const char * const *names,
+    int64_t names_len,
+    const wotan_stats_pca_options *options,
+    wotan_stats_pca_result **out_res);
+
+/*
+ * Scores of new observations (R's predict.prcomp): (x - center) / scale
+ * times the loadings, n x k row-major. ok is false for rows that are not
+ * n_vars long or not finite.
+ *
+ * Wraps stats.pca_predict.
+ */
+WOTAN_API wotan_status wotan_stats_pca_predict(
+    wotan_stats_pca_result *r,
+    const double * const *newdata,
+    const int64_t *newdata_lens,
+    int64_t newdata_count,
+    wotan_array_f64 **out_scores);
+
+/*
+ * The plotting positions of n ordered values (in allocator)
+ *
+ * Wraps stats.plotting_positions. Defaults in Odin: method = WOTAN_STATS_PLOTTING_POSITIONS_KIND_FILLIBEN.
+ */
+WOTAN_API wotan_status wotan_stats_plotting_positions(
+    int64_t n,
+    wotan_stats_plotting_positions_kind method,
+    wotan_array_f64 **out_result);
 
 /*
  * Exact binomial test: is the success probability of k successes in n
@@ -2902,6 +10145,63 @@ WOTAN_API wotan_status wotan_stats_proportion_z_test_two_sample(
     wotan_stats_alternative alternative,
     wotan_stats_test_result *out_res);
 
+/*
+ * Fits the tau-quantile of y as a linear function of the columns x[j] (one
+ * slice per predictor, all of length len(y)) named names[j]. Returns
+ * ok = false for invalid input: lengths that differ, non-finite values, tau
+ * outside (0, 1), non-positive weights, collinear columns, no more
+ * observations than parameters. The coefficients are the exact minimum;
+ * when it is not unique (unique = false, as R's "Solution may be nonunique")
+ * they are one of the minimising vertices, which need not be R's.
+ *
+ *     res, _ := stats.quantreg(food, {income}, {"income"}, 0.9)
+ *     defer stats.quantreg_destroy(&res)
+ *
+ * Wraps stats.quantreg. options NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_stats_quantreg(
+    const double *y,
+    int64_t y_len,
+    const double * const *x,
+    const int64_t *x_lens,
+    int64_t x_count,
+    const char * const *names,
+    int64_t names_len,
+    double tau,
+    const wotan_stats_quantreg_options *options,
+    wotan_stats_quantreg_result **out_res);
+
+/*
+ * quantreg on DataFrame columns: response and predictors by name, String
+ * predictors as dummy columns name[T.label] against their first label, rows
+ * with a null in any used column dropped. weights names an optional weight
+ * column; options.weights is ignored.
+ *
+ * Wraps stats.quantreg_from_df. Defaults in Odin: weights = NULL. options NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_stats_quantreg_from_df(
+    wotan_core_dataframe *df,
+    const char *response,
+    const char * const *predictors,
+    int64_t predictors_len,
+    double tau,
+    const wotan_stats_quantreg_options *options,
+    const char *weights,
+    wotan_stats_quantreg_result **out_res);
+
+/*
+ * Fitted tau-quantiles for new observations: x[j] holds predictor j as in
+ * the fit (without the intercept column).
+ *
+ * Wraps stats.quantreg_predict.
+ */
+WOTAN_API wotan_status wotan_stats_quantreg_predict(
+    wotan_stats_quantreg_result *r,
+    const double * const *x,
+    const int64_t *x_lens,
+    int64_t x_count,
+    wotan_array_f64 **out_q);
+
 /* Wraps stats.normal_random. */
 WOTAN_API wotan_status wotan_stats_normal_random(double d_mu, double d_sigma, double *out_result);
 
@@ -2935,6 +10235,43 @@ WOTAN_API wotan_status wotan_stats_binomial_random(int64_t d_n, double d_p, int6
 /* Wraps stats.negative_binomial_random. */
 WOTAN_API wotan_status wotan_stats_negative_binomial_random(double d_n, double d_p, int64_t *out_result);
 
+/* Wraps stats.normal_sample. */
+WOTAN_API wotan_status wotan_stats_normal_sample(double d_mu, double d_sigma, int64_t n, wotan_array_f64 **out_result);
+
+/* Wraps stats.log_normal_sample. */
+WOTAN_API wotan_status wotan_stats_log_normal_sample(double d_mu, double d_sigma, int64_t n, wotan_array_f64 **out_result);
+
+/* Wraps stats.student_t_sample. */
+WOTAN_API wotan_status wotan_stats_student_t_sample(double d_df, int64_t n, wotan_array_f64 **out_result);
+
+/* Wraps stats.gamma_sample. */
+WOTAN_API wotan_status wotan_stats_gamma_sample(
+    double d_shape,
+    double d_scale,
+    int64_t n,
+    wotan_array_f64 **out_result);
+
+/* Wraps stats.chi_squared_sample. */
+WOTAN_API wotan_status wotan_stats_chi_squared_sample(double d_df, int64_t n, wotan_array_f64 **out_result);
+
+/* Wraps stats.exponential_sample. */
+WOTAN_API wotan_status wotan_stats_exponential_sample(double d_rate, int64_t n, wotan_array_f64 **out_result);
+
+/* Wraps stats.beta_sample. */
+WOTAN_API wotan_status wotan_stats_beta_sample(double d_a, double d_b, int64_t n, wotan_array_f64 **out_result);
+
+/* Wraps stats.fisher_f_sample. */
+WOTAN_API wotan_status wotan_stats_fisher_f_sample(double d_d1, double d_d2, int64_t n, wotan_array_f64 **out_result);
+
+/* Wraps stats.binomial_sample. */
+WOTAN_API wotan_status wotan_stats_binomial_sample(int64_t d_n, double d_p, int64_t n, wotan_array_i64 **out_result);
+
+/* Wraps stats.poisson_sample. */
+WOTAN_API wotan_status wotan_stats_poisson_sample(double d_lambda, int64_t n, wotan_array_i64 **out_result);
+
+/* Wraps stats.negative_binomial_sample. */
+WOTAN_API wotan_status wotan_stats_negative_binomial_sample(double d_n, double d_p, int64_t n, wotan_array_i64 **out_result);
+
 /*
  * Mann-Whitney U test (Wilcoxon rank-sum): do x and y come from the same
  * distribution, against x tending to be smaller (Less) or larger (Greater)?
@@ -2966,7 +10303,7 @@ WOTAN_API wotan_status wotan_stats_mann_whitney_u(
  * `correction`). As scipy's wilcoxon, except that scipy 1.10's Auto stays
  * exact with tied differences.
  *
- * Wraps stats.wilcoxon_signed_rank. Defaults in Odin: y = nil, alternative = WOTAN_STATS_ALTERNATIVE_TWO_SIDED, method = WOTAN_STATS_METHOD_AUTO, zero_method = WOTAN_STATS_ZERO_METHOD_WILCOX, correction = 0.
+ * Wraps stats.wilcoxon_signed_rank. Defaults in Odin: alternative = WOTAN_STATS_ALTERNATIVE_TWO_SIDED, method = WOTAN_STATS_METHOD_AUTO, zero_method = WOTAN_STATS_ZERO_METHOD_WILCOX, correction = 0.
  */
 WOTAN_API wotan_status wotan_stats_wilcoxon_signed_rank(
     const double *x,
@@ -2992,6 +10329,63 @@ WOTAN_API wotan_status wotan_stats_kruskal_wallis(
     const int64_t *samples_lens,
     int64_t samples_count,
     wotan_stats_test_result *out_res);
+
+/*
+ * Cronbach's alpha of the items in the columns of x (rows: subjects),
+ * with psych's alpha.drop and item.stats. confidence 0 = 0.95. ok is false
+ * for ragged or non-finite rows, fewer than 2 subjects or items, an item
+ * without variance, or confidence outside (0, 1). Reverse-keyed items must
+ * be reversed beforehand.
+ *
+ * Wraps stats.cronbach_alpha. Defaults in Odin: confidence = 0.0.
+ */
+WOTAN_API wotan_status wotan_stats_cronbach_alpha(
+    const double * const *x,
+    const int64_t *x_lens,
+    int64_t x_count,
+    double confidence,
+    wotan_stats_alpha_result **out_res);
+
+/*
+ * cronbach_alpha on numeric DataFrame columns (all Int, Float and Bool
+ * columns when names is nil), rows with a null or NaN left out.
+ *
+ * Wraps stats.cronbach_alpha_from_df. Defaults in Odin: confidence = 0.0.
+ */
+WOTAN_API wotan_status wotan_stats_cronbach_alpha_from_df(
+    wotan_core_dataframe *df,
+    const char * const *names,
+    int64_t names_len,
+    double confidence,
+    wotan_stats_alpha_result **out_res);
+
+/*
+ * McDonald's omega of the items in the columns of x (rows: subjects) with
+ * the given number of factors. ok is false where factanal fails (ragged
+ * or non-finite rows, a constant item, too many factors, n <= p) and for
+ * fewer than 3 items.
+ *
+ * Wraps stats.mcdonald_omega. Defaults in Odin: factors = 1.
+ */
+WOTAN_API wotan_status wotan_stats_mcdonald_omega(
+    const double * const *x,
+    const int64_t *x_lens,
+    int64_t x_count,
+    int64_t factors,
+    wotan_stats_omega_result **out_res);
+
+/*
+ * mcdonald_omega on numeric DataFrame columns (all Int, Float and Bool
+ * columns when names is nil), rows with a null or NaN left out.
+ *
+ * Wraps stats.mcdonald_omega_from_df. Defaults in Odin: factors = 1.
+ */
+WOTAN_API wotan_status wotan_stats_mcdonald_omega_from_df(
+    wotan_core_dataframe *df,
+    const char * const *names,
+    int64_t names_len,
+    int64_t factors,
+    wotan_stats_omega_result **out_res);
 
 /*
  * Friedman test: do k conditions differ, judged by the ranks within each
@@ -3036,7 +10430,7 @@ WOTAN_API wotan_status wotan_stats_friedman(
  *
  * Needs two subjects and three conditions.
  *
- * Wraps stats.page_trend_test. Defaults in Odin: predicted_ranks = nil, method = WOTAN_STATS_METHOD_AUTO.
+ * Wraps stats.page_trend_test. Defaults in Odin: method = WOTAN_STATS_METHOD_AUTO.
  */
 WOTAN_API wotan_status wotan_stats_page_trend_test(
     const double * const *x,
@@ -3046,6 +10440,75 @@ WOTAN_API wotan_status wotan_stats_page_trend_test(
     int64_t predicted_ranks_len,
     wotan_stats_method method,
     wotan_stats_test_result *out_res);
+
+/*
+ * Repeated-measures ANOVA: y[i] is measured on subject subject[i] in the
+ * cell given by within[f][i], the level of within-subject factor f (any
+ * non-negative integers). Every subject needs exactly one value in every
+ * cell (balanced design); with aggregate, several values in a cell are
+ * averaged first (statsmodels' aggregate_func = "mean"). The terms are every
+ * factor and interaction, in order of size, then in the order of the
+ * factors (a, b, a:b), as statsmodels' AnovaRM; F, degrees of freedom and
+ * p-values match it.
+ *
+ * Each term also carries the sphericity diagnostics of R's car::Anova and
+ * afex: Mauchly's test (with R's mauchly.test correction term), the
+ * Greenhouse-Geisser epsilon and the Huynh-Feldt epsilon, with p-values
+ * whose degrees of freedom are scaled by them. With within-subject factors
+ * only, the Huynh-Feldt epsilon is ((n) p ε_GG - 2) / (p (n - 1 - p ε_GG))
+ * for n subjects and p = df, which is also Lecoutre's corrected form; it is
+ * reported as computed and capped at 1 for p_hf. A term with one degree of
+ * freedom is always spherical: both epsilons are 1 and Mauchly's W is NaN.
+ *
+ * Needs two subjects, every factor with two or more levels, finite y.
+ *
+ * Wraps stats.anova_rm. Defaults in Odin: aggregate = 0.
+ */
+WOTAN_API wotan_status wotan_stats_anova_rm(
+    const double *y,
+    int64_t y_len,
+    const int64_t *subject,
+    int64_t subject_len,
+    const int64_t * const *within,
+    const int64_t *within_lens,
+    int64_t within_count,
+    const char * const *names,
+    int64_t names_len,
+    int32_t aggregate,
+    wotan_stats_rm_anova_result **out_res);
+
+/*
+ * anova_rm on a DataFrame in long format: one row per measurement, with the
+ * numeric `response`, the `subject` id and one column per within-subject
+ * factor (String, Int or Bool). Rows with a null in any of them are left
+ * out.
+ *
+ *     r, _ := stats.anova_rm_from_df(&df, "rt", "subject", {"cue", "target"})
+ *     defer stats.anova_rm_destroy(&r)
+ *
+ * Wraps stats.anova_rm_from_df. Defaults in Odin: aggregate = 0.
+ */
+WOTAN_API wotan_status wotan_stats_anova_rm_from_df(
+    wotan_core_dataframe *df,
+    const char *response,
+    const char *subject,
+    const char * const *within,
+    int64_t within_len,
+    int32_t aggregate,
+    wotan_stats_rm_anova_result **out_res);
+
+/*
+ * Fitted values for new observations: x[j] holds predictor j as in the fit
+ * (without the intercept column).
+ *
+ * Wraps stats.rlm_predict.
+ */
+WOTAN_API wotan_status wotan_stats_rlm_predict(
+    wotan_stats_rlm_result *r,
+    const double * const *x,
+    const int64_t *x_lens,
+    int64_t x_count,
+    wotan_array_f64 **out_fitted);
 
 /*
  * Mean of x without the lowest and the highest ⌊trim n⌋ values (scipy's
@@ -3119,6 +10582,14 @@ WOTAN_API wotan_status wotan_stats_trimmed_t_test_two_sample(
     wotan_stats_alternative alternative,
     double confidence,
     wotan_stats_mean_test_result *out_res);
+
+/*
+ * Median absolute deviation from the median, times constant (MAD_NORMAL
+ * by default; 1 gives the raw MAD, 1.4826 R's mad). Needs 1 value.
+ *
+ * Wraps stats.mad. Defaults in Odin: constant = 1.482602218505602.
+ */
+WOTAN_API wotan_status wotan_stats_mad(const double *x, int64_t x_len, double constant, double *out_scale);
 
 /*
  * Rousseeuw and Croux's Qn: the k-th smallest of the |x_i - x_j|, i < j,
@@ -3201,6 +10672,80 @@ WOTAN_API wotan_status wotan_stats_tukey_biweight_location(
     wotan_stats_m_estimate *out_res);
 
 /*
+ * The sandwich c · B M B for n observations and p parameters: bread is
+ * p x p row-major, x the n x p regressor rows (row-major) and resid the n
+ * factors r_i of the scores u_i = r_i x_i; hat (the leverages) is needed
+ * for HC2 and HC3 only. Returns the covariance (p x p row-major) and, for
+ * Cluster, the number of groups (statsmodels and R base t tests on
+ * G - 1 degrees of freedom). cluster_adjust Default means Full here.
+ * ok is false for .Model, sizes that do not fit, fewer than 2 groups,
+ * n <= p for HC1, a HAC correction or Full, or negative lags.
+ *
+ * Wraps stats.sandwich_cov. options NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_stats_sandwich_cov(
+    const double *bread,
+    int64_t bread_len,
+    const double *x,
+    int64_t x_len,
+    const double *resid,
+    int64_t resid_len,
+    const double *hat,
+    int64_t hat_len,
+    const wotan_stats_robust_cov_options *options,
+    wotan_array_f64 **out_cov,
+    int64_t *out_clusters);
+
+/*
+ * The sandwich covariance of a GLM's coefficients (R's sandwich::vcovHC,
+ * NeweyWest(prewhite = FALSE), vcovCL; statsmodels' GLM cov_type): bread
+ * (Xᵀ W X)⁻¹ with the working weights, scores x_i w_i (y_i - μ_i) / μ'_i,
+ * leverages the diagonal of the weighted hat matrix (glm_influence's
+ * hat). The dispersion cancels. .Model gives the fit's model-based
+ * covariance. groups are in the order of the observations of the fit;
+ * cluster_adjust Default is Full for the Gaussian family with identity
+ * link (as R's vcovCL on lm) and Groups otherwise (as vcovCL on glm and
+ * Stata's maximum-likelihood estimators; statsmodels uses Full).
+ *
+ * Wraps stats.glm_robust_cov. options NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_stats_glm_robust_cov(
+    wotan_stats_glm_result *r,
+    const wotan_stats_robust_cov_options *options,
+    wotan_array_f64 **out_cov);
+
+/*
+ * Replaces the covariance of a fit by a sandwich (or, with .Model, the
+ * model-based one again) and recomputes std_errors, statistics, p_values
+ * and the intervals: z statistics, or t with use_t on df_resid
+ * (clusters - 1 for Cluster, as statsmodels). Sets cov_type and
+ * clusters; glm_prediction uses the new covariance.
+ * Leaves the fit unchanged when ok is false.
+ *
+ * Wraps stats.glm_set_robust_cov. options NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_stats_glm_set_robust_cov(
+    wotan_stats_glm_result *r,
+    const wotan_stats_robust_cov_options *options);
+
+/*
+ * Rotates the p x k loadings (row-major; Pca_Result.loadings, say). With
+ * k = 1 nothing turns (R returns the input): identity rotation. Rows of
+ * zeros are left out of the Kaiser normalisation (R gives NaN). ok is false
+ * for k < 1, a length that is not a multiple of k, non-finite loadings, a
+ * negative eps, power < 1 or loadings whose promax target cannot be fitted
+ * (collinear columns).
+ *
+ * Wraps stats.rotate_loadings. options NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_stats_rotate_loadings(
+    const double *loadings,
+    int64_t loadings_len,
+    int64_t k,
+    const wotan_stats_rotation_options *options,
+    wotan_stats_rotation_result **out_res);
+
+/*
  * Fligner-Killeen test: do k samples have the same spread? Ranks the
  * absolute deviations from each sample's centre over all samples, turns
  * rank r into the normal score Φ⁻¹(1/2 + r / (2 (N + 1))) and compares the
@@ -3264,11 +10809,52 @@ WOTAN_API wotan_status wotan_stats_mood_test(
     wotan_stats_test_result *out_res);
 
 /*
+ * The smooth or its deriv-th derivative at x (R's predict.smooth.spline):
+ * linear beyond the range of the data for deriv 0, the end slope for
+ * deriv 1, 0 for higher derivatives there.
+ *
+ * Wraps stats.smooth_spline_predict. Defaults in Odin: deriv = 0.
+ */
+WOTAN_API wotan_status wotan_stats_smooth_spline_predict(
+    wotan_stats_smooth_spline_result *r,
+    const double *x,
+    int64_t x_len,
+    int64_t deriv,
+    wotan_array_f64 **out_out);
+
+/*
  * R's .nknots.smspl(n): the number of interior knots for n distinct x values
  *
  * Wraps stats.smooth_spline_nknots.
  */
 WOTAN_API wotan_status wotan_stats_smooth_spline_nknots(int64_t n, int64_t *out_result);
+
+/*
+ * Predictions at new points (columns in the order of the fit). With se, the
+ * standard errors of R's predict(..., se = TRUE) and intervals at level
+ * (0 = 0.95).
+ *
+ * Wraps stats.loess_predict. Defaults in Odin: se = 0, level = 0.0.
+ */
+WOTAN_API wotan_status wotan_stats_loess_predict(
+    wotan_stats_loess_result *r,
+    const double * const *x,
+    const int64_t *x_lens,
+    int64_t x_count,
+    int32_t se,
+    double level,
+    wotan_stats_loess_prediction **out_p);
+
+/*
+ * R's anova(a, b) for two loess fits of the same response: F test of the
+ * difference in residual sum of squares (df = numerator, df2 = denominator).
+ *
+ * Wraps stats.loess_anova.
+ */
+WOTAN_API wotan_status wotan_stats_loess_anova(
+    wotan_stats_loess_result *a,
+    wotan_stats_loess_result *b,
+    wotan_stats_test_result *out_t);
 
 /*
  * e^x - 1, accurate for small x
@@ -3407,6 +10993,134 @@ WOTAN_API wotan_status wotan_stats_erf_inv(double y, double *out_result);
 WOTAN_API wotan_status wotan_stats_erfc_inv(double y, double *out_result);
 
 /*
+ * The smoothed or raw periodogram of x (R's spec.pgram, one series):
+ * detrend, taper with a split cosine bell, pad, |FFT|² / (n frequency) at
+ * the frequencies k frequency / N, k = 1 .. N/2, smoothed by the kernel,
+ * and divided by the taper's loss of variance. df and bandwidth follow R,
+ * including its corrections for taper and padding. ok is false for fewer
+ * than 2 values, a non-finite value, a taper above 0.5, a negative pad or
+ * span, or a kernel wider than the series.
+ *
+ * Wraps stats.spec_pgram. options NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_stats_spec_pgram(
+    const double *x,
+    int64_t x_len,
+    const wotan_stats_spectrum_options *options,
+    wotan_stats_spectrum **out_s);
+
+/*
+ * The multiplicative interval of a spectrum estimate: spec × lower and
+ * spec × upper cover the true spectrum with the given confidence, from
+ * spec df / S ~ χ²(df) (R's plot.spec, which splits the tails as
+ * 1 - a P(χ² > df) and a P(χ² <= df)). ok is false without df.
+ *
+ * Wraps stats.spectrum_ci. Defaults in Odin: confidence = 0.95.
+ */
+WOTAN_API wotan_status wotan_stats_spectrum_ci(
+    wotan_stats_spectrum *s,
+    double confidence,
+    double *out_lower,
+    double *out_upper);
+
+/*
+ * The spectra of x and y with their squared coherency and phase (R's
+ * spec.pgram of the two-column series). Coherency is informative only
+ * when smoothed (options.spans): the raw coherency is 1 at every
+ * frequency. ok is false as for spec_pgram, or for different lengths.
+ *
+ * Wraps stats.cross_spectrum. options NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_stats_cross_spectrum(
+    const double *x,
+    int64_t x_len,
+    const double *y,
+    int64_t y_len,
+    const wotan_stats_spectrum_options *options,
+    wotan_stats_cross_spectrum_result **out_c);
+
+/*
+ * The interval of the squared coherency at index k, from Fisher's z of
+ * its square root with standard error sqrt(1 / df) (Bloomfield 1976,
+ * p. 225; R's plot.spec.coherency).
+ *
+ * Wraps stats.coherency_ci. Defaults in Odin: confidence = 0.95.
+ */
+WOTAN_API wotan_status wotan_stats_coherency_ci(
+    wotan_stats_cross_spectrum_result *c,
+    int64_t k,
+    double confidence,
+    double *out_lower,
+    double *out_upper);
+
+/*
+ * The half-width of the phase's interval at index k: phase -+ the value
+ * (Bloomfield 1976, p. 225; R's plot.spec.phase, which takes the t quantile
+ * with df - 2 degrees of freedom at `confidence` itself, not at
+ * (1 + confidence) / 2). ok is false for df <= 2.
+ *
+ * Wraps stats.phase_ci. Defaults in Odin: confidence = 0.95.
+ */
+WOTAN_API wotan_status wotan_stats_phase_ci(
+    wotan_stats_cross_spectrum_result *c,
+    int64_t k,
+    double confidence,
+    double *out_half_width);
+
+/*
+ * The autoregression of x fitted by the Yule-Walker equations, solved by
+ * the Durbin-Levinson recursion on the sample autocovariances (divisor n),
+ * as R's ar.yw. With order < 0 the order is chosen by AIC,
+ * n log v_k + 2k + 2 demean, among 0 .. order_max (0 = R's default
+ * min(n - 1, floor(10 log10 n))); otherwise order is fitted (and
+ * order_max = order). ok is false for fewer than 2 values, a non-finite
+ * value, a constant series or order_max >= n.
+ *
+ * Wraps stats.ar_yule_walker. Defaults in Odin: order = -1, order_max = 0, demean = 1.
+ */
+WOTAN_API wotan_status wotan_stats_ar_yule_walker(
+    const double *x,
+    int64_t x_len,
+    int64_t order,
+    int64_t order_max,
+    int32_t demean,
+    wotan_stats_ar_result **out_res);
+
+/*
+ * The spectrum of the autoregression of x (R's spec.ar): on n_freq
+ * frequencies from 0 to frequency / 2,
+ * var_pred / (frequency |1 - Σ φ_j e^(-2πi f j)|²). order < 0 chooses the
+ * order by AIC (ar_yule_walker). The fit is kept in s.ar.
+ *
+ * Wraps stats.spec_ar. Defaults in Odin: order = -1, n_freq = 500, frequency = 1.0.
+ */
+WOTAN_API wotan_status wotan_stats_spec_ar(
+    const double *x,
+    int64_t x_len,
+    int64_t order,
+    int64_t n_freq,
+    double frequency,
+    wotan_stats_spectrum **out_s);
+
+/*
+ * Welch's estimate (scipy.signal.welch): the series is cut into segments
+ * of segment_length values that overlap by `overlap`; each is detrended
+ * (by default its mean removed), multiplied by the window and
+ * transformed, and the periodograms are averaged. One-sided: the
+ * frequencies k frequency / fft_length, k = 0 .. fft_length / 2, all but
+ * 0 and the Nyquist frequency doubled. ok is false for fewer than 2
+ * values, a non-finite value, an overlap not below the segment length or
+ * an FFT shorter than a segment.
+ *
+ * Wraps stats.welch. options NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_stats_welch(
+    const double *x,
+    int64_t x_len,
+    const wotan_stats_welch_options *options,
+    wotan_stats_spectrum **out_s);
+
+/*
  * Fisher's (1929) g test for a hidden periodic component of unknown
  * frequency: g = max I_k / Σ I_k over the periodogram ordinates of the
  * mean-removed series at the Fourier frequencies k / n, k = 1 .. m,
@@ -3424,6 +11138,28 @@ WOTAN_API wotan_status wotan_stats_fisher_g_test(
     double frequency,
     wotan_stats_periodicity_test *out_res);
 
+/*
+ * Bartlett's cumulative periodogram test of white noise (Brockwell and
+ * Davis 1991, section 10.2; the test behind R's cpgram plot). With the
+ * periodogram I_1 .. I_q of the mean-removed series at the Fourier
+ * frequencies k / n, k = 1 .. q = floor((n - 1) / 2), the values
+ * Y_i = Σ_{k<=i} I_k / Σ_{k<=q} I_k, i = 1 .. q - 1, are the order
+ * statistics of q - 1 uniforms under white noise; the statistic is their
+ * Kolmogorov-Smirnov distance from the uniform distribution, with the
+ * exact p-value. `taper` (R's cpgram uses 0.1) tapers the series first,
+ * which makes the null distribution approximate. The cumulative curve is
+ * returned for plotting (free with delete). ok is false for fewer than 7
+ * values or a non-finite or constant series.
+ *
+ * Wraps stats.cumulative_periodogram_test. Defaults in Odin: taper = 0.0.
+ */
+WOTAN_API wotan_status wotan_stats_cumulative_periodogram_test(
+    const double *x,
+    int64_t x_len,
+    double taper,
+    wotan_stats_periodicity_test *out_res,
+    wotan_array_f64 **out_cumulative);
+
 /* Wraps stats.studentized_range_cdf. */
 WOTAN_API wotan_status wotan_stats_studentized_range_cdf(double d_k, double d_df, double q, double *out_result);
 
@@ -3435,6 +11171,242 @@ WOTAN_API wotan_status wotan_stats_studentized_range_ppf(double d_k, double d_df
 
 /* Wraps stats.studentized_range_isf. */
 WOTAN_API wotan_status wotan_stats_studentized_range_isf(double d_k, double d_df, double q, double *out_result);
+
+/*
+ * Kaplan-Meier estimate of the survival function S(t) = P(T > t).
+ * Returns ok = false when the lengths differ, a time is not finite, an
+ * entry is not below its time, or there are no subjects.
+ *
+ *     km, _ := stats.kaplan_meier(months, died)
+ *     defer stats.km_destroy(&km)
+ *     fmt.println(km.median, km.median_low, km.median_high)
+ *     fmt.println(stats.km_survival_at(&km, 12))
+ *
+ * Wraps stats.kaplan_meier. options NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_stats_kaplan_meier(
+    const double *time,
+    int64_t time_len,
+    const int32_t *event,
+    int64_t event_len,
+    const wotan_stats_km_options *options,
+    wotan_stats_km_result **out_res);
+
+/*
+ * S(t) of a Kaplan-Meier estimate: 1 before the first time, the step
+ * function up to the last observed time, NaN after it (unknown) unless the
+ * estimate has reached 0.
+ *
+ * Wraps stats.km_survival_at.
+ */
+WOTAN_API wotan_status wotan_stats_km_survival_at(wotan_stats_km_result *r, double t, double *out_result);
+
+/*
+ * Restricted mean survival time of a Kaplan-Meier estimate: the area
+ * ∫₀^τ S(t) dt under the curve up to tau, the expected time without event
+ * within the first tau time units (R's print(survfit, rmean = tau),
+ * survRM2's rmst1). The standard error is
+ * √(Σ A_j² d_j / (n_j (n_j - d_j))) over the event times t_j ≤ tau, with
+ * A_j = ∫_{t_j}^τ S(t) dt. Returns ok = false when tau is not above 0 or
+ * lies beyond the last observed time while S is still above 0 there (the
+ * curve is unknown).
+ *
+ * Wraps stats.km_rmst.
+ */
+WOTAN_API wotan_status wotan_stats_km_rmst(
+    wotan_stats_km_result *r,
+    double tau,
+    double *out_rmst,
+    double *out_std_error);
+
+/*
+ * Compares the restricted mean survival times up to tau of the two groups
+ * in group (any two integer labels). tau = NaN takes the smaller of the two
+ * groups' largest times, survRM2's default. Unlike the hazard ratio, the
+ * difference needs no proportional hazards: it is the time without event
+ * gained within the first tau time units. Returns ok = false for different
+ * lengths, a non-finite time, not exactly two groups, an invalid confidence,
+ * or a tau that one group's curve does not reach (see km_rmst).
+ *
+ *     rm, _ := stats.rmst_test(years, died, arm, tau = 10)
+ *     fmt.println(rm.difference, rm.difference_low, rm.difference_high, rm.difference_p)
+ *
+ * Wraps stats.rmst_test. Defaults in Odin: tau = NAN, confidence = 0.95.
+ */
+WOTAN_API wotan_status wotan_stats_rmst_test(
+    const double *time,
+    int64_t time_len,
+    const int32_t *event,
+    int64_t event_len,
+    const int64_t *group,
+    int64_t group_len,
+    double tau,
+    double confidence,
+    wotan_stats_rmst_result *out_res);
+
+/*
+ * Nelson-Aalen estimate of the cumulative hazard H(t) and of the survival
+ * function exp(-H(t)). Returns ok = false when the lengths differ, a time is
+ * not finite, an entry is not below its time, or there are no subjects.
+ *
+ *     na, _ := stats.nelson_aalen(months, died)
+ *     defer stats.na_destroy(&na)
+ *     fmt.println(na.cumhaz, na.std_error)
+ *
+ * Wraps stats.nelson_aalen. options NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_stats_nelson_aalen(
+    const double *time,
+    int64_t time_len,
+    const int32_t *event,
+    int64_t event_len,
+    const wotan_stats_na_options *options,
+    wotan_stats_na_result **out_res);
+
+/*
+ * Tests whether the survival curves of the groups are equal: the log-rank
+ * test (with options.weight its weighted relatives) for k >= 2 groups,
+ * chi-squared with k - 1 degrees of freedom (R's survdiff). group holds any
+ * integer label per subject. Returns ok = false for different lengths, a
+ * non-finite time, fewer than two groups or no events.
+ *
+ * Wraps stats.logrank_test. options NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_stats_logrank_test(
+    const double *time,
+    int64_t time_len,
+    const int32_t *event,
+    int64_t event_len,
+    const int64_t *group,
+    int64_t group_len,
+    const wotan_stats_logrank_options *options,
+    wotan_stats_logrank_result **out_res);
+
+/*
+ * Fits survival times time (with status 0 right-censored at time, 1 an
+ * event at time, 2 left-censored at time, 3 in the interval (time,
+ * options.time2)) on the columns x[j] named names[j]. Returns ok = false
+ * for invalid input: lengths that differ, non-finite values, times <= 0
+ * for the log-scale distributions, unknown status codes, time2 <= time for
+ * interval-censored rows, a stratum without observations, negative
+ * weights, collinear columns, fewer observations than parameters.
+ *
+ *     res, _ := stats.survreg(futime, fustat, {age, ecog}, {"age", "ecog"})
+ *     defer stats.survreg_destroy(&res)
+ *
+ * Wraps stats.survreg. options NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_stats_survreg(
+    const double *time,
+    int64_t time_len,
+    const int64_t *status,
+    int64_t status_len,
+    const double * const *x,
+    const int64_t *x_lens,
+    int64_t x_count,
+    const char * const *names,
+    int64_t names_len,
+    const wotan_stats_survreg_options *options,
+    wotan_stats_survreg_result **out_res);
+
+/*
+ * survreg on DataFrame columns: time and status name numeric columns
+ * (status as in survreg; a Bool column is event / right-censored), time2
+ * optionally the upper ends of interval-censored rows (read only where
+ * status is 3, so it may be null elsewhere), strata optionally a column
+ * whose labels get their own scale. Predictors as in glm_from_df; weights
+ * and offset name optional numeric columns, whose options are then
+ * ignored. Rows with a null in any other used column are dropped.
+ *
+ * Wraps stats.survreg_from_df. Defaults in Odin: time2 = NULL, weights = NULL, offset = NULL, strata = NULL. options NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_stats_survreg_from_df(
+    wotan_core_dataframe *df,
+    const char *time,
+    const char *status,
+    const char * const *predictors,
+    int64_t predictors_len,
+    const wotan_stats_survreg_options *options,
+    const char *time2,
+    const char *weights,
+    const char *offset,
+    const char *strata,
+    wotan_stats_survreg_result **out_res);
+
+/*
+ * The p-quantile of the survival time for new observations (p = 0.5: the
+ * median): x[j] holds predictor j as in the fit (without the intercept
+ * column), offset and strata are nil or one value per observation.
+ *
+ * Wraps stats.survreg_predict. Defaults in Odin: p = 0.5.
+ */
+WOTAN_API wotan_status wotan_stats_survreg_predict(
+    wotan_stats_survreg_result *r,
+    const double * const *x,
+    const int64_t *x_lens,
+    int64_t x_count,
+    double p,
+    const double *offset,
+    int64_t offset_len,
+    const int64_t *strata,
+    int64_t strata_len,
+    wotan_array_f64 **out_pred);
+
+/*
+ * Fits the responses y on the columns x[j] named names[j]. Returns ok =
+ * false for invalid input: lengths that differ, non-finite values, left >=
+ * right, neither an uncensored value nor values at both limits, negative weights, collinear columns,
+ * fewer observations than parameters.
+ *
+ *     res, _ := stats.tobit(hours, {age, educ}, {"age", "educ"})
+ *     defer stats.tobit_destroy(&res)
+ *
+ * Wraps stats.tobit. options NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_stats_tobit(
+    const double *y,
+    int64_t y_len,
+    const double * const *x,
+    const int64_t *x_lens,
+    int64_t x_count,
+    const char * const *names,
+    int64_t names_len,
+    const wotan_stats_tobit_options *options,
+    wotan_stats_tobit_result **out_res);
+
+/*
+ * tobit on DataFrame columns: response and predictors as in glm_from_df
+ * (String predictors become dummy columns name[T.label]); weights and offset
+ * name optional numeric columns, whose options are then ignored. Rows with
+ * a null in any used column are dropped.
+ *
+ * Wraps stats.tobit_from_df. Defaults in Odin: weights = NULL, offset = NULL. options NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_stats_tobit_from_df(
+    wotan_core_dataframe *df,
+    const char *response,
+    const char * const *predictors,
+    int64_t predictors_len,
+    const wotan_stats_tobit_options *options,
+    const char *weights,
+    const char *offset,
+    wotan_stats_tobit_result **out_res);
+
+/*
+ * Latent means x beta + offset for new observations: x[j] holds predictor
+ * j as in the fit (without the intercept column); offset is nil or one
+ * value per observation.
+ *
+ * Wraps stats.tobit_predict.
+ */
+WOTAN_API wotan_status wotan_stats_tobit_predict(
+    wotan_stats_tobit_result *r,
+    const double * const *x,
+    const int64_t *x_lens,
+    int64_t x_count,
+    const double *offset,
+    int64_t offset_len,
+    wotan_array_f64 **out_pred);
 
 /*
  * TOST for the mean of one sample, with t-tests. Needs 2 values.
@@ -3550,6 +11522,41 @@ WOTAN_API wotan_status wotan_stats_tost_proportions_two_sample(
     wotan_stats_tost_result *out_res);
 
 /*
+ * The Mann-Kendall test of a monotonic trend in x (in time order, at least
+ * 3 values; equal values are ties). Under no trend and independent values
+ * S is approximately normal with variance
+ * (n (n-1) (2n+5) - Σ t (t-1) (2t+5)) / 18 over groups of t ties. Positive
+ * serial correlation makes the plain test find trends too often; the
+ * Hamed-Rao option corrects for it. O(n log n) (O(n²) with Hamed-Rao).
+ *
+ * Wraps stats.mann_kendall. options NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_stats_mann_kendall(
+    const double *x,
+    int64_t x_len,
+    const wotan_stats_mann_kendall_options *options,
+    wotan_stats_mann_kendall_result *out_res);
+
+/*
+ * The seasonal Mann-Kendall test (Hirsch, Slack and Smith 1982; R's
+ * smk.test, pymannkendall's seasonal_test): x is a series with `period`
+ * seasons per cycle (12 for monthly data), in time order and starting with
+ * season 0; the Mann-Kendall statistics of the seasons, each compared
+ * across cycles, are added up. A trend that differs between seasons (warmer
+ * winters, cooler summers) still counts as long as the seasons agree on its
+ * sign. Every season needs 3 values. Free with
+ * seasonal_mann_kendall_destroy.
+ *
+ * Wraps stats.seasonal_mann_kendall. options NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_stats_seasonal_mann_kendall(
+    const double *x,
+    int64_t x_len,
+    int64_t period,
+    const wotan_stats_mann_kendall_options *options,
+    wotan_stats_seasonal_mann_kendall_result **out_res);
+
+/*
  * Sen's (1968) slope, the Theil-Sen estimate of a linear trend: the median
  * of the slopes (x_j - x_i) / (t_j - t_i) over all pairs. t are the times
  * (nil = 0, 1, ..., n-1, so the slope is per step). The confidence interval
@@ -3558,7 +11565,7 @@ WOTAN_API wotan_status wotan_stats_tost_proportions_two_sample(
  * round((k - C)/2) and round((k + C)/2 + 1), rounding half to even as R
  * does. O(n²) time and memory.
  *
- * Wraps stats.sens_slope. Defaults in Odin: t = nil, confidence = 0.95.
+ * Wraps stats.sens_slope. Defaults in Odin: confidence = 0.95.
  */
 WOTAN_API wotan_status wotan_stats_sens_slope(
     const double *x,
@@ -3686,6 +11693,138 @@ WOTAN_API wotan_status wotan_stats_bartlett(
     const int64_t *samples_lens,
     int64_t samples_count,
     wotan_stats_test_result *out_res);
+
+/*
+ * Zero-inflated count model of the counts y (non-negative integers, some
+ * of them 0) with count regressors x[j] named names[j] and zero-part
+ * regressors z[j] named zero_names[j] (pass the same columns twice to use
+ * the same regressors in both parts, nil for an intercept-only zero part).
+ * Returns ok = false for invalid input: lengths that differ, non-finite
+ * values, negative or fractional counts, no zero or no positive count,
+ * negative weights, collinear columns, fewer observations than parameters.
+ *
+ *     res, _ := stats.zeroinfl(visits, {age, chronic}, {"age", "chronic"}, {age}, {"age"}, {dist = .Negative_Binomial})
+ *     defer stats.zero_count_destroy(&res)
+ *
+ * Wraps stats.zeroinfl. options NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_stats_zeroinfl(
+    const double *y,
+    int64_t y_len,
+    const double * const *x,
+    const int64_t *x_lens,
+    int64_t x_count,
+    const char * const *names,
+    int64_t names_len,
+    const double * const *z,
+    const int64_t *z_lens,
+    int64_t z_count,
+    const char * const *zero_names,
+    int64_t zero_names_len,
+    const wotan_stats_zero_count_options *options,
+    wotan_stats_zero_count_result **out_res);
+
+/*
+ * Hurdle model: a binary model of y > 0 and a zero-truncated count model of
+ * the positive counts. Arguments and ok as for zeroinfl.
+ *
+ * Wraps stats.hurdle. options NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_stats_hurdle(
+    const double *y,
+    int64_t y_len,
+    const double * const *x,
+    const int64_t *x_lens,
+    int64_t x_count,
+    const char * const *names,
+    int64_t names_len,
+    const double * const *z,
+    const int64_t *z_lens,
+    int64_t z_count,
+    const char * const *zero_names,
+    int64_t zero_names_len,
+    const wotan_stats_zero_count_options *options,
+    wotan_stats_zero_count_result **out_res);
+
+/*
+ * zeroinfl on DataFrame columns: response is a numeric count column,
+ * predictors and zero_predictors name the columns of the two parts (String
+ * columns become dummy columns name[T.label] against their first label).
+ * weights, offset (count part) and zero_offset name optional numeric
+ * columns; the corresponding options are ignored. Rows with a null in any
+ * used column are dropped.
+ *
+ * Wraps stats.zeroinfl_from_df. Defaults in Odin: weights = NULL, offset = NULL, zero_offset = NULL. options NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_stats_zeroinfl_from_df(
+    wotan_core_dataframe *df,
+    const char *response,
+    const char * const *predictors,
+    int64_t predictors_len,
+    const char * const *zero_predictors,
+    int64_t zero_predictors_len,
+    const wotan_stats_zero_count_options *options,
+    const char *weights,
+    const char *offset,
+    const char *zero_offset,
+    wotan_stats_zero_count_result **out_res);
+
+/*
+ * hurdle on DataFrame columns, as zeroinfl_from_df.
+ *
+ * Wraps stats.hurdle_from_df. Defaults in Odin: weights = NULL, offset = NULL, zero_offset = NULL. options NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_stats_hurdle_from_df(
+    wotan_core_dataframe *df,
+    const char *response,
+    const char * const *predictors,
+    int64_t predictors_len,
+    const char * const *zero_predictors,
+    int64_t zero_predictors_len,
+    const wotan_stats_zero_count_options *options,
+    const char *weights,
+    const char *offset,
+    const char *zero_offset,
+    wotan_stats_zero_count_result **out_res);
+
+/*
+ * E(Y) and P(Y = 0) for new observations: x and z hold the regressors of
+ * the two parts as in the fit (without intercept columns), offset and
+ * zero_offset are nil or one value per observation.
+ *
+ * Wraps stats.zero_count_predict.
+ */
+WOTAN_API wotan_status wotan_stats_zero_count_predict(
+    wotan_stats_zero_count_result *r,
+    const double * const *x,
+    const int64_t *x_lens,
+    int64_t x_count,
+    const double * const *z,
+    const int64_t *z_lens,
+    int64_t z_count,
+    const double *offset,
+    int64_t offset_len,
+    const double *zero_offset,
+    int64_t zero_offset_len,
+    wotan_array_f64 **out_mean,
+    wotan_array_f64 **out_zero_prob);
+
+/* ---- importer ---- */
+
+/*
+ * Reads a CSV file (comma-separated, a header row, types inferred) into a
+ * new DataFrame.
+ */
+WOTAN_API wotan_status wotan_importer_csv_load(const char *path, wotan_core_dataframe **out);
+
+/* Reads a Parquet file into a new DataFrame. */
+WOTAN_API wotan_status wotan_importer_parquet_load(const char *path, wotan_core_dataframe **out);
+
+/* Writes the DataFrame as a CSV file (comma-separated, a header row). */
+WOTAN_API wotan_status wotan_exporter_csv_save(wotan_core_dataframe *h, const char *path);
+
+/* Writes the DataFrame as a Parquet file (Snappy compression). */
+WOTAN_API wotan_status wotan_exporter_parquet_save(wotan_core_dataframe *h, const char *path);
 
 #ifdef __cplusplus
 }
