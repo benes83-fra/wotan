@@ -23,7 +23,10 @@ main :: proc() {
 		fmt.eprintln("capi_gen: failed (run it from the repository root)")
 		os.exit(1)
 	}
-	for name, n in r.wrapped {fmt.printfln("%s: %d procedures wrapped, %d functions reading handles", name, n, r.accessors[name])}
+	pkgs := make([dynamic]string)
+	for name in r.wrapped {append(&pkgs, name)}
+	slice.sort(pkgs[:])
+	for name in pkgs {fmt.printfln("%s: %d procedures wrapped, %d functions reading handles", name, r.wrapped[name], r.accessors[name])}
 	reasons := make([dynamic]string)
 	for k in r.skipped {append(&reasons, k)}
 	slice.sort(reasons[:])
@@ -36,7 +39,7 @@ main :: proc() {
 	if r.up_to_date {
 		fmt.println("all files are current")
 	} else {
-		for p in r.changed {fmt.printfln("%s %s", "out of date:" if check else "written:", p)}
+		for p in r.changed {fmt.printfln("%s %s", "written:" if !check && !list else "out of date:", p)}
 		if check {os.exit(1)}
 	}
 }

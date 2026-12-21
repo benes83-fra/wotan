@@ -31,7 +31,7 @@ Wrapped_Package :: struct {
 	name:   string, // the directory under wotan/
 	prefix: string, // of the C names: wotan_<prefix>_...
 }
-PACKAGES := []Wrapped_Package{{"stats", "stats"}}
+PACKAGES := []Wrapped_Package{{"stats", "stats"}, {"finance", "finance"}, {"analytics", "analytics"}}
 
 // Procedures left out although their signature has a C form
 EXCLUDE := []string{}
@@ -40,6 +40,48 @@ EXCLUDE := []string{}
 // They are named out_<name> in C, which makes them non-const in the header.
 // Slice parameters whose Odin name starts with out are found without this.
 OUTPUT_PARAMS := []string{"stats.chi_square_contingency.expected"}
+
+// Checks a wrapper makes before the call, for procedures that panic or
+// assert on bad input (which would end the calling process). The condition
+// is Odin over the wrapper's C parameters: scalars by their C name (i64 for
+// int), slices as a_<name>, flat structs as <name>_<field>, a DataFrame as
+// the handle. True means the input is rejected with Invalid_Argument.
+Precheck :: struct {
+	proc_: string, // package.procedure
+	bad:   string,
+	msg:   string,
+}
+PRECHECKS := []Precheck {
+	{"finance.generate_fbm_path", "!(H > 0 && H < 1)", "H must be in (0, 1)"},
+	{"finance.portfolio_return", "len(a_weights) != len(a_expected_returns)", "weights and expected_returns differ in length"},
+	{"finance.rbergomi_mc_call", "!(params_H > 0 && params_H < 1) || n_steps < 1 || n_paths < 1", "need 0 < params.H < 1, n_steps >= 1 and n_paths >= 1"},
+	{"finance.rbergomi_mc_calls", "!(params_H > 0 && params_H < 1) || n_steps < 1 || n_paths < 1", "need 0 < params.H < 1, n_steps >= 1 and n_paths >= 1"},
+	{"analytics.arch_lm_test", "_arch_lags_bad(len(a_resid), nlags)", "need nlags >= 1 (or enough data for the default) and more than 2 * nlags + 1 observations"},
+	{"analytics.hp_filter", "len(a_x) < 3", "need at least 3 observations"},
+	{"analytics.mackinnon_critical_values", "n_vars < 1 || n_vars > 12", "n_vars must be 1 to 12"},
+	{"analytics.mackinnon_pvalue", "n_vars < 1 || n_vars > 6", "n_vars must be 1 to 6"},
+	{"analytics.phillips_perron_test", "trend == .ConstantTrendSq || len(a_y) - 1 <= 3 + int(trend)", "trend must be None, Constant or ConstantTrend, and y longer than 4 + trend terms"},
+	{"analytics.rolling_corr_matrix", "!_numeric_columns(df, a_cols) || window < 0", "cols must name Int or Float columns of df, window >= 0"},
+	{"analytics.rolling_var_matrix", "!_numeric_columns(df, a_cols) || window < 0", "cols must name Int or Float columns of df, window >= 0"},
+	{"analytics.rolling_cov_matrix", "!_numeric_columns(df, a_cols) || window < 0", "cols must name Int or Float columns of df, window >= 0"},
+	{"analytics.log_returns", "_series_layout_bad(len(a_prices), n_series)", "need n_series >= 1 and len(prices) a positive multiple of it"},
+	{"analytics.simple_returns", "_series_layout_bad(len(a_prices), n_series)", "need n_series >= 1 and len(prices) a positive multiple of it"},
+	{"analytics.kalman_loglik_scalar", "_kalman_bad(N, a_F, a_Q, a_P0, a_H, a_R, a_x0)", "need N >= 1, F, Q, P0 of N * N values, H and x0 of N, R of 1"},
+	{"analytics.kalman_filter_last_scalar", "_kalman_bad(N, a_F, a_Q, a_P0, a_H, a_R, a_x0)", "need N >= 1, F, Q, P0 of N * N values, H and x0 of N, R of 1"},
+	{"analytics.kalman_filter_residuals", "_kalman_bad(N, a_F, a_Q, a_P0, a_H, a_R, a_x0)", "need N >= 1, F, Q, P0 of N * N values, H and x0 of N, R of 1"},
+	{"finance.extract_market_factor", "_return_rows_bad(a_returns_data)", "need at least 2 rows (observations) of equal length, no asset constant"},
+	{"finance.get_local_vol", "_lv_bad(a_lv)", "the surface needs at least 2 strikes and 2 expiries and arrays of those sizes"},
+	{"finance.lv_mc_barrier_option", "_lv_bad(a_lv) || n_paths < 1 || n_steps < 1", "need a surface of at least 2 x 2, n_paths >= 1 and n_steps >= 1"},
+	{"finance.mc_generate_heston_paths", "n_paths < 1 || n_steps < 1 || i64(len(a_norm_data)) < 2 * n_paths * n_steps", "need n_paths, n_steps >= 1 and 2 * n_paths * n_steps normal draws"},
+	{"finance.mc_generate_mjd_paths", "n_paths < 1 || n_steps < 1 || i64(len(a_norm_data)) < 2 * n_paths * n_steps || i64(len(a_unif_data)) < n_paths * n_steps", "need n_paths, n_steps >= 1, 2 * n_paths * n_steps normal and n_paths * n_steps uniform draws"},
+	{"finance.mc_compute_asian_average", "_path_bad(len(a_S_paths), path, n_steps)", "path is not a row of S_paths (rows of n_steps + 1 prices)"},
+	{"finance.mc_compute_asian_average_to_step", "_path_bad(len(a_S_paths), path, n_steps) || step < 0 || step > n_steps", "path is not a row of S_paths (rows of n_steps + 1 prices) or step is out of range"},
+	{"finance.mc_check_barrier_breached", "_path_bad(len(a_S_paths), path, n_steps)", "path is not a row of S_paths (rows of n_steps + 1 prices)"},
+	{"finance.mc_check_double_barrier_breached", "_path_bad(len(a_S_paths), path, n_steps)", "path is not a row of S_paths (rows of n_steps + 1 prices)"},
+	{"finance.mc_compute_lookback_max", "_path_bad(len(a_S_paths), path, n_steps)", "path is not a row of S_paths (rows of n_steps + 1 prices)"},
+	{"finance.mc_compute_lookback_min", "_path_bad(len(a_S_paths), path, n_steps)", "path is not a row of S_paths (rows of n_steps + 1 prices)"},
+	{"analytics.ewm_cov_matrix", "!_numeric_columns(df, a_cols) || !(alpha > 0 && alpha <= 1)", "cols must name Int or Float columns of df, 0 < alpha <= 1"},
+}
 
 Report :: struct {
 	wrapped:    map[string]int, // per package

@@ -1,6 +1,7 @@
 package tests
 
 import gen "../tools/capi_gen"
+import an "../wotan/analytics"
 import by "../wotan/bayes"
 import c "../wotan/capi"
 import fin "../wotan/finance"
@@ -143,24 +144,23 @@ capi_test :: proc(allocator: mem.Allocator) {
 			"NULL array, negative length, enum out of range, NULL output: Invalid_Argument; one value: Failed; the next success clears the message",
 		)
 		g: c.Finance_Greeks
-		sb := c.wotan_finance_black_scholes(100, 95, 0.5, 0.03, 0.25, c.Finance_Option_Type(2), &g)
-		sk := c.wotan_finance_black_scholes(100, -95, 0.5, 0.03, 0.25, .Call, &g)
+		sb := c.wotan_finance_compute_greeks(100, 95, 0.5, 0.03, 0.25, c.Finance_OptionType(2), 0, &g)
 		fit: ^c.Bayes_Glm_Fit
 		y := []f64{0, 1}
 		sf := c.wotan_bayes_glm(&y[0], &y[0], 2, 1, c.Bayes_Glm_Family(99), nil, &fit)
-		expect(&passed, &total, sb == .Invalid_Argument && sk == .Invalid_Argument && sf == .Invalid_Argument && fit == nil, "hand-written functions: option type, negative strike, family out of range")
+		expect(&passed, &total, sb == .Invalid_Argument && sf == .Invalid_Argument && fit == nil, "option type and family out of range")
 	}
 
 	// 4. Black-Scholes
 	{
 		ok := true
-		for t in c.Finance_Option_Type {
+		for t in c.Finance_OptionType {
 			g: c.Finance_Greeks
-			s := c.wotan_finance_black_scholes(100, 95, 0.5, 0.03, 0.25, t, &g)
-			w := fin.compute_greeks(100, 95, 0.5, 0.03, 0.25, fin.OptionType(t))
+			s := c.wotan_finance_compute_greeks(100, 95, 0.5, 0.03, 0.25, t, 0.01, &g)
+			w := fin.compute_greeks(100, 95, 0.5, 0.03, 0.25, fin.OptionType(t), q = 0.01)
 			ok &&= s == .Ok && g.price == w.price && g.delta == w.delta && g.gamma == w.gamma && g.vega == w.vega && g.theta == w.theta && g.rho == w.rho
 		}
-		expect(&passed, &total, ok, "Black-Scholes call and put: price and Greeks of compute_greeks")
+		expect(&passed, &total, ok, "Black-Scholes call and put with a dividend yield: price and Greeks of compute_greeks")
 	}
 
 	// 5. handles: a Bayesian GLM and sampling a "c" log density, with seeds
@@ -252,6 +252,44 @@ capi_test :: proc(allocator: mem.Allocator) {
 		bad := c.Bayes_Sample_Options{}
 		s3 := c.wotan_bayes_sample(logp_c, &rho, 2, &bad, &h)
 		expect(&passed, &total, s2 == .Ok && ch == 4 && nd == 1000 && s3 == .Invalid_Argument && h == nil, "options of an older caller (struct_size 8) get the defaults (4 chains x 1000 draws); struct_size 0 is refused")
+	}
+
+	// 7. finance and analytics: generated wrappers give the direct calls' results; input checks
+	{
+		g: c.Finance_Greeks
+		_ = c.wotan_finance_compute_greeks(100, 95, 0.5, 0.03, 0.25, .Put, 0.01, &g)
+		sig: f64
+		conv: i32
+		it: i64
+		si := c.wotan_finance_implied_volatility(g.price, 100, 95, 0.5, 0.03, .Put, 50, 1e-8, 0.01, &sig, &conv, &it)
+		ws, wc, wi := fin.implied_volatility(g.price, 100, 95, 0.5, 0.03, .Put, 50, 1e-8, 0.01)
+		expect(&passed, &total, si == .Ok && sig == ws && (conv != 0) == wc && int(it) == wi && abs(sig - 0.25) < 1e-8, "implied_volatility of a put priced by compute_greeks: sigma 0.25 back, as the direct call")
+
+		cyc, trd: ^c.Array_F64
+		sh := c.wotan_analytics_hp_filter(&temp[0], i64(len(temp)), 1600, &cyc, &trd)
+		wcyc, wtrd := an.hp_filter(temp, 1600)
+		n1, n2: i64
+		pc := c.wotan_array_f64_data(cyc, &n1)
+		pt := c.wotan_array_f64_data(trd, &n2)
+		hp_ok := sh == .Ok && int(n1) == len(temp) && int(n2) == len(temp)
+		for i in 0 ..< len(temp) {hp_ok &&= pc[i] == wcyc[i] && pt[i] == wtrd[i]}
+		c.wotan_array_f64_free(cyc)
+		c.wotan_array_f64_free(trd)
+		delete(wcyc)
+		delete(wtrd)
+		stat, pv, c1, c5, c10: f64
+		lags, nobs: i64
+		sa := c.wotan_analytics_adf_test(&temp[0], i64(len(temp)), 2, .Constant, .Fixed, &stat, &pv, &lags, &nobs, &c1, &c5, &c10)
+		a1, a2, a3, a4, a5, a6, a7 := an.adf_test(temp, 2)
+		expect(&passed, &total, hp_ok && sa == .Ok && stat == a1 && pv == a2 && int(lags) == a3 && int(nobs) == a4 && c1 == a5 && c5 == a6 && c10 == a7, "hp_filter (two arrays) and adf_test (seven results) on the Challenger temperatures: the direct calls' values")
+
+		short := []f64{1, 2}
+		b1 := c.wotan_analytics_hp_filter(&short[0], 2, 1600, &cyc, &trd)
+		b2 := c.wotan_analytics_mackinnon_pvalue(-3, c.Analytics_CointTrend(1), 7, &pv)
+		wts := []f64{0.5, 0.5}
+		er := []f64{0.1, 0.2, 0.3}
+		b3 := c.wotan_finance_portfolio_return(&wts[0], 2, &er[0], 3, &pv)
+		expect(&passed, &total, b1 == .Invalid_Argument && cyc == nil && b2 == .Invalid_Argument && b3 == .Invalid_Argument && strings.contains(last_error(), "differ in length"), "input the Odin procedures panic on (2 points for hp_filter, n_vars 7, unequal lengths) is refused with Invalid_Argument")
 	}
 
 	fmt.printf("capi: %d/%d passed\n", passed, total)

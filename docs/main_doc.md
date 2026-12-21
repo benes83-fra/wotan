@@ -43,7 +43,7 @@ The packages build on each other in layers. Lower layers do not depend on higher
 | `behavioral_finance` | `bf "wotan/behavioral_finance"` | prospect theory, behavioural portfolios, sentiment, herding, heuristics |
 | `net` | `net "wotan/net"` | HTTP through libcurl, Yahoo Finance prices and option chains, CBOE index histories |
 | `plot` | `plot "wotan/plot"` | PNG charts: lines, scatter, histograms, bars, heatmaps, Q-Q, forest and funnel plots, and charts of Bayesian draws and checks |
-| `capi` | not imported: built as a shared library | the C interface for other languages (C, C++, Python, Rust, Java, ...): the header `wotan.h`, wrappers of 644 `stats` procedures generated from their source (fitted models as handles), DataFrames with their CSV and Parquet files, Bayesian GLMs, MCMC on a log density written in the calling language, Black–Scholes |
+| `capi` | not imported: built as a shared library | the C interface for other languages (C, C++, Python, Rust, Java, ...): the header `wotan.h`, wrappers of 644 `stats`, 172 `finance` and 68 `analytics` procedures generated from their source (fitted models as handles), DataFrames with their CSV and Parquet files, Bayesian GLMs, MCMC on a log density written in the calling language |
 
 The aliases are the ones the guides use; any alias works.
 

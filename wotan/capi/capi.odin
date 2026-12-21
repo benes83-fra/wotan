@@ -11,7 +11,7 @@ package capi
 // writes an import library that MSVC's link.exe rejects.
 //
 // The package has two parts. The hand-written files (this one, bayes.odin,
-// finance.odin) wrap what needs handles, callbacks or options structs. The
+// core.odin, importer.odin) wrap what needs handles, callbacks or options structs. The
 // gen_*.odin files are written by tools/capi_gen from the public procedures
 // of the wrapped packages. The generator also writes the header wotan.h from
 // all of them; never edit either by hand. docs/capi_guide.md is the guide.
