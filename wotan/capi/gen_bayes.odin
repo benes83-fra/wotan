@@ -15,6 +15,20 @@ Bayes_Coef_Prior_Kind :: enum i32 {
 }
 #assert(len(Bayes_Coef_Prior_Kind) == len(w_bayes.Coef_Prior_Kind))
 
+Bayes_Constraint :: enum i32 {
+	Real,
+	Positive,
+	Lower,
+	Upper,
+	Interval,
+	Simplex,
+	Ordered,
+	Positive_Ordered,
+	Cholesky_Corr,
+	Cholesky_Cov,
+}
+#assert(len(Bayes_Constraint) == len(w_bayes.Constraint))
+
 Bayes_Contingency_Sampling :: enum i32 {
 	Poisson,
 	Joint_Multinomial,
@@ -138,6 +152,19 @@ Bayes_Scale_Prior_Kind :: enum i32 {
 	Jeffreys,
 }
 #assert(len(Bayes_Scale_Prior_Kind) == len(w_bayes.Scale_Prior_Kind))
+
+Bayes_Smc_Kernel :: enum i32 {
+	Independent,
+	Random_Walk,
+}
+#assert(len(Bayes_Smc_Kernel) == len(w_bayes.Smc_Kernel))
+
+Bayes_Vi_Method :: enum i32 {
+	Pathfinder,
+	Meanfield,
+	Fullrank,
+}
+#assert(len(Bayes_Vi_Method) == len(w_bayes.Vi_Method))
 
 Bayes_Coef_Prior :: struct {
 	kind: Bayes_Coef_Prior_Kind,
@@ -289,6 +316,234 @@ _bayes_sampler_diagnostics_result :: proc "contextless" (v: w_bayes.Sampler_Diag
 	return
 }
 
+// The zero value is Pathfinder with Stan's defaults: 4 paths, history 5,
+// 25 ELBO draws per iterate, 1000 draws per path, 1000 resampled draws.
+// Options: zero the struct and set struct_size (or call wotan_bayes_vi_options_init); a zero field is the default.
+Bayes_Vi_Options :: struct {
+	struct_size: i64,
+	method: Bayes_Vi_Method,
+	draws: i64, // draws returned; 0 = 1000 (Pathfinder without resampling: paths x path_draws)
+	init: [^]f64, // the start (ADVI: the first mean); nil = Pathfinder uniform(-init_radius, init_radius) per path, ADVI zeros
+	init_len: i64,
+	inits: [^]f64, // Pathfinder: one start per path instead, paths x dim, row-major
+	inits_len: i64,
+	init_radius: f64, // Pathfinder's random starts; 0 = 2
+	has_gradient: i32, // the log density fills grad; otherwise central differences
+	iterations: i64, // the most L-BFGS iterations (Pathfinder, deterministic ADVI: 0 = 1000) or gradient steps (stochastic: 0 = 10000)
+	serial: i32, // Pathfinder paths one after another; ADVI draws on the calling thread
+	paths: i64, // 0 = 4
+	history: i64, // L-BFGS pairs in the approximation; 0 = 5
+	elbo_draws: i64, // per iterate; 0 = 25
+	path_draws: i64, // per path from its best normal; 0 = 1000
+	no_resample: i32, // return every path's draws instead of resampling the pool
+	stochastic: i32, // Stan's stochastic gradient ascent instead of fixed draws
+	fixed_draws: i64, // deterministic: draws in the ELBO average; 0 = 30 (Meanfield), 200 (Fullrank)
+	base_draws: [^]f64, // deterministic: your own standard normal draws (fixed_draws x dim) instead
+	base_draws_len: i64,
+	tol_grad: f64, // deterministic: converged when moving any parameter by the approximation's sd changes the ELBO by less (first order); 0 = 1e-3
+	grad_samples: i64, // stochastic: draws per gradient; 0 = 1
+	elbo_samples: i64, // stochastic: draws per ELBO check; 0 = 100
+	eval_elbo: i64, // stochastic: iterations between ELBO checks; 0 = 100
+	eta: f64, // stochastic: the step size; 0 = adapted from 100, 10, 1, 0.1, 0.01
+	adapt_iterations: i64, // stochastic: iterations per trial step size; 0 = 50
+	tol_rel_obj: f64, // stochastic: the relative ELBO change that stops; 0 = 0.01
+}
+
+// Sets the options to their defaults (zero) and struct_size.
+@(export, link_name = "wotan_bayes_vi_options_init")
+wotan_bayes_vi_options_init :: proc "c" (out: ^Bayes_Vi_Options) {
+	if out == nil {return}
+	out^ = {}
+	out.struct_size = size_of(Bayes_Vi_Options)
+}
+
+@(private)
+_bayes_vi_options_in :: proc(p: ^Bayes_Vi_Options) -> (o: w_bayes.Vi_Options, msg: string) {
+	m, ok := _read_options(p, Bayes_Vi_Options)
+	if !ok {return {}, "struct_size of the options is not set"}
+	if m.method < min(Bayes_Vi_Method) || m.method > max(Bayes_Vi_Method) {return {}, "options.method is out of range"}
+	o.method = w_bayes.Vi_Method(m.method)
+	o.draws = int(m.draws)
+	init_s, init_ok := _slice(m.init, m.init_len)
+	if !init_ok {return {}, "options.init is NULL or its length is negative"}
+	o.init = init_s
+	inits_s, inits_ok := _slice(m.inits, m.inits_len)
+	if !inits_ok {return {}, "options.inits is NULL or its length is negative"}
+	o.inits = inits_s
+	o.init_radius = m.init_radius
+	o.has_gradient = m.has_gradient != 0
+	o.iterations = int(m.iterations)
+	o.serial = m.serial != 0
+	o.paths = int(m.paths)
+	o.history = int(m.history)
+	o.elbo_draws = int(m.elbo_draws)
+	o.path_draws = int(m.path_draws)
+	o.no_resample = m.no_resample != 0
+	o.stochastic = m.stochastic != 0
+	o.fixed_draws = int(m.fixed_draws)
+	base_draws_s, base_draws_ok := _slice(m.base_draws, m.base_draws_len)
+	if !base_draws_ok {return {}, "options.base_draws is NULL or its length is negative"}
+	o.base_draws = base_draws_s
+	o.tol_grad = m.tol_grad
+	o.grad_samples = int(m.grad_samples)
+	o.elbo_samples = int(m.elbo_samples)
+	o.eval_elbo = int(m.eval_elbo)
+	o.eta = m.eta
+	o.adapt_iterations = int(m.adapt_iterations)
+	o.tol_rel_obj = m.tol_rel_obj
+	return o, ""
+}
+
+// The zero value is PyMC's default size: 4 runs of 2000 particles.
+// Options: zero the struct and set struct_size (or call wotan_bayes_smc_options_init); a zero field is the default.
+Bayes_Smc_Options :: struct {
+	struct_size: i64,
+	particles: i64, // per run; 0 = 2000
+	runs: i64, // independent runs; 0 = 4
+	ess_threshold: f64, // the share of particles the weights' ESS keeps per stage; 0 = 0.5
+	kernel: Bayes_Smc_Kernel,
+	max_steps: i64, // Metropolis steps per particle and stage, at most; 0 = 100
+	correlation: f64, // move until no coordinate's rank correlation with the stage's start exceeds this (and 99% of the particles have moved); 0 = 0.1
+	serial: i32, // move the particles on the calling thread
+}
+
+// Sets the options to their defaults (zero) and struct_size.
+@(export, link_name = "wotan_bayes_smc_options_init")
+wotan_bayes_smc_options_init :: proc "c" (out: ^Bayes_Smc_Options) {
+	if out == nil {return}
+	out^ = {}
+	out.struct_size = size_of(Bayes_Smc_Options)
+}
+
+@(private)
+_bayes_smc_options_in :: proc(p: ^Bayes_Smc_Options) -> (o: w_bayes.Smc_Options, msg: string) {
+	m, ok := _read_options(p, Bayes_Smc_Options)
+	if !ok {return {}, "struct_size of the options is not set"}
+	o.particles = int(m.particles)
+	o.runs = int(m.runs)
+	o.ess_threshold = m.ess_threshold
+	if m.kernel < min(Bayes_Smc_Kernel) || m.kernel > max(Bayes_Smc_Kernel) {return {}, "options.kernel is out of range"}
+	o.kernel = w_bayes.Smc_Kernel(m.kernel)
+	o.max_steps = int(m.max_steps)
+	o.correlation = m.correlation
+	o.serial = m.serial != 0
+	return o, ""
+}
+
+// The zero value is NUTS with 4 chains of 1000 warmup and 1000 draws.
+// Options: zero the struct and set struct_size (or call wotan_bayes_sample_options_init); a zero field is the default.
+Bayes_Sample_Options :: struct {
+	struct_size: i64,
+	sampler: Bayes_Sampler,
+	chains: i64, // 0 = 4
+	warmup: i64, // iterations of adaptation, discarded; 0 = 1000 (use -1 for none)
+	draws: i64, // 0 = 1000
+	init: [^]f64, // the start of every chain; nil = each coordinate uniform in (-init_radius, init_radius), as Stan
+	init_len: i64,
+	inits: [^]f64, // one start per chain instead, chains x dim, row-major (for example draws of a pilot fit or of variational)
+	inits_len: i64,
+	init_radius: f64, // random starts: uniform(-r, r) per coordinate; 0 = 2
+	init_jitter: f64, // with init or inits: add uniform(-j, j) to every coordinate of every chain (0 = start exactly there)
+	has_gradient: i32, // the log density fills grad (NUTS); otherwise central differences
+	target_accept: f64, // 0 = 0.8 (NUTS), 0.234 (Metropolis; 0.44 in one dimension)
+	max_depth: i64, // NUTS: the most doublings of a trajectory; 0 = 10
+	step_size: f64, // NUTS: the first step size, before the heuristic; 0 = 1
+	metric: Bayes_Metric, // NUTS: Diagonal (default) or Dense
+	inv_metric: [^]f64, // NUTS: the metric to start from, dim variances (Diagonal) or a dim x dim covariance, row-major (Dense); nil = identity. Warmup replaces it, unless it is shorter than 20 iterations
+	inv_metric_len: i64,
+	serial: i32, // run the chains one after another on the calling thread
+	vi: ^Bayes_Vi_Options, // Variational: the method and its settings (draws 0 = chains x draws) (NULL: the defaults)
+	smc: ^Bayes_Smc_Options, // SMC in bayes_glm: its settings (runs 0 = chains, particles 0 = draws) (NULL: the defaults)
+}
+
+// Sets the options to their defaults (zero) and struct_size.
+@(export, link_name = "wotan_bayes_sample_options_init")
+wotan_bayes_sample_options_init :: proc "c" (out: ^Bayes_Sample_Options) {
+	if out == nil {return}
+	out^ = {}
+	out.struct_size = size_of(Bayes_Sample_Options)
+}
+
+@(private)
+_bayes_sample_options_in :: proc(p: ^Bayes_Sample_Options) -> (o: w_bayes.Sample_Options, msg: string) {
+	m, ok := _read_options(p, Bayes_Sample_Options)
+	if !ok {return {}, "struct_size of the options is not set"}
+	if m.sampler < min(Bayes_Sampler) || m.sampler > max(Bayes_Sampler) {return {}, "options.sampler is out of range"}
+	o.sampler = w_bayes.Sampler(m.sampler)
+	o.chains = int(m.chains)
+	o.warmup = int(m.warmup)
+	o.draws = int(m.draws)
+	init_s, init_ok := _slice(m.init, m.init_len)
+	if !init_ok {return {}, "options.init is NULL or its length is negative"}
+	o.init = init_s
+	inits_s, inits_ok := _slice(m.inits, m.inits_len)
+	if !inits_ok {return {}, "options.inits is NULL or its length is negative"}
+	o.inits = inits_s
+	o.init_radius = m.init_radius
+	o.init_jitter = m.init_jitter
+	o.has_gradient = m.has_gradient != 0
+	o.target_accept = m.target_accept
+	o.max_depth = int(m.max_depth)
+	o.step_size = m.step_size
+	if m.metric < min(Bayes_Metric) || m.metric > max(Bayes_Metric) {return {}, "options.metric is out of range"}
+	o.metric = w_bayes.Metric(m.metric)
+	inv_metric_s, inv_metric_ok := _slice(m.inv_metric, m.inv_metric_len)
+	if !inv_metric_ok {return {}, "options.inv_metric is NULL or its length is negative"}
+	o.inv_metric = inv_metric_s
+	o.serial = m.serial != 0
+	vi_o, vi_msg := _bayes_vi_options_in(m.vi)
+	if vi_msg != "" {return {}, _nested_msg("vi", vi_msg)}
+	o.vi = vi_o
+	smc_o, smc_msg := _bayes_smc_options_in(m.smc)
+	if smc_msg != "" {return {}, _nested_msg("smc", smc_msg)}
+	o.smc = smc_o
+	return o, ""
+}
+
+// Options: zero the struct and set struct_size (or call wotan_bayes_arma_options_init); a zero field is the default.
+Bayes_Arma_Options :: struct {
+	struct_size: i64,
+	d: i64, // differences before fitting
+	no_mean: i32, // μ = 0 (for example after differencing a series without drift)
+	prior_mean: Bayes_Coef_Prior, // μ (Default: N(x̄, (2.5 s_x)²))
+	prior_sigma: Bayes_Scale_Prior, // σ (scale 0: exponential with mean s_x)
+	pacf_shape: f64, // a of the beta(a, a) prior of the partial autocorrelations (0 = 1)
+	sample: ^Bayes_Sample_Options, // has_gradient is set (NULL: the defaults)
+}
+
+// Sets the options to their defaults (zero) and struct_size.
+@(export, link_name = "wotan_bayes_arma_options_init")
+wotan_bayes_arma_options_init :: proc "c" (out: ^Bayes_Arma_Options) {
+	if out == nil {return}
+	out^ = {}
+	out.struct_size = size_of(Bayes_Arma_Options)
+}
+
+@(private)
+_bayes_arma_options_in :: proc(p: ^Bayes_Arma_Options) -> (o: w_bayes.Arma_Options, msg: string) {
+	m, ok := _read_options(p, Bayes_Arma_Options)
+	if !ok {return {}, "struct_size of the options is not set"}
+	o.d = int(m.d)
+	o.no_mean = m.no_mean != 0
+	if m.prior_mean.kind < min(Bayes_Coef_Prior_Kind) || m.prior_mean.kind > max(Bayes_Coef_Prior_Kind) {return {}, "options.prior_mean.kind is out of range"}
+	o.prior_mean.kind = w_bayes.Coef_Prior_Kind(m.prior_mean.kind)
+	o.prior_mean.loc = m.prior_mean.loc
+	o.prior_mean.scale = m.prior_mean.scale
+	o.prior_mean.df = m.prior_mean.df
+	o.prior_mean.global_df = m.prior_mean.global_df
+	o.prior_mean.slab_df = m.prior_mean.slab_df
+	o.prior_mean.slab_scale = m.prior_mean.slab_scale
+	if m.prior_sigma.kind < min(Bayes_Scale_Prior_Kind) || m.prior_sigma.kind > max(Bayes_Scale_Prior_Kind) {return {}, "options.prior_sigma.kind is out of range"}
+	o.prior_sigma.kind = w_bayes.Scale_Prior_Kind(m.prior_sigma.kind)
+	o.prior_sigma.scale = m.prior_sigma.scale
+	o.prior_sigma.df = m.prior_sigma.df
+	o.pacf_shape = m.pacf_shape
+	sample_o, sample_msg := _bayes_sample_options_in(m.sample)
+	if sample_msg != "" {return {}, _nested_msg("sample", sample_msg)}
+	o.sample = sample_o
+	return o, ""
+}
+
 // The normal-inverse-Wishart distribution of (μ, Σ) for d-vectors:
 // Σ ~ Inverse_Wishart{nu, psi} and μ | Σ ~ N(mu, Σ / kappa). psi is d x d,
 // row-major.
@@ -326,6 +581,125 @@ _bayes_normal_inverse_wishart_in :: proc(p: ^Bayes_Normal_Inverse_Wishart) -> (o
 	return o, ""
 }
 
+// Options: zero the struct and set struct_size (or call wotan_bayes_dlm_spec_init); a zero field is the default.
+Bayes_Dlm_Spec :: struct {
+	struct_size: i64,
+	trend: Bayes_Dlm_Trend,
+	seasonal: i64, // the period s >= 2 of a dummy seasonal; 0 = none
+	fixed_seasonal: i32, // a seasonal pattern that does not change (σ_seasonal = 0)
+	x: [^]f64, // n x p regressors, row-major, with constant coefficients β; no NaN
+	x_len: i64,
+	p: i64,
+	priors: [4]Bayes_Scale_Prior, // on the standard deviations; scale 0 = Exponential with mean sd(y) (indexed by wotan_bayes_dlm_component)
+}
+
+// Sets the options to their defaults (zero) and struct_size.
+@(export, link_name = "wotan_bayes_dlm_spec_init")
+wotan_bayes_dlm_spec_init :: proc "c" (out: ^Bayes_Dlm_Spec) {
+	if out == nil {return}
+	out^ = {}
+	out.struct_size = size_of(Bayes_Dlm_Spec)
+}
+
+@(private)
+_bayes_dlm_spec_in :: proc(p: ^Bayes_Dlm_Spec) -> (o: w_bayes.Dlm_Spec, msg: string) {
+	m, ok := _read_options(p, Bayes_Dlm_Spec)
+	if !ok {return {}, "struct_size of the options is not set"}
+	if m.trend < min(Bayes_Dlm_Trend) || m.trend > max(Bayes_Dlm_Trend) {return {}, "options.trend is out of range"}
+	o.trend = w_bayes.Dlm_Trend(m.trend)
+	o.seasonal = int(m.seasonal)
+	o.fixed_seasonal = m.fixed_seasonal != 0
+	x_s, x_ok := _slice(m.x, m.x_len)
+	if !x_ok {return {}, "options.x is NULL or its length is negative"}
+	o.x = x_s
+	o.p = int(m.p)
+	for &e, i in m.priors {
+		if e.kind < min(Bayes_Scale_Prior_Kind) || e.kind > max(Bayes_Scale_Prior_Kind) {return {}, "options.priors.kind is out of range"}
+		o.priors[w_bayes.Dlm_Component(i)].kind = w_bayes.Scale_Prior_Kind(e.kind)
+		o.priors[w_bayes.Dlm_Component(i)].scale = e.scale
+		o.priors[w_bayes.Dlm_Component(i)].df = e.df
+	}
+	return o, ""
+}
+
+// Options: zero the struct and set struct_size (or call wotan_bayes_dlm_options_init); a zero field is the default.
+Bayes_Dlm_Options :: struct {
+	struct_size: i64,
+	sample: ^Bayes_Sample_Options, // NUTS by default; has_gradient is set (NULL: the defaults)
+	prob: f64, // the summaries' interval probability; 0 = 0.95
+}
+
+// Sets the options to their defaults (zero) and struct_size.
+@(export, link_name = "wotan_bayes_dlm_options_init")
+wotan_bayes_dlm_options_init :: proc "c" (out: ^Bayes_Dlm_Options) {
+	if out == nil {return}
+	out^ = {}
+	out.struct_size = size_of(Bayes_Dlm_Options)
+}
+
+@(private)
+_bayes_dlm_options_in :: proc(p: ^Bayes_Dlm_Options) -> (o: w_bayes.Dlm_Options, msg: string) {
+	m, ok := _read_options(p, Bayes_Dlm_Options)
+	if !ok {return {}, "struct_size of the options is not set"}
+	sample_o, sample_msg := _bayes_sample_options_in(m.sample)
+	if sample_msg != "" {return {}, _nested_msg("sample", sample_msg)}
+	o.sample = sample_o
+	o.prob = m.prob
+	return o, ""
+}
+
+// Options: zero the struct and set struct_size (or call wotan_bayes_garch_options_init); a zero field is the default.
+Bayes_Garch_Options :: struct {
+	struct_size: i64,
+	gjr: i32, // the leverage term γ
+	dist: Bayes_Garch_Dist,
+	no_mean: i32, // μ = 0 (y already demeaned)
+	prior_mean: Bayes_Coef_Prior, // μ (Default: N(ȳ, (2.5 s_y)²))
+	prior_omega: Bayes_Scale_Prior, // ω (scale 0: exponential with mean var(y))
+	prior_df: Bayes_Scale_Prior, // ν - 2 (scale 0: exponential with mean 100)
+	dirichlet: f64, // the Dirichlet concentration a of the components and the slack (0 = 1)
+	sample: ^Bayes_Sample_Options, // has_gradient is set (NULL: the defaults)
+}
+
+// Sets the options to their defaults (zero) and struct_size.
+@(export, link_name = "wotan_bayes_garch_options_init")
+wotan_bayes_garch_options_init :: proc "c" (out: ^Bayes_Garch_Options) {
+	if out == nil {return}
+	out^ = {}
+	out.struct_size = size_of(Bayes_Garch_Options)
+}
+
+@(private)
+_bayes_garch_options_in :: proc(p: ^Bayes_Garch_Options) -> (o: w_bayes.Garch_Options, msg: string) {
+	m, ok := _read_options(p, Bayes_Garch_Options)
+	if !ok {return {}, "struct_size of the options is not set"}
+	o.gjr = m.gjr != 0
+	if m.dist < min(Bayes_Garch_Dist) || m.dist > max(Bayes_Garch_Dist) {return {}, "options.dist is out of range"}
+	o.dist = w_bayes.Garch_Dist(m.dist)
+	o.no_mean = m.no_mean != 0
+	if m.prior_mean.kind < min(Bayes_Coef_Prior_Kind) || m.prior_mean.kind > max(Bayes_Coef_Prior_Kind) {return {}, "options.prior_mean.kind is out of range"}
+	o.prior_mean.kind = w_bayes.Coef_Prior_Kind(m.prior_mean.kind)
+	o.prior_mean.loc = m.prior_mean.loc
+	o.prior_mean.scale = m.prior_mean.scale
+	o.prior_mean.df = m.prior_mean.df
+	o.prior_mean.global_df = m.prior_mean.global_df
+	o.prior_mean.slab_df = m.prior_mean.slab_df
+	o.prior_mean.slab_scale = m.prior_mean.slab_scale
+	if m.prior_omega.kind < min(Bayes_Scale_Prior_Kind) || m.prior_omega.kind > max(Bayes_Scale_Prior_Kind) {return {}, "options.prior_omega.kind is out of range"}
+	o.prior_omega.kind = w_bayes.Scale_Prior_Kind(m.prior_omega.kind)
+	o.prior_omega.scale = m.prior_omega.scale
+	o.prior_omega.df = m.prior_omega.df
+	if m.prior_df.kind < min(Bayes_Scale_Prior_Kind) || m.prior_df.kind > max(Bayes_Scale_Prior_Kind) {return {}, "options.prior_df.kind is out of range"}
+	o.prior_df.kind = w_bayes.Scale_Prior_Kind(m.prior_df.kind)
+	o.prior_df.scale = m.prior_df.scale
+	o.prior_df.df = m.prior_df.df
+	o.dirichlet = m.dirichlet
+	sample_o, sample_msg := _bayes_sample_options_in(m.sample)
+	if sample_msg != "" {return {}, _nested_msg("sample", sample_msg)}
+	o.sample = sample_o
+	return o, ""
+}
+
 // Options: zero the struct and set struct_size (or call wotan_bayes_glm_effect_options_init); a zero field is the default.
 Bayes_Glm_Effect_Options :: struct {
 	struct_size: i64,
@@ -358,6 +732,103 @@ _bayes_glm_effect_options_in :: proc(p: ^Bayes_Glm_Effect_Options) -> (o: w_baye
 	o.ratio = m.ratio != 0
 	o.step = m.step
 	o.prob = m.prob
+	return o, ""
+}
+
+// One term of a kernel: sd² times the base kernel, times exp(-d²/(2ℓ_d²))
+// with decay. dims selects the input columns it sees (nil = all).
+// Options: zero the struct and set struct_size (or call wotan_bayes_gp_term_init); a zero field is the default.
+Bayes_Gp_Term :: struct {
+	struct_size: i64,
+	kernel: Bayes_Gp_Kernel,
+	ard: i32, // one length scale per dimension (not Periodic, Linear)
+	decay: i32, // times a squared exponential with its own length ℓ_d
+	period: f64, // Periodic: the period (fixed, > 0)
+	dims: [^]i64,
+	dims_len: i64,
+}
+
+// Sets the options to their defaults (zero) and struct_size.
+@(export, link_name = "wotan_bayes_gp_term_init")
+wotan_bayes_gp_term_init :: proc "c" (out: ^Bayes_Gp_Term) {
+	if out == nil {return}
+	out^ = {}
+	out.struct_size = size_of(Bayes_Gp_Term)
+}
+
+@(private)
+_bayes_gp_term_in :: proc(p: ^Bayes_Gp_Term) -> (o: w_bayes.Gp_Term, msg: string) {
+	m, ok := _read_options(p, Bayes_Gp_Term)
+	if !ok {return {}, "struct_size of the options is not set"}
+	if m.kernel < min(Bayes_Gp_Kernel) || m.kernel > max(Bayes_Gp_Kernel) {return {}, "options.kernel is out of range"}
+	o.kernel = w_bayes.Gp_Kernel(m.kernel)
+	o.ard = m.ard != 0
+	o.decay = m.decay != 0
+	o.period = m.period
+	dims_s, dims_ok := _slice(m.dims, m.dims_len)
+	if !dims_ok {return {}, "options.dims is NULL or its length is negative"}
+	o.dims = transmute([]int)dims_s
+	return o, ""
+}
+
+// Options: zero the struct and set struct_size (or call wotan_bayes_gp_options_init); a zero field is the default.
+Bayes_Gp_Options :: struct {
+	struct_size: i64,
+	mean: Bayes_Gp_Mean,
+	basis: [^]f64, // .Basis: n x m, row-major
+	basis_len: i64,
+	m: i64,
+	priors: [^]Bayes_Scale_Prior, // per hyperparameter (natural scale), nil or scale 0 = default
+	priors_len: i64,
+	sample: ^Bayes_Sample_Options, // gp: NUTS (has_gradient is set) (NULL: the defaults)
+	prob: f64, // the summaries' interval; 0 = 0.95
+	approx: Bayes_Gp_Approx, // regression: exact or through inducing points (gp_sparse.odin)
+	inducing: [^]f64, // VFE, FITC: the M x d inducing inputs (nil = chosen by k-means)
+	inducing_len: i64,
+	n_inducing: i64, // VFE, FITC without inducing: M (0 = min(n, 100))
+	jitter: f64, // VFE, FITC: added to the diagonal of K_uu (0 = 1e-8 var(y))
+	optimize_inducing: i32, // VFE, FITC: gp_fit_ml (and gp's start) moves the inducing inputs too
+}
+
+// Sets the options to their defaults (zero) and struct_size.
+@(export, link_name = "wotan_bayes_gp_options_init")
+wotan_bayes_gp_options_init :: proc "c" (out: ^Bayes_Gp_Options) {
+	if out == nil {return}
+	out^ = {}
+	out.struct_size = size_of(Bayes_Gp_Options)
+}
+
+@(private)
+_bayes_gp_options_in :: proc(p: ^Bayes_Gp_Options) -> (o: w_bayes.Gp_Options, msg: string) {
+	m, ok := _read_options(p, Bayes_Gp_Options)
+	if !ok {return {}, "struct_size of the options is not set"}
+	if m.mean < min(Bayes_Gp_Mean) || m.mean > max(Bayes_Gp_Mean) {return {}, "options.mean is out of range"}
+	o.mean = w_bayes.Gp_Mean(m.mean)
+	basis_s, basis_ok := _slice(m.basis, m.basis_len)
+	if !basis_ok {return {}, "options.basis is NULL or its length is negative"}
+	o.basis = basis_s
+	o.m = int(m.m)
+	priors_s, priors_ok := _slice(m.priors, m.priors_len)
+	if !priors_ok {return {}, "options.priors is NULL or its length is negative"}
+	o.priors = make([]w_bayes.Scale_Prior, len(priors_s), context.temp_allocator)
+	for &e, i in priors_s {
+		if e.kind < min(Bayes_Scale_Prior_Kind) || e.kind > max(Bayes_Scale_Prior_Kind) {return {}, "options.priors.kind is out of range"}
+		o.priors[i].kind = w_bayes.Scale_Prior_Kind(e.kind)
+		o.priors[i].scale = e.scale
+		o.priors[i].df = e.df
+	}
+	sample_o, sample_msg := _bayes_sample_options_in(m.sample)
+	if sample_msg != "" {return {}, _nested_msg("sample", sample_msg)}
+	o.sample = sample_o
+	o.prob = m.prob
+	if m.approx < min(Bayes_Gp_Approx) || m.approx > max(Bayes_Gp_Approx) {return {}, "options.approx is out of range"}
+	o.approx = w_bayes.Gp_Approx(m.approx)
+	inducing_s, inducing_ok := _slice(m.inducing, m.inducing_len)
+	if !inducing_ok {return {}, "options.inducing is NULL or its length is negative"}
+	o.inducing = inducing_s
+	o.n_inducing = int(m.n_inducing)
+	o.jitter = m.jitter
+	o.optimize_inducing = m.optimize_inducing != 0
 	return o, ""
 }
 
@@ -428,6 +899,242 @@ _bayes_loo_mm_options_in :: proc(p: ^Bayes_Loo_Mm_Options) -> (o: w_bayes.Loo_Mm
 	return o, ""
 }
 
+// The conjugate prior of every component: Σ_k ~ Inverse_Wishart(nu, psi),
+// μ_k | Σ_k ~ N(mean, Σ_k / kappa). Zero values take mclust's default prior
+// (Fraley & Raftery 2007): mean = the data mean, kappa = 0.01, nu = p + 2,
+// psi = cov(x) / K^(2/p) with K the number of components (for the
+// Dirichlet process the prior expected number of clusters, Σ_i α/(α+i),
+// at α or at the prior mean of α).
+// Options: zero the struct and set struct_size (or call wotan_bayes_mixture_prior_init); a zero field is the default.
+Bayes_Mixture_Prior :: struct {
+	struct_size: i64,
+	mean: [^]f64, // p; nil = the data mean
+	mean_len: i64,
+	kappa: f64, // 0 → 0.01
+	nu: f64, // 0 → p + 2; must exceed p - 1
+	psi: [^]f64, // p x p, positive definite; nil = the default above
+	psi_len: i64,
+	alpha: f64, // weights' Dirichlet / DP concentration; 0 → 1
+	alpha_shape: f64,
+	alpha_rate: f64,
+}
+
+// Sets the options to their defaults (zero) and struct_size.
+@(export, link_name = "wotan_bayes_mixture_prior_init")
+wotan_bayes_mixture_prior_init :: proc "c" (out: ^Bayes_Mixture_Prior) {
+	if out == nil {return}
+	out^ = {}
+	out.struct_size = size_of(Bayes_Mixture_Prior)
+}
+
+@(private)
+_bayes_mixture_prior_in :: proc(p: ^Bayes_Mixture_Prior) -> (o: w_bayes.Mixture_Prior, msg: string) {
+	m, ok := _read_options(p, Bayes_Mixture_Prior)
+	if !ok {return {}, "struct_size of the options is not set"}
+	mean_s, mean_ok := _slice(m.mean, m.mean_len)
+	if !mean_ok {return {}, "options.mean is NULL or its length is negative"}
+	o.mean = mean_s
+	o.kappa = m.kappa
+	o.nu = m.nu
+	psi_s, psi_ok := _slice(m.psi, m.psi_len)
+	if !psi_ok {return {}, "options.psi is NULL or its length is negative"}
+	o.psi = psi_s
+	o.alpha = m.alpha
+	o.alpha_shape = m.alpha_shape
+	o.alpha_rate = m.alpha_rate
+	return o, ""
+}
+
+// Options: zero the struct and set struct_size (or call wotan_bayes_mixture_options_init); a zero field is the default.
+Bayes_Mixture_Options :: struct {
+	struct_size: i64,
+	kind: Bayes_Mixture_Kind,
+	components: i64, // Finite: the number of components K (required)
+	prior: ^Bayes_Mixture_Prior, // NULL: the defaults
+	chains: i64, // 0 → 4, run in parallel
+	warmup: i64, // sweeps per chain; 0 → 1000, -1 → none
+	draws: i64, // 0 → 1000 per chain
+	co_clustering: i32, // accumulate P(z_i = z_j) (an n x n matrix)
+	serial: i32, // run the chains on one thread
+}
+
+// Sets the options to their defaults (zero) and struct_size.
+@(export, link_name = "wotan_bayes_mixture_options_init")
+wotan_bayes_mixture_options_init :: proc "c" (out: ^Bayes_Mixture_Options) {
+	if out == nil {return}
+	out^ = {}
+	out.struct_size = size_of(Bayes_Mixture_Options)
+}
+
+@(private)
+_bayes_mixture_options_in :: proc(p: ^Bayes_Mixture_Options) -> (o: w_bayes.Mixture_Options, msg: string) {
+	m, ok := _read_options(p, Bayes_Mixture_Options)
+	if !ok {return {}, "struct_size of the options is not set"}
+	if m.kind < min(Bayes_Mixture_Kind) || m.kind > max(Bayes_Mixture_Kind) {return {}, "options.kind is out of range"}
+	o.kind = w_bayes.Mixture_Kind(m.kind)
+	o.components = int(m.components)
+	prior_o, prior_msg := _bayes_mixture_prior_in(m.prior)
+	if prior_msg != "" {return {}, _nested_msg("prior", prior_msg)}
+	o.prior = prior_o
+	o.chains = int(m.chains)
+	o.warmup = int(m.warmup)
+	o.draws = int(m.draws)
+	o.co_clustering = m.co_clustering != 0
+	o.serial = m.serial != 0
+	return o, ""
+}
+
+// The predictors of one response: n x p row-major, without the intercept
+// column (p may be 0)
+// Options: zero the struct and set struct_size (or call wotan_bayes_mvreg_x_init); a zero field is the default.
+Bayes_Mvreg_X :: struct {
+	struct_size: i64,
+	x: [^]f64,
+	x_len: i64,
+	p: i64,
+}
+
+// Sets the options to their defaults (zero) and struct_size.
+@(export, link_name = "wotan_bayes_mvreg_x_init")
+wotan_bayes_mvreg_x_init :: proc "c" (out: ^Bayes_Mvreg_X) {
+	if out == nil {return}
+	out^ = {}
+	out.struct_size = size_of(Bayes_Mvreg_X)
+}
+
+@(private)
+_bayes_mvreg_x_in :: proc(p: ^Bayes_Mvreg_X) -> (o: w_bayes.Mvreg_X, msg: string) {
+	m, ok := _read_options(p, Bayes_Mvreg_X)
+	if !ok {return {}, "struct_size of the options is not set"}
+	x_s, x_ok := _slice(m.x, m.x_len)
+	if !x_ok {return {}, "options.x is NULL or its length is negative"}
+	o.x = x_s
+	o.p = int(m.p)
+	return o, ""
+}
+
+// A group-level term: the group (0 .. G-1) of every row, with a varying
+// intercept (unless no_intercept) and varying slopes of the predictor
+// columns in slopes (the same column index in every response's
+// predictors) for every response. separate: no correlations between the
+// responses' effects (one correlation matrix per response).
+// Options: zero the struct and set struct_size (or call wotan_bayes_mvreg_group_term_init); a zero field is the default.
+Bayes_Mvreg_Group_Term :: struct {
+	struct_size: i64,
+	groups: [^]i64,
+	groups_len: i64,
+	no_intercept: i32,
+	slopes: [^]i64,
+	slopes_len: i64,
+	separate: i32,
+}
+
+// Sets the options to their defaults (zero) and struct_size.
+@(export, link_name = "wotan_bayes_mvreg_group_term_init")
+wotan_bayes_mvreg_group_term_init :: proc "c" (out: ^Bayes_Mvreg_Group_Term) {
+	if out == nil {return}
+	out^ = {}
+	out.struct_size = size_of(Bayes_Mvreg_Group_Term)
+}
+
+@(private)
+_bayes_mvreg_group_term_in :: proc(p: ^Bayes_Mvreg_Group_Term) -> (o: w_bayes.Mvreg_Group_Term, msg: string) {
+	m, ok := _read_options(p, Bayes_Mvreg_Group_Term)
+	if !ok {return {}, "struct_size of the options is not set"}
+	groups_s, groups_ok := _slice(m.groups, m.groups_len)
+	if !groups_ok {return {}, "options.groups is NULL or its length is negative"}
+	o.groups = transmute([]int)groups_s
+	o.no_intercept = m.no_intercept != 0
+	slopes_s, slopes_ok := _slice(m.slopes, m.slopes_len)
+	if !slopes_ok {return {}, "options.slopes is NULL or its length is negative"}
+	o.slopes = transmute([]int)slopes_s
+	o.separate = m.separate != 0
+	return o, ""
+}
+
+// The model's options. A Scale_Prior with scale 0 (the zero value) is the
+// default above; Coef_Prior .Default as well (.Horseshoe is not supported).
+// Options: zero the struct and set struct_size (or call wotan_bayes_bayes_mvreg_options_init); a zero field is the default.
+Bayes_Bayes_Mvreg_Options :: struct {
+	struct_size: i64,
+	family: Bayes_Mvreg_Family,
+	groups: [^]i64, // shorthand for a first term with a varying intercept per response: the group 0 .. G-1 of every row
+	groups_len: i64,
+	terms: [^]Bayes_Mvreg_Group_Term, // group-level terms (after the one of groups)
+	terms_len: i64,
+	no_rescor: i32, // independent residuals (brms's set_rescor(FALSE)): Ω = I
+	prior: Bayes_Coef_Prior, // every slope
+	prior_intercept: Bayes_Coef_Prior, // every intercept (Default: per response)
+	prior_sigma: Bayes_Scale_Prior, // every σ_k (default: exponential with mean s_k)
+	prior_tau: Bayes_Scale_Prior, // every group-level sd (default: exponential with mean s_k of its response)
+	prior_df: Bayes_Scale_Prior, // Student t ν (default gamma(2, rate 0.1))
+	lkj_rescor: f64, // the LKJ shape η of the residual correlations (0 = 1, uniform)
+	lkj: f64, // the LKJ shape η of the group-level correlations (0 = 1)
+	sample: ^Bayes_Sample_Options, // chains, warmup, draws, ...; has_gradient is set (NULL: the defaults)
+}
+
+// Sets the options to their defaults (zero) and struct_size.
+@(export, link_name = "wotan_bayes_bayes_mvreg_options_init")
+wotan_bayes_bayes_mvreg_options_init :: proc "c" (out: ^Bayes_Bayes_Mvreg_Options) {
+	if out == nil {return}
+	out^ = {}
+	out.struct_size = size_of(Bayes_Bayes_Mvreg_Options)
+}
+
+@(private)
+_bayes_bayes_mvreg_options_in :: proc(p: ^Bayes_Bayes_Mvreg_Options) -> (o: w_bayes.Bayes_Mvreg_Options, msg: string) {
+	m, ok := _read_options(p, Bayes_Bayes_Mvreg_Options)
+	if !ok {return {}, "struct_size of the options is not set"}
+	if m.family < min(Bayes_Mvreg_Family) || m.family > max(Bayes_Mvreg_Family) {return {}, "options.family is out of range"}
+	o.family = w_bayes.Mvreg_Family(m.family)
+	groups_s, groups_ok := _slice(m.groups, m.groups_len)
+	if !groups_ok {return {}, "options.groups is NULL or its length is negative"}
+	o.groups = transmute([]int)groups_s
+	terms_s, terms_ok := _slice(m.terms, m.terms_len)
+	if !terms_ok {return {}, "options.terms is NULL or its length is negative"}
+	o.terms = make([]w_bayes.Mvreg_Group_Term, len(terms_s), context.temp_allocator)
+	for &e, i in terms_s {
+		emsg: string
+		o.terms[i], emsg = _bayes_mvreg_group_term_in(&e)
+		if emsg != "" {return {}, _nested_msg("terms[i]", emsg)}
+	}
+	o.no_rescor = m.no_rescor != 0
+	if m.prior.kind < min(Bayes_Coef_Prior_Kind) || m.prior.kind > max(Bayes_Coef_Prior_Kind) {return {}, "options.prior.kind is out of range"}
+	o.prior.kind = w_bayes.Coef_Prior_Kind(m.prior.kind)
+	o.prior.loc = m.prior.loc
+	o.prior.scale = m.prior.scale
+	o.prior.df = m.prior.df
+	o.prior.global_df = m.prior.global_df
+	o.prior.slab_df = m.prior.slab_df
+	o.prior.slab_scale = m.prior.slab_scale
+	if m.prior_intercept.kind < min(Bayes_Coef_Prior_Kind) || m.prior_intercept.kind > max(Bayes_Coef_Prior_Kind) {return {}, "options.prior_intercept.kind is out of range"}
+	o.prior_intercept.kind = w_bayes.Coef_Prior_Kind(m.prior_intercept.kind)
+	o.prior_intercept.loc = m.prior_intercept.loc
+	o.prior_intercept.scale = m.prior_intercept.scale
+	o.prior_intercept.df = m.prior_intercept.df
+	o.prior_intercept.global_df = m.prior_intercept.global_df
+	o.prior_intercept.slab_df = m.prior_intercept.slab_df
+	o.prior_intercept.slab_scale = m.prior_intercept.slab_scale
+	if m.prior_sigma.kind < min(Bayes_Scale_Prior_Kind) || m.prior_sigma.kind > max(Bayes_Scale_Prior_Kind) {return {}, "options.prior_sigma.kind is out of range"}
+	o.prior_sigma.kind = w_bayes.Scale_Prior_Kind(m.prior_sigma.kind)
+	o.prior_sigma.scale = m.prior_sigma.scale
+	o.prior_sigma.df = m.prior_sigma.df
+	if m.prior_tau.kind < min(Bayes_Scale_Prior_Kind) || m.prior_tau.kind > max(Bayes_Scale_Prior_Kind) {return {}, "options.prior_tau.kind is out of range"}
+	o.prior_tau.kind = w_bayes.Scale_Prior_Kind(m.prior_tau.kind)
+	o.prior_tau.scale = m.prior_tau.scale
+	o.prior_tau.df = m.prior_tau.df
+	if m.prior_df.kind < min(Bayes_Scale_Prior_Kind) || m.prior_df.kind > max(Bayes_Scale_Prior_Kind) {return {}, "options.prior_df.kind is out of range"}
+	o.prior_df.kind = w_bayes.Scale_Prior_Kind(m.prior_df.kind)
+	o.prior_df.scale = m.prior_df.scale
+	o.prior_df.df = m.prior_df.df
+	o.lkj_rescor = m.lkj_rescor
+	o.lkj = m.lkj
+	sample_o, sample_msg := _bayes_sample_options_in(m.sample)
+	if sample_msg != "" {return {}, _nested_msg("sample", sample_msg)}
+	o.sample = sample_o
+	return o, ""
+}
+
 // Options: zero the struct and set struct_size (or call wotan_bayes_powerscale_options_init); a zero field is the default.
 Bayes_Powerscale_Options :: struct {
 	struct_size: i64,
@@ -482,17 +1189,52 @@ _bayes_powerscale_mm_options_in :: proc(p: ^Bayes_Powerscale_Mm_Options) -> (o: 
 	return o, ""
 }
 
+// One parameter: a scalar (size 0 or 1) or a vector of size values; for
+// Simplex the number of shares; for the Cholesky factors the dimension,
+// whose values are the size x size matrix, row-major, zeros above the
+// diagonal. lower and upper for Lower, Upper and Interval.
+// Options: zero the struct and set struct_size (or call wotan_bayes_param_init); a zero field is the default.
+Bayes_Param :: struct {
+	struct_size: i64,
+	name: cstring,
+	constraint: Bayes_Constraint,
+	size: i64,
+	lower: f64,
+	upper: f64,
+}
+
+// Sets the options to their defaults (zero) and struct_size.
+@(export, link_name = "wotan_bayes_param_init")
+wotan_bayes_param_init :: proc "c" (out: ^Bayes_Param) {
+	if out == nil {return}
+	out^ = {}
+	out.struct_size = size_of(Bayes_Param)
+}
+
+@(private)
+_bayes_param_in :: proc(p: ^Bayes_Param) -> (o: w_bayes.Param, msg: string) {
+	m, ok := _read_options(p, Bayes_Param)
+	if !ok {return {}, "struct_size of the options is not set"}
+	o.name = string(m.name)
+	if m.constraint < min(Bayes_Constraint) || m.constraint > max(Bayes_Constraint) {return {}, "options.constraint is out of range"}
+	o.constraint = w_bayes.Constraint(m.constraint)
+	o.size = int(m.size)
+	o.lower = m.lower
+	o.upper = m.upper
+	return o, ""
+}
+
 // The model as a log density of the unconstrained parameters: μ (unless
 // no_mean), log σ, then the p and q values z = atanh(r) of the AR and MA
 // partial autocorrelations. Free with bayes_arma_model_destroy.
-// A handle: read it with the wotan_bayes_bayes_arma_model_get_... functions, free it with wotan_bayes_bayes_arma_model_free.
-Bayes_Bayes_Arma_Model :: struct {
+// A handle: read it with the wotan_bayes_bayes_arma_model_result_get_... functions, free it with wotan_bayes_bayes_arma_model_result_free.
+Bayes_Bayes_Arma_Model_Result :: struct {
 	value: w_bayes.Bayes_Arma_Model,
 }
 
 // Frees the handle (NULL is ignored).
-@(export, link_name = "wotan_bayes_bayes_arma_model_free")
-wotan_bayes_bayes_arma_model_free :: proc "c" (h: ^Bayes_Bayes_Arma_Model) {
+@(export, link_name = "wotan_bayes_bayes_arma_model_result_free")
+wotan_bayes_bayes_arma_model_result_free :: proc "c" (h: ^Bayes_Bayes_Arma_Model_Result) {
 	if h == nil {return}
 	context = runtime.default_context()
 	w_bayes.bayes_arma_model_destroy(&h.value)
@@ -500,8 +1242,8 @@ wotan_bayes_bayes_arma_model_free :: proc "c" (h: ^Bayes_Bayes_Arma_Model) {
 }
 
 // the differenced series
-@(export, link_name = "wotan_bayes_bayes_arma_model_get_x")
-wotan_bayes_bayes_arma_model_get_x :: proc "c" (h: ^Bayes_Bayes_Arma_Model, out_len: ^i64) -> [^]f64 {
+@(export, link_name = "wotan_bayes_bayes_arma_model_result_get_x")
+wotan_bayes_bayes_arma_model_result_get_x :: proc "c" (h: ^Bayes_Bayes_Arma_Model_Result, out_len: ^i64) -> [^]f64 {
 	if h == nil {
 		if out_len != nil {out_len^ = 0}
 		return nil
@@ -511,8 +1253,8 @@ wotan_bayes_bayes_arma_model_get_x :: proc "c" (h: ^Bayes_Bayes_Arma_Model, out_
 }
 
 // the original series
-@(export, link_name = "wotan_bayes_bayes_arma_model_get_y")
-wotan_bayes_bayes_arma_model_get_y :: proc "c" (h: ^Bayes_Bayes_Arma_Model, out_len: ^i64) -> [^]f64 {
+@(export, link_name = "wotan_bayes_bayes_arma_model_result_get_y")
+wotan_bayes_bayes_arma_model_result_get_y :: proc "c" (h: ^Bayes_Bayes_Arma_Model_Result, out_len: ^i64) -> [^]f64 {
 	if h == nil {
 		if out_len != nil {out_len^ = 0}
 		return nil
@@ -521,63 +1263,63 @@ wotan_bayes_bayes_arma_model_get_y :: proc "c" (h: ^Bayes_Bayes_Arma_Model, out_
 	return ([^]f64)(raw_data(h.value.y))
 }
 
-@(export, link_name = "wotan_bayes_bayes_arma_model_get_p")
-wotan_bayes_bayes_arma_model_get_p :: proc "c" (h: ^Bayes_Bayes_Arma_Model, ) -> i64 {
+@(export, link_name = "wotan_bayes_bayes_arma_model_result_get_p")
+wotan_bayes_bayes_arma_model_result_get_p :: proc "c" (h: ^Bayes_Bayes_Arma_Model_Result, ) -> i64 {
 	if h == nil {return 0}
 	return i64(h.value.p)
 }
 
-@(export, link_name = "wotan_bayes_bayes_arma_model_get_q")
-wotan_bayes_bayes_arma_model_get_q :: proc "c" (h: ^Bayes_Bayes_Arma_Model, ) -> i64 {
+@(export, link_name = "wotan_bayes_bayes_arma_model_result_get_q")
+wotan_bayes_bayes_arma_model_result_get_q :: proc "c" (h: ^Bayes_Bayes_Arma_Model_Result, ) -> i64 {
 	if h == nil {return 0}
 	return i64(h.value.q)
 }
 
-@(export, link_name = "wotan_bayes_bayes_arma_model_get_d")
-wotan_bayes_bayes_arma_model_get_d :: proc "c" (h: ^Bayes_Bayes_Arma_Model, ) -> i64 {
+@(export, link_name = "wotan_bayes_bayes_arma_model_result_get_d")
+wotan_bayes_bayes_arma_model_result_get_d :: proc "c" (h: ^Bayes_Bayes_Arma_Model_Result, ) -> i64 {
 	if h == nil {return 0}
 	return i64(h.value.d)
 }
 
 // the state dimension max(p, q + 1)
-@(export, link_name = "wotan_bayes_bayes_arma_model_get_r")
-wotan_bayes_bayes_arma_model_get_r :: proc "c" (h: ^Bayes_Bayes_Arma_Model, ) -> i64 {
+@(export, link_name = "wotan_bayes_bayes_arma_model_result_get_r")
+wotan_bayes_bayes_arma_model_result_get_r :: proc "c" (h: ^Bayes_Bayes_Arma_Model_Result, ) -> i64 {
 	if h == nil {return 0}
 	return i64(h.value.r)
 }
 
-@(export, link_name = "wotan_bayes_bayes_arma_model_get_dim")
-wotan_bayes_bayes_arma_model_get_dim :: proc "c" (h: ^Bayes_Bayes_Arma_Model, ) -> i64 {
+@(export, link_name = "wotan_bayes_bayes_arma_model_result_get_dim")
+wotan_bayes_bayes_arma_model_result_get_dim :: proc "c" (h: ^Bayes_Bayes_Arma_Model_Result, ) -> i64 {
 	if h == nil {return 0}
 	return i64(h.value.dim)
 }
 
-@(export, link_name = "wotan_bayes_bayes_arma_model_get_no_mean")
-wotan_bayes_bayes_arma_model_get_no_mean :: proc "c" (h: ^Bayes_Bayes_Arma_Model, ) -> i32 {
+@(export, link_name = "wotan_bayes_bayes_arma_model_result_get_no_mean")
+wotan_bayes_bayes_arma_model_result_get_no_mean :: proc "c" (h: ^Bayes_Bayes_Arma_Model_Result, ) -> i32 {
 	if h == nil {return 0}
 	return 1 if h.value.no_mean else 0
 }
 
 // resolved
-@(export, link_name = "wotan_bayes_bayes_arma_model_get_prior_mean")
-wotan_bayes_bayes_arma_model_get_prior_mean :: proc "c" (h: ^Bayes_Bayes_Arma_Model, out: ^Bayes_Coef_Prior) -> Status {
+@(export, link_name = "wotan_bayes_bayes_arma_model_result_get_prior_mean")
+wotan_bayes_bayes_arma_model_result_get_prior_mean :: proc "c" (h: ^Bayes_Bayes_Arma_Model_Result, out: ^Bayes_Coef_Prior) -> Status {
 	context = runtime.default_context()
-	if h == nil || out == nil {return _fail(.Invalid_Argument, "wotan_bayes_bayes_arma_model_get_prior_mean: invalid handle, index or output")}
+	if h == nil || out == nil {return _fail(.Invalid_Argument, "wotan_bayes_bayes_arma_model_result_get_prior_mean: invalid handle, index or output")}
 	out^ = _bayes_coef_prior(h.value.prior_mean)
 	return .Ok
 }
 
 // resolved
-@(export, link_name = "wotan_bayes_bayes_arma_model_get_prior_sigma")
-wotan_bayes_bayes_arma_model_get_prior_sigma :: proc "c" (h: ^Bayes_Bayes_Arma_Model, out: ^Bayes_Scale_Prior) -> Status {
+@(export, link_name = "wotan_bayes_bayes_arma_model_result_get_prior_sigma")
+wotan_bayes_bayes_arma_model_result_get_prior_sigma :: proc "c" (h: ^Bayes_Bayes_Arma_Model_Result, out: ^Bayes_Scale_Prior) -> Status {
 	context = runtime.default_context()
-	if h == nil || out == nil {return _fail(.Invalid_Argument, "wotan_bayes_bayes_arma_model_get_prior_sigma: invalid handle, index or output")}
+	if h == nil || out == nil {return _fail(.Invalid_Argument, "wotan_bayes_bayes_arma_model_result_get_prior_sigma: invalid handle, index or output")}
 	out^ = _bayes_scale_prior(h.value.prior_sigma)
 	return .Ok
 }
 
-@(export, link_name = "wotan_bayes_bayes_arma_model_get_pacf_shape")
-wotan_bayes_bayes_arma_model_get_pacf_shape :: proc "c" (h: ^Bayes_Bayes_Arma_Model, ) -> f64 {
+@(export, link_name = "wotan_bayes_bayes_arma_model_result_get_pacf_shape")
+wotan_bayes_bayes_arma_model_result_get_pacf_shape :: proc "c" (h: ^Bayes_Bayes_Arma_Model_Result, ) -> f64 {
 	if h == nil {return 0}
 	return h.value.pacf_shape
 }
@@ -587,14 +1329,14 @@ wotan_bayes_bayes_arma_model_get_pacf_shape :: proc "c" (h: ^Bayes_Bayes_Arma_Mo
 // (ma_index). log_lik holds the one-step-ahead predictive log densities
 // (S x n of the differenced series): their sum is the log likelihood;
 // they are not leave-one-out terms. Free with bayes_arma_destroy.
-// A handle: read it with the wotan_bayes_bayes_arma_get_... functions, free it with wotan_bayes_bayes_arma_free.
-Bayes_Bayes_Arma :: struct {
+// A handle: read it with the wotan_bayes_bayes_arma_result_get_... functions, free it with wotan_bayes_bayes_arma_result_free.
+Bayes_Bayes_Arma_Result :: struct {
 	value: w_bayes.Bayes_Arma,
 }
 
 // Frees the handle (NULL is ignored).
-@(export, link_name = "wotan_bayes_bayes_arma_free")
-wotan_bayes_bayes_arma_free :: proc "c" (h: ^Bayes_Bayes_Arma) {
+@(export, link_name = "wotan_bayes_bayes_arma_result_free")
+wotan_bayes_bayes_arma_result_free :: proc "c" (h: ^Bayes_Bayes_Arma_Result) {
 	if h == nil {return}
 	context = runtime.default_context()
 	w_bayes.bayes_arma_destroy(&h.value)
@@ -602,14 +1344,14 @@ wotan_bayes_bayes_arma_free :: proc "c" (h: ^Bayes_Bayes_Arma) {
 }
 
 // natural parameters per draw
-@(export, link_name = "wotan_bayes_bayes_arma_get_q")
-wotan_bayes_bayes_arma_get_q :: proc "c" (h: ^Bayes_Bayes_Arma, ) -> i64 {
+@(export, link_name = "wotan_bayes_bayes_arma_result_get_q")
+wotan_bayes_bayes_arma_result_get_q :: proc "c" (h: ^Bayes_Bayes_Arma_Result, ) -> i64 {
 	if h == nil {return 0}
 	return i64(h.value.q)
 }
 
-@(export, link_name = "wotan_bayes_bayes_arma_get_draws")
-wotan_bayes_bayes_arma_get_draws :: proc "c" (h: ^Bayes_Bayes_Arma, out_len: ^i64) -> [^]f64 {
+@(export, link_name = "wotan_bayes_bayes_arma_result_get_draws")
+wotan_bayes_bayes_arma_result_get_draws :: proc "c" (h: ^Bayes_Bayes_Arma_Result, out_len: ^i64) -> [^]f64 {
 	if h == nil {
 		if out_len != nil {out_len^ = 0}
 		return nil
@@ -619,22 +1361,22 @@ wotan_bayes_bayes_arma_get_draws :: proc "c" (h: ^Bayes_Bayes_Arma, out_len: ^i6
 }
 
 // The number of elements of summary.
-@(export, link_name = "wotan_bayes_bayes_arma_count_summary")
-wotan_bayes_bayes_arma_count_summary :: proc "c" (h: ^Bayes_Bayes_Arma) -> i64 {
+@(export, link_name = "wotan_bayes_bayes_arma_result_count_summary")
+wotan_bayes_bayes_arma_result_count_summary :: proc "c" (h: ^Bayes_Bayes_Arma_Result) -> i64 {
 	if h == nil {return 0}
 	return i64(len(h.value.summary))
 }
 
-@(export, link_name = "wotan_bayes_bayes_arma_get_summary")
-wotan_bayes_bayes_arma_get_summary :: proc "c" (h: ^Bayes_Bayes_Arma, i: i64, out: ^Bayes_Chain_Summary) -> Status {
+@(export, link_name = "wotan_bayes_bayes_arma_result_get_summary")
+wotan_bayes_bayes_arma_result_get_summary :: proc "c" (h: ^Bayes_Bayes_Arma_Result, i: i64, out: ^Bayes_Chain_Summary) -> Status {
 	context = runtime.default_context()
-	if h == nil || out == nil || i < 0 || i >= i64(len(h.value.summary)) {return _fail(.Invalid_Argument, "wotan_bayes_bayes_arma_get_summary: invalid handle, index or output")}
+	if h == nil || out == nil || i < 0 || i >= i64(len(h.value.summary)) {return _fail(.Invalid_Argument, "wotan_bayes_bayes_arma_result_get_summary: invalid handle, index or output")}
 	out^ = _bayes_chain_summary(h.value.summary[i])
 	return .Ok
 }
 
-@(export, link_name = "wotan_bayes_bayes_arma_get_log_lik")
-wotan_bayes_bayes_arma_get_log_lik :: proc "c" (h: ^Bayes_Bayes_Arma, out_len: ^i64) -> [^]f64 {
+@(export, link_name = "wotan_bayes_bayes_arma_result_get_log_lik")
+wotan_bayes_bayes_arma_result_get_log_lik :: proc "c" (h: ^Bayes_Bayes_Arma_Result, out_len: ^i64) -> [^]f64 {
 	if h == nil {
 		if out_len != nil {out_len^ = 0}
 		return nil
@@ -643,26 +1385,26 @@ wotan_bayes_bayes_arma_get_log_lik :: proc "c" (h: ^Bayes_Bayes_Arma, out_len: ^
 	return ([^]f64)(raw_data(h.value.log_lik))
 }
 
-@(export, link_name = "wotan_bayes_bayes_arma_get_mean_index")
-wotan_bayes_bayes_arma_get_mean_index :: proc "c" (h: ^Bayes_Bayes_Arma, ) -> i64 {
+@(export, link_name = "wotan_bayes_bayes_arma_result_get_mean_index")
+wotan_bayes_bayes_arma_result_get_mean_index :: proc "c" (h: ^Bayes_Bayes_Arma_Result, ) -> i64 {
 	if h == nil {return 0}
 	return i64(h.value.mean_index)
 }
 
-@(export, link_name = "wotan_bayes_bayes_arma_get_sigma_index")
-wotan_bayes_bayes_arma_get_sigma_index :: proc "c" (h: ^Bayes_Bayes_Arma, ) -> i64 {
+@(export, link_name = "wotan_bayes_bayes_arma_result_get_sigma_index")
+wotan_bayes_bayes_arma_result_get_sigma_index :: proc "c" (h: ^Bayes_Bayes_Arma_Result, ) -> i64 {
 	if h == nil {return 0}
 	return i64(h.value.sigma_index)
 }
 
-@(export, link_name = "wotan_bayes_bayes_arma_get_ar_index")
-wotan_bayes_bayes_arma_get_ar_index :: proc "c" (h: ^Bayes_Bayes_Arma, ) -> i64 {
+@(export, link_name = "wotan_bayes_bayes_arma_result_get_ar_index")
+wotan_bayes_bayes_arma_result_get_ar_index :: proc "c" (h: ^Bayes_Bayes_Arma_Result, ) -> i64 {
 	if h == nil {return 0}
 	return i64(h.value.ar_index)
 }
 
-@(export, link_name = "wotan_bayes_bayes_arma_get_ma_index")
-wotan_bayes_bayes_arma_get_ma_index :: proc "c" (h: ^Bayes_Bayes_Arma, ) -> i64 {
+@(export, link_name = "wotan_bayes_bayes_arma_result_get_ma_index")
+wotan_bayes_bayes_arma_result_get_ma_index :: proc "c" (h: ^Bayes_Bayes_Arma_Result, ) -> i64 {
 	if h == nil {return 0}
 	return i64(h.value.ma_index)
 }
@@ -926,14 +1668,14 @@ wotan_bayes_mv_normal_posterior_result_free :: proc "c" (h: ^Bayes_Mv_Normal_Pos
 
 // The model of a series: its data, the state space matrices and the priors.
 // Built by dlm_model; free with dlm_model_destroy.
-// A handle: read it with the wotan_bayes_dlm_model_get_... functions, free it with wotan_bayes_dlm_model_free.
-Bayes_Dlm_Model :: struct {
+// A handle: read it with the wotan_bayes_dlm_model_result_get_... functions, free it with wotan_bayes_dlm_model_result_free.
+Bayes_Dlm_Model_Result :: struct {
 	value: w_bayes.Dlm_Model,
 }
 
 // Frees the handle (NULL is ignored).
-@(export, link_name = "wotan_bayes_dlm_model_free")
-wotan_bayes_dlm_model_free :: proc "c" (h: ^Bayes_Dlm_Model) {
+@(export, link_name = "wotan_bayes_dlm_model_result_free")
+wotan_bayes_dlm_model_result_free :: proc "c" (h: ^Bayes_Dlm_Model_Result) {
 	if h == nil {return}
 	context = runtime.default_context()
 	w_bayes.dlm_model_destroy(&h.value)
@@ -941,8 +1683,8 @@ wotan_bayes_dlm_model_free :: proc "c" (h: ^Bayes_Dlm_Model) {
 }
 
 // n, NaN = missing
-@(export, link_name = "wotan_bayes_dlm_model_get_y")
-wotan_bayes_dlm_model_get_y :: proc "c" (h: ^Bayes_Dlm_Model, out_len: ^i64) -> [^]f64 {
+@(export, link_name = "wotan_bayes_dlm_model_result_get_y")
+wotan_bayes_dlm_model_result_get_y :: proc "c" (h: ^Bayes_Dlm_Model_Result, out_len: ^i64) -> [^]f64 {
 	if h == nil {
 		if out_len != nil {out_len^ = 0}
 		return nil
@@ -952,8 +1694,8 @@ wotan_bayes_dlm_model_get_y :: proc "c" (h: ^Bayes_Dlm_Model, out_len: ^i64) -> 
 }
 
 // n x p
-@(export, link_name = "wotan_bayes_dlm_model_get_x")
-wotan_bayes_dlm_model_get_x :: proc "c" (h: ^Bayes_Dlm_Model, out_len: ^i64) -> [^]f64 {
+@(export, link_name = "wotan_bayes_dlm_model_result_get_x")
+wotan_bayes_dlm_model_result_get_x :: proc "c" (h: ^Bayes_Dlm_Model_Result, out_len: ^i64) -> [^]f64 {
 	if h == nil {
 		if out_len != nil {out_len^ = 0}
 		return nil
@@ -962,74 +1704,74 @@ wotan_bayes_dlm_model_get_x :: proc "c" (h: ^Bayes_Dlm_Model, out_len: ^i64) -> 
 	return ([^]f64)(raw_data(h.value.x))
 }
 
-@(export, link_name = "wotan_bayes_dlm_model_get_n")
-wotan_bayes_dlm_model_get_n :: proc "c" (h: ^Bayes_Dlm_Model, ) -> i64 {
+@(export, link_name = "wotan_bayes_dlm_model_result_get_n")
+wotan_bayes_dlm_model_result_get_n :: proc "c" (h: ^Bayes_Dlm_Model_Result, ) -> i64 {
 	if h == nil {return 0}
 	return i64(h.value.n)
 }
 
-@(export, link_name = "wotan_bayes_dlm_model_get_p")
-wotan_bayes_dlm_model_get_p :: proc "c" (h: ^Bayes_Dlm_Model, ) -> i64 {
+@(export, link_name = "wotan_bayes_dlm_model_result_get_p")
+wotan_bayes_dlm_model_result_get_p :: proc "c" (h: ^Bayes_Dlm_Model_Result, ) -> i64 {
 	if h == nil {return 0}
 	return i64(h.value.p)
 }
 
-@(export, link_name = "wotan_bayes_dlm_model_get_n_obs")
-wotan_bayes_dlm_model_get_n_obs :: proc "c" (h: ^Bayes_Dlm_Model, ) -> i64 {
+@(export, link_name = "wotan_bayes_dlm_model_result_get_n_obs")
+wotan_bayes_dlm_model_result_get_n_obs :: proc "c" (h: ^Bayes_Dlm_Model_Result, ) -> i64 {
 	if h == nil {return 0}
 	return i64(h.value.n_obs)
 }
 
 // states
-@(export, link_name = "wotan_bayes_dlm_model_get_dim")
-wotan_bayes_dlm_model_get_dim :: proc "c" (h: ^Bayes_Dlm_Model, ) -> i64 {
+@(export, link_name = "wotan_bayes_dlm_model_result_get_dim")
+wotan_bayes_dlm_model_result_get_dim :: proc "c" (h: ^Bayes_Dlm_Model_Result, ) -> i64 {
 	if h == nil {return 0}
 	return i64(h.value.dim)
 }
 
-@(export, link_name = "wotan_bayes_dlm_model_get_trend")
-wotan_bayes_dlm_model_get_trend :: proc "c" (h: ^Bayes_Dlm_Model, ) -> Bayes_Dlm_Trend {
+@(export, link_name = "wotan_bayes_dlm_model_result_get_trend")
+wotan_bayes_dlm_model_result_get_trend :: proc "c" (h: ^Bayes_Dlm_Model_Result, ) -> Bayes_Dlm_Trend {
 	if h == nil {return {}}
 	return Bayes_Dlm_Trend(h.value.trend)
 }
 
-@(export, link_name = "wotan_bayes_dlm_model_get_seasonal")
-wotan_bayes_dlm_model_get_seasonal :: proc "c" (h: ^Bayes_Dlm_Model, ) -> i64 {
+@(export, link_name = "wotan_bayes_dlm_model_result_get_seasonal")
+wotan_bayes_dlm_model_result_get_seasonal :: proc "c" (h: ^Bayes_Dlm_Model_Result, ) -> i64 {
 	if h == nil {return 0}
 	return i64(h.value.seasonal)
 }
 
 // their positions in the state; -1 when absent
-@(export, link_name = "wotan_bayes_dlm_model_get_level_at")
-wotan_bayes_dlm_model_get_level_at :: proc "c" (h: ^Bayes_Dlm_Model, ) -> i64 {
+@(export, link_name = "wotan_bayes_dlm_model_result_get_level_at")
+wotan_bayes_dlm_model_result_get_level_at :: proc "c" (h: ^Bayes_Dlm_Model_Result, ) -> i64 {
 	if h == nil {return 0}
 	return i64(h.value.level_at)
 }
 
 // their positions in the state; -1 when absent
-@(export, link_name = "wotan_bayes_dlm_model_get_slope_at")
-wotan_bayes_dlm_model_get_slope_at :: proc "c" (h: ^Bayes_Dlm_Model, ) -> i64 {
+@(export, link_name = "wotan_bayes_dlm_model_result_get_slope_at")
+wotan_bayes_dlm_model_result_get_slope_at :: proc "c" (h: ^Bayes_Dlm_Model_Result, ) -> i64 {
 	if h == nil {return 0}
 	return i64(h.value.slope_at)
 }
 
 // their positions in the state; -1 when absent
-@(export, link_name = "wotan_bayes_dlm_model_get_seasonal_at")
-wotan_bayes_dlm_model_get_seasonal_at :: proc "c" (h: ^Bayes_Dlm_Model, ) -> i64 {
+@(export, link_name = "wotan_bayes_dlm_model_result_get_seasonal_at")
+wotan_bayes_dlm_model_result_get_seasonal_at :: proc "c" (h: ^Bayes_Dlm_Model_Result, ) -> i64 {
 	if h == nil {return 0}
 	return i64(h.value.seasonal_at)
 }
 
 // their positions in the state; -1 when absent
-@(export, link_name = "wotan_bayes_dlm_model_get_beta_at")
-wotan_bayes_dlm_model_get_beta_at :: proc "c" (h: ^Bayes_Dlm_Model, ) -> i64 {
+@(export, link_name = "wotan_bayes_dlm_model_result_get_beta_at")
+wotan_bayes_dlm_model_result_get_beta_at :: proc "c" (h: ^Bayes_Dlm_Model_Result, ) -> i64 {
 	if h == nil {return 0}
 	return i64(h.value.beta_at)
 }
 
 // the observation row without the regressors
-@(export, link_name = "wotan_bayes_dlm_model_get_z")
-wotan_bayes_dlm_model_get_z :: proc "c" (h: ^Bayes_Dlm_Model, out_len: ^i64) -> [^]f64 {
+@(export, link_name = "wotan_bayes_dlm_model_result_get_z")
+wotan_bayes_dlm_model_result_get_z :: proc "c" (h: ^Bayes_Dlm_Model_Result, out_len: ^i64) -> [^]f64 {
 	if h == nil {
 		if out_len != nil {out_len^ = 0}
 		return nil
@@ -1039,8 +1781,8 @@ wotan_bayes_dlm_model_get_z :: proc "c" (h: ^Bayes_Dlm_Model, out_len: ^i64) -> 
 }
 
 // per parameter: the state its disturbance enters (-1 for Irregular)
-@(export, link_name = "wotan_bayes_dlm_model_get_state_of")
-wotan_bayes_dlm_model_get_state_of :: proc "c" (h: ^Bayes_Dlm_Model, out_len: ^i64) -> [^]i64 {
+@(export, link_name = "wotan_bayes_dlm_model_result_get_state_of")
+wotan_bayes_dlm_model_result_get_state_of :: proc "c" (h: ^Bayes_Dlm_Model_Result, out_len: ^i64) -> [^]i64 {
 	if h == nil {
 		if out_len != nil {out_len^ = 0}
 		return nil
@@ -1050,23 +1792,23 @@ wotan_bayes_dlm_model_get_state_of :: proc "c" (h: ^Bayes_Dlm_Model, out_len: ^i
 }
 
 // The number of elements of priors.
-@(export, link_name = "wotan_bayes_dlm_model_count_priors")
-wotan_bayes_dlm_model_count_priors :: proc "c" (h: ^Bayes_Dlm_Model) -> i64 {
+@(export, link_name = "wotan_bayes_dlm_model_result_count_priors")
+wotan_bayes_dlm_model_result_count_priors :: proc "c" (h: ^Bayes_Dlm_Model_Result) -> i64 {
 	if h == nil {return 0}
 	return i64(len(h.value.priors))
 }
 
 // per parameter
-@(export, link_name = "wotan_bayes_dlm_model_get_priors")
-wotan_bayes_dlm_model_get_priors :: proc "c" (h: ^Bayes_Dlm_Model, i: i64, out: ^Bayes_Scale_Prior) -> Status {
+@(export, link_name = "wotan_bayes_dlm_model_result_get_priors")
+wotan_bayes_dlm_model_result_get_priors :: proc "c" (h: ^Bayes_Dlm_Model_Result, i: i64, out: ^Bayes_Scale_Prior) -> Status {
 	context = runtime.default_context()
-	if h == nil || out == nil || i < 0 || i >= i64(len(h.value.priors)) {return _fail(.Invalid_Argument, "wotan_bayes_dlm_model_get_priors: invalid handle, index or output")}
+	if h == nil || out == nil || i < 0 || i >= i64(len(h.value.priors)) {return _fail(.Invalid_Argument, "wotan_bayes_dlm_model_result_get_priors: invalid handle, index or output")}
 	out^ = _bayes_scale_prior(h.value.priors[i])
 	return .Ok
 }
 
-@(export, link_name = "wotan_bayes_dlm_model_get_ti")
-wotan_bayes_dlm_model_get_ti :: proc "c" (h: ^Bayes_Dlm_Model, out_len: ^i64) -> [^]i64 {
+@(export, link_name = "wotan_bayes_dlm_model_result_get_ti")
+wotan_bayes_dlm_model_result_get_ti :: proc "c" (h: ^Bayes_Dlm_Model_Result, out_len: ^i64) -> [^]i64 {
 	if h == nil {
 		if out_len != nil {out_len^ = 0}
 		return nil
@@ -1075,8 +1817,8 @@ wotan_bayes_dlm_model_get_ti :: proc "c" (h: ^Bayes_Dlm_Model, out_len: ^i64) ->
 	return ([^]i64)(raw_data(h.value.ti))
 }
 
-@(export, link_name = "wotan_bayes_dlm_model_get_tj")
-wotan_bayes_dlm_model_get_tj :: proc "c" (h: ^Bayes_Dlm_Model, out_len: ^i64) -> [^]i64 {
+@(export, link_name = "wotan_bayes_dlm_model_result_get_tj")
+wotan_bayes_dlm_model_result_get_tj :: proc "c" (h: ^Bayes_Dlm_Model_Result, out_len: ^i64) -> [^]i64 {
 	if h == nil {
 		if out_len != nil {out_len^ = 0}
 		return nil
@@ -1085,8 +1827,8 @@ wotan_bayes_dlm_model_get_tj :: proc "c" (h: ^Bayes_Dlm_Model, out_len: ^i64) ->
 	return ([^]i64)(raw_data(h.value.tj))
 }
 
-@(export, link_name = "wotan_bayes_dlm_model_get_tv")
-wotan_bayes_dlm_model_get_tv :: proc "c" (h: ^Bayes_Dlm_Model, out_len: ^i64) -> [^]f64 {
+@(export, link_name = "wotan_bayes_dlm_model_result_get_tv")
+wotan_bayes_dlm_model_result_get_tv :: proc "c" (h: ^Bayes_Dlm_Model_Result, out_len: ^i64) -> [^]f64 {
 	if h == nil {
 		if out_len != nil {out_len^ = 0}
 		return nil
@@ -1718,22 +2460,22 @@ wotan_bayes_glm_design_get_offset :: proc "c" (h: ^Bayes_Glm_Design, out_buf: [^
 // no_mean), log ω, the c = p + q (+1 with GJR) logits of the components
 // against the slack, log(ν - 2) (Student t). Free with
 // bayes_garch_model_destroy.
-// A handle: read it with the wotan_bayes_bayes_garch_model_get_... functions, free it with wotan_bayes_bayes_garch_model_free.
-Bayes_Bayes_Garch_Model :: struct {
+// A handle: read it with the wotan_bayes_bayes_garch_model_result_get_... functions, free it with wotan_bayes_bayes_garch_model_result_free.
+Bayes_Bayes_Garch_Model_Result :: struct {
 	value: w_bayes.Bayes_Garch_Model,
 }
 
 // Frees the handle (NULL is ignored).
-@(export, link_name = "wotan_bayes_bayes_garch_model_free")
-wotan_bayes_bayes_garch_model_free :: proc "c" (h: ^Bayes_Bayes_Garch_Model) {
+@(export, link_name = "wotan_bayes_bayes_garch_model_result_free")
+wotan_bayes_bayes_garch_model_result_free :: proc "c" (h: ^Bayes_Bayes_Garch_Model_Result) {
 	if h == nil {return}
 	context = runtime.default_context()
 	w_bayes.bayes_garch_model_destroy(&h.value)
 	free(h)
 }
 
-@(export, link_name = "wotan_bayes_bayes_garch_model_get_y")
-wotan_bayes_bayes_garch_model_get_y :: proc "c" (h: ^Bayes_Bayes_Garch_Model, out_len: ^i64) -> [^]f64 {
+@(export, link_name = "wotan_bayes_bayes_garch_model_result_get_y")
+wotan_bayes_bayes_garch_model_result_get_y :: proc "c" (h: ^Bayes_Bayes_Garch_Model_Result, out_len: ^i64) -> [^]f64 {
 	if h == nil {
 		if out_len != nil {out_len^ = 0}
 		return nil
@@ -1742,75 +2484,75 @@ wotan_bayes_bayes_garch_model_get_y :: proc "c" (h: ^Bayes_Bayes_Garch_Model, ou
 	return ([^]f64)(raw_data(h.value.y))
 }
 
-@(export, link_name = "wotan_bayes_bayes_garch_model_get_p")
-wotan_bayes_bayes_garch_model_get_p :: proc "c" (h: ^Bayes_Bayes_Garch_Model, ) -> i64 {
+@(export, link_name = "wotan_bayes_bayes_garch_model_result_get_p")
+wotan_bayes_bayes_garch_model_result_get_p :: proc "c" (h: ^Bayes_Bayes_Garch_Model_Result, ) -> i64 {
 	if h == nil {return 0}
 	return i64(h.value.p)
 }
 
-@(export, link_name = "wotan_bayes_bayes_garch_model_get_q")
-wotan_bayes_bayes_garch_model_get_q :: proc "c" (h: ^Bayes_Bayes_Garch_Model, ) -> i64 {
+@(export, link_name = "wotan_bayes_bayes_garch_model_result_get_q")
+wotan_bayes_bayes_garch_model_result_get_q :: proc "c" (h: ^Bayes_Bayes_Garch_Model_Result, ) -> i64 {
 	if h == nil {return 0}
 	return i64(h.value.q)
 }
 
-@(export, link_name = "wotan_bayes_bayes_garch_model_get_gjr")
-wotan_bayes_bayes_garch_model_get_gjr :: proc "c" (h: ^Bayes_Bayes_Garch_Model, ) -> i32 {
+@(export, link_name = "wotan_bayes_bayes_garch_model_result_get_gjr")
+wotan_bayes_bayes_garch_model_result_get_gjr :: proc "c" (h: ^Bayes_Bayes_Garch_Model_Result, ) -> i32 {
 	if h == nil {return 0}
 	return 1 if h.value.gjr else 0
 }
 
-@(export, link_name = "wotan_bayes_bayes_garch_model_get_dist")
-wotan_bayes_bayes_garch_model_get_dist :: proc "c" (h: ^Bayes_Bayes_Garch_Model, ) -> Bayes_Garch_Dist {
+@(export, link_name = "wotan_bayes_bayes_garch_model_result_get_dist")
+wotan_bayes_bayes_garch_model_result_get_dist :: proc "c" (h: ^Bayes_Bayes_Garch_Model_Result, ) -> Bayes_Garch_Dist {
 	if h == nil {return {}}
 	return Bayes_Garch_Dist(h.value.dist)
 }
 
-@(export, link_name = "wotan_bayes_bayes_garch_model_get_no_mean")
-wotan_bayes_bayes_garch_model_get_no_mean :: proc "c" (h: ^Bayes_Bayes_Garch_Model, ) -> i32 {
+@(export, link_name = "wotan_bayes_bayes_garch_model_result_get_no_mean")
+wotan_bayes_bayes_garch_model_result_get_no_mean :: proc "c" (h: ^Bayes_Bayes_Garch_Model_Result, ) -> i32 {
 	if h == nil {return 0}
 	return 1 if h.value.no_mean else 0
 }
 
-@(export, link_name = "wotan_bayes_bayes_garch_model_get_dim")
-wotan_bayes_bayes_garch_model_get_dim :: proc "c" (h: ^Bayes_Bayes_Garch_Model, ) -> i64 {
+@(export, link_name = "wotan_bayes_bayes_garch_model_result_get_dim")
+wotan_bayes_bayes_garch_model_result_get_dim :: proc "c" (h: ^Bayes_Bayes_Garch_Model_Result, ) -> i64 {
 	if h == nil {return 0}
 	return i64(h.value.dim)
 }
 
 // components
-@(export, link_name = "wotan_bayes_bayes_garch_model_get_c")
-wotan_bayes_bayes_garch_model_get_c :: proc "c" (h: ^Bayes_Bayes_Garch_Model, ) -> i64 {
+@(export, link_name = "wotan_bayes_bayes_garch_model_result_get_c")
+wotan_bayes_bayes_garch_model_result_get_c :: proc "c" (h: ^Bayes_Bayes_Garch_Model_Result, ) -> i64 {
 	if h == nil {return 0}
 	return i64(h.value.c)
 }
 
-@(export, link_name = "wotan_bayes_bayes_garch_model_get_prior_mean")
-wotan_bayes_bayes_garch_model_get_prior_mean :: proc "c" (h: ^Bayes_Bayes_Garch_Model, out: ^Bayes_Coef_Prior) -> Status {
+@(export, link_name = "wotan_bayes_bayes_garch_model_result_get_prior_mean")
+wotan_bayes_bayes_garch_model_result_get_prior_mean :: proc "c" (h: ^Bayes_Bayes_Garch_Model_Result, out: ^Bayes_Coef_Prior) -> Status {
 	context = runtime.default_context()
-	if h == nil || out == nil {return _fail(.Invalid_Argument, "wotan_bayes_bayes_garch_model_get_prior_mean: invalid handle, index or output")}
+	if h == nil || out == nil {return _fail(.Invalid_Argument, "wotan_bayes_bayes_garch_model_result_get_prior_mean: invalid handle, index or output")}
 	out^ = _bayes_coef_prior(h.value.prior_mean)
 	return .Ok
 }
 
-@(export, link_name = "wotan_bayes_bayes_garch_model_get_prior_omega")
-wotan_bayes_bayes_garch_model_get_prior_omega :: proc "c" (h: ^Bayes_Bayes_Garch_Model, out: ^Bayes_Scale_Prior) -> Status {
+@(export, link_name = "wotan_bayes_bayes_garch_model_result_get_prior_omega")
+wotan_bayes_bayes_garch_model_result_get_prior_omega :: proc "c" (h: ^Bayes_Bayes_Garch_Model_Result, out: ^Bayes_Scale_Prior) -> Status {
 	context = runtime.default_context()
-	if h == nil || out == nil {return _fail(.Invalid_Argument, "wotan_bayes_bayes_garch_model_get_prior_omega: invalid handle, index or output")}
+	if h == nil || out == nil {return _fail(.Invalid_Argument, "wotan_bayes_bayes_garch_model_result_get_prior_omega: invalid handle, index or output")}
 	out^ = _bayes_scale_prior(h.value.prior_omega)
 	return .Ok
 }
 
-@(export, link_name = "wotan_bayes_bayes_garch_model_get_prior_df")
-wotan_bayes_bayes_garch_model_get_prior_df :: proc "c" (h: ^Bayes_Bayes_Garch_Model, out: ^Bayes_Scale_Prior) -> Status {
+@(export, link_name = "wotan_bayes_bayes_garch_model_result_get_prior_df")
+wotan_bayes_bayes_garch_model_result_get_prior_df :: proc "c" (h: ^Bayes_Bayes_Garch_Model_Result, out: ^Bayes_Scale_Prior) -> Status {
 	context = runtime.default_context()
-	if h == nil || out == nil {return _fail(.Invalid_Argument, "wotan_bayes_bayes_garch_model_get_prior_df: invalid handle, index or output")}
+	if h == nil || out == nil {return _fail(.Invalid_Argument, "wotan_bayes_bayes_garch_model_result_get_prior_df: invalid handle, index or output")}
 	out^ = _bayes_scale_prior(h.value.prior_df)
 	return .Ok
 }
 
-@(export, link_name = "wotan_bayes_bayes_garch_model_get_dirichlet")
-wotan_bayes_bayes_garch_model_get_dirichlet :: proc "c" (h: ^Bayes_Bayes_Garch_Model, ) -> f64 {
+@(export, link_name = "wotan_bayes_bayes_garch_model_result_get_dirichlet")
+wotan_bayes_bayes_garch_model_result_get_dirichlet :: proc "c" (h: ^Bayes_Bayes_Garch_Model_Result, ) -> f64 {
 	if h == nil {return 0}
 	return h.value.dirichlet
 }
@@ -1821,14 +2563,14 @@ wotan_bayes_bayes_garch_model_get_dirichlet :: proc "c" (h: ^Bayes_Bayes_Garch_M
 // normal errors). log_lik holds the one-step-ahead predictive log
 // densities, S x n (0 for the first max(p, q) values). Free with
 // bayes_garch_destroy.
-// A handle: read it with the wotan_bayes_bayes_garch_get_... functions, free it with wotan_bayes_bayes_garch_free.
-Bayes_Bayes_Garch :: struct {
+// A handle: read it with the wotan_bayes_bayes_garch_result_get_... functions, free it with wotan_bayes_bayes_garch_result_free.
+Bayes_Bayes_Garch_Result :: struct {
 	value: w_bayes.Bayes_Garch,
 }
 
 // Frees the handle (NULL is ignored).
-@(export, link_name = "wotan_bayes_bayes_garch_free")
-wotan_bayes_bayes_garch_free :: proc "c" (h: ^Bayes_Bayes_Garch) {
+@(export, link_name = "wotan_bayes_bayes_garch_result_free")
+wotan_bayes_bayes_garch_result_free :: proc "c" (h: ^Bayes_Bayes_Garch_Result) {
 	if h == nil {return}
 	context = runtime.default_context()
 	w_bayes.bayes_garch_destroy(&h.value)
@@ -1836,14 +2578,14 @@ wotan_bayes_bayes_garch_free :: proc "c" (h: ^Bayes_Bayes_Garch) {
 }
 
 // natural parameters per draw
-@(export, link_name = "wotan_bayes_bayes_garch_get_q")
-wotan_bayes_bayes_garch_get_q :: proc "c" (h: ^Bayes_Bayes_Garch, ) -> i64 {
+@(export, link_name = "wotan_bayes_bayes_garch_result_get_q")
+wotan_bayes_bayes_garch_result_get_q :: proc "c" (h: ^Bayes_Bayes_Garch_Result, ) -> i64 {
 	if h == nil {return 0}
 	return i64(h.value.q)
 }
 
-@(export, link_name = "wotan_bayes_bayes_garch_get_draws")
-wotan_bayes_bayes_garch_get_draws :: proc "c" (h: ^Bayes_Bayes_Garch, out_len: ^i64) -> [^]f64 {
+@(export, link_name = "wotan_bayes_bayes_garch_result_get_draws")
+wotan_bayes_bayes_garch_result_get_draws :: proc "c" (h: ^Bayes_Bayes_Garch_Result, out_len: ^i64) -> [^]f64 {
 	if h == nil {
 		if out_len != nil {out_len^ = 0}
 		return nil
@@ -1853,22 +2595,22 @@ wotan_bayes_bayes_garch_get_draws :: proc "c" (h: ^Bayes_Bayes_Garch, out_len: ^
 }
 
 // The number of elements of summary.
-@(export, link_name = "wotan_bayes_bayes_garch_count_summary")
-wotan_bayes_bayes_garch_count_summary :: proc "c" (h: ^Bayes_Bayes_Garch) -> i64 {
+@(export, link_name = "wotan_bayes_bayes_garch_result_count_summary")
+wotan_bayes_bayes_garch_result_count_summary :: proc "c" (h: ^Bayes_Bayes_Garch_Result) -> i64 {
 	if h == nil {return 0}
 	return i64(len(h.value.summary))
 }
 
-@(export, link_name = "wotan_bayes_bayes_garch_get_summary")
-wotan_bayes_bayes_garch_get_summary :: proc "c" (h: ^Bayes_Bayes_Garch, i: i64, out: ^Bayes_Chain_Summary) -> Status {
+@(export, link_name = "wotan_bayes_bayes_garch_result_get_summary")
+wotan_bayes_bayes_garch_result_get_summary :: proc "c" (h: ^Bayes_Bayes_Garch_Result, i: i64, out: ^Bayes_Chain_Summary) -> Status {
 	context = runtime.default_context()
-	if h == nil || out == nil || i < 0 || i >= i64(len(h.value.summary)) {return _fail(.Invalid_Argument, "wotan_bayes_bayes_garch_get_summary: invalid handle, index or output")}
+	if h == nil || out == nil || i < 0 || i >= i64(len(h.value.summary)) {return _fail(.Invalid_Argument, "wotan_bayes_bayes_garch_result_get_summary: invalid handle, index or output")}
 	out^ = _bayes_chain_summary(h.value.summary[i])
 	return .Ok
 }
 
-@(export, link_name = "wotan_bayes_bayes_garch_get_log_lik")
-wotan_bayes_bayes_garch_get_log_lik :: proc "c" (h: ^Bayes_Bayes_Garch, out_len: ^i64) -> [^]f64 {
+@(export, link_name = "wotan_bayes_bayes_garch_result_get_log_lik")
+wotan_bayes_bayes_garch_result_get_log_lik :: proc "c" (h: ^Bayes_Bayes_Garch_Result, out_len: ^i64) -> [^]f64 {
 	if h == nil {
 		if out_len != nil {out_len^ = 0}
 		return nil
@@ -1877,38 +2619,38 @@ wotan_bayes_bayes_garch_get_log_lik :: proc "c" (h: ^Bayes_Bayes_Garch, out_len:
 	return ([^]f64)(raw_data(h.value.log_lik))
 }
 
-@(export, link_name = "wotan_bayes_bayes_garch_get_mean_index")
-wotan_bayes_bayes_garch_get_mean_index :: proc "c" (h: ^Bayes_Bayes_Garch, ) -> i64 {
+@(export, link_name = "wotan_bayes_bayes_garch_result_get_mean_index")
+wotan_bayes_bayes_garch_result_get_mean_index :: proc "c" (h: ^Bayes_Bayes_Garch_Result, ) -> i64 {
 	if h == nil {return 0}
 	return i64(h.value.mean_index)
 }
 
-@(export, link_name = "wotan_bayes_bayes_garch_get_omega_index")
-wotan_bayes_bayes_garch_get_omega_index :: proc "c" (h: ^Bayes_Bayes_Garch, ) -> i64 {
+@(export, link_name = "wotan_bayes_bayes_garch_result_get_omega_index")
+wotan_bayes_bayes_garch_result_get_omega_index :: proc "c" (h: ^Bayes_Bayes_Garch_Result, ) -> i64 {
 	if h == nil {return 0}
 	return i64(h.value.omega_index)
 }
 
-@(export, link_name = "wotan_bayes_bayes_garch_get_alpha_index")
-wotan_bayes_bayes_garch_get_alpha_index :: proc "c" (h: ^Bayes_Bayes_Garch, ) -> i64 {
+@(export, link_name = "wotan_bayes_bayes_garch_result_get_alpha_index")
+wotan_bayes_bayes_garch_result_get_alpha_index :: proc "c" (h: ^Bayes_Bayes_Garch_Result, ) -> i64 {
 	if h == nil {return 0}
 	return i64(h.value.alpha_index)
 }
 
-@(export, link_name = "wotan_bayes_bayes_garch_get_beta_index")
-wotan_bayes_bayes_garch_get_beta_index :: proc "c" (h: ^Bayes_Bayes_Garch, ) -> i64 {
+@(export, link_name = "wotan_bayes_bayes_garch_result_get_beta_index")
+wotan_bayes_bayes_garch_result_get_beta_index :: proc "c" (h: ^Bayes_Bayes_Garch_Result, ) -> i64 {
 	if h == nil {return 0}
 	return i64(h.value.beta_index)
 }
 
-@(export, link_name = "wotan_bayes_bayes_garch_get_gamma_index")
-wotan_bayes_bayes_garch_get_gamma_index :: proc "c" (h: ^Bayes_Bayes_Garch, ) -> i64 {
+@(export, link_name = "wotan_bayes_bayes_garch_result_get_gamma_index")
+wotan_bayes_bayes_garch_result_get_gamma_index :: proc "c" (h: ^Bayes_Bayes_Garch_Result, ) -> i64 {
 	if h == nil {return 0}
 	return i64(h.value.gamma_index)
 }
 
-@(export, link_name = "wotan_bayes_bayes_garch_get_nu_index")
-wotan_bayes_bayes_garch_get_nu_index :: proc "c" (h: ^Bayes_Bayes_Garch, ) -> i64 {
+@(export, link_name = "wotan_bayes_bayes_garch_result_get_nu_index")
+wotan_bayes_bayes_garch_result_get_nu_index :: proc "c" (h: ^Bayes_Bayes_Garch_Result, ) -> i64 {
 	if h == nil {return 0}
 	return i64(h.value.nu_index)
 }
@@ -2289,6 +3031,83 @@ wotan_bayes_bayes_glm_model_get_lkj :: proc "c" (h: ^Bayes_Bayes_Glm_Model, ) ->
 	return h.value.lkj
 }
 
+// The number of elements of smooths.
+@(export, link_name = "wotan_bayes_bayes_glm_model_count_smooths")
+wotan_bayes_bayes_glm_model_count_smooths :: proc "c" (h: ^Bayes_Bayes_Glm_Model) -> i64 {
+	if h == nil {return 0}
+	return i64(len(h.value.smooths))
+}
+
+@(export, link_name = "wotan_bayes_bayes_glm_model_get_smooths_kind")
+wotan_bayes_bayes_glm_model_get_smooths_kind :: proc "c" (h: ^Bayes_Bayes_Glm_Model, i: i64, ) -> Bayes_Glm_Smooth_Kind {
+	if h == nil || i < 0 || i >= i64(len(h.value.smooths)) {return {}}
+	return Bayes_Glm_Smooth_Kind(h.value.smooths[i].kind)
+}
+
+@(export, link_name = "wotan_bayes_bayes_glm_model_get_smooths_kernel")
+wotan_bayes_bayes_glm_model_get_smooths_kernel :: proc "c" (h: ^Bayes_Bayes_Glm_Model, i: i64, ) -> Bayes_Gp_Kernel {
+	if h == nil || i < 0 || i >= i64(len(h.value.smooths)) {return {}}
+	return Bayes_Gp_Kernel(h.value.smooths[i].kernel)
+}
+
+// coefficients: Spline k - 2 penalized ones, Gp m
+@(export, link_name = "wotan_bayes_bayes_glm_model_get_smooths_k")
+wotan_bayes_bayes_glm_model_get_smooths_k :: proc "c" (h: ^Bayes_Bayes_Glm_Model, i: i64, ) -> i64 {
+	if h == nil || i < 0 || i >= i64(len(h.value.smooths)) {return 0}
+	return i64(h.value.smooths[i].k)
+}
+
+// its first parameter: Spline the linear slope, log σ_s; Gp log σ_f, log ℓ; then the k values z
+@(export, link_name = "wotan_bayes_bayes_glm_model_get_smooths_first")
+wotan_bayes_bayes_glm_model_get_smooths_first :: proc "c" (h: ^Bayes_Bayes_Glm_Model, i: i64, ) -> i64 {
+	if h == nil || i < 0 || i >= i64(len(h.value.smooths)) {return 0}
+	return i64(h.value.smooths[i].first)
+}
+
+// Spline: x̄; Gp: the centre of the range
+@(export, link_name = "wotan_bayes_bayes_glm_model_get_smooths_center")
+wotan_bayes_bayes_glm_model_get_smooths_center :: proc "c" (h: ^Bayes_Bayes_Glm_Model, i: i64, ) -> f64 {
+	if h == nil || i < 0 || i >= i64(len(h.value.smooths)) {return 0}
+	return h.value.smooths[i].center
+}
+
+// the range of x
+@(export, link_name = "wotan_bayes_bayes_glm_model_get_smooths_lo")
+wotan_bayes_bayes_glm_model_get_smooths_lo :: proc "c" (h: ^Bayes_Bayes_Glm_Model, i: i64, ) -> f64 {
+	if h == nil || i < 0 || i >= i64(len(h.value.smooths)) {return 0}
+	return h.value.smooths[i].lo
+}
+
+// the range of x
+@(export, link_name = "wotan_bayes_bayes_glm_model_get_smooths_hi")
+wotan_bayes_bayes_glm_model_get_smooths_hi :: proc "c" (h: ^Bayes_Bayes_Glm_Model, i: i64, ) -> f64 {
+	if h == nil || i < 0 || i >= i64(len(h.value.smooths)) {return 0}
+	return h.value.smooths[i].hi
+}
+
+// Spline: the linear slope's default prior scale, 2.5 s_y / sd(x)
+@(export, link_name = "wotan_bayes_bayes_glm_model_get_smooths_lin_scale")
+wotan_bayes_bayes_glm_model_get_smooths_lin_scale :: proc "c" (h: ^Bayes_Bayes_Glm_Model, i: i64, ) -> f64 {
+	if h == nil || i < 0 || i >= i64(len(h.value.smooths)) {return 0}
+	return h.value.smooths[i].lin_scale
+}
+
+// Gp
+@(export, link_name = "wotan_bayes_bayes_glm_model_get_smooths_L")
+wotan_bayes_bayes_glm_model_get_smooths_L :: proc "c" (h: ^Bayes_Bayes_Glm_Model, i: i64, ) -> f64 {
+	if h == nil || i < 0 || i >= i64(len(h.value.smooths)) {return 0}
+	return h.value.smooths[i].L
+}
+
+// Gp: the length scale's prior
+@(export, link_name = "wotan_bayes_bayes_glm_model_get_smooths_ls_prior")
+wotan_bayes_bayes_glm_model_get_smooths_ls_prior :: proc "c" (h: ^Bayes_Bayes_Glm_Model, i: i64, out: ^Bayes_Scale_Prior) -> Status {
+	context = runtime.default_context()
+	if h == nil || i < 0 || i >= i64(len(h.value.smooths)) || out == nil {return _fail(.Invalid_Argument, "wotan_bayes_bayes_glm_model_get_smooths_ls_prior: invalid handle, index or output")}
+	out^ = _bayes_scale_prior(h.value.smooths[i].ls_prior)
+	return .Ok
+}
+
 @(export, link_name = "wotan_bayes_bayes_glm_model_get_prior_smooth_sd")
 wotan_bayes_bayes_glm_model_get_prior_smooth_sd :: proc "c" (h: ^Bayes_Bayes_Glm_Model, out: ^Bayes_Scale_Prior) -> Status {
 	context = runtime.default_context()
@@ -2391,14 +3210,14 @@ wotan_bayes_glm_effect_get_summary :: proc "c" (h: ^Bayes_Glm_Effect, i: i64, ou
 
 // A GP model: data, kernel, mean basis, priors. Built by gp_model; free
 // with gp_model_destroy.
-// A handle: read it with the wotan_bayes_gp_model_get_... functions, free it with wotan_bayes_gp_model_free.
-Bayes_Gp_Model :: struct {
+// A handle: read it with the wotan_bayes_gp_model_result_get_... functions, free it with wotan_bayes_gp_model_result_free.
+Bayes_Gp_Model_Result :: struct {
 	value: w_bayes.Gp_Model,
 }
 
 // Frees the handle (NULL is ignored).
-@(export, link_name = "wotan_bayes_gp_model_free")
-wotan_bayes_gp_model_free :: proc "c" (h: ^Bayes_Gp_Model) {
+@(export, link_name = "wotan_bayes_gp_model_result_free")
+wotan_bayes_gp_model_result_free :: proc "c" (h: ^Bayes_Gp_Model_Result) {
 	if h == nil {return}
 	context = runtime.default_context()
 	w_bayes.gp_model_destroy(&h.value)
@@ -2406,8 +3225,8 @@ wotan_bayes_gp_model_free :: proc "c" (h: ^Bayes_Gp_Model) {
 }
 
 // n x d
-@(export, link_name = "wotan_bayes_gp_model_get_x")
-wotan_bayes_gp_model_get_x :: proc "c" (h: ^Bayes_Gp_Model, out_len: ^i64) -> [^]f64 {
+@(export, link_name = "wotan_bayes_gp_model_result_get_x")
+wotan_bayes_gp_model_result_get_x :: proc "c" (h: ^Bayes_Gp_Model_Result, out_len: ^i64) -> [^]f64 {
 	if h == nil {
 		if out_len != nil {out_len^ = 0}
 		return nil
@@ -2416,8 +3235,8 @@ wotan_bayes_gp_model_get_x :: proc "c" (h: ^Bayes_Gp_Model, out_len: ^i64) -> [^
 	return ([^]f64)(raw_data(h.value.x))
 }
 
-@(export, link_name = "wotan_bayes_gp_model_get_y")
-wotan_bayes_gp_model_get_y :: proc "c" (h: ^Bayes_Gp_Model, out_len: ^i64) -> [^]f64 {
+@(export, link_name = "wotan_bayes_gp_model_result_get_y")
+wotan_bayes_gp_model_result_get_y :: proc "c" (h: ^Bayes_Gp_Model_Result, out_len: ^i64) -> [^]f64 {
 	if h == nil {
 		if out_len != nil {out_len^ = 0}
 		return nil
@@ -2426,61 +3245,61 @@ wotan_bayes_gp_model_get_y :: proc "c" (h: ^Bayes_Gp_Model, out_len: ^i64) -> [^
 	return ([^]f64)(raw_data(h.value.y))
 }
 
-@(export, link_name = "wotan_bayes_gp_model_get_n")
-wotan_bayes_gp_model_get_n :: proc "c" (h: ^Bayes_Gp_Model, ) -> i64 {
+@(export, link_name = "wotan_bayes_gp_model_result_get_n")
+wotan_bayes_gp_model_result_get_n :: proc "c" (h: ^Bayes_Gp_Model_Result, ) -> i64 {
 	if h == nil {return 0}
 	return i64(h.value.n)
 }
 
-@(export, link_name = "wotan_bayes_gp_model_get_d")
-wotan_bayes_gp_model_get_d :: proc "c" (h: ^Bayes_Gp_Model, ) -> i64 {
+@(export, link_name = "wotan_bayes_gp_model_result_get_d")
+wotan_bayes_gp_model_result_get_d :: proc "c" (h: ^Bayes_Gp_Model_Result, ) -> i64 {
 	if h == nil {return 0}
 	return i64(h.value.d)
 }
 
 // The number of elements of terms.
-@(export, link_name = "wotan_bayes_gp_model_count_terms")
-wotan_bayes_gp_model_count_terms :: proc "c" (h: ^Bayes_Gp_Model) -> i64 {
+@(export, link_name = "wotan_bayes_gp_model_result_count_terms")
+wotan_bayes_gp_model_result_count_terms :: proc "c" (h: ^Bayes_Gp_Model_Result) -> i64 {
 	if h == nil {return 0}
 	return i64(len(h.value.terms))
 }
 
-@(export, link_name = "wotan_bayes_gp_model_get_terms_kernel")
-wotan_bayes_gp_model_get_terms_kernel :: proc "c" (h: ^Bayes_Gp_Model, i: i64, ) -> Bayes_Gp_Kernel {
+@(export, link_name = "wotan_bayes_gp_model_result_get_terms_kernel")
+wotan_bayes_gp_model_result_get_terms_kernel :: proc "c" (h: ^Bayes_Gp_Model_Result, i: i64, ) -> Bayes_Gp_Kernel {
 	if h == nil || i < 0 || i >= i64(len(h.value.terms)) {return {}}
 	return Bayes_Gp_Kernel(h.value.terms[i].kernel)
 }
 
 // one length scale per dimension (not Periodic, Linear)
-@(export, link_name = "wotan_bayes_gp_model_get_terms_ard")
-wotan_bayes_gp_model_get_terms_ard :: proc "c" (h: ^Bayes_Gp_Model, i: i64, ) -> i32 {
+@(export, link_name = "wotan_bayes_gp_model_result_get_terms_ard")
+wotan_bayes_gp_model_result_get_terms_ard :: proc "c" (h: ^Bayes_Gp_Model_Result, i: i64, ) -> i32 {
 	if h == nil || i < 0 || i >= i64(len(h.value.terms)) {return 0}
 	return 1 if h.value.terms[i].ard else 0
 }
 
 // times a squared exponential with its own length ℓ_d
-@(export, link_name = "wotan_bayes_gp_model_get_terms_decay")
-wotan_bayes_gp_model_get_terms_decay :: proc "c" (h: ^Bayes_Gp_Model, i: i64, ) -> i32 {
+@(export, link_name = "wotan_bayes_gp_model_result_get_terms_decay")
+wotan_bayes_gp_model_result_get_terms_decay :: proc "c" (h: ^Bayes_Gp_Model_Result, i: i64, ) -> i32 {
 	if h == nil || i < 0 || i >= i64(len(h.value.terms)) {return 0}
 	return 1 if h.value.terms[i].decay else 0
 }
 
 // Periodic: the period (fixed, > 0)
-@(export, link_name = "wotan_bayes_gp_model_get_terms_period")
-wotan_bayes_gp_model_get_terms_period :: proc "c" (h: ^Bayes_Gp_Model, i: i64, ) -> f64 {
+@(export, link_name = "wotan_bayes_gp_model_result_get_terms_period")
+wotan_bayes_gp_model_result_get_terms_period :: proc "c" (h: ^Bayes_Gp_Model_Result, i: i64, ) -> f64 {
 	if h == nil || i < 0 || i >= i64(len(h.value.terms)) {return 0}
 	return h.value.terms[i].period
 }
 
-@(export, link_name = "wotan_bayes_gp_model_get_mean")
-wotan_bayes_gp_model_get_mean :: proc "c" (h: ^Bayes_Gp_Model, ) -> Bayes_Gp_Mean {
+@(export, link_name = "wotan_bayes_gp_model_result_get_mean")
+wotan_bayes_gp_model_result_get_mean :: proc "c" (h: ^Bayes_Gp_Model_Result, ) -> Bayes_Gp_Mean {
 	if h == nil {return {}}
 	return Bayes_Gp_Mean(h.value.mean)
 }
 
 // n x m basis
-@(export, link_name = "wotan_bayes_gp_model_get_h")
-wotan_bayes_gp_model_get_h :: proc "c" (h: ^Bayes_Gp_Model, out_len: ^i64) -> [^]f64 {
+@(export, link_name = "wotan_bayes_gp_model_result_get_h")
+wotan_bayes_gp_model_result_get_h :: proc "c" (h: ^Bayes_Gp_Model_Result, out_len: ^i64) -> [^]f64 {
 	if h == nil {
 		if out_len != nil {out_len^ = 0}
 		return nil
@@ -2489,49 +3308,49 @@ wotan_bayes_gp_model_get_h :: proc "c" (h: ^Bayes_Gp_Model, out_len: ^i64) -> [^
 	return ([^]f64)(raw_data(h.value.h))
 }
 
-@(export, link_name = "wotan_bayes_gp_model_get_m")
-wotan_bayes_gp_model_get_m :: proc "c" (h: ^Bayes_Gp_Model, ) -> i64 {
+@(export, link_name = "wotan_bayes_gp_model_result_get_m")
+wotan_bayes_gp_model_result_get_m :: proc "c" (h: ^Bayes_Gp_Model_Result, ) -> i64 {
 	if h == nil {return 0}
 	return i64(h.value.m)
 }
 
 // hyperparameters
-@(export, link_name = "wotan_bayes_gp_model_get_dim")
-wotan_bayes_gp_model_get_dim :: proc "c" (h: ^Bayes_Gp_Model, ) -> i64 {
+@(export, link_name = "wotan_bayes_gp_model_result_get_dim")
+wotan_bayes_gp_model_result_get_dim :: proc "c" (h: ^Bayes_Gp_Model_Result, ) -> i64 {
 	if h == nil {return 0}
 	return i64(h.value.dim)
 }
 
-@(export, link_name = "wotan_bayes_gp_model_get_classification")
-wotan_bayes_gp_model_get_classification :: proc "c" (h: ^Bayes_Gp_Model, ) -> i32 {
+@(export, link_name = "wotan_bayes_gp_model_result_get_classification")
+wotan_bayes_gp_model_result_get_classification :: proc "c" (h: ^Bayes_Gp_Model_Result, ) -> i32 {
 	if h == nil {return 0}
 	return 1 if h.value.classification else 0
 }
 
 // The number of elements of priors.
-@(export, link_name = "wotan_bayes_gp_model_count_priors")
-wotan_bayes_gp_model_count_priors :: proc "c" (h: ^Bayes_Gp_Model) -> i64 {
+@(export, link_name = "wotan_bayes_gp_model_result_count_priors")
+wotan_bayes_gp_model_result_count_priors :: proc "c" (h: ^Bayes_Gp_Model_Result) -> i64 {
 	if h == nil {return 0}
 	return i64(len(h.value.priors))
 }
 
-@(export, link_name = "wotan_bayes_gp_model_get_priors")
-wotan_bayes_gp_model_get_priors :: proc "c" (h: ^Bayes_Gp_Model, i: i64, out: ^Bayes_Scale_Prior) -> Status {
+@(export, link_name = "wotan_bayes_gp_model_result_get_priors")
+wotan_bayes_gp_model_result_get_priors :: proc "c" (h: ^Bayes_Gp_Model_Result, i: i64, out: ^Bayes_Scale_Prior) -> Status {
 	context = runtime.default_context()
-	if h == nil || out == nil || i < 0 || i >= i64(len(h.value.priors)) {return _fail(.Invalid_Argument, "wotan_bayes_gp_model_get_priors: invalid handle, index or output")}
+	if h == nil || out == nil || i < 0 || i >= i64(len(h.value.priors)) {return _fail(.Invalid_Argument, "wotan_bayes_gp_model_result_get_priors: invalid handle, index or output")}
 	out^ = _bayes_scale_prior(h.value.priors[i])
 	return .Ok
 }
 
-@(export, link_name = "wotan_bayes_gp_model_get_approx")
-wotan_bayes_gp_model_get_approx :: proc "c" (h: ^Bayes_Gp_Model, ) -> Bayes_Gp_Approx {
+@(export, link_name = "wotan_bayes_gp_model_result_get_approx")
+wotan_bayes_gp_model_result_get_approx :: proc "c" (h: ^Bayes_Gp_Model_Result, ) -> Bayes_Gp_Approx {
 	if h == nil {return {}}
 	return Bayes_Gp_Approx(h.value.approx)
 }
 
 // VFE, FITC: M x d inducing inputs
-@(export, link_name = "wotan_bayes_gp_model_get_inducing")
-wotan_bayes_gp_model_get_inducing :: proc "c" (h: ^Bayes_Gp_Model, out_len: ^i64) -> [^]f64 {
+@(export, link_name = "wotan_bayes_gp_model_result_get_inducing")
+wotan_bayes_gp_model_result_get_inducing :: proc "c" (h: ^Bayes_Gp_Model_Result, out_len: ^i64) -> [^]f64 {
 	if h == nil {
 		if out_len != nil {out_len^ = 0}
 		return nil
@@ -2541,22 +3360,22 @@ wotan_bayes_gp_model_get_inducing :: proc "c" (h: ^Bayes_Gp_Model, out_len: ^i64
 }
 
 // M
-@(export, link_name = "wotan_bayes_gp_model_get_n_inducing")
-wotan_bayes_gp_model_get_n_inducing :: proc "c" (h: ^Bayes_Gp_Model, ) -> i64 {
+@(export, link_name = "wotan_bayes_gp_model_result_get_n_inducing")
+wotan_bayes_gp_model_result_get_n_inducing :: proc "c" (h: ^Bayes_Gp_Model_Result, ) -> i64 {
 	if h == nil {return 0}
 	return i64(h.value.n_inducing)
 }
 
 // added to the diagonal of K_uu
-@(export, link_name = "wotan_bayes_gp_model_get_jitter")
-wotan_bayes_gp_model_get_jitter :: proc "c" (h: ^Bayes_Gp_Model, ) -> f64 {
+@(export, link_name = "wotan_bayes_gp_model_result_get_jitter")
+wotan_bayes_gp_model_result_get_jitter :: proc "c" (h: ^Bayes_Gp_Model_Result, ) -> f64 {
 	if h == nil {return 0}
 	return h.value.jitter
 }
 
 // gp_fit_ml moves the inducing inputs
-@(export, link_name = "wotan_bayes_gp_model_get_opt_inducing")
-wotan_bayes_gp_model_get_opt_inducing :: proc "c" (h: ^Bayes_Gp_Model, ) -> i32 {
+@(export, link_name = "wotan_bayes_gp_model_result_get_opt_inducing")
+wotan_bayes_gp_model_result_get_opt_inducing :: proc "c" (h: ^Bayes_Gp_Model_Result, ) -> i32 {
 	if h == nil {return 0}
 	return 1 if h.value.opt_inducing else 0
 }
@@ -3236,47 +4055,47 @@ wotan_bayes_mixture_density_result_get_upper :: proc "c" (h: ^Bayes_Mixture_Dens
 //   (d(d-1)/2) and the standardized effects z (G x d). A term's
 //   coefficients are ordered by response, the intercept first.
 // Free with bayes_mvreg_model_destroy.
-// A handle: read it with the wotan_bayes_bayes_mvreg_model_get_... functions, free it with wotan_bayes_bayes_mvreg_model_free.
-Bayes_Bayes_Mvreg_Model :: struct {
+// A handle: read it with the wotan_bayes_bayes_mvreg_model_result_get_... functions, free it with wotan_bayes_bayes_mvreg_model_result_free.
+Bayes_Bayes_Mvreg_Model_Result :: struct {
 	value: w_bayes.Bayes_Mvreg_Model,
 }
 
 // Frees the handle (NULL is ignored).
-@(export, link_name = "wotan_bayes_bayes_mvreg_model_free")
-wotan_bayes_bayes_mvreg_model_free :: proc "c" (h: ^Bayes_Bayes_Mvreg_Model) {
+@(export, link_name = "wotan_bayes_bayes_mvreg_model_result_free")
+wotan_bayes_bayes_mvreg_model_result_free :: proc "c" (h: ^Bayes_Bayes_Mvreg_Model_Result) {
 	if h == nil {return}
 	context = runtime.default_context()
 	w_bayes.bayes_mvreg_model_destroy(&h.value)
 	free(h)
 }
 
-@(export, link_name = "wotan_bayes_bayes_mvreg_model_get_n")
-wotan_bayes_bayes_mvreg_model_get_n :: proc "c" (h: ^Bayes_Bayes_Mvreg_Model, ) -> i64 {
+@(export, link_name = "wotan_bayes_bayes_mvreg_model_result_get_n")
+wotan_bayes_bayes_mvreg_model_result_get_n :: proc "c" (h: ^Bayes_Bayes_Mvreg_Model_Result, ) -> i64 {
 	if h == nil {return 0}
 	return i64(h.value.n)
 }
 
-@(export, link_name = "wotan_bayes_bayes_mvreg_model_get_r")
-wotan_bayes_bayes_mvreg_model_get_r :: proc "c" (h: ^Bayes_Bayes_Mvreg_Model, ) -> i64 {
+@(export, link_name = "wotan_bayes_bayes_mvreg_model_result_get_r")
+wotan_bayes_bayes_mvreg_model_result_get_r :: proc "c" (h: ^Bayes_Bayes_Mvreg_Model_Result, ) -> i64 {
 	if h == nil {return 0}
 	return i64(h.value.r)
 }
 
-@(export, link_name = "wotan_bayes_bayes_mvreg_model_get_dim")
-wotan_bayes_bayes_mvreg_model_get_dim :: proc "c" (h: ^Bayes_Bayes_Mvreg_Model, ) -> i64 {
+@(export, link_name = "wotan_bayes_bayes_mvreg_model_result_get_dim")
+wotan_bayes_bayes_mvreg_model_result_get_dim :: proc "c" (h: ^Bayes_Bayes_Mvreg_Model_Result, ) -> i64 {
 	if h == nil {return 0}
 	return i64(h.value.dim)
 }
 
-@(export, link_name = "wotan_bayes_bayes_mvreg_model_get_family")
-wotan_bayes_bayes_mvreg_model_get_family :: proc "c" (h: ^Bayes_Bayes_Mvreg_Model, ) -> Bayes_Mvreg_Family {
+@(export, link_name = "wotan_bayes_bayes_mvreg_model_result_get_family")
+wotan_bayes_bayes_mvreg_model_result_get_family :: proc "c" (h: ^Bayes_Bayes_Mvreg_Model_Result, ) -> Bayes_Mvreg_Family {
 	if h == nil {return {}}
 	return Bayes_Mvreg_Family(h.value.family)
 }
 
 // n x r, NaN = missing
-@(export, link_name = "wotan_bayes_bayes_mvreg_model_get_y")
-wotan_bayes_bayes_mvreg_model_get_y :: proc "c" (h: ^Bayes_Bayes_Mvreg_Model, out_len: ^i64) -> [^]f64 {
+@(export, link_name = "wotan_bayes_bayes_mvreg_model_result_get_y")
+wotan_bayes_bayes_mvreg_model_result_get_y :: proc "c" (h: ^Bayes_Bayes_Mvreg_Model_Result, out_len: ^i64) -> [^]f64 {
 	if h == nil {
 		if out_len != nil {out_len^ = 0}
 		return nil
@@ -3286,8 +4105,8 @@ wotan_bayes_bayes_mvreg_model_get_y :: proc "c" (h: ^Bayes_Bayes_Mvreg_Model, ou
 }
 
 // per response
-@(export, link_name = "wotan_bayes_bayes_mvreg_model_get_p")
-wotan_bayes_bayes_mvreg_model_get_p :: proc "c" (h: ^Bayes_Bayes_Mvreg_Model, out_len: ^i64) -> [^]i64 {
+@(export, link_name = "wotan_bayes_bayes_mvreg_model_result_get_p")
+wotan_bayes_bayes_mvreg_model_result_get_p :: proc "c" (h: ^Bayes_Bayes_Mvreg_Model_Result, out_len: ^i64) -> [^]i64 {
 	if h == nil {
 		if out_len != nil {out_len^ = 0}
 		return nil
@@ -3297,15 +4116,15 @@ wotan_bayes_bayes_mvreg_model_get_p :: proc "c" (h: ^Bayes_Bayes_Mvreg_Model, ou
 }
 
 // The number of elements of x.
-@(export, link_name = "wotan_bayes_bayes_mvreg_model_count_x")
-wotan_bayes_bayes_mvreg_model_count_x :: proc "c" (h: ^Bayes_Bayes_Mvreg_Model) -> i64 {
+@(export, link_name = "wotan_bayes_bayes_mvreg_model_result_count_x")
+wotan_bayes_bayes_mvreg_model_result_count_x :: proc "c" (h: ^Bayes_Bayes_Mvreg_Model_Result) -> i64 {
 	if h == nil {return 0}
 	return i64(len(h.value.x))
 }
 
 // per response: centred, n x p_k
-@(export, link_name = "wotan_bayes_bayes_mvreg_model_get_x")
-wotan_bayes_bayes_mvreg_model_get_x :: proc "c" (h: ^Bayes_Bayes_Mvreg_Model, i: i64, out_len: ^i64) -> [^]f64 {
+@(export, link_name = "wotan_bayes_bayes_mvreg_model_result_get_x")
+wotan_bayes_bayes_mvreg_model_result_get_x :: proc "c" (h: ^Bayes_Bayes_Mvreg_Model_Result, i: i64, out_len: ^i64) -> [^]f64 {
 	if h == nil || i < 0 || i >= i64(len(h.value.x)) {
 		if out_len != nil {out_len^ = 0}
 		return nil
@@ -3315,14 +4134,14 @@ wotan_bayes_bayes_mvreg_model_get_x :: proc "c" (h: ^Bayes_Bayes_Mvreg_Model, i:
 }
 
 // The number of elements of x_mean.
-@(export, link_name = "wotan_bayes_bayes_mvreg_model_count_x_mean")
-wotan_bayes_bayes_mvreg_model_count_x_mean :: proc "c" (h: ^Bayes_Bayes_Mvreg_Model) -> i64 {
+@(export, link_name = "wotan_bayes_bayes_mvreg_model_result_count_x_mean")
+wotan_bayes_bayes_mvreg_model_result_count_x_mean :: proc "c" (h: ^Bayes_Bayes_Mvreg_Model_Result) -> i64 {
 	if h == nil {return 0}
 	return i64(len(h.value.x_mean))
 }
 
-@(export, link_name = "wotan_bayes_bayes_mvreg_model_get_x_mean")
-wotan_bayes_bayes_mvreg_model_get_x_mean :: proc "c" (h: ^Bayes_Bayes_Mvreg_Model, i: i64, out_len: ^i64) -> [^]f64 {
+@(export, link_name = "wotan_bayes_bayes_mvreg_model_result_get_x_mean")
+wotan_bayes_bayes_mvreg_model_result_get_x_mean :: proc "c" (h: ^Bayes_Bayes_Mvreg_Model_Result, i: i64, out_len: ^i64) -> [^]f64 {
 	if h == nil || i < 0 || i >= i64(len(h.value.x_mean)) {
 		if out_len != nil {out_len^ = 0}
 		return nil
@@ -3332,15 +4151,15 @@ wotan_bayes_bayes_mvreg_model_get_x_mean :: proc "c" (h: ^Bayes_Bayes_Mvreg_Mode
 }
 
 // The number of elements of slope_scale.
-@(export, link_name = "wotan_bayes_bayes_mvreg_model_count_slope_scale")
-wotan_bayes_bayes_mvreg_model_count_slope_scale :: proc "c" (h: ^Bayes_Bayes_Mvreg_Model) -> i64 {
+@(export, link_name = "wotan_bayes_bayes_mvreg_model_result_count_slope_scale")
+wotan_bayes_bayes_mvreg_model_result_count_slope_scale :: proc "c" (h: ^Bayes_Bayes_Mvreg_Model_Result) -> i64 {
 	if h == nil {return 0}
 	return i64(len(h.value.slope_scale))
 }
 
 // per response and slope, for the default: 2.5 s_k / sd(x_kj)
-@(export, link_name = "wotan_bayes_bayes_mvreg_model_get_slope_scale")
-wotan_bayes_bayes_mvreg_model_get_slope_scale :: proc "c" (h: ^Bayes_Bayes_Mvreg_Model, i: i64, out_len: ^i64) -> [^]f64 {
+@(export, link_name = "wotan_bayes_bayes_mvreg_model_result_get_slope_scale")
+wotan_bayes_bayes_mvreg_model_result_get_slope_scale :: proc "c" (h: ^Bayes_Bayes_Mvreg_Model_Result, i: i64, out_len: ^i64) -> [^]f64 {
 	if h == nil || i < 0 || i >= i64(len(h.value.slope_scale)) {
 		if out_len != nil {out_len^ = 0}
 		return nil
@@ -3350,8 +4169,8 @@ wotan_bayes_bayes_mvreg_model_get_slope_scale :: proc "c" (h: ^Bayes_Bayes_Mvreg
 }
 
 // per response, of the observed values
-@(export, link_name = "wotan_bayes_bayes_mvreg_model_get_y_mean")
-wotan_bayes_bayes_mvreg_model_get_y_mean :: proc "c" (h: ^Bayes_Bayes_Mvreg_Model, out_len: ^i64) -> [^]f64 {
+@(export, link_name = "wotan_bayes_bayes_mvreg_model_result_get_y_mean")
+wotan_bayes_bayes_mvreg_model_result_get_y_mean :: proc "c" (h: ^Bayes_Bayes_Mvreg_Model_Result, out_len: ^i64) -> [^]f64 {
 	if h == nil {
 		if out_len != nil {out_len^ = 0}
 		return nil
@@ -3361,8 +4180,8 @@ wotan_bayes_bayes_mvreg_model_get_y_mean :: proc "c" (h: ^Bayes_Bayes_Mvreg_Mode
 }
 
 // per response, of the observed values
-@(export, link_name = "wotan_bayes_bayes_mvreg_model_get_y_sd")
-wotan_bayes_bayes_mvreg_model_get_y_sd :: proc "c" (h: ^Bayes_Bayes_Mvreg_Model, out_len: ^i64) -> [^]f64 {
+@(export, link_name = "wotan_bayes_bayes_mvreg_model_result_get_y_sd")
+wotan_bayes_bayes_mvreg_model_result_get_y_sd :: proc "c" (h: ^Bayes_Bayes_Mvreg_Model_Result, out_len: ^i64) -> [^]f64 {
 	if h == nil {
 		if out_len != nil {out_len^ = 0}
 		return nil
@@ -3372,8 +4191,8 @@ wotan_bayes_bayes_mvreg_model_get_y_sd :: proc "c" (h: ^Bayes_Bayes_Mvreg_Model,
 }
 
 // per response: the intercept's parameter, its slopes after it
-@(export, link_name = "wotan_bayes_bayes_mvreg_model_get_coef_first")
-wotan_bayes_bayes_mvreg_model_get_coef_first :: proc "c" (h: ^Bayes_Bayes_Mvreg_Model, out_len: ^i64) -> [^]i64 {
+@(export, link_name = "wotan_bayes_bayes_mvreg_model_result_get_coef_first")
+wotan_bayes_bayes_mvreg_model_result_get_coef_first :: proc "c" (h: ^Bayes_Bayes_Mvreg_Model_Result, out_len: ^i64) -> [^]i64 {
 	if h == nil {
 		if out_len != nil {out_len^ = 0}
 		return nil
@@ -3382,35 +4201,35 @@ wotan_bayes_bayes_mvreg_model_get_coef_first :: proc "c" (h: ^Bayes_Bayes_Mvreg_
 	return ([^]i64)(raw_data(h.value.coef_first))
 }
 
-@(export, link_name = "wotan_bayes_bayes_mvreg_model_get_sigma_first")
-wotan_bayes_bayes_mvreg_model_get_sigma_first :: proc "c" (h: ^Bayes_Bayes_Mvreg_Model, ) -> i64 {
+@(export, link_name = "wotan_bayes_bayes_mvreg_model_result_get_sigma_first")
+wotan_bayes_bayes_mvreg_model_result_get_sigma_first :: proc "c" (h: ^Bayes_Bayes_Mvreg_Model_Result, ) -> i64 {
 	if h == nil {return 0}
 	return i64(h.value.sigma_first)
 }
 
 // -1 without residual correlations
-@(export, link_name = "wotan_bayes_bayes_mvreg_model_get_cor_first")
-wotan_bayes_bayes_mvreg_model_get_cor_first :: proc "c" (h: ^Bayes_Bayes_Mvreg_Model, ) -> i64 {
+@(export, link_name = "wotan_bayes_bayes_mvreg_model_result_get_cor_first")
+wotan_bayes_bayes_mvreg_model_result_get_cor_first :: proc "c" (h: ^Bayes_Bayes_Mvreg_Model_Result, ) -> i64 {
 	if h == nil {return 0}
 	return i64(h.value.cor_first)
 }
 
 // -1 for the Gaussian family
-@(export, link_name = "wotan_bayes_bayes_mvreg_model_get_nu_first")
-wotan_bayes_bayes_mvreg_model_get_nu_first :: proc "c" (h: ^Bayes_Bayes_Mvreg_Model, ) -> i64 {
+@(export, link_name = "wotan_bayes_bayes_mvreg_model_result_get_nu_first")
+wotan_bayes_bayes_mvreg_model_result_get_nu_first :: proc "c" (h: ^Bayes_Bayes_Mvreg_Model_Result, ) -> i64 {
 	if h == nil {return 0}
 	return i64(h.value.nu_first)
 }
 
 // The number of elements of terms.
-@(export, link_name = "wotan_bayes_bayes_mvreg_model_count_terms")
-wotan_bayes_bayes_mvreg_model_count_terms :: proc "c" (h: ^Bayes_Bayes_Mvreg_Model) -> i64 {
+@(export, link_name = "wotan_bayes_bayes_mvreg_model_result_count_terms")
+wotan_bayes_bayes_mvreg_model_result_count_terms :: proc "c" (h: ^Bayes_Bayes_Mvreg_Model_Result) -> i64 {
 	if h == nil {return 0}
 	return i64(len(h.value.terms))
 }
 
-@(export, link_name = "wotan_bayes_bayes_mvreg_model_get_terms_groups")
-wotan_bayes_bayes_mvreg_model_get_terms_groups :: proc "c" (h: ^Bayes_Bayes_Mvreg_Model, i: i64, out_len: ^i64) -> [^]i64 {
+@(export, link_name = "wotan_bayes_bayes_mvreg_model_result_get_terms_groups")
+wotan_bayes_bayes_mvreg_model_result_get_terms_groups :: proc "c" (h: ^Bayes_Bayes_Mvreg_Model_Result, i: i64, out_len: ^i64) -> [^]i64 {
 	if h == nil || i < 0 || i >= i64(len(h.value.terms)) {
 		if out_len != nil {out_len^ = 0}
 		return nil
@@ -3419,29 +4238,29 @@ wotan_bayes_bayes_mvreg_model_get_terms_groups :: proc "c" (h: ^Bayes_Bayes_Mvre
 	return ([^]i64)(raw_data(h.value.terms[i].groups))
 }
 
-@(export, link_name = "wotan_bayes_bayes_mvreg_model_get_terms_n_groups")
-wotan_bayes_bayes_mvreg_model_get_terms_n_groups :: proc "c" (h: ^Bayes_Bayes_Mvreg_Model, i: i64, ) -> i64 {
+@(export, link_name = "wotan_bayes_bayes_mvreg_model_result_get_terms_n_groups")
+wotan_bayes_bayes_mvreg_model_result_get_terms_n_groups :: proc "c" (h: ^Bayes_Bayes_Mvreg_Model_Result, i: i64, ) -> i64 {
 	if h == nil || i < 0 || i >= i64(len(h.value.terms)) {return 0}
 	return i64(h.value.terms[i].n_groups)
 }
 
 // coefficients per group
-@(export, link_name = "wotan_bayes_bayes_mvreg_model_get_terms_d")
-wotan_bayes_bayes_mvreg_model_get_terms_d :: proc "c" (h: ^Bayes_Bayes_Mvreg_Model, i: i64, ) -> i64 {
+@(export, link_name = "wotan_bayes_bayes_mvreg_model_result_get_terms_d")
+wotan_bayes_bayes_mvreg_model_result_get_terms_d :: proc "c" (h: ^Bayes_Bayes_Mvreg_Model_Result, i: i64, ) -> i64 {
 	if h == nil || i < 0 || i >= i64(len(h.value.terms)) {return 0}
 	return i64(h.value.terms[i].d)
 }
 
 // its first parameter: d log τ, d(d-1)/2 correlation parameters, G d values z (group-major)
-@(export, link_name = "wotan_bayes_bayes_mvreg_model_get_terms_first")
-wotan_bayes_bayes_mvreg_model_get_terms_first :: proc "c" (h: ^Bayes_Bayes_Mvreg_Model, i: i64, ) -> i64 {
+@(export, link_name = "wotan_bayes_bayes_mvreg_model_result_get_terms_first")
+wotan_bayes_bayes_mvreg_model_result_get_terms_first :: proc "c" (h: ^Bayes_Bayes_Mvreg_Model_Result, i: i64, ) -> i64 {
 	if h == nil || i < 0 || i >= i64(len(h.value.terms)) {return 0}
 	return i64(h.value.terms[i].first)
 }
 
 // per coefficient: the response it enters
-@(export, link_name = "wotan_bayes_bayes_mvreg_model_get_terms_response")
-wotan_bayes_bayes_mvreg_model_get_terms_response :: proc "c" (h: ^Bayes_Bayes_Mvreg_Model, i: i64, out_len: ^i64) -> [^]i64 {
+@(export, link_name = "wotan_bayes_bayes_mvreg_model_result_get_terms_response")
+wotan_bayes_bayes_mvreg_model_result_get_terms_response :: proc "c" (h: ^Bayes_Bayes_Mvreg_Model_Result, i: i64, out_len: ^i64) -> [^]i64 {
 	if h == nil || i < 0 || i >= i64(len(h.value.terms)) {
 		if out_len != nil {out_len^ = 0}
 		return nil
@@ -3451,8 +4270,8 @@ wotan_bayes_bayes_mvreg_model_get_terms_response :: proc "c" (h: ^Bayes_Bayes_Mv
 }
 
 // per coefficient: -1 for the intercept, else the predictor column
-@(export, link_name = "wotan_bayes_bayes_mvreg_model_get_terms_column")
-wotan_bayes_bayes_mvreg_model_get_terms_column :: proc "c" (h: ^Bayes_Bayes_Mvreg_Model, i: i64, out_len: ^i64) -> [^]i64 {
+@(export, link_name = "wotan_bayes_bayes_mvreg_model_result_get_terms_column")
+wotan_bayes_bayes_mvreg_model_result_get_terms_column :: proc "c" (h: ^Bayes_Bayes_Mvreg_Model_Result, i: i64, out_len: ^i64) -> [^]i64 {
 	if h == nil || i < 0 || i >= i64(len(h.value.terms)) {
 		if out_len != nil {out_len^ = 0}
 		return nil
@@ -3462,21 +4281,21 @@ wotan_bayes_bayes_mvreg_model_get_terms_column :: proc "c" (h: ^Bayes_Bayes_Mvre
 }
 
 // the term of options it comes from (separate terms give one per response)
-@(export, link_name = "wotan_bayes_bayes_mvreg_model_get_terms_user_term")
-wotan_bayes_bayes_mvreg_model_get_terms_user_term :: proc "c" (h: ^Bayes_Bayes_Mvreg_Model, i: i64, ) -> i64 {
+@(export, link_name = "wotan_bayes_bayes_mvreg_model_result_get_terms_user_term")
+wotan_bayes_bayes_mvreg_model_result_get_terms_user_term :: proc "c" (h: ^Bayes_Bayes_Mvreg_Model_Result, i: i64, ) -> i64 {
 	if h == nil || i < 0 || i >= i64(len(h.value.terms)) {return 0}
 	return i64(h.value.terms[i].user_term)
 }
 
-@(export, link_name = "wotan_bayes_bayes_mvreg_model_get_n_user_terms")
-wotan_bayes_bayes_mvreg_model_get_n_user_terms :: proc "c" (h: ^Bayes_Bayes_Mvreg_Model, ) -> i64 {
+@(export, link_name = "wotan_bayes_bayes_mvreg_model_result_get_n_user_terms")
+wotan_bayes_bayes_mvreg_model_result_get_n_user_terms :: proc "c" (h: ^Bayes_Bayes_Mvreg_Model_Result, ) -> i64 {
 	if h == nil {return 0}
 	return i64(h.value.n_user_terms)
 }
 
 // per row: its pattern of observed responses
-@(export, link_name = "wotan_bayes_bayes_mvreg_model_get_pattern")
-wotan_bayes_bayes_mvreg_model_get_pattern :: proc "c" (h: ^Bayes_Bayes_Mvreg_Model, out_len: ^i64) -> [^]i64 {
+@(export, link_name = "wotan_bayes_bayes_mvreg_model_result_get_pattern")
+wotan_bayes_bayes_mvreg_model_result_get_pattern :: proc "c" (h: ^Bayes_Bayes_Mvreg_Model_Result, out_len: ^i64) -> [^]i64 {
 	if h == nil {
 		if out_len != nil {out_len^ = 0}
 		return nil
@@ -3486,8 +4305,8 @@ wotan_bayes_bayes_mvreg_model_get_pattern :: proc "c" (h: ^Bayes_Bayes_Mvreg_Mod
 }
 
 // per pattern: its number of rows
-@(export, link_name = "wotan_bayes_bayes_mvreg_model_get_pattern_rows")
-wotan_bayes_bayes_mvreg_model_get_pattern_rows :: proc "c" (h: ^Bayes_Bayes_Mvreg_Model, out_len: ^i64) -> [^]i64 {
+@(export, link_name = "wotan_bayes_bayes_mvreg_model_result_get_pattern_rows")
+wotan_bayes_bayes_mvreg_model_result_get_pattern_rows :: proc "c" (h: ^Bayes_Bayes_Mvreg_Model_Result, out_len: ^i64) -> [^]i64 {
 	if h == nil {
 		if out_len != nil {out_len^ = 0}
 		return nil
@@ -3497,85 +4316,85 @@ wotan_bayes_bayes_mvreg_model_get_pattern_rows :: proc "c" (h: ^Bayes_Bayes_Mvre
 }
 
 // observed values
-@(export, link_name = "wotan_bayes_bayes_mvreg_model_get_n_obs")
-wotan_bayes_bayes_mvreg_model_get_n_obs :: proc "c" (h: ^Bayes_Bayes_Mvreg_Model, ) -> i64 {
+@(export, link_name = "wotan_bayes_bayes_mvreg_model_result_get_n_obs")
+wotan_bayes_bayes_mvreg_model_result_get_n_obs :: proc "c" (h: ^Bayes_Bayes_Mvreg_Model_Result, ) -> i64 {
 	if h == nil {return 0}
 	return i64(h.value.n_obs)
 }
 
 // every slope (Default: N(0, slope_scale²))
-@(export, link_name = "wotan_bayes_bayes_mvreg_model_get_prior")
-wotan_bayes_bayes_mvreg_model_get_prior :: proc "c" (h: ^Bayes_Bayes_Mvreg_Model, out: ^Bayes_Coef_Prior) -> Status {
+@(export, link_name = "wotan_bayes_bayes_mvreg_model_result_get_prior")
+wotan_bayes_bayes_mvreg_model_result_get_prior :: proc "c" (h: ^Bayes_Bayes_Mvreg_Model_Result, out: ^Bayes_Coef_Prior) -> Status {
 	context = runtime.default_context()
-	if h == nil || out == nil {return _fail(.Invalid_Argument, "wotan_bayes_bayes_mvreg_model_get_prior: invalid handle, index or output")}
+	if h == nil || out == nil {return _fail(.Invalid_Argument, "wotan_bayes_bayes_mvreg_model_result_get_prior: invalid handle, index or output")}
 	out^ = _bayes_coef_prior(h.value.prior)
 	return .Ok
 }
 
 // The number of elements of prior_intercept.
-@(export, link_name = "wotan_bayes_bayes_mvreg_model_count_prior_intercept")
-wotan_bayes_bayes_mvreg_model_count_prior_intercept :: proc "c" (h: ^Bayes_Bayes_Mvreg_Model) -> i64 {
+@(export, link_name = "wotan_bayes_bayes_mvreg_model_result_count_prior_intercept")
+wotan_bayes_bayes_mvreg_model_result_count_prior_intercept :: proc "c" (h: ^Bayes_Bayes_Mvreg_Model_Result) -> i64 {
 	if h == nil {return 0}
 	return i64(len(h.value.prior_intercept))
 }
 
 // per response, resolved
-@(export, link_name = "wotan_bayes_bayes_mvreg_model_get_prior_intercept")
-wotan_bayes_bayes_mvreg_model_get_prior_intercept :: proc "c" (h: ^Bayes_Bayes_Mvreg_Model, i: i64, out: ^Bayes_Coef_Prior) -> Status {
+@(export, link_name = "wotan_bayes_bayes_mvreg_model_result_get_prior_intercept")
+wotan_bayes_bayes_mvreg_model_result_get_prior_intercept :: proc "c" (h: ^Bayes_Bayes_Mvreg_Model_Result, i: i64, out: ^Bayes_Coef_Prior) -> Status {
 	context = runtime.default_context()
-	if h == nil || out == nil || i < 0 || i >= i64(len(h.value.prior_intercept)) {return _fail(.Invalid_Argument, "wotan_bayes_bayes_mvreg_model_get_prior_intercept: invalid handle, index or output")}
+	if h == nil || out == nil || i < 0 || i >= i64(len(h.value.prior_intercept)) {return _fail(.Invalid_Argument, "wotan_bayes_bayes_mvreg_model_result_get_prior_intercept: invalid handle, index or output")}
 	out^ = _bayes_coef_prior(h.value.prior_intercept[i])
 	return .Ok
 }
 
 // The number of elements of prior_sigma.
-@(export, link_name = "wotan_bayes_bayes_mvreg_model_count_prior_sigma")
-wotan_bayes_bayes_mvreg_model_count_prior_sigma :: proc "c" (h: ^Bayes_Bayes_Mvreg_Model) -> i64 {
+@(export, link_name = "wotan_bayes_bayes_mvreg_model_result_count_prior_sigma")
+wotan_bayes_bayes_mvreg_model_result_count_prior_sigma :: proc "c" (h: ^Bayes_Bayes_Mvreg_Model_Result) -> i64 {
 	if h == nil {return 0}
 	return i64(len(h.value.prior_sigma))
 }
 
 // per response, resolved
-@(export, link_name = "wotan_bayes_bayes_mvreg_model_get_prior_sigma")
-wotan_bayes_bayes_mvreg_model_get_prior_sigma :: proc "c" (h: ^Bayes_Bayes_Mvreg_Model, i: i64, out: ^Bayes_Scale_Prior) -> Status {
+@(export, link_name = "wotan_bayes_bayes_mvreg_model_result_get_prior_sigma")
+wotan_bayes_bayes_mvreg_model_result_get_prior_sigma :: proc "c" (h: ^Bayes_Bayes_Mvreg_Model_Result, i: i64, out: ^Bayes_Scale_Prior) -> Status {
 	context = runtime.default_context()
-	if h == nil || out == nil || i < 0 || i >= i64(len(h.value.prior_sigma)) {return _fail(.Invalid_Argument, "wotan_bayes_bayes_mvreg_model_get_prior_sigma: invalid handle, index or output")}
+	if h == nil || out == nil || i < 0 || i >= i64(len(h.value.prior_sigma)) {return _fail(.Invalid_Argument, "wotan_bayes_bayes_mvreg_model_result_get_prior_sigma: invalid handle, index or output")}
 	out^ = _bayes_scale_prior(h.value.prior_sigma[i])
 	return .Ok
 }
 
 // The number of elements of prior_tau.
-@(export, link_name = "wotan_bayes_bayes_mvreg_model_count_prior_tau")
-wotan_bayes_bayes_mvreg_model_count_prior_tau :: proc "c" (h: ^Bayes_Bayes_Mvreg_Model) -> i64 {
+@(export, link_name = "wotan_bayes_bayes_mvreg_model_result_count_prior_tau")
+wotan_bayes_bayes_mvreg_model_result_count_prior_tau :: proc "c" (h: ^Bayes_Bayes_Mvreg_Model_Result) -> i64 {
 	if h == nil {return 0}
 	return i64(len(h.value.prior_tau))
 }
 
 // per response, resolved
-@(export, link_name = "wotan_bayes_bayes_mvreg_model_get_prior_tau")
-wotan_bayes_bayes_mvreg_model_get_prior_tau :: proc "c" (h: ^Bayes_Bayes_Mvreg_Model, i: i64, out: ^Bayes_Scale_Prior) -> Status {
+@(export, link_name = "wotan_bayes_bayes_mvreg_model_result_get_prior_tau")
+wotan_bayes_bayes_mvreg_model_result_get_prior_tau :: proc "c" (h: ^Bayes_Bayes_Mvreg_Model_Result, i: i64, out: ^Bayes_Scale_Prior) -> Status {
 	context = runtime.default_context()
-	if h == nil || out == nil || i < 0 || i >= i64(len(h.value.prior_tau)) {return _fail(.Invalid_Argument, "wotan_bayes_bayes_mvreg_model_get_prior_tau: invalid handle, index or output")}
+	if h == nil || out == nil || i < 0 || i >= i64(len(h.value.prior_tau)) {return _fail(.Invalid_Argument, "wotan_bayes_bayes_mvreg_model_result_get_prior_tau: invalid handle, index or output")}
 	out^ = _bayes_scale_prior(h.value.prior_tau[i])
 	return .Ok
 }
 
-@(export, link_name = "wotan_bayes_bayes_mvreg_model_get_prior_df")
-wotan_bayes_bayes_mvreg_model_get_prior_df :: proc "c" (h: ^Bayes_Bayes_Mvreg_Model, out: ^Bayes_Scale_Prior) -> Status {
+@(export, link_name = "wotan_bayes_bayes_mvreg_model_result_get_prior_df")
+wotan_bayes_bayes_mvreg_model_result_get_prior_df :: proc "c" (h: ^Bayes_Bayes_Mvreg_Model_Result, out: ^Bayes_Scale_Prior) -> Status {
 	context = runtime.default_context()
-	if h == nil || out == nil {return _fail(.Invalid_Argument, "wotan_bayes_bayes_mvreg_model_get_prior_df: invalid handle, index or output")}
+	if h == nil || out == nil {return _fail(.Invalid_Argument, "wotan_bayes_bayes_mvreg_model_result_get_prior_df: invalid handle, index or output")}
 	out^ = _bayes_scale_prior(h.value.prior_df)
 	return .Ok
 }
 
-@(export, link_name = "wotan_bayes_bayes_mvreg_model_get_lkj_rescor")
-wotan_bayes_bayes_mvreg_model_get_lkj_rescor :: proc "c" (h: ^Bayes_Bayes_Mvreg_Model, ) -> f64 {
+@(export, link_name = "wotan_bayes_bayes_mvreg_model_result_get_lkj_rescor")
+wotan_bayes_bayes_mvreg_model_result_get_lkj_rescor :: proc "c" (h: ^Bayes_Bayes_Mvreg_Model_Result, ) -> f64 {
 	if h == nil {return 0}
 	return h.value.lkj_rescor
 }
 
-@(export, link_name = "wotan_bayes_bayes_mvreg_model_get_lkj")
-wotan_bayes_bayes_mvreg_model_get_lkj :: proc "c" (h: ^Bayes_Bayes_Mvreg_Model, ) -> f64 {
+@(export, link_name = "wotan_bayes_bayes_mvreg_model_result_get_lkj")
+wotan_bayes_bayes_mvreg_model_result_get_lkj :: proc "c" (h: ^Bayes_Bayes_Mvreg_Model_Result, ) -> f64 {
 	if h == nil {return 0}
 	return h.value.lkj
 }
@@ -3590,14 +4409,14 @@ wotan_bayes_bayes_mvreg_model_get_lkj :: proc "c" (h: ^Bayes_Bayes_Mvreg_Model, 
 // - ν (nu_index: Student t);
 // - per group-level term (terms): its τ, correlations and effects u_g.
 // An index is -1 when absent. Free with bayes_mvreg_destroy.
-// A handle: read it with the wotan_bayes_bayes_mvreg_get_... functions, free it with wotan_bayes_bayes_mvreg_free.
-Bayes_Bayes_Mvreg :: struct {
+// A handle: read it with the wotan_bayes_bayes_mvreg_result_get_... functions, free it with wotan_bayes_bayes_mvreg_result_free.
+Bayes_Bayes_Mvreg_Result :: struct {
 	value: w_bayes.Bayes_Mvreg,
 }
 
 // Frees the handle (NULL is ignored).
-@(export, link_name = "wotan_bayes_bayes_mvreg_free")
-wotan_bayes_bayes_mvreg_free :: proc "c" (h: ^Bayes_Bayes_Mvreg) {
+@(export, link_name = "wotan_bayes_bayes_mvreg_result_free")
+wotan_bayes_bayes_mvreg_result_free :: proc "c" (h: ^Bayes_Bayes_Mvreg_Result) {
 	if h == nil {return}
 	context = runtime.default_context()
 	w_bayes.bayes_mvreg_destroy(&h.value)
@@ -3605,15 +4424,15 @@ wotan_bayes_bayes_mvreg_free :: proc "c" (h: ^Bayes_Bayes_Mvreg) {
 }
 
 // natural parameters per draw
-@(export, link_name = "wotan_bayes_bayes_mvreg_get_q")
-wotan_bayes_bayes_mvreg_get_q :: proc "c" (h: ^Bayes_Bayes_Mvreg, ) -> i64 {
+@(export, link_name = "wotan_bayes_bayes_mvreg_result_get_q")
+wotan_bayes_bayes_mvreg_result_get_q :: proc "c" (h: ^Bayes_Bayes_Mvreg_Result, ) -> i64 {
 	if h == nil {return 0}
 	return i64(h.value.q)
 }
 
 // [(c * n_draws + i) * q + j]
-@(export, link_name = "wotan_bayes_bayes_mvreg_get_draws")
-wotan_bayes_bayes_mvreg_get_draws :: proc "c" (h: ^Bayes_Bayes_Mvreg, out_len: ^i64) -> [^]f64 {
+@(export, link_name = "wotan_bayes_bayes_mvreg_result_get_draws")
+wotan_bayes_bayes_mvreg_result_get_draws :: proc "c" (h: ^Bayes_Bayes_Mvreg_Result, out_len: ^i64) -> [^]f64 {
 	if h == nil {
 		if out_len != nil {out_len^ = 0}
 		return nil
@@ -3623,24 +4442,24 @@ wotan_bayes_bayes_mvreg_get_draws :: proc "c" (h: ^Bayes_Bayes_Mvreg, out_len: ^
 }
 
 // The number of elements of summary.
-@(export, link_name = "wotan_bayes_bayes_mvreg_count_summary")
-wotan_bayes_bayes_mvreg_count_summary :: proc "c" (h: ^Bayes_Bayes_Mvreg) -> i64 {
+@(export, link_name = "wotan_bayes_bayes_mvreg_result_count_summary")
+wotan_bayes_bayes_mvreg_result_count_summary :: proc "c" (h: ^Bayes_Bayes_Mvreg_Result) -> i64 {
 	if h == nil {return 0}
 	return i64(len(h.value.summary))
 }
 
 // per natural parameter
-@(export, link_name = "wotan_bayes_bayes_mvreg_get_summary")
-wotan_bayes_bayes_mvreg_get_summary :: proc "c" (h: ^Bayes_Bayes_Mvreg, i: i64, out: ^Bayes_Chain_Summary) -> Status {
+@(export, link_name = "wotan_bayes_bayes_mvreg_result_get_summary")
+wotan_bayes_bayes_mvreg_result_get_summary :: proc "c" (h: ^Bayes_Bayes_Mvreg_Result, i: i64, out: ^Bayes_Chain_Summary) -> Status {
 	context = runtime.default_context()
-	if h == nil || out == nil || i < 0 || i >= i64(len(h.value.summary)) {return _fail(.Invalid_Argument, "wotan_bayes_bayes_mvreg_get_summary: invalid handle, index or output")}
+	if h == nil || out == nil || i < 0 || i >= i64(len(h.value.summary)) {return _fail(.Invalid_Argument, "wotan_bayes_bayes_mvreg_result_get_summary: invalid handle, index or output")}
 	out^ = _bayes_chain_summary(h.value.summary[i])
 	return .Ok
 }
 
 // S x n: every row's log density of its observed responses (given the group effects), for loo and waic
-@(export, link_name = "wotan_bayes_bayes_mvreg_get_log_lik")
-wotan_bayes_bayes_mvreg_get_log_lik :: proc "c" (h: ^Bayes_Bayes_Mvreg, out_len: ^i64) -> [^]f64 {
+@(export, link_name = "wotan_bayes_bayes_mvreg_result_get_log_lik")
+wotan_bayes_bayes_mvreg_result_get_log_lik :: proc "c" (h: ^Bayes_Bayes_Mvreg_Result, out_len: ^i64) -> [^]f64 {
 	if h == nil {
 		if out_len != nil {out_len^ = 0}
 		return nil
@@ -3649,8 +4468,8 @@ wotan_bayes_bayes_mvreg_get_log_lik :: proc "c" (h: ^Bayes_Bayes_Mvreg, out_len:
 	return ([^]f64)(raw_data(h.value.log_lik))
 }
 
-@(export, link_name = "wotan_bayes_bayes_mvreg_get_coef_index")
-wotan_bayes_bayes_mvreg_get_coef_index :: proc "c" (h: ^Bayes_Bayes_Mvreg, out_len: ^i64) -> [^]i64 {
+@(export, link_name = "wotan_bayes_bayes_mvreg_result_get_coef_index")
+wotan_bayes_bayes_mvreg_result_get_coef_index :: proc "c" (h: ^Bayes_Bayes_Mvreg_Result, out_len: ^i64) -> [^]i64 {
 	if h == nil {
 		if out_len != nil {out_len^ = 0}
 		return nil
@@ -3659,66 +4478,66 @@ wotan_bayes_bayes_mvreg_get_coef_index :: proc "c" (h: ^Bayes_Bayes_Mvreg, out_l
 	return ([^]i64)(raw_data(h.value.coef_index))
 }
 
-@(export, link_name = "wotan_bayes_bayes_mvreg_get_sigma_index")
-wotan_bayes_bayes_mvreg_get_sigma_index :: proc "c" (h: ^Bayes_Bayes_Mvreg, ) -> i64 {
+@(export, link_name = "wotan_bayes_bayes_mvreg_result_get_sigma_index")
+wotan_bayes_bayes_mvreg_result_get_sigma_index :: proc "c" (h: ^Bayes_Bayes_Mvreg_Result, ) -> i64 {
 	if h == nil {return 0}
 	return i64(h.value.sigma_index)
 }
 
-@(export, link_name = "wotan_bayes_bayes_mvreg_get_rescor_index")
-wotan_bayes_bayes_mvreg_get_rescor_index :: proc "c" (h: ^Bayes_Bayes_Mvreg, ) -> i64 {
+@(export, link_name = "wotan_bayes_bayes_mvreg_result_get_rescor_index")
+wotan_bayes_bayes_mvreg_result_get_rescor_index :: proc "c" (h: ^Bayes_Bayes_Mvreg_Result, ) -> i64 {
 	if h == nil {return 0}
 	return i64(h.value.rescor_index)
 }
 
-@(export, link_name = "wotan_bayes_bayes_mvreg_get_nu_index")
-wotan_bayes_bayes_mvreg_get_nu_index :: proc "c" (h: ^Bayes_Bayes_Mvreg, ) -> i64 {
+@(export, link_name = "wotan_bayes_bayes_mvreg_result_get_nu_index")
+wotan_bayes_bayes_mvreg_result_get_nu_index :: proc "c" (h: ^Bayes_Bayes_Mvreg_Result, ) -> i64 {
 	if h == nil {return 0}
 	return i64(h.value.nu_index)
 }
 
 // The number of elements of terms.
-@(export, link_name = "wotan_bayes_bayes_mvreg_count_terms")
-wotan_bayes_bayes_mvreg_count_terms :: proc "c" (h: ^Bayes_Bayes_Mvreg) -> i64 {
+@(export, link_name = "wotan_bayes_bayes_mvreg_result_count_terms")
+wotan_bayes_bayes_mvreg_result_count_terms :: proc "c" (h: ^Bayes_Bayes_Mvreg_Result) -> i64 {
 	if h == nil {return 0}
 	return i64(len(h.value.terms))
 }
 
 // d standard deviations
-@(export, link_name = "wotan_bayes_bayes_mvreg_get_terms_tau")
-wotan_bayes_bayes_mvreg_get_terms_tau :: proc "c" (h: ^Bayes_Bayes_Mvreg, i: i64, ) -> i64 {
+@(export, link_name = "wotan_bayes_bayes_mvreg_result_get_terms_tau")
+wotan_bayes_bayes_mvreg_result_get_terms_tau :: proc "c" (h: ^Bayes_Bayes_Mvreg_Result, i: i64, ) -> i64 {
 	if h == nil || i < 0 || i >= i64(len(h.value.terms)) {return 0}
 	return i64(h.value.terms[i].tau)
 }
 
 // d(d-1)/2 correlations, (1,0), (2,0), (2,1), ...; -1 for d = 1
-@(export, link_name = "wotan_bayes_bayes_mvreg_get_terms_cor")
-wotan_bayes_bayes_mvreg_get_terms_cor :: proc "c" (h: ^Bayes_Bayes_Mvreg, i: i64, ) -> i64 {
+@(export, link_name = "wotan_bayes_bayes_mvreg_result_get_terms_cor")
+wotan_bayes_bayes_mvreg_result_get_terms_cor :: proc "c" (h: ^Bayes_Bayes_Mvreg_Result, i: i64, ) -> i64 {
 	if h == nil || i < 0 || i >= i64(len(h.value.terms)) {return 0}
 	return i64(h.value.terms[i].cor)
 }
 
 // G x d effects, group-major: u[g * d + a]
-@(export, link_name = "wotan_bayes_bayes_mvreg_get_terms_u")
-wotan_bayes_bayes_mvreg_get_terms_u :: proc "c" (h: ^Bayes_Bayes_Mvreg, i: i64, ) -> i64 {
+@(export, link_name = "wotan_bayes_bayes_mvreg_result_get_terms_u")
+wotan_bayes_bayes_mvreg_result_get_terms_u :: proc "c" (h: ^Bayes_Bayes_Mvreg_Result, i: i64, ) -> i64 {
 	if h == nil || i < 0 || i >= i64(len(h.value.terms)) {return 0}
 	return i64(h.value.terms[i].u)
 }
 
-@(export, link_name = "wotan_bayes_bayes_mvreg_get_terms_d")
-wotan_bayes_bayes_mvreg_get_terms_d :: proc "c" (h: ^Bayes_Bayes_Mvreg, i: i64, ) -> i64 {
+@(export, link_name = "wotan_bayes_bayes_mvreg_result_get_terms_d")
+wotan_bayes_bayes_mvreg_result_get_terms_d :: proc "c" (h: ^Bayes_Bayes_Mvreg_Result, i: i64, ) -> i64 {
 	if h == nil || i < 0 || i >= i64(len(h.value.terms)) {return 0}
 	return i64(h.value.terms[i].d)
 }
 
-@(export, link_name = "wotan_bayes_bayes_mvreg_get_terms_n_groups")
-wotan_bayes_bayes_mvreg_get_terms_n_groups :: proc "c" (h: ^Bayes_Bayes_Mvreg, i: i64, ) -> i64 {
+@(export, link_name = "wotan_bayes_bayes_mvreg_result_get_terms_n_groups")
+wotan_bayes_bayes_mvreg_result_get_terms_n_groups :: proc "c" (h: ^Bayes_Bayes_Mvreg_Result, i: i64, ) -> i64 {
 	if h == nil || i < 0 || i >= i64(len(h.value.terms)) {return 0}
 	return i64(h.value.terms[i].n_groups)
 }
 
-@(export, link_name = "wotan_bayes_bayes_mvreg_get_terms_user_term")
-wotan_bayes_bayes_mvreg_get_terms_user_term :: proc "c" (h: ^Bayes_Bayes_Mvreg, i: i64, ) -> i64 {
+@(export, link_name = "wotan_bayes_bayes_mvreg_result_get_terms_user_term")
+wotan_bayes_bayes_mvreg_result_get_terms_user_term :: proc "c" (h: ^Bayes_Bayes_Mvreg_Result, i: i64, ) -> i64 {
 	if h == nil || i < 0 || i >= i64(len(h.value.terms)) {return 0}
 	return i64(h.value.terms[i].user_term)
 }
@@ -3954,14 +4773,14 @@ wotan_bayes_glm_new_data_get_aux_x :: proc "c" (h: ^Bayes_Glm_New_Data, out_len:
 	return ([^]f64)(raw_data(h.value.aux_x))
 }
 
-// A handle: read it with the wotan_bayes_param_layout_get_... functions, free it with wotan_bayes_param_layout_free.
-Bayes_Param_Layout :: struct {
+// A handle: read it with the wotan_bayes_param_layout_result_get_... functions, free it with wotan_bayes_param_layout_result_free.
+Bayes_Param_Layout_Result :: struct {
 	value: w_bayes.Param_Layout,
 }
 
 // Frees the handle (NULL is ignored).
-@(export, link_name = "wotan_bayes_param_layout_free")
-wotan_bayes_param_layout_free :: proc "c" (h: ^Bayes_Param_Layout) {
+@(export, link_name = "wotan_bayes_param_layout_result_free")
+wotan_bayes_param_layout_result_free :: proc "c" (h: ^Bayes_Param_Layout_Result) {
 	if h == nil {return}
 	context = runtime.default_context()
 	w_bayes.param_layout_destroy(&h.value)
@@ -3969,14 +4788,14 @@ wotan_bayes_param_layout_free :: proc "c" (h: ^Bayes_Param_Layout) {
 }
 
 // unconstrained values: the sampler's dim
-@(export, link_name = "wotan_bayes_param_layout_get_dim")
-wotan_bayes_param_layout_get_dim :: proc "c" (h: ^Bayes_Param_Layout, ) -> i64 {
+@(export, link_name = "wotan_bayes_param_layout_result_get_dim")
+wotan_bayes_param_layout_result_get_dim :: proc "c" (h: ^Bayes_Param_Layout_Result, ) -> i64 {
 	if h == nil {return 0}
 	return i64(h.value.dim)
 }
 
-@(export, link_name = "wotan_bayes_param_layout_get_n_values")
-wotan_bayes_param_layout_get_n_values :: proc "c" (h: ^Bayes_Param_Layout, ) -> i64 {
+@(export, link_name = "wotan_bayes_param_layout_result_get_n_values")
+wotan_bayes_param_layout_result_get_n_values :: proc "c" (h: ^Bayes_Param_Layout_Result, ) -> i64 {
 	if h == nil {return 0}
 	return i64(h.value.n_values)
 }
@@ -4103,17 +4922,45 @@ wotan_bayes_lbfgs_normal_result_get_qraux :: proc "c" (h: ^Bayes_Lbfgs_Normal_Re
 	return ([^]f64)(raw_data(h.value.qraux))
 }
 
+// The model of y. ok = false for p, q or d negative, values not finite, a
+// differenced series shorter than p + q + 2 or constant, or invalid priors.
+//
+// Wraps bayes.bayes_arma_model. options NULL = defaults.
+@(export, link_name = "wotan_bayes_bayes_arma_model")
+wotan_bayes_bayes_arma_model :: proc "c" (
+	y: [^]f64,
+	y_len: i64,
+	p: i64,
+	q: i64,
+	options: ^Bayes_Arma_Options,
+	out_m: ^^Bayes_Bayes_Arma_Model_Result,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_m == nil {return _fail(.Invalid_Argument, "wotan_bayes_bayes_arma_model: out_m is NULL")}
+	out_m^ = nil
+	a_y, a_y_ok := _slice(y, y_len)
+	if !a_y_ok {return _fail(.Invalid_Argument, "wotan_bayes_bayes_arma_model: y is NULL or its length is negative")}
+	a_options, a_options_msg := _bayes_arma_options_in(options)
+	if a_options_msg != "" {return _fail_in(.Invalid_Argument, "wotan_bayes_bayes_arma_model", a_options_msg)}
+	res_m, res_ok := w_bayes.bayes_arma_model(y = a_y, p = int(p), q = int(q), options = a_options)
+	if !res_ok {return _fail(.Failed, "wotan_bayes_bayes_arma_model: the input is not valid for bayes.bayes_arma_model")}
+	out_m^ = new_clone(Bayes_Bayes_Arma_Model_Result{res_m})
+	return .Ok
+}
+
 // The exact log likelihood of the model at its unconstrained parameters x
 //
 // Wraps bayes.bayes_arma_log_likelihood.
 @(export, link_name = "wotan_bayes_bayes_arma_log_likelihood")
 wotan_bayes_bayes_arma_log_likelihood :: proc "c" (
-	m: ^Bayes_Bayes_Arma_Model,
+	m: ^Bayes_Bayes_Arma_Model_Result,
 	x: [^]f64,
 	x_len: i64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_bayes_bayes_arma_log_likelihood: out_result is NULL")}
@@ -4125,6 +4972,35 @@ wotan_bayes_bayes_arma_log_likelihood :: proc "c" (
 	return .Ok
 }
 
+// Fits the ARIMA(p, d, q) model of y by NUTS (options.sample; chains start
+// at the mean, the series' sd and zero partial autocorrelations). ok =
+// false for invalid input (bayes_arma_model) or when sampling fails.
+//
+// Wraps bayes.bayes_arma. options NULL = defaults.
+@(export, link_name = "wotan_bayes_bayes_arma")
+wotan_bayes_bayes_arma :: proc "c" (
+	y: [^]f64,
+	y_len: i64,
+	p: i64,
+	q: i64,
+	options: ^Bayes_Arma_Options,
+	out_fit: ^^Bayes_Bayes_Arma_Result,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_fit == nil {return _fail(.Invalid_Argument, "wotan_bayes_bayes_arma: out_fit is NULL")}
+	out_fit^ = nil
+	a_y, a_y_ok := _slice(y, y_len)
+	if !a_y_ok {return _fail(.Invalid_Argument, "wotan_bayes_bayes_arma: y is NULL or its length is negative")}
+	a_options, a_options_msg := _bayes_arma_options_in(options)
+	if a_options_msg != "" {return _fail_in(.Invalid_Argument, "wotan_bayes_bayes_arma", a_options_msg)}
+	res_fit, res_ok := w_bayes.bayes_arma(y = a_y, p = int(p), q = int(q), options = a_options)
+	if !res_ok {return _fail(.Failed, "wotan_bayes_bayes_arma: the input is not valid for bayes.bayes_arma")}
+	out_fit^ = new_clone(Bayes_Bayes_Arma_Result{res_fit})
+	return .Ok
+}
+
 // Draws from the posterior predictive distribution of the next h values
 // of the original series y (undifferenced): S x h, row-major. Per draw,
 // the filtered state after the last observation is drawn and the model
@@ -4133,11 +5009,11 @@ wotan_bayes_bayes_arma_log_likelihood :: proc "c" (
 // Wraps bayes.bayes_arma_forecast.
 @(export, link_name = "wotan_bayes_bayes_arma_forecast")
 wotan_bayes_bayes_arma_forecast :: proc "c" (
-	fit: ^Bayes_Bayes_Arma,
+	fit: ^Bayes_Bayes_Arma_Result,
 	h: i64,
 	out_result: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_bayes_bayes_arma_forecast: out_result is NULL")}
@@ -4145,6 +5021,132 @@ wotan_bayes_bayes_arma_forecast :: proc "c" (
 	if fit == nil {return _fail(.Invalid_Argument, "wotan_bayes_bayes_arma_forecast: fit is NULL")}
 	res_result := w_bayes.bayes_arma_forecast(fit = &fit.value, h = int(h))
 	out_result^ = new_clone(Array_F64{res_result})
+	return .Ok
+}
+
+// The JZS Bayes factor of a t statistic: one-sample (or paired) with n1
+// observations when n2 = 0, otherwise two-sample with pooled variance. The
+// alternative puts a Cauchy(0, r) prior on δ, the mean (difference) over
+// the standard deviation, restricted to [lo, hi]: lo = 0 tests for a
+// positive effect, hi = 0 for a negative one. The null is δ = 0. With the
+// whole line this is one integral over g (δ | g ~ N(0, g r²), g inverse
+// gamma), otherwise one over δ of the noncentral t density; both give
+// BayesFactor's ttest.tstat. False for t not finite, n1 + n2 < 3 (a
+// one-sample test needs 2), r ≤ 0 or an empty interval.
+//
+// Wraps bayes.ttest_bf_t. Defaults in Odin: n2 = 0, r = 0.70710678118654757, lo = -INFINITY, hi = INFINITY.
+@(export, link_name = "wotan_bayes_ttest_bf_t")
+wotan_bayes_ttest_bf_t :: proc "c" (
+	t: f64,
+	n1: i64,
+	n2: i64,
+	r: f64,
+	lo: f64,
+	hi: f64,
+	out_log_bf: ^f64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_log_bf == nil {return _fail(.Invalid_Argument, "wotan_bayes_ttest_bf_t: out_log_bf is NULL")}
+	res_log_bf, res_ok := w_bayes.ttest_bf_t(t = t, n1 = int(n1), n2 = int(n2), r = r, lo = lo, hi = hi)
+	if !res_ok {return _fail(.Failed, "wotan_bayes_ttest_bf_t: the input is not valid for bayes.ttest_bf_t")}
+	out_log_bf^ = res_log_bf
+	return .Ok
+}
+
+// The JZS Bayes factor from data: one-sample of x against mean mu (y nil),
+// paired (the differences x - y against mu) or two-sample with pooled
+// variance (the mean difference x̄ - ȳ against mu). r, lo and hi as in
+// ttest_bf_t. False for too few values, values not finite, unequal lengths
+// when paired, or no variation.
+//
+// Wraps bayes.ttest_bf. Defaults in Odin: paired = 0, mu = 0.0, r = 0.70710678118654757, lo = -INFINITY, hi = INFINITY.
+@(export, link_name = "wotan_bayes_ttest_bf")
+wotan_bayes_ttest_bf :: proc "c" (
+	x: [^]f64,
+	x_len: i64,
+	y: [^]f64,
+	y_len: i64,
+	paired: i32,
+	mu: f64,
+	r: f64,
+	lo: f64,
+	hi: f64,
+	out_log_bf: ^f64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_log_bf == nil {return _fail(.Invalid_Argument, "wotan_bayes_ttest_bf: out_log_bf is NULL")}
+	a_x, a_x_ok := _slice(x, x_len)
+	if !a_x_ok {return _fail(.Invalid_Argument, "wotan_bayes_ttest_bf: x is NULL or its length is negative")}
+	a_y, a_y_ok := _slice(y, y_len)
+	if !a_y_ok {return _fail(.Invalid_Argument, "wotan_bayes_ttest_bf: y is NULL or its length is negative")}
+	res_log_bf, res_ok := w_bayes.ttest_bf(x = a_x, y = a_y, paired = paired != 0, mu = mu, r = r, lo = lo, hi = hi)
+	if !res_ok {return _fail(.Failed, "wotan_bayes_ttest_bf: the input is not valid for bayes.ttest_bf")}
+	out_log_bf^ = res_log_bf
+	return .Ok
+}
+
+// The Bayes factor for Pearson's correlation r of n pairs from a bivariate
+// normal: the alternative gives ρ a stretched beta prior, (ρ + 1)/2 ~
+// Beta(1/kappa, 1/kappa) (kappa = 1 is uniform; smaller values concentrate
+// on small correlations), restricted to [lo, hi]; the null is ρ = 0. The
+// likelihood is the exact sampling density of r. With the whole range this
+// is Ly, Verhagen and Wagenmakers' closed form (BayesFactor's
+// correlationBF), otherwise an integral over ρ (BayesFactor integrates
+// Jeffreys' approximation of the likelihood there, which differs in the
+// third or fourth digit). False for n < 3, |r| ≥ 1, kappa ≤ 0 or an empty
+// interval.
+//
+// Wraps bayes.correlation_bf_r. Defaults in Odin: kappa = 0.33333333333333331, lo = -1.0, hi = 1.0.
+@(export, link_name = "wotan_bayes_correlation_bf_r")
+wotan_bayes_correlation_bf_r :: proc "c" (
+	r: f64,
+	n: i64,
+	kappa: f64,
+	lo: f64,
+	hi: f64,
+	out_log_bf: ^f64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_log_bf == nil {return _fail(.Invalid_Argument, "wotan_bayes_correlation_bf_r: out_log_bf is NULL")}
+	res_log_bf, res_ok := w_bayes.correlation_bf_r(r = r, n = int(n), kappa = kappa, lo = lo, hi = hi)
+	if !res_ok {return _fail(.Failed, "wotan_bayes_correlation_bf_r: the input is not valid for bayes.correlation_bf_r")}
+	out_log_bf^ = res_log_bf
+	return .Ok
+}
+
+// The correlation Bayes factor of the pairs (x[i], y[i]); see
+// correlation_bf_r. False for fewer than 3 pairs, unequal lengths, values
+// not finite or a constant x or y.
+//
+// Wraps bayes.correlation_bf. Defaults in Odin: kappa = 0.33333333333333331, lo = -1.0, hi = 1.0.
+@(export, link_name = "wotan_bayes_correlation_bf")
+wotan_bayes_correlation_bf :: proc "c" (
+	x: [^]f64,
+	x_len: i64,
+	y: [^]f64,
+	y_len: i64,
+	kappa: f64,
+	lo: f64,
+	hi: f64,
+	out_log_bf: ^f64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_log_bf == nil {return _fail(.Invalid_Argument, "wotan_bayes_correlation_bf: out_log_bf is NULL")}
+	a_x, a_x_ok := _slice(x, x_len)
+	if !a_x_ok {return _fail(.Invalid_Argument, "wotan_bayes_correlation_bf: x is NULL or its length is negative")}
+	a_y, a_y_ok := _slice(y, y_len)
+	if !a_y_ok {return _fail(.Invalid_Argument, "wotan_bayes_correlation_bf: y is NULL or its length is negative")}
+	res_log_bf, res_ok := w_bayes.correlation_bf(x = a_x, y = a_y, kappa = kappa, lo = lo, hi = hi)
+	if !res_ok {return _fail(.Failed, "wotan_bayes_correlation_bf: the input is not valid for bayes.correlation_bf")}
+	out_log_bf^ = res_log_bf
 	return .Ok
 }
 
@@ -4165,7 +5167,7 @@ wotan_bayes_proportion_bf :: proc "c" (
 	hi: f64,
 	out_log_bf: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_log_bf == nil {return _fail(.Invalid_Argument, "wotan_bayes_proportion_bf: out_log_bf is NULL")}
@@ -4194,7 +5196,7 @@ wotan_bayes_contingency_bf :: proc "c" (
 	a: f64,
 	out_log_bf: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_log_bf == nil {return _fail(.Invalid_Argument, "wotan_bayes_contingency_bf: out_log_bf is NULL")}
@@ -4221,7 +5223,7 @@ wotan_bayes_bma_predict :: proc "c" (
 	out_mean: ^f64,
 	out_sd: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_mean == nil {return _fail(.Invalid_Argument, "wotan_bayes_bma_predict: out_mean is NULL")}
@@ -4245,7 +5247,7 @@ wotan_bayes_bocpd_run_lengths :: proc "c" (
 	t: i64,
 	out_result: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_bayes_bocpd_run_lengths: out_result is NULL")}
@@ -4270,7 +5272,7 @@ wotan_bayes_normal_log_evidence :: proc "c" (
 	x_len: i64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_bayes_normal_log_evidence: out_result is NULL")}
@@ -4298,7 +5300,7 @@ wotan_bayes_mv_normal_posterior :: proc "c" (
 	x_count: i64,
 	out_post: ^^Bayes_Mv_Normal_Posterior_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_post == nil {return _fail(.Invalid_Argument, "wotan_bayes_mv_normal_posterior: out_post is NULL")}
@@ -4324,7 +5326,7 @@ wotan_bayes_normal_inverse_wishart_marginals :: proc "c" (
 	p: ^Bayes_Normal_Inverse_Wishart,
 	out_post: ^^Bayes_Mv_Normal_Posterior_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_post == nil {return _fail(.Invalid_Argument, "wotan_bayes_normal_inverse_wishart_marginals: out_post is NULL")}
@@ -4350,7 +5352,7 @@ wotan_bayes_mv_normal_log_evidence :: proc "c" (
 	x_count: i64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_bayes_mv_normal_log_evidence: out_result is NULL")}
@@ -4373,7 +5375,7 @@ wotan_bayes_p_direction :: proc "c" (
 	draws_len: i64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_bayes_p_direction: out_result is NULL")}
@@ -4398,7 +5400,7 @@ wotan_bayes_rope :: proc "c" (
 	prob: f64,
 	out_share: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_share == nil {return _fail(.Invalid_Argument, "wotan_bayes_rope: out_share is NULL")}
@@ -4424,7 +5426,7 @@ wotan_bayes_rope_decision :: proc "c" (
 	out_decision: ^Bayes_Rope_Decision_Kind,
 	out_share: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_decision == nil {return _fail(.Invalid_Argument, "wotan_bayes_rope_decision: out_decision is NULL")}
@@ -4448,7 +5450,7 @@ wotan_bayes_bayesian_bootstrap_weights :: proc "c" (
 	draws: i64,
 	out_result: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_bayes_bayesian_bootstrap_weights: out_result is NULL")}
@@ -4471,7 +5473,7 @@ wotan_bayes_bayesian_bootstrap_mean :: proc "c" (
 	draws: i64,
 	out_result: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_bayes_bayesian_bootstrap_mean: out_result is NULL")}
@@ -4496,7 +5498,7 @@ wotan_bayes_summarize_chains :: proc "c" (
 	prob: f64,
 	out_s: ^Bayes_Chain_Summary,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_s == nil {return _fail(.Invalid_Argument, "wotan_bayes_summarize_chains: out_s is NULL")}
@@ -4518,7 +5520,7 @@ wotan_bayes_rhat :: proc "c" (
 	chains_count: i64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_bayes_rhat: out_result is NULL")}
@@ -4542,7 +5544,7 @@ wotan_bayes_rhat_basic :: proc "c" (
 	split: i32,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_bayes_rhat_basic: out_result is NULL")}
@@ -4563,7 +5565,7 @@ wotan_bayes_ess_bulk :: proc "c" (
 	chains_count: i64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_bayes_ess_bulk: out_result is NULL")}
@@ -4585,7 +5587,7 @@ wotan_bayes_ess_tail :: proc "c" (
 	prob: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_bayes_ess_tail: out_result is NULL")}
@@ -4608,7 +5610,7 @@ wotan_bayes_ess_quantile :: proc "c" (
 	prob: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_bayes_ess_quantile: out_result is NULL")}
@@ -4629,7 +5631,7 @@ wotan_bayes_ess_mean :: proc "c" (
 	chains_count: i64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_bayes_ess_mean: out_result is NULL")}
@@ -4651,7 +5653,7 @@ wotan_bayes_ess_sd :: proc "c" (
 	chains_count: i64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_bayes_ess_sd: out_result is NULL")}
@@ -4672,7 +5674,7 @@ wotan_bayes_mcse_mean :: proc "c" (
 	chains_count: i64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_bayes_mcse_mean: out_result is NULL")}
@@ -4694,7 +5696,7 @@ wotan_bayes_mcse_sd :: proc "c" (
 	chains_count: i64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_bayes_mcse_sd: out_result is NULL")}
@@ -4718,7 +5720,7 @@ wotan_bayes_mcse_quantile :: proc "c" (
 	prob: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_bayes_mcse_quantile: out_result is NULL")}
@@ -4740,7 +5742,7 @@ wotan_bayes_autocovariance :: proc "c" (
 	x_len: i64,
 	out_result: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_bayes_autocovariance: out_result is NULL")}
@@ -4752,6 +5754,34 @@ wotan_bayes_autocovariance :: proc "c" (
 	return .Ok
 }
 
+// The model of y under spec (copies the data). ok = false for invalid input:
+// y shorter than 2 or with infinite values, fewer observed values than states
+// plus one, x not n x p or not finite, a period of 1 or less than 0, or an
+// invalid prior (Jeffreys is bayes_meta's).
+//
+// Wraps bayes.dlm_model. spec NULL = defaults.
+@(export, link_name = "wotan_bayes_dlm_model")
+wotan_bayes_dlm_model :: proc "c" (
+	y: [^]f64,
+	y_len: i64,
+	spec: ^Bayes_Dlm_Spec,
+	out_m: ^^Bayes_Dlm_Model_Result,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_m == nil {return _fail(.Invalid_Argument, "wotan_bayes_dlm_model: out_m is NULL")}
+	out_m^ = nil
+	a_y, a_y_ok := _slice(y, y_len)
+	if !a_y_ok {return _fail(.Invalid_Argument, "wotan_bayes_dlm_model: y is NULL or its length is negative")}
+	a_spec, a_spec_msg := _bayes_dlm_spec_in(spec)
+	if a_spec_msg != "" {return _fail_in(.Invalid_Argument, "wotan_bayes_dlm_model", a_spec_msg)}
+	res_m, res_ok := w_bayes.dlm_model(y = a_y, spec = a_spec)
+	if !res_ok {return _fail(.Failed, "wotan_bayes_dlm_model: the input is not valid for bayes.dlm_model")}
+	out_m^ = new_clone(Bayes_Dlm_Model_Result{res_m})
+	return .Ok
+}
+
 // The exact diffuse log likelihood log p(y | σ) at the standard deviations sd
 // (one per m.components, in that order), and its gradient with respect to sd
 // in grad when grad is not nil. -Inf when the data do not determine the first
@@ -4760,14 +5790,14 @@ wotan_bayes_autocovariance :: proc "c" (
 // Wraps bayes.dlm_log_likelihood.
 @(export, link_name = "wotan_bayes_dlm_log_likelihood")
 wotan_bayes_dlm_log_likelihood :: proc "c" (
-	m: ^Bayes_Dlm_Model,
+	m: ^Bayes_Dlm_Model_Result,
 	sd: [^]f64,
 	sd_len: i64,
 	grad: [^]f64,
 	grad_len: i64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_bayes_dlm_log_likelihood: out_result is NULL")}
@@ -4788,12 +5818,12 @@ wotan_bayes_dlm_log_likelihood :: proc "c" (
 // Wraps bayes.dlm_smooth.
 @(export, link_name = "wotan_bayes_dlm_smooth")
 wotan_bayes_dlm_smooth :: proc "c" (
-	m: ^Bayes_Dlm_Model,
+	m: ^Bayes_Dlm_Model_Result,
 	sd: [^]f64,
 	sd_len: i64,
 	out_s: ^^Bayes_Dlm_Smoothed,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_s == nil {return _fail(.Invalid_Argument, "wotan_bayes_dlm_smooth: out_s is NULL")}
@@ -4814,13 +5844,13 @@ wotan_bayes_dlm_smooth :: proc "c" (
 // Wraps bayes.dlm_simulate_states.
 @(export, link_name = "wotan_bayes_dlm_simulate_states")
 wotan_bayes_dlm_simulate_states :: proc "c" (
-	m: ^Bayes_Dlm_Model,
+	m: ^Bayes_Dlm_Model_Result,
 	sd: [^]f64,
 	sd_len: i64,
 	draws: i64,
 	out_result: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_bayes_dlm_simulate_states: out_result is NULL")}
@@ -4840,7 +5870,7 @@ wotan_bayes_dlm_simulate_states :: proc "c" (
 // Wraps bayes.dlm_predict.
 @(export, link_name = "wotan_bayes_dlm_predict")
 wotan_bayes_dlm_predict :: proc "c" (
-	m: ^Bayes_Dlm_Model,
+	m: ^Bayes_Dlm_Model_Result,
 	sd: [^]f64,
 	sd_len: i64,
 	h: i64,
@@ -4849,7 +5879,7 @@ wotan_bayes_dlm_predict :: proc "c" (
 	out_mean: ^^Array_F64,
 	out_variance: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_mean == nil {return _fail(.Invalid_Argument, "wotan_bayes_dlm_predict: out_mean is NULL")}
@@ -4868,6 +5898,39 @@ wotan_bayes_dlm_predict :: proc "c" (
 	return .Ok
 }
 
+// The posterior of the model of y under spec: NUTS on the log standard
+// deviations (chains start at log(sd(y) / 2) unless options.sample.init is
+// set), then one draw of the states per posterior draw by the simulation
+// smoother. Draws are reproducible from context.random_generator and do not
+// depend on the number of threads. ok = false for invalid input or when
+// sampling fails.
+//
+// Wraps bayes.dlm. spec NULL = defaults; options NULL = defaults.
+@(export, link_name = "wotan_bayes_dlm")
+wotan_bayes_dlm :: proc "c" (
+	y: [^]f64,
+	y_len: i64,
+	spec: ^Bayes_Dlm_Spec,
+	options: ^Bayes_Dlm_Options,
+	out_fit: ^^Bayes_Dlm_Fit,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_fit == nil {return _fail(.Invalid_Argument, "wotan_bayes_dlm: out_fit is NULL")}
+	out_fit^ = nil
+	a_y, a_y_ok := _slice(y, y_len)
+	if !a_y_ok {return _fail(.Invalid_Argument, "wotan_bayes_dlm: y is NULL or its length is negative")}
+	a_spec, a_spec_msg := _bayes_dlm_spec_in(spec)
+	if a_spec_msg != "" {return _fail_in(.Invalid_Argument, "wotan_bayes_dlm", a_spec_msg)}
+	a_options, a_options_msg := _bayes_dlm_options_in(options)
+	if a_options_msg != "" {return _fail_in(.Invalid_Argument, "wotan_bayes_dlm", a_options_msg)}
+	res_fit, res_ok := w_bayes.dlm(y = a_y, spec = a_spec, options = a_options)
+	if !res_ok {return _fail(.Failed, "wotan_bayes_dlm: the input is not valid for bayes.dlm")}
+	out_fit^ = new_clone(Bayes_Dlm_Fit{res_fit})
+	return .Ok
+}
+
 // Draws from the posterior predictive distribution of y_n .. y_{n+h-1}: S x h,
 // one path per posterior draw, from its last state with fresh disturbances
 // and irregular; x_future holds h x p regressors. Uses
@@ -4882,7 +5945,7 @@ wotan_bayes_dlm_forecast :: proc "c" (
 	x_future_len: i64,
 	out_result: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_bayes_dlm_forecast: out_result is NULL")}
@@ -4905,7 +5968,7 @@ wotan_bayes_sample_result_save :: proc "c" (
 	path: cstring,
 	out_result: ^i32,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_bayes_sample_result_save: out_result is NULL")}
@@ -4924,7 +5987,7 @@ wotan_bayes_sample_result_load :: proc "c" (
 	path: cstring,
 	out_r: ^^Bayes_Sample_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_r == nil {return _fail(.Invalid_Argument, "wotan_bayes_sample_result_load: out_r is NULL")}
@@ -4945,7 +6008,7 @@ wotan_bayes_bayes_glm_save :: proc "c" (
 	path: cstring,
 	out_result: ^i32,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_bayes_bayes_glm_save: out_result is NULL")}
@@ -4967,7 +6030,7 @@ wotan_bayes_draws_frame :: proc "c" (
 	names_len: i64,
 	out_result: ^^Core_Dataframe,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_bayes_draws_frame: out_result is NULL")}
@@ -4992,7 +6055,7 @@ wotan_bayes_bayes_glm_draws_frame :: proc "c" (
 	design: ^Bayes_Glm_Design,
 	out_result: ^^Core_Dataframe,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_bayes_bayes_glm_draws_frame: out_result is NULL")}
@@ -5004,17 +6067,45 @@ wotan_bayes_bayes_glm_draws_frame :: proc "c" (
 	return .Ok
 }
 
+// The model of y. ok = false for p < 1, q < 0, fewer than max(p, q) + 2
+// values, values not finite, a constant series, or invalid priors.
+//
+// Wraps bayes.bayes_garch_model. options NULL = defaults.
+@(export, link_name = "wotan_bayes_bayes_garch_model")
+wotan_bayes_bayes_garch_model :: proc "c" (
+	y: [^]f64,
+	y_len: i64,
+	p: i64,
+	q: i64,
+	options: ^Bayes_Garch_Options,
+	out_m: ^^Bayes_Bayes_Garch_Model_Result,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_m == nil {return _fail(.Invalid_Argument, "wotan_bayes_bayes_garch_model: out_m is NULL")}
+	out_m^ = nil
+	a_y, a_y_ok := _slice(y, y_len)
+	if !a_y_ok {return _fail(.Invalid_Argument, "wotan_bayes_bayes_garch_model: y is NULL or its length is negative")}
+	a_options, a_options_msg := _bayes_garch_options_in(options)
+	if a_options_msg != "" {return _fail_in(.Invalid_Argument, "wotan_bayes_bayes_garch_model", a_options_msg)}
+	res_m, res_ok := w_bayes.bayes_garch_model(y = a_y, p = int(p), q = int(q), options = a_options)
+	if !res_ok {return _fail(.Failed, "wotan_bayes_bayes_garch_model: the input is not valid for bayes.bayes_garch_model")}
+	out_m^ = new_clone(Bayes_Bayes_Garch_Model_Result{res_m})
+	return .Ok
+}
+
 // The log likelihood of the model at its unconstrained parameters x
 //
 // Wraps bayes.bayes_garch_log_likelihood.
 @(export, link_name = "wotan_bayes_bayes_garch_log_likelihood")
 wotan_bayes_bayes_garch_log_likelihood :: proc "c" (
-	m: ^Bayes_Bayes_Garch_Model,
+	m: ^Bayes_Bayes_Garch_Model_Result,
 	x: [^]f64,
 	x_len: i64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_bayes_bayes_garch_log_likelihood: out_result is NULL")}
@@ -5026,16 +6117,46 @@ wotan_bayes_bayes_garch_log_likelihood :: proc "c" (
 	return .Ok
 }
 
+// Fits the GARCH(p, q) model of y by NUTS (options.sample; chains start
+// near α = 0.05, β = 0.9 in total and ω at 5% of the variance, apart by
+// init_jitter 0.5). ok = false for invalid input (bayes_garch_model) or
+// when sampling fails.
+//
+// Wraps bayes.bayes_garch. options NULL = defaults.
+@(export, link_name = "wotan_bayes_bayes_garch")
+wotan_bayes_bayes_garch :: proc "c" (
+	y: [^]f64,
+	y_len: i64,
+	p: i64,
+	q: i64,
+	options: ^Bayes_Garch_Options,
+	out_fit: ^^Bayes_Bayes_Garch_Result,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_fit == nil {return _fail(.Invalid_Argument, "wotan_bayes_bayes_garch: out_fit is NULL")}
+	out_fit^ = nil
+	a_y, a_y_ok := _slice(y, y_len)
+	if !a_y_ok {return _fail(.Invalid_Argument, "wotan_bayes_bayes_garch: y is NULL or its length is negative")}
+	a_options, a_options_msg := _bayes_garch_options_in(options)
+	if a_options_msg != "" {return _fail_in(.Invalid_Argument, "wotan_bayes_bayes_garch", a_options_msg)}
+	res_fit, res_ok := w_bayes.bayes_garch(y = a_y, p = int(p), q = int(q), options = a_options)
+	if !res_ok {return _fail(.Failed, "wotan_bayes_bayes_garch: the input is not valid for bayes.bayes_garch")}
+	out_fit^ = new_clone(Bayes_Bayes_Garch_Result{res_fit})
+	return .Ok
+}
+
 // Draws of the conditional standard deviations σ_t of the observed
 // period: S x n, row-major
 //
 // Wraps bayes.bayes_garch_volatility.
 @(export, link_name = "wotan_bayes_bayes_garch_volatility")
 wotan_bayes_bayes_garch_volatility :: proc "c" (
-	fit: ^Bayes_Bayes_Garch,
+	fit: ^Bayes_Bayes_Garch_Result,
 	out_result: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_bayes_bayes_garch_volatility: out_result is NULL")}
@@ -5054,12 +6175,12 @@ wotan_bayes_bayes_garch_volatility :: proc "c" (
 // Wraps bayes.bayes_garch_forecast.
 @(export, link_name = "wotan_bayes_bayes_garch_forecast")
 wotan_bayes_bayes_garch_forecast :: proc "c" (
-	fit: ^Bayes_Bayes_Garch,
+	fit: ^Bayes_Bayes_Garch_Result,
 	h: i64,
 	out_sigma: ^^Array_F64,
 	out_y: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_sigma == nil {return _fail(.Invalid_Argument, "wotan_bayes_bayes_garch_forecast: out_sigma is NULL")}
@@ -5091,7 +6212,7 @@ wotan_bayes_lkj_cholesky_log_density :: proc "c" (
 	dL_len: i64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_bayes_lkj_cholesky_log_density: out_result is NULL")}
@@ -5124,7 +6245,7 @@ wotan_bayes_bayes_glm_log_prior :: proc "c" (
 	x_len: i64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_bayes_bayes_glm_log_prior: out_result is NULL")}
@@ -5148,7 +6269,7 @@ wotan_bayes_bayes_glm_natural :: proc "c" (
 	x_len: i64,
 	out_result: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_bayes_bayes_glm_natural: out_result is NULL")}
@@ -5193,7 +6314,7 @@ wotan_bayes_bayes_glm_mean :: proc "c" (
 	aux_new_len: i64,
 	out_result: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_bayes_bayes_glm_mean: out_result is NULL")}
@@ -5232,7 +6353,7 @@ wotan_bayes_bayes_glm_probs :: proc "c" (
 	more_groups_len: i64,
 	out_result: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_bayes_bayes_glm_probs: out_result is NULL")}
@@ -5263,7 +6384,7 @@ wotan_bayes_bayes_glm_avg_slope :: proc "c" (
 	options: ^Bayes_Glm_Effect_Options,
 	out_e: ^^Bayes_Glm_Effect,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_e == nil {return _fail(.Invalid_Argument, "wotan_bayes_bayes_glm_avg_slope: out_e is NULL")}
@@ -5294,7 +6415,7 @@ wotan_bayes_bayes_glm_avg_prediction_at :: proc "c" (
 	options: ^Bayes_Glm_Effect_Options,
 	out_e: ^^Bayes_Glm_Effect,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_e == nil {return _fail(.Invalid_Argument, "wotan_bayes_bayes_glm_avg_prediction_at: out_e is NULL")}
@@ -5325,7 +6446,7 @@ wotan_bayes_bayes_glm_avg_comparison_at :: proc "c" (
 	options: ^Bayes_Glm_Effect_Options,
 	out_e: ^^Bayes_Glm_Effect,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_e == nil {return _fail(.Invalid_Argument, "wotan_bayes_bayes_glm_avg_comparison_at: out_e is NULL")}
@@ -5360,7 +6481,7 @@ wotan_bayes_bayes_glm_avg_slope_at :: proc "c" (
 	options: ^Bayes_Glm_Effect_Options,
 	out_e: ^^Bayes_Glm_Effect,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_e == nil {return _fail(.Invalid_Argument, "wotan_bayes_bayes_glm_avg_slope_at: out_e is NULL")}
@@ -5392,7 +6513,7 @@ wotan_bayes_bayes_glm_smooth :: proc "c" (
 	x_grid_len: i64,
 	out_result: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_bayes_bayes_glm_smooth: out_result is NULL")}
@@ -5403,6 +6524,54 @@ wotan_bayes_bayes_glm_smooth :: proc "c" (
 	if term < 0 || term >= i64(len(fit.value.smooths)) {return _fail(.Invalid_Argument, "wotan_bayes_bayes_glm_smooth: no such smooth term")}
 	res_result := w_bayes.bayes_glm_smooth(fit = fit.value, term = int(term), x_grid = a_x_grid)
 	out_result^ = new_clone(Array_F64{res_result})
+	return .Ok
+}
+
+// The model of y at inputs x (n x d, row-major; copied). For classification
+// y holds 0 and 1, there is no noise parameter and the mean is zero. ok =
+// false for invalid input: no data, x not n x d or not finite, y not finite
+// (or not 0/1), no terms, a term's dims out of range, ard with Periodic or
+// Linear, a Periodic term without a period, a basis that is not n x m, a
+// prior that is invalid (Jeffreys) or a wrong number of priors; with
+// approx VFE or FITC also for classification, inducing inputs that are not
+// M x d or not finite, n_inducing < 0 or a negative jitter.
+//
+// Wraps bayes.gp_model. Defaults in Odin: classification = 0. options NULL = defaults.
+@(export, link_name = "wotan_bayes_gp_model")
+wotan_bayes_gp_model :: proc "c" (
+	x: [^]f64,
+	x_len: i64,
+	y: [^]f64,
+	y_len: i64,
+	d: i64,
+	terms: [^]Bayes_Gp_Term,
+	terms_len: i64,
+	options: ^Bayes_Gp_Options,
+	classification: i32,
+	out_m: ^^Bayes_Gp_Model_Result,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_m == nil {return _fail(.Invalid_Argument, "wotan_bayes_gp_model: out_m is NULL")}
+	out_m^ = nil
+	a_x, a_x_ok := _slice(x, x_len)
+	if !a_x_ok {return _fail(.Invalid_Argument, "wotan_bayes_gp_model: x is NULL or its length is negative")}
+	a_y, a_y_ok := _slice(y, y_len)
+	if !a_y_ok {return _fail(.Invalid_Argument, "wotan_bayes_gp_model: y is NULL or its length is negative")}
+	a_terms_c, a_terms_ok := _slice(terms, terms_len)
+	if !a_terms_ok {return _fail(.Invalid_Argument, "wotan_bayes_gp_model: terms is NULL or its length is negative")}
+	a_terms := make([]w_bayes.Gp_Term, len(a_terms_c), context.temp_allocator)
+	for &e, i in a_terms_c {
+		emsg: string
+		a_terms[i], emsg = _bayes_gp_term_in(&e)
+		if emsg != "" {return _fail_in(.Invalid_Argument, "wotan_bayes_gp_model", _nested_msg("terms[i]", emsg))}
+	}
+	a_options, a_options_msg := _bayes_gp_options_in(options)
+	if a_options_msg != "" {return _fail_in(.Invalid_Argument, "wotan_bayes_gp_model", a_options_msg)}
+	res_m, res_ok := w_bayes.gp_model(x = a_x, y = a_y, d = int(d), terms = a_terms, options = a_options, classification = classification != 0)
+	if !res_ok {return _fail(.Failed, "wotan_bayes_gp_model: the input is not valid for bayes.gp_model")}
+	out_m^ = new_clone(Bayes_Gp_Model_Result{res_m})
 	return .Ok
 }
 
@@ -5418,7 +6587,7 @@ wotan_bayes_bayes_glm_smooth :: proc "c" (
 // Wraps bayes.gp_log_likelihood.
 @(export, link_name = "wotan_bayes_gp_log_likelihood")
 wotan_bayes_gp_log_likelihood :: proc "c" (
-	m: ^Bayes_Gp_Model,
+	m: ^Bayes_Gp_Model_Result,
 	th: [^]f64,
 	th_len: i64,
 	grad: [^]f64,
@@ -5427,7 +6596,7 @@ wotan_bayes_gp_log_likelihood :: proc "c" (
 	grad_inducing_len: i64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_bayes_gp_log_likelihood: out_result is NULL")}
@@ -5450,7 +6619,7 @@ wotan_bayes_gp_log_likelihood :: proc "c" (
 // Wraps bayes.gp_predict. Defaults in Odin: full_cov = 0.
 @(export, link_name = "wotan_bayes_gp_predict")
 wotan_bayes_gp_predict :: proc "c" (
-	m: ^Bayes_Gp_Model,
+	m: ^Bayes_Gp_Model_Result,
 	th: [^]f64,
 	th_len: i64,
 	xs: [^]f64,
@@ -5460,7 +6629,7 @@ wotan_bayes_gp_predict :: proc "c" (
 	full_cov: i32,
 	out_p: ^^Bayes_Gp_Prediction,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_p == nil {return _fail(.Invalid_Argument, "wotan_bayes_gp_predict: out_p is NULL")}
@@ -5485,14 +6654,14 @@ wotan_bayes_gp_predict :: proc "c" (
 // Wraps bayes.gp_classify_log_likelihood.
 @(export, link_name = "wotan_bayes_gp_classify_log_likelihood")
 wotan_bayes_gp_classify_log_likelihood :: proc "c" (
-	m: ^Bayes_Gp_Model,
+	m: ^Bayes_Gp_Model_Result,
 	th: [^]f64,
 	th_len: i64,
 	grad: [^]f64,
 	grad_len: i64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_bayes_gp_classify_log_likelihood: out_result is NULL")}
@@ -5517,14 +6686,14 @@ wotan_bayes_gp_classify_log_likelihood :: proc "c" (
 // Wraps bayes.gp_fit_ml. Defaults in Odin: map_ = 0.
 @(export, link_name = "wotan_bayes_gp_fit_ml")
 wotan_bayes_gp_fit_ml :: proc "c" (
-	m: ^Bayes_Gp_Model,
+	m: ^Bayes_Gp_Model_Result,
 	init: [^]f64,
 	init_len: i64,
 	map_: i32,
 	out_th: ^^Array_F64,
 	out_loglik: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_th == nil {return _fail(.Invalid_Argument, "wotan_bayes_gp_fit_ml: out_th is NULL")}
@@ -5537,6 +6706,50 @@ wotan_bayes_gp_fit_ml :: proc "c" (
 	if !res_ok {return _fail(.Failed, "wotan_bayes_gp_fit_ml: the input is not valid for bayes.gp_fit_ml")}
 	out_th^ = new_clone(Array_F64{res_th})
 	out_loglik^ = res_loglik
+	return .Ok
+}
+
+// The GP of y at x under terms with its hyperparameters sampled by NUTS
+// (gp_log_density; chains start near the type-II maximum likelihood
+// estimate unless options.sample.init is set). ok = false for invalid input
+// or when sampling fails.
+//
+// Wraps bayes.gp. Defaults in Odin: classification = 0. options NULL = defaults.
+@(export, link_name = "wotan_bayes_gp")
+wotan_bayes_gp :: proc "c" (
+	x: [^]f64,
+	x_len: i64,
+	y: [^]f64,
+	y_len: i64,
+	d: i64,
+	terms: [^]Bayes_Gp_Term,
+	terms_len: i64,
+	options: ^Bayes_Gp_Options,
+	classification: i32,
+	out_fit: ^^Bayes_Gp_Fit,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_fit == nil {return _fail(.Invalid_Argument, "wotan_bayes_gp: out_fit is NULL")}
+	out_fit^ = nil
+	a_x, a_x_ok := _slice(x, x_len)
+	if !a_x_ok {return _fail(.Invalid_Argument, "wotan_bayes_gp: x is NULL or its length is negative")}
+	a_y, a_y_ok := _slice(y, y_len)
+	if !a_y_ok {return _fail(.Invalid_Argument, "wotan_bayes_gp: y is NULL or its length is negative")}
+	a_terms_c, a_terms_ok := _slice(terms, terms_len)
+	if !a_terms_ok {return _fail(.Invalid_Argument, "wotan_bayes_gp: terms is NULL or its length is negative")}
+	a_terms := make([]w_bayes.Gp_Term, len(a_terms_c), context.temp_allocator)
+	for &e, i in a_terms_c {
+		emsg: string
+		a_terms[i], emsg = _bayes_gp_term_in(&e)
+		if emsg != "" {return _fail_in(.Invalid_Argument, "wotan_bayes_gp", _nested_msg("terms[i]", emsg))}
+	}
+	a_options, a_options_msg := _bayes_gp_options_in(options)
+	if a_options_msg != "" {return _fail_in(.Invalid_Argument, "wotan_bayes_gp", a_options_msg)}
+	res_fit, res_ok := w_bayes.gp(x = a_x, y = a_y, d = int(d), terms = a_terms, options = a_options, classification = classification != 0)
+	if !res_ok {return _fail(.Failed, "wotan_bayes_gp: the input is not valid for bayes.gp")}
+	out_fit^ = new_clone(Bayes_Gp_Fit{res_fit})
 	return .Ok
 }
 
@@ -5557,7 +6770,7 @@ wotan_bayes_gp_predict_draws :: proc "c" (
 	basis_new_len: i64,
 	out_result: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_bayes_gp_predict_draws: out_result is NULL")}
@@ -5592,7 +6805,7 @@ wotan_bayes_linear_posterior :: proc "c" (
 	prior: ^Bayes_Linear_Prior,
 	out_post: ^^Bayes_Linear_Posterior_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_post == nil {return _fail(.Invalid_Argument, "wotan_bayes_linear_posterior: out_post is NULL")}
@@ -5627,7 +6840,7 @@ wotan_bayes_linear_log_evidence :: proc "c" (
 	prior: ^Bayes_Linear_Prior,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_bayes_linear_log_evidence: out_result is NULL")}
@@ -5651,7 +6864,7 @@ wotan_bayes_pareto_k_threshold :: proc "c" (
 	s: i64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_bayes_pareto_k_threshold: out_result is NULL")}
@@ -5674,7 +6887,7 @@ wotan_bayes_loo :: proc "c" (
 	r_eff_len: i64,
 	out_res: ^^Bayes_Loo_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_bayes_loo: out_res is NULL")}
@@ -5700,7 +6913,7 @@ wotan_bayes_waic :: proc "c" (
 	n_obs: i64,
 	out_res: ^^Bayes_Loo_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_bayes_waic: out_res is NULL")}
@@ -5725,7 +6938,7 @@ wotan_bayes_loo_compare :: proc "c" (
 	out_diff: ^f64,
 	out_se: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_diff == nil {return _fail(.Invalid_Argument, "wotan_bayes_loo_compare: out_diff is NULL")}
@@ -5753,7 +6966,7 @@ wotan_bayes_loo_relative_eff :: proc "c" (
 	chains: i64,
 	out_result: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_bayes_loo_relative_eff: out_result is NULL")}
@@ -5778,7 +6991,7 @@ wotan_bayes_bayes_glm_loo :: proc "c" (
 	mm: ^Bayes_Loo_Mm_Options,
 	out_res: ^^Bayes_Loo_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_bayes_bayes_glm_loo: out_res is NULL")}
@@ -5812,7 +7025,7 @@ wotan_bayes_bayes_meta :: proc "c" (
 	mu_prior_sd: f64,
 	out_m: ^^Bayes_Bayes_Meta_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_m == nil {return _fail(.Invalid_Argument, "wotan_bayes_bayes_meta: out_m is NULL")}
@@ -5837,7 +7050,7 @@ wotan_bayes_bayes_meta_tau_pdf :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_bayes_bayes_meta_tau_pdf: out_result is NULL")}
@@ -5856,7 +7069,7 @@ wotan_bayes_bayes_meta_tau_cdf :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_bayes_bayes_meta_tau_cdf: out_result is NULL")}
@@ -5875,7 +7088,7 @@ wotan_bayes_bayes_meta_tau_quantile :: proc "c" (
 	p: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_bayes_bayes_meta_tau_quantile: out_result is NULL")}
@@ -5894,7 +7107,7 @@ wotan_bayes_bayes_meta_mu_pdf :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_bayes_bayes_meta_mu_pdf: out_result is NULL")}
@@ -5911,7 +7124,7 @@ wotan_bayes_bayes_meta_mu_cdf :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_bayes_bayes_meta_mu_cdf: out_result is NULL")}
@@ -5928,7 +7141,7 @@ wotan_bayes_bayes_meta_mu_quantile :: proc "c" (
 	p: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_bayes_bayes_meta_mu_quantile: out_result is NULL")}
@@ -5947,7 +7160,7 @@ wotan_bayes_bayes_meta_predictive_pdf :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_bayes_bayes_meta_predictive_pdf: out_result is NULL")}
@@ -5964,7 +7177,7 @@ wotan_bayes_bayes_meta_predictive_cdf :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_bayes_bayes_meta_predictive_cdf: out_result is NULL")}
@@ -5981,7 +7194,7 @@ wotan_bayes_bayes_meta_predictive_quantile :: proc "c" (
 	p: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_bayes_bayes_meta_predictive_quantile: out_result is NULL")}
@@ -6001,7 +7214,7 @@ wotan_bayes_bayes_meta_theta_pdf :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_bayes_bayes_meta_theta_pdf: out_result is NULL")}
@@ -6019,7 +7232,7 @@ wotan_bayes_bayes_meta_theta_cdf :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_bayes_bayes_meta_theta_cdf: out_result is NULL")}
@@ -6037,13 +7250,46 @@ wotan_bayes_bayes_meta_theta_quantile :: proc "c" (
 	p: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_bayes_bayes_meta_theta_quantile: out_result is NULL")}
 	if m == nil {return _fail(.Invalid_Argument, "wotan_bayes_bayes_meta_theta_quantile: m is NULL")}
 	res_result := w_bayes.bayes_meta_theta_quantile(m = m.value, i = int(i), p = p)
 	out_result^ = res_result
+	return .Ok
+}
+
+// Samples the posterior of a Gaussian mixture of the rows of x (n x dim,
+// row-major) with full covariance matrices by collapsed Gibbs sampling
+// (Neal 2000, algorithm 3): every sweep reassigns each point given the
+// others with the component parameters integrated out, then draws the
+// weights, means and covariances given the assignments. Chains start from a
+// sequential assignment in random order and run in parallel, each from its
+// own generator seeded from context.random_generator (the same draws with
+// any number of threads). ok = false for invalid options or data.
+//
+// Wraps bayes.bayes_mixture. options NULL = defaults.
+@(export, link_name = "wotan_bayes_bayes_mixture")
+wotan_bayes_bayes_mixture :: proc "c" (
+	x: [^]f64,
+	x_len: i64,
+	dim: i64,
+	options: ^Bayes_Mixture_Options,
+	out_res: ^^Bayes_Mixture_Result,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_res == nil {return _fail(.Invalid_Argument, "wotan_bayes_bayes_mixture: out_res is NULL")}
+	out_res^ = nil
+	a_x, a_x_ok := _slice(x, x_len)
+	if !a_x_ok {return _fail(.Invalid_Argument, "wotan_bayes_bayes_mixture: x is NULL or its length is negative")}
+	a_options, a_options_msg := _bayes_mixture_options_in(options)
+	if a_options_msg != "" {return _fail_in(.Invalid_Argument, "wotan_bayes_bayes_mixture", a_options_msg)}
+	res_res, res_ok := w_bayes.bayes_mixture(x = a_x, dim = int(dim), options = a_options)
+	if !res_ok {return _fail(.Failed, "wotan_bayes_bayes_mixture: the input is not valid for bayes.bayes_mixture")}
+	out_res^ = new_clone(Bayes_Mixture_Result{res_res})
 	return .Ok
 }
 
@@ -6060,7 +7306,7 @@ wotan_bayes_mixture_density :: proc "c" (
 	prob: f64,
 	out_d: ^^Bayes_Mixture_Density_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_d == nil {return _fail(.Invalid_Argument, "wotan_bayes_mixture_density: out_d is NULL")}
@@ -6085,7 +7331,7 @@ wotan_bayes_mixture_density_draws :: proc "c" (
 	points_len: i64,
 	out_dens: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_dens == nil {return _fail(.Invalid_Argument, "wotan_bayes_mixture_density_draws: out_dens is NULL")}
@@ -6115,7 +7361,7 @@ wotan_bayes_mixture_relabel :: proc "c" (
 	max_iter: i64,
 	out_iterations: ^i64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_iterations == nil {return _fail(.Invalid_Argument, "wotan_bayes_mixture_relabel: out_iterations is NULL")}
@@ -6136,7 +7382,7 @@ wotan_bayes_mixture_classify :: proc "c" (
 	r: ^Bayes_Mixture_Result,
 	out_probs: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_probs == nil {return _fail(.Invalid_Argument, "wotan_bayes_mixture_classify: out_probs is NULL")}
@@ -6159,7 +7405,7 @@ wotan_bayes_kfold_split :: proc "c" (
 	k: i64,
 	out_result: ^^Array_I64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_bayes_kfold_split: out_result is NULL")}
@@ -6182,7 +7428,7 @@ wotan_bayes_kfold_split_grouped :: proc "c" (
 	k: i64,
 	out_result: ^^Array_I64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_bayes_kfold_split_grouped: out_result is NULL")}
@@ -6194,18 +7440,62 @@ wotan_bayes_kfold_split_grouped :: proc "c" (
 	return .Ok
 }
 
+// Builds the model of the n x r row-major responses y (NaN = missing) on
+// the predictors xs: one Mvreg_X shared by all responses, or one per
+// response. ok = false for sizes that do not match, r < 1 or r > 64, a
+// value of y that is infinite, a row without an observed response, a
+// response with fewer than two observed values or no spread, a predictor
+// value not finite or a constant predictor, a term with group indices
+// outside 0 .. G-1, a group without rows, no coefficients or a slope
+// column missing from a response's predictors, or a prior parameter out
+// of range.
+//
+// Wraps bayes.bayes_mvreg_model. options NULL = defaults.
+@(export, link_name = "wotan_bayes_bayes_mvreg_model")
+wotan_bayes_bayes_mvreg_model :: proc "c" (
+	y: [^]f64,
+	y_len: i64,
+	r: i64,
+	xs: [^]Bayes_Mvreg_X,
+	xs_len: i64,
+	options: ^Bayes_Bayes_Mvreg_Options,
+	out_m: ^^Bayes_Bayes_Mvreg_Model_Result,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_m == nil {return _fail(.Invalid_Argument, "wotan_bayes_bayes_mvreg_model: out_m is NULL")}
+	out_m^ = nil
+	a_y, a_y_ok := _slice(y, y_len)
+	if !a_y_ok {return _fail(.Invalid_Argument, "wotan_bayes_bayes_mvreg_model: y is NULL or its length is negative")}
+	a_xs_c, a_xs_ok := _slice(xs, xs_len)
+	if !a_xs_ok {return _fail(.Invalid_Argument, "wotan_bayes_bayes_mvreg_model: xs is NULL or its length is negative")}
+	a_xs := make([]w_bayes.Mvreg_X, len(a_xs_c), context.temp_allocator)
+	for &e, i in a_xs_c {
+		emsg: string
+		a_xs[i], emsg = _bayes_mvreg_x_in(&e)
+		if emsg != "" {return _fail_in(.Invalid_Argument, "wotan_bayes_bayes_mvreg_model", _nested_msg("xs[i]", emsg))}
+	}
+	a_options, a_options_msg := _bayes_bayes_mvreg_options_in(options)
+	if a_options_msg != "" {return _fail_in(.Invalid_Argument, "wotan_bayes_bayes_mvreg_model", a_options_msg)}
+	res_m, res_ok := w_bayes.bayes_mvreg_model(y = a_y, r = int(r), xs = a_xs, options = a_options)
+	if !res_ok {return _fail(.Failed, "wotan_bayes_bayes_mvreg_model: the input is not valid for bayes.bayes_mvreg_model")}
+	out_m^ = new_clone(Bayes_Bayes_Mvreg_Model_Result{res_m})
+	return .Ok
+}
+
 // The log likelihood alone (every row's density of its observed responses,
 // given the group-level effects), at the model's parameters x
 //
 // Wraps bayes.bayes_mvreg_log_likelihood.
 @(export, link_name = "wotan_bayes_bayes_mvreg_log_likelihood")
 wotan_bayes_bayes_mvreg_log_likelihood :: proc "c" (
-	m: ^Bayes_Bayes_Mvreg_Model,
+	m: ^Bayes_Bayes_Mvreg_Model_Result,
 	x: [^]f64,
 	x_len: i64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_bayes_bayes_mvreg_log_likelihood: out_result is NULL")}
@@ -6214,6 +7504,45 @@ wotan_bayes_bayes_mvreg_log_likelihood :: proc "c" (
 	if !a_x_ok {return _fail(.Invalid_Argument, "wotan_bayes_bayes_mvreg_log_likelihood: x is NULL or its length is negative")}
 	res_result := w_bayes.bayes_mvreg_log_likelihood(m = &m.value, x = a_x)
 	out_result^ = res_result
+	return .Ok
+}
+
+// Fits the model of bayes_mvreg_model by NUTS (options.sample; has_gradient
+// is set, and chains start near the intercepts at the responses' means and
+// σ_k at their sds), or another sampler of options.sample (not .SMC).
+// ok = false for invalid input or when sampling fails.
+//
+// Wraps bayes.bayes_mvreg. options NULL = defaults.
+@(export, link_name = "wotan_bayes_bayes_mvreg")
+wotan_bayes_bayes_mvreg :: proc "c" (
+	y: [^]f64,
+	y_len: i64,
+	r: i64,
+	xs: [^]Bayes_Mvreg_X,
+	xs_len: i64,
+	options: ^Bayes_Bayes_Mvreg_Options,
+	out_fit: ^^Bayes_Bayes_Mvreg_Result,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_fit == nil {return _fail(.Invalid_Argument, "wotan_bayes_bayes_mvreg: out_fit is NULL")}
+	out_fit^ = nil
+	a_y, a_y_ok := _slice(y, y_len)
+	if !a_y_ok {return _fail(.Invalid_Argument, "wotan_bayes_bayes_mvreg: y is NULL or its length is negative")}
+	a_xs_c, a_xs_ok := _slice(xs, xs_len)
+	if !a_xs_ok {return _fail(.Invalid_Argument, "wotan_bayes_bayes_mvreg: xs is NULL or its length is negative")}
+	a_xs := make([]w_bayes.Mvreg_X, len(a_xs_c), context.temp_allocator)
+	for &e, i in a_xs_c {
+		emsg: string
+		a_xs[i], emsg = _bayes_mvreg_x_in(&e)
+		if emsg != "" {return _fail_in(.Invalid_Argument, "wotan_bayes_bayes_mvreg", _nested_msg("xs[i]", emsg))}
+	}
+	a_options, a_options_msg := _bayes_bayes_mvreg_options_in(options)
+	if a_options_msg != "" {return _fail_in(.Invalid_Argument, "wotan_bayes_bayes_mvreg", a_options_msg)}
+	res_fit, res_ok := w_bayes.bayes_mvreg(y = a_y, r = int(r), xs = a_xs, options = a_options)
+	if !res_ok {return _fail(.Failed, "wotan_bayes_bayes_mvreg: the input is not valid for bayes.bayes_mvreg")}
+	out_fit^ = new_clone(Bayes_Bayes_Mvreg_Result{res_fit})
 	return .Ok
 }
 
@@ -6226,11 +7555,11 @@ wotan_bayes_bayes_mvreg_log_likelihood :: proc "c" (
 // Wraps bayes.bayes_mvreg_impute.
 @(export, link_name = "wotan_bayes_bayes_mvreg_impute")
 wotan_bayes_bayes_mvreg_impute :: proc "c" (
-	fit: ^Bayes_Bayes_Mvreg,
+	fit: ^Bayes_Bayes_Mvreg_Result,
 	out_draws: ^^Array_F64,
 	out_cells: ^^Array_I64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_draws == nil {return _fail(.Invalid_Argument, "wotan_bayes_bayes_mvreg_impute: out_draws is NULL")}
@@ -6251,11 +7580,11 @@ wotan_bayes_bayes_mvreg_impute :: proc "c" (
 // Wraps bayes.bayes_mvreg_draws_frame. Defaults in Odin: design = nil.
 @(export, link_name = "wotan_bayes_bayes_mvreg_draws_frame")
 wotan_bayes_bayes_mvreg_draws_frame :: proc "c" (
-	fit: ^Bayes_Bayes_Mvreg,
+	fit: ^Bayes_Bayes_Mvreg_Result,
 	design: ^Bayes_Mvreg_Design,
 	out_result: ^^Core_Dataframe,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_bayes_bayes_mvreg_draws_frame: out_result is NULL")}
@@ -6284,7 +7613,7 @@ wotan_bayes_cjs_distance :: proc "c" (
 	weights_len: i64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_bayes_cjs_distance: out_result is NULL")}
@@ -6312,7 +7641,7 @@ wotan_bayes_powerscale_weights :: proc "c" (
 	out_weights: ^^Array_F64,
 	out_k_hat: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_weights == nil {return _fail(.Invalid_Argument, "wotan_bayes_powerscale_weights: out_weights is NULL")}
@@ -6349,7 +7678,7 @@ wotan_bayes_powerscale_sensitivity :: proc "c" (
 	options: ^Bayes_Powerscale_Options,
 	out_res: ^^Bayes_Powerscale_Sensitivity_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_bayes_powerscale_sensitivity: out_res is NULL")}
@@ -6389,7 +7718,7 @@ wotan_bayes_powerscale_sequence :: proc "c" (
 	steps: i64,
 	out_res: ^^Bayes_Powerscale_Sequence_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_bayes_powerscale_sequence: out_res is NULL")}
@@ -6416,7 +7745,7 @@ wotan_bayes_bayes_glm_log_priors :: proc "c" (
 	fit: ^Bayes_Bayes_Glm,
 	out_result: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_bayes_bayes_glm_log_priors: out_result is NULL")}
@@ -6442,7 +7771,7 @@ wotan_bayes_bayes_glm_powerscale :: proc "c" (
 	mm: ^Bayes_Powerscale_Mm_Options,
 	out_res: ^^Bayes_Powerscale_Sensitivity_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_bayes_bayes_glm_powerscale: out_res is NULL")}
@@ -6477,7 +7806,7 @@ wotan_bayes_cjs_distance_between :: proc "c" (
 	y_weights_len: i64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_bayes_cjs_distance_between: out_result is NULL")}
@@ -6509,7 +7838,7 @@ wotan_bayes_bayes_glm_predict :: proc "c" (
 	new_: ^Bayes_Glm_New_Data,
 	out_y_rep: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_y_rep == nil {return _fail(.Invalid_Argument, "wotan_bayes_bayes_glm_predict: out_y_rep is NULL")}
@@ -6534,7 +7863,7 @@ wotan_bayes_bayes_glm_replicate :: proc "c" (
 	fit: ^Bayes_Bayes_Glm,
 	out_result: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_bayes_bayes_glm_replicate: out_result is NULL")}
@@ -6568,7 +7897,7 @@ wotan_bayes_loo_pit :: proc "c" (
 	discrete: i32,
 	out_pit: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_pit == nil {return _fail(.Invalid_Argument, "wotan_bayes_loo_pit: out_pit is NULL")}
@@ -6596,7 +7925,7 @@ wotan_bayes_e_bfmi :: proc "c" (
 	r: ^Bayes_Sample_Result,
 	out_result: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_bayes_e_bfmi: out_result is NULL")}
@@ -6616,7 +7945,7 @@ wotan_bayes_sampler_diagnostics :: proc "c" (
 	r: ^Bayes_Sample_Result,
 	out_result: ^Bayes_Sampler_Diagnostics_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_bayes_sampler_diagnostics: out_result is NULL")}
@@ -6637,7 +7966,7 @@ wotan_bayes_summarize_draws :: proc "c" (
 	prob: f64,
 	out_s: ^Bayes_Draws_Summary,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_s == nil {return _fail(.Invalid_Argument, "wotan_bayes_summarize_draws: out_s is NULL")}
@@ -6663,7 +7992,7 @@ wotan_bayes_hdi_draws :: proc "c" (
 	out_lower: ^f64,
 	out_upper: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_lower == nil {return _fail(.Invalid_Argument, "wotan_bayes_hdi_draws: out_lower is NULL")}
@@ -6677,16 +8006,45 @@ wotan_bayes_hdi_draws :: proc "c" (
 	return .Ok
 }
 
+// The layout of params. ok = false for a negative size, a simplex of fewer
+// than 2 shares, bounds that are not finite or an empty interval.
+//
+// Wraps bayes.param_layout.
+@(export, link_name = "wotan_bayes_param_layout")
+wotan_bayes_param_layout :: proc "c" (
+	params: [^]Bayes_Param,
+	params_len: i64,
+	out_l: ^^Bayes_Param_Layout_Result,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_l == nil {return _fail(.Invalid_Argument, "wotan_bayes_param_layout: out_l is NULL")}
+	out_l^ = nil
+	a_params_c, a_params_ok := _slice(params, params_len)
+	if !a_params_ok {return _fail(.Invalid_Argument, "wotan_bayes_param_layout: params is NULL or its length is negative")}
+	a_params := make([]w_bayes.Param, len(a_params_c), context.temp_allocator)
+	for &e, i in a_params_c {
+		emsg: string
+		a_params[i], emsg = _bayes_param_in(&e)
+		if emsg != "" {return _fail_in(.Invalid_Argument, "wotan_bayes_param_layout", _nested_msg("params[i]", emsg))}
+	}
+	res_l, res_ok := w_bayes.param_layout(params = a_params)
+	if !res_ok {return _fail(.Failed, "wotan_bayes_param_layout: the input is not valid for bayes.param_layout")}
+	out_l^ = new_clone(Bayes_Param_Layout_Result{res_l})
+	return .Ok
+}
+
 // The index of the first value of the parameter named name, or -1
 //
 // Wraps bayes.param_value_index.
 @(export, link_name = "wotan_bayes_param_value_index")
 wotan_bayes_param_value_index :: proc "c" (
-	l: ^Bayes_Param_Layout,
+	l: ^Bayes_Param_Layout_Result,
 	name: cstring,
 	out_result: ^i64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_bayes_param_value_index: out_result is NULL")}
@@ -6702,14 +8060,14 @@ wotan_bayes_param_value_index :: proc "c" (
 // Wraps bayes.params_constrain.
 @(export, link_name = "wotan_bayes_params_constrain")
 wotan_bayes_params_constrain :: proc "c" (
-	l: ^Bayes_Param_Layout,
+	l: ^Bayes_Param_Layout_Result,
 	x: [^]f64,
 	x_len: i64,
 	values: [^]f64,
 	values_len: i64,
 	out_log_jacobian: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_log_jacobian == nil {return _fail(.Invalid_Argument, "wotan_bayes_params_constrain: out_log_jacobian is NULL")}
@@ -6730,11 +8088,11 @@ wotan_bayes_params_constrain :: proc "c" (
 // Wraps bayes.params_draws.
 @(export, link_name = "wotan_bayes_params_draws")
 wotan_bayes_params_draws :: proc "c" (
-	l: ^Bayes_Param_Layout,
+	l: ^Bayes_Param_Layout_Result,
 	r: ^Bayes_Sample_Result,
 	out_result: ^^Bayes_Sample_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_bayes_params_draws: out_result is NULL")}
@@ -6766,7 +8124,7 @@ wotan_bayes_lbfgs_normal :: proc "c" (
 	alpha_len: i64,
 	out_a: ^^Bayes_Lbfgs_Normal_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_a == nil {return _fail(.Invalid_Argument, "wotan_bayes_lbfgs_normal: out_a is NULL")}
@@ -6800,7 +8158,7 @@ wotan_bayes_lbfgs_normal_draw :: proc "c" (
 	out_len: i64,
 	out_log_q: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_log_q == nil {return _fail(.Invalid_Argument, "wotan_bayes_lbfgs_normal_draw: out_log_q is NULL")}
@@ -6832,7 +8190,7 @@ wotan_bayes_lbfgs_diagonal_update :: proc "c" (
 	y_len: i64,
 	out_result: ^i32,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_bayes_lbfgs_diagonal_update: out_result is NULL")}

@@ -32,7 +32,9 @@ package capi
 //     check inside wotan would end the calling process.
 
 import "base:runtime"
+import "core:math/rand"
 import "core:mem"
+import "core:strings"
 import "../util"
 
 #assert(size_of(int) == 8, "the C interface assumes a 64-bit target")
@@ -138,6 +140,15 @@ _fail_in :: proc(status: Status, fn, msg: string) -> Status {
 	return _fail(status, string(buf[:n]))
 }
 
+// the message of a nested options struct's field: "options.metric is out of
+// range" in options.sample becomes "options.sample.metric is out of range"
+@(private)
+_nested_msg :: proc(field, msg: string) -> string {
+	rest := strings.trim_prefix(msg, "options.")
+	sep := "." if len(rest) < len(msg) else ": "
+	return strings.concatenate({"options.", field, sep, rest}, context.temp_allocator)
+}
+
 // the options struct at p, the fields beyond the caller's struct_size left
 // at zero (their defaults); a nil p gives all defaults
 @(private)
@@ -166,6 +177,34 @@ wotan_last_error :: proc "c" () -> cstring {
 @(export, link_name = "wotan_set_max_threads")
 wotan_set_max_threads :: proc "c" (n: i32) {
 	util.parallel_max_threads = max(int(n), 0)
+}
+
+@(thread_local, private)
+_seeded: bool
+@(thread_local, private)
+_rng: rand.Default_Random_State
+
+// Seeds the random numbers of the calling thread: every later call on this
+// thread that draws random numbers (MCMC, simulation, bootstrap) continues
+// one stream from the seed, so the same seed and the same calls give the
+// same results, bit for bit, on any number of worker threads. 0 returns to
+// random seeds (the default).
+@(export, link_name = "wotan_set_seed")
+wotan_set_seed :: proc "c" (seed: u64) {
+	context = runtime.default_context()
+	_seeded = seed != 0
+	if _seeded {_rng = rand.create(seed)}
+}
+
+// The context of an exported function: Odin's default, with the thread's
+// generator when wotan_set_seed seeded it
+@(private)
+_context :: proc "contextless" () -> (c: runtime.Context) {
+	// a named result, not context: a change of context inside the if block
+	// would end with the block
+	c = runtime.default_context()
+	if _seeded {c.random_generator = rand.default_random_generator(&_rng)}
+	return
 }
 
 // An array of doubles a function returned: read it with

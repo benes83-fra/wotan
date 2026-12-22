@@ -211,6 +211,22 @@ _finance_bond :: proc "contextless" (v: w_finance.Bond) -> (r: Finance_Bond) {
 	return
 }
 
+Finance_CDO_Name :: struct {
+	notional: f64, // relative size in the pool
+	lambda: f64, // hazard rate
+	recovery: f64,
+	rho: f64, // copula correlation (factor loading²)
+}
+
+@(private)
+_finance_cdo_name :: proc "contextless" (v: w_finance.CDO_Name) -> (r: Finance_CDO_Name) {
+	r.notional = v.notional
+	r.lambda = v.lambda
+	r.recovery = v.recovery
+	r.rho = v.rho
+	return
+}
+
 Finance_Greeks :: struct {
 	price: f64,
 	delta: f64, // ∂V/∂S
@@ -532,6 +548,153 @@ _finance_localvolsurface_in :: proc(p: ^Finance_LocalVolSurface) -> (o: w_financ
 	return o, ""
 }
 
+// Options: zero the struct and set struct_size (or call wotan_finance_grouplimit_init); a zero field is the default.
+Finance_GroupLimit :: struct {
+	struct_size: i64,
+	asset_indices: [^]i64, // indices of assets in this group (no duplicates)
+	asset_indices_len: i64,
+	max_weight: f64, // sum of weights in group <= max_weight (0 = no upper limit)
+	min_weight: f64, // sum of weights in group >= min_weight (0 = no lower limit)
+}
+
+// Sets the options to their defaults (zero) and struct_size.
+@(export, link_name = "wotan_finance_grouplimit_init")
+wotan_finance_grouplimit_init :: proc "c" (out: ^Finance_GroupLimit) {
+	if out == nil {return}
+	out^ = {}
+	out.struct_size = size_of(Finance_GroupLimit)
+}
+
+@(private)
+_finance_grouplimit_in :: proc(p: ^Finance_GroupLimit) -> (o: w_finance.GroupLimit, msg: string) {
+	m, ok := _read_options(p, Finance_GroupLimit)
+	if !ok {return {}, "struct_size of the options is not set"}
+	asset_indices_s, asset_indices_ok := _slice(m.asset_indices, m.asset_indices_len)
+	if !asset_indices_ok {return {}, "options.asset_indices is NULL or its length is negative"}
+	o.asset_indices = transmute([]int)asset_indices_s
+	o.max_weight = m.max_weight
+	o.min_weight = m.min_weight
+	return o, ""
+}
+
+// ============================================================================
+// Portfolio Constraints
+// ============================================================================
+// The feasible set is C = {Σw = 1, lo ≤ w_i ≤ hi} ∩ {min_g ≤ Σ_{i∈g} w_i ≤ max_g},
+// with lo = 0 for no_short_selling (raised to min_weight when that is > 0) and
+// hi = max_weight when > 0. With min_weight_if_held, min_weight applies only to
+// the assets held: each weight is 0 or in [min_weight, hi] (and never negative).
+// That set is not convex; the optimizers and project_constraints then search
+// the assets held exactly, by branch and bound over the convex relaxations.
+// Options: zero the struct and set struct_size (or call wotan_finance_portfolioconstraints_init); a zero field is the default.
+Finance_PortfolioConstraints :: struct {
+	struct_size: i64,
+	no_short_selling: i32, // weights >= 0
+	max_weight: f64, // weights <= max_weight (0 = no limit)
+	min_weight: f64, // weights >= min_weight (0 = no limit)
+	min_weight_if_held: i32, // min_weight only for weights that are not 0
+	group_limits: [^]Finance_GroupLimit, // sector/asset class limits
+	group_limits_len: i64,
+}
+
+// Sets the options to their defaults (zero) and struct_size.
+@(export, link_name = "wotan_finance_portfolioconstraints_init")
+wotan_finance_portfolioconstraints_init :: proc "c" (out: ^Finance_PortfolioConstraints) {
+	if out == nil {return}
+	out^ = {}
+	out.struct_size = size_of(Finance_PortfolioConstraints)
+}
+
+@(private)
+_finance_portfolioconstraints_in :: proc(p: ^Finance_PortfolioConstraints) -> (o: w_finance.PortfolioConstraints, msg: string) {
+	m, ok := _read_options(p, Finance_PortfolioConstraints)
+	if !ok {return {}, "struct_size of the options is not set"}
+	o.no_short_selling = m.no_short_selling != 0
+	o.max_weight = m.max_weight
+	o.min_weight = m.min_weight
+	o.min_weight_if_held = m.min_weight_if_held != 0
+	group_limits_s, group_limits_ok := _slice(m.group_limits, m.group_limits_len)
+	if !group_limits_ok {return {}, "options.group_limits is NULL or its length is negative"}
+	o.group_limits = make([]w_finance.GroupLimit, len(group_limits_s), context.temp_allocator)
+	for &e, i in group_limits_s {
+		emsg: string
+		o.group_limits[i], emsg = _finance_grouplimit_in(&e)
+		if emsg != "" {return {}, _nested_msg("group_limits[i]", emsg)}
+	}
+	return o, ""
+}
+
+// Options: zero the struct and set struct_size (or call wotan_finance_cdo_tranche_init); a zero field is the default.
+Finance_CDO_Tranche :: struct {
+	struct_size: i64,
+	name: cstring,
+	attach: f64, // Attachment point (e.g., 0.00 for Equity, 0.03 for Mezz)
+	detach: f64, // Detachment point (e.g., 0.03 for Equity, 0.07 for Mezz)
+}
+
+// Sets the options to their defaults (zero) and struct_size.
+@(export, link_name = "wotan_finance_cdo_tranche_init")
+wotan_finance_cdo_tranche_init :: proc "c" (out: ^Finance_CDO_Tranche) {
+	if out == nil {return}
+	out^ = {}
+	out.struct_size = size_of(Finance_CDO_Tranche)
+}
+
+@(private)
+_finance_cdo_tranche_in :: proc(p: ^Finance_CDO_Tranche) -> (o: w_finance.CDO_Tranche, msg: string) {
+	m, ok := _read_options(p, Finance_CDO_Tranche)
+	if !ok {return {}, "struct_size of the options is not set"}
+	o.name = string(m.name)
+	o.attach = m.attach
+	o.detach = m.detach
+	return o, ""
+}
+
+// Options: zero the struct and set struct_size (or call wotan_finance_cdo_params_init); a zero field is the default.
+Finance_CDO_Params :: struct {
+	struct_size: i64,
+	N: i64, // Number of names in portfolio
+	lambda: f64, // Homogeneous hazard rate for all names
+	recovery: f64, // Homogeneous recovery rate
+	r: f64, // Risk-free rate
+	rho: f64, // Copula correlation (factor loading²)
+	maturity: f64, // CDO maturity
+	payment_freq: f64, // Coupon period in years (0 = quarterly)
+	names: [^]Finance_CDO_Name,
+	names_len: i64,
+}
+
+// Sets the options to their defaults (zero) and struct_size.
+@(export, link_name = "wotan_finance_cdo_params_init")
+wotan_finance_cdo_params_init :: proc "c" (out: ^Finance_CDO_Params) {
+	if out == nil {return}
+	out^ = {}
+	out.struct_size = size_of(Finance_CDO_Params)
+}
+
+@(private)
+_finance_cdo_params_in :: proc(p: ^Finance_CDO_Params) -> (o: w_finance.CDO_Params, msg: string) {
+	m, ok := _read_options(p, Finance_CDO_Params)
+	if !ok {return {}, "struct_size of the options is not set"}
+	o.N = int(m.N)
+	o.lambda = m.lambda
+	o.recovery = m.recovery
+	o.r = m.r
+	o.rho = m.rho
+	o.maturity = m.maturity
+	o.payment_freq = m.payment_freq
+	names_s, names_ok := _slice(m.names, m.names_len)
+	if !names_ok {return {}, "options.names is NULL or its length is negative"}
+	o.names = make([]w_finance.CDO_Name, len(names_s), context.temp_allocator)
+	for &e, i in names_s {
+		o.names[i].notional = e.notional
+		o.names[i].lambda = e.lambda
+		o.names[i].recovery = e.recovery
+		o.names[i].rho = e.rho
+	}
+	return o, ""
+}
+
 // A handle: read it with the wotan_finance_portfolio_get_... functions, free it with wotan_finance_portfolio_free.
 Finance_Portfolio :: struct {
 	value: w_finance.Portfolio,
@@ -583,7 +746,7 @@ wotan_finance_calibrate_hull_white :: proc "c" (
 	n_caplets: i64,
 	out_result: ^Finance_HW_CalibrationResult,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_calibrate_hull_white: out_result is NULL")}
@@ -622,7 +785,7 @@ wotan_finance_calibrate_hull_white_2f :: proc "c" (
 	n_caplets: i64,
 	out_result: ^Finance_HW2_CalibrationResult,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_calibrate_hull_white_2f: out_result is NULL")}
@@ -664,7 +827,7 @@ wotan_finance_american_option_binomial :: proc "c" (
 	n_steps: i64,
 	out_result: ^Finance_AmericanOptionResult,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_american_option_binomial: out_result is NULL")}
@@ -686,7 +849,7 @@ wotan_finance_american_call_binomial :: proc "c" (
 	n_steps: i64,
 	out_result: ^Finance_AmericanOptionResult,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_american_call_binomial: out_result is NULL")}
@@ -707,7 +870,7 @@ wotan_finance_american_put_binomial :: proc "c" (
 	n_steps: i64,
 	out_result: ^Finance_AmericanOptionResult,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_american_put_binomial: out_result is NULL")}
@@ -739,7 +902,7 @@ wotan_finance_american_option_trinomial :: proc "c" (
 	n_steps: i64,
 	out_result: ^Finance_AmericanOptionResult,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_american_option_trinomial: out_result is NULL")}
@@ -761,7 +924,7 @@ wotan_finance_american_call_trinomial :: proc "c" (
 	n_steps: i64,
 	out_result: ^Finance_AmericanOptionResult,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_american_call_trinomial: out_result is NULL")}
@@ -782,7 +945,7 @@ wotan_finance_american_put_trinomial :: proc "c" (
 	n_steps: i64,
 	out_result: ^Finance_AmericanOptionResult,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_american_put_trinomial: out_result is NULL")}
@@ -807,7 +970,7 @@ wotan_finance_crank_nicolson_european :: proc "c" (
 	q: f64,
 	out_result: ^Finance_FiniteDifferenceResult,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_crank_nicolson_european: out_result is NULL")}
@@ -834,7 +997,7 @@ wotan_finance_crank_nicolson_call :: proc "c" (
 	q: f64,
 	out_result: ^Finance_FiniteDifferenceResult,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_crank_nicolson_call: out_result is NULL")}
@@ -856,7 +1019,7 @@ wotan_finance_crank_nicolson_put :: proc "c" (
 	q: f64,
 	out_result: ^Finance_FiniteDifferenceResult,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_crank_nicolson_put: out_result is NULL")}
@@ -882,7 +1045,7 @@ wotan_finance_finite_difference_american :: proc "c" (
 	q: f64,
 	out_result: ^Finance_FiniteDifferenceResult,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_finite_difference_american: out_result is NULL")}
@@ -907,7 +1070,7 @@ wotan_finance_fd_american_call :: proc "c" (
 	q: f64,
 	out_result: ^Finance_FiniteDifferenceResult,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_fd_american_call: out_result is NULL")}
@@ -929,7 +1092,7 @@ wotan_finance_fd_american_put :: proc "c" (
 	q: f64,
 	out_result: ^Finance_FiniteDifferenceResult,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_fd_american_put: out_result is NULL")}
@@ -958,7 +1121,7 @@ wotan_finance_lsm_american_vanilla :: proc "c" (
 	q: f64,
 	out_result: ^Finance_LSM_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_lsm_american_vanilla: out_result is NULL")}
@@ -985,7 +1148,7 @@ wotan_finance_lsm_american_call :: proc "c" (
 	q: f64,
 	out_result: ^Finance_LSM_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_lsm_american_call: out_result is NULL")}
@@ -1009,7 +1172,7 @@ wotan_finance_lsm_american_put :: proc "c" (
 	q: f64,
 	out_result: ^Finance_LSM_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_lsm_american_put: out_result is NULL")}
@@ -1038,7 +1201,7 @@ wotan_finance_lsm_american_asian_call :: proc "c" (
 	q: f64,
 	out_result: ^Finance_LSM_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_lsm_american_asian_call: out_result is NULL")}
@@ -1063,7 +1226,7 @@ wotan_finance_lsm_american_vanilla_reduced :: proc "c" (
 	q: f64,
 	out_result: ^Finance_VR_LSM_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_lsm_american_vanilla_reduced: out_result is NULL")}
@@ -1083,7 +1246,7 @@ wotan_finance_rolling_corr_matrix :: proc "c" (
 	min_periods: i64,
 	out_result: ^^Core_Dataframe,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_rolling_corr_matrix: out_result is NULL")}
@@ -1106,7 +1269,7 @@ wotan_finance_rolling_cov_matrix :: proc "c" (
 	min_periods: i64,
 	out_result: ^^Core_Dataframe,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_rolling_cov_matrix: out_result is NULL")}
@@ -1131,7 +1294,7 @@ wotan_finance_ewm_cov_matrix :: proc "c" (
 	adjust: i32,
 	out_result: ^^Core_Dataframe,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_ewm_cov_matrix: out_result is NULL")}
@@ -1156,7 +1319,7 @@ wotan_finance_plot_cumulative_returns :: proc "c" (
 	path: cstring,
 	out_result: ^i32,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_plot_cumulative_returns: out_result is NULL")}
@@ -1179,7 +1342,7 @@ wotan_finance_plot_drawdown :: proc "c" (
 	path: cstring,
 	out_result: ^i32,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_plot_drawdown: out_result is NULL")}
@@ -1200,7 +1363,7 @@ wotan_finance_plot_risk_decomposition :: proc "c" (
 	path: cstring,
 	out_result: ^i32,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_plot_risk_decomposition: out_result is NULL")}
@@ -1219,7 +1382,7 @@ wotan_finance_portfolio_init :: proc "c" (
 	capital: f64,
 	out_result: ^^Finance_Portfolio,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_portfolio_init: out_result is NULL")}
@@ -1239,7 +1402,7 @@ wotan_finance_bl_market_risk_aversion :: proc "c" (
 	risk_free: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_bl_market_risk_aversion: out_result is NULL")}
@@ -1264,7 +1427,7 @@ wotan_finance_get_coupon_dates :: proc "c" (
 	bond_day_count: Finance_DayCountConvention,
 	out_result: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_get_coupon_dates: out_result is NULL")}
@@ -1293,7 +1456,7 @@ wotan_finance_calculate_accrued_interest :: proc "c" (
 	bond_day_count: Finance_DayCountConvention,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_calculate_accrued_interest: out_result is NULL")}
@@ -1323,7 +1486,7 @@ wotan_finance_solve_ytm :: proc "c" (
 	clean_price: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_solve_ytm: out_result is NULL")}
@@ -1353,7 +1516,7 @@ wotan_finance_calculate_duration_convexity :: proc "c" (
 	out_modified_duration: ^f64,
 	out_convexity: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_modified_duration == nil {return _fail(.Invalid_Argument, "wotan_finance_calculate_duration_convexity: out_modified_duration is NULL")}
@@ -1377,7 +1540,7 @@ wotan_finance_create_fixed_bond :: proc "c" (
 	day_count: Finance_DayCountConvention,
 	out_result: ^Finance_Bond,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_create_fixed_bond: out_result is NULL")}
@@ -1395,7 +1558,7 @@ wotan_finance_create_zero_coupon_bond :: proc "c" (
 	maturity: f64,
 	out_result: ^Finance_Bond,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_create_zero_coupon_bond: out_result is NULL")}
@@ -1428,7 +1591,7 @@ wotan_finance_heston_mc_barrier_option :: proc "c" (
 	out_delta: ^f64,
 	out_vega: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_price == nil {return _fail(.Invalid_Argument, "wotan_finance_heston_mc_barrier_option: out_price is NULL")}
@@ -1463,7 +1626,7 @@ wotan_finance_heston_mc_barrier_call :: proc "c" (
 	out_delta: ^f64,
 	out_vega: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_price == nil {return _fail(.Invalid_Argument, "wotan_finance_heston_mc_barrier_call: out_price is NULL")}
@@ -1497,7 +1660,7 @@ wotan_finance_heston_mc_asian_option :: proc "c" (
 	out_delta: ^f64,
 	out_vega: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_price == nil {return _fail(.Invalid_Argument, "wotan_finance_heston_mc_asian_option: out_price is NULL")}
@@ -1529,7 +1692,7 @@ wotan_finance_heston_mc_asian_call :: proc "c" (
 	out_delta: ^f64,
 	out_vega: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_price == nil {return _fail(.Invalid_Argument, "wotan_finance_heston_mc_asian_call: out_price is NULL")}
@@ -1563,7 +1726,7 @@ wotan_finance_heston_mc_lookback_option :: proc "c" (
 	out_delta: ^f64,
 	out_vega: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_price == nil {return _fail(.Invalid_Argument, "wotan_finance_heston_mc_lookback_option: out_price is NULL")}
@@ -1595,7 +1758,7 @@ wotan_finance_heston_mc_lookback_call :: proc "c" (
 	out_delta: ^f64,
 	out_vega: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_price == nil {return _fail(.Invalid_Argument, "wotan_finance_heston_mc_lookback_call: out_price is NULL")}
@@ -1646,7 +1809,7 @@ wotan_finance_heston_mc_basket_option :: proc "c" (
 	out_vega1: ^f64,
 	out_vega2: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_price == nil {return _fail(.Invalid_Argument, "wotan_finance_heston_mc_basket_option: out_price is NULL")}
@@ -1693,7 +1856,7 @@ wotan_finance_heston_mc_basket_call :: proc "c" (
 	out_vega1: ^f64,
 	out_vega2: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_price == nil {return _fail(.Invalid_Argument, "wotan_finance_heston_mc_basket_call: out_price is NULL")}
@@ -1732,7 +1895,7 @@ wotan_finance_mjd_mc_barrier_option :: proc "c" (
 	out_delta: ^f64,
 	out_vega: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_price == nil {return _fail(.Invalid_Argument, "wotan_finance_mjd_mc_barrier_option: out_price is NULL")}
@@ -1766,7 +1929,7 @@ wotan_finance_mjd_mc_asian_option :: proc "c" (
 	out_delta: ^f64,
 	out_vega: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_price == nil {return _fail(.Invalid_Argument, "wotan_finance_mjd_mc_asian_option: out_price is NULL")}
@@ -1790,7 +1953,7 @@ wotan_finance_get_local_vol :: proc "c" (
 	t: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_get_local_vol: out_result is NULL")}
@@ -1823,7 +1986,7 @@ wotan_finance_lv_mc_barrier_option :: proc "c" (
 	out_delta: ^f64,
 	out_vega: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_price == nil {return _fail(.Invalid_Argument, "wotan_finance_lv_mc_barrier_option: out_price is NULL")}
@@ -1849,7 +2012,7 @@ wotan_finance_project_simplex :: proc "c" (
 	weights_len: i64,
 	out_result: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_project_simplex: out_result is NULL")}
@@ -1857,6 +2020,56 @@ wotan_finance_project_simplex :: proc "c" (
 	a_weights, a_weights_ok := _slice(weights, weights_len)
 	if !a_weights_ok {return _fail(.Invalid_Argument, "wotan_finance_project_simplex: weights is NULL or its length is negative")}
 	res_result := w_finance.project_simplex(weights = a_weights)
+	out_result^ = new_clone(Array_F64{res_result})
+	return .Ok
+}
+
+// Nearest point of the feasible set (see PortfolioConstraints), as a new slice;
+// the input is not modified
+//
+// Wraps finance.project_constraints. constraints NULL = defaults.
+@(export, link_name = "wotan_finance_project_constraints")
+wotan_finance_project_constraints :: proc "c" (
+	weights: [^]f64,
+	weights_len: i64,
+	constraints: ^Finance_PortfolioConstraints,
+	out_result: ^^Array_F64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_project_constraints: out_result is NULL")}
+	out_result^ = nil
+	a_weights, a_weights_ok := _slice(weights, weights_len)
+	if !a_weights_ok {return _fail(.Invalid_Argument, "wotan_finance_project_constraints: weights is NULL or its length is negative")}
+	a_constraints, a_constraints_msg := _finance_portfolioconstraints_in(constraints)
+	if a_constraints_msg != "" {return _fail_in(.Invalid_Argument, "wotan_finance_project_constraints", a_constraints_msg)}
+	res_result := w_finance.project_constraints(weights = a_weights, constraints = a_constraints)
+	out_result^ = new_clone(Array_F64{res_result})
+	return .Ok
+}
+
+// The nearest feasible weights (exact projection, new slice). The optimizers
+// above already return feasible weights; this is for weights from elsewhere
+//
+// Wraps finance.enforce_constraints. constraints NULL = defaults.
+@(export, link_name = "wotan_finance_enforce_constraints")
+wotan_finance_enforce_constraints :: proc "c" (
+	weights: [^]f64,
+	weights_len: i64,
+	constraints: ^Finance_PortfolioConstraints,
+	out_result: ^^Array_F64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_enforce_constraints: out_result is NULL")}
+	out_result^ = nil
+	a_weights, a_weights_ok := _slice(weights, weights_len)
+	if !a_weights_ok {return _fail(.Invalid_Argument, "wotan_finance_enforce_constraints: weights is NULL or its length is negative")}
+	a_constraints, a_constraints_msg := _finance_portfolioconstraints_in(constraints)
+	if a_constraints_msg != "" {return _fail_in(.Invalid_Argument, "wotan_finance_enforce_constraints", a_constraints_msg)}
+	res_result := w_finance.enforce_constraints(weights = a_weights, constraints = a_constraints)
 	out_result^ = new_clone(Array_F64{res_result})
 	return .Ok
 }
@@ -1871,7 +2084,7 @@ wotan_finance_pit_empirical :: proc "c" (
 	data_len: i64,
 	out_result: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_pit_empirical: out_result is NULL")}
@@ -1892,7 +2105,7 @@ wotan_finance_pit_normal :: proc "c" (
 	data_len: i64,
 	out_result: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_pit_normal: out_result is NULL")}
@@ -1912,7 +2125,7 @@ wotan_finance_gaussian_copula_pdf :: proc "c" (
 	rho: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_gaussian_copula_pdf: out_result is NULL")}
@@ -1931,7 +2144,7 @@ wotan_finance_gaussian_copula_loglik :: proc "c" (
 	rho: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_gaussian_copula_loglik: out_result is NULL")}
@@ -1953,7 +2166,7 @@ wotan_finance_student_t_copula_log_pdf :: proc "c" (
 	nu: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_student_t_copula_log_pdf: out_result is NULL")}
@@ -1973,7 +2186,7 @@ wotan_finance_student_t_copula_loglik :: proc "c" (
 	nu: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_student_t_copula_loglik: out_result is NULL")}
@@ -1999,7 +2212,7 @@ wotan_finance_kendall_tau :: proc "c" (
 	y_len: i64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_kendall_tau: out_result is NULL")}
@@ -2025,7 +2238,7 @@ wotan_finance_spearman_rho :: proc "c" (
 	y_len: i64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_spearman_rho: out_result is NULL")}
@@ -2050,7 +2263,7 @@ wotan_finance_lower_tail_dependence :: proc "c" (
 	threshold: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_lower_tail_dependence: out_result is NULL")}
@@ -2075,7 +2288,7 @@ wotan_finance_upper_tail_dependence :: proc "c" (
 	threshold: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_upper_tail_dependence: out_result is NULL")}
@@ -2098,7 +2311,7 @@ wotan_finance_clayton_copula_loglik :: proc "c" (
 	theta: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_clayton_copula_loglik: out_result is NULL")}
@@ -2121,7 +2334,7 @@ wotan_finance_gumbel_copula_loglik :: proc "c" (
 	theta: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_gumbel_copula_loglik: out_result is NULL")}
@@ -2144,7 +2357,7 @@ wotan_finance_frank_copula_loglik :: proc "c" (
 	theta: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_frank_copula_loglik: out_result is NULL")}
@@ -2172,12 +2385,39 @@ wotan_finance_price_cds :: proc "c" (
 	payment_freq: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_price_cds: out_result is NULL")}
 	res_result := w_finance.price_cds(notional = notional, spread = spread, maturity = maturity, params = w_finance.CDS_Params{lambda = params_lambda, recovery = params_recovery, r = params_r}, payment_freq = payment_freq)
 	out_result^ = res_result
+	return .Ok
+}
+
+// Single-Factor Gaussian Copula Monte Carlo for CDO Tranche Pricing
+//
+// Wraps finance.price_cdo_tranche_mc. tranche NULL = defaults; params NULL = defaults.
+@(export, link_name = "wotan_finance_price_cdo_tranche_mc")
+wotan_finance_price_cdo_tranche_mc :: proc "c" (
+	tranche: ^Finance_CDO_Tranche,
+	params: ^Finance_CDO_Params,
+	spread: f64,
+	n_paths: i64,
+	out_tranche_pv: ^f64,
+	out_expected_loss_pct: ^f64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_tranche_pv == nil {return _fail(.Invalid_Argument, "wotan_finance_price_cdo_tranche_mc: out_tranche_pv is NULL")}
+	if out_expected_loss_pct == nil {return _fail(.Invalid_Argument, "wotan_finance_price_cdo_tranche_mc: out_expected_loss_pct is NULL")}
+	a_tranche, a_tranche_msg := _finance_cdo_tranche_in(tranche)
+	if a_tranche_msg != "" {return _fail_in(.Invalid_Argument, "wotan_finance_price_cdo_tranche_mc", a_tranche_msg)}
+	a_params, a_params_msg := _finance_cdo_params_in(params)
+	if a_params_msg != "" {return _fail_in(.Invalid_Argument, "wotan_finance_price_cdo_tranche_mc", a_params_msg)}
+	res_tranche_pv, res_expected_loss_pct := w_finance.price_cdo_tranche_mc(tranche = a_tranche, params = a_params, spread = spread, n_paths = int(n_paths))
+	out_tranche_pv^ = res_tranche_pv
+	out_expected_loss_pct^ = res_expected_loss_pct
 	return .Ok
 }
 
@@ -2190,12 +2430,41 @@ wotan_finance_student_t_cdf :: proc "c" (
 	nu: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_student_t_cdf: out_result is NULL")}
 	res_result := w_finance.student_t_cdf(x = x, nu = nu)
 	out_result^ = res_result
+	return .Ok
+}
+
+// Student-t Copula Monte Carlo for CDO Tranche Pricing: X_i = (√ρ Z + √(1−ρ) ε_i)/√(W/ν)
+// with one W ~ χ²_ν per path (any real ν > 0), U_i = t_ν(X_i)
+//
+// Wraps finance.price_cdo_tranche_t_copula_mc. tranche NULL = defaults; params NULL = defaults.
+@(export, link_name = "wotan_finance_price_cdo_tranche_t_copula_mc")
+wotan_finance_price_cdo_tranche_t_copula_mc :: proc "c" (
+	tranche: ^Finance_CDO_Tranche,
+	params: ^Finance_CDO_Params,
+	nu: f64,
+	spread: f64,
+	n_paths: i64,
+	out_tranche_pv: ^f64,
+	out_expected_loss_pct: ^f64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_tranche_pv == nil {return _fail(.Invalid_Argument, "wotan_finance_price_cdo_tranche_t_copula_mc: out_tranche_pv is NULL")}
+	if out_expected_loss_pct == nil {return _fail(.Invalid_Argument, "wotan_finance_price_cdo_tranche_t_copula_mc: out_expected_loss_pct is NULL")}
+	a_tranche, a_tranche_msg := _finance_cdo_tranche_in(tranche)
+	if a_tranche_msg != "" {return _fail_in(.Invalid_Argument, "wotan_finance_price_cdo_tranche_t_copula_mc", a_tranche_msg)}
+	a_params, a_params_msg := _finance_cdo_params_in(params)
+	if a_params_msg != "" {return _fail_in(.Invalid_Argument, "wotan_finance_price_cdo_tranche_t_copula_mc", a_params_msg)}
+	res_tranche_pv, res_expected_loss_pct := w_finance.price_cdo_tranche_t_copula_mc(tranche = a_tranche, params = a_params, nu = nu, spread = spread, n_paths = int(n_paths))
+	out_tranche_pv^ = res_tranche_pv
+	out_expected_loss_pct^ = res_expected_loss_pct
 	return .Ok
 }
 
@@ -2221,7 +2490,7 @@ wotan_finance_compute_greeks :: proc "c" (
 	q: f64,
 	out_result: ^Finance_Greeks,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_compute_greeks: out_result is NULL")}
@@ -2264,7 +2533,7 @@ wotan_finance_implied_volatility :: proc "c" (
 	out_converged: ^i32,
 	out_iterations: ^i64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_sigma == nil {return _fail(.Invalid_Argument, "wotan_finance_implied_volatility: out_sigma is NULL")}
@@ -2296,7 +2565,7 @@ wotan_finance_price_and_greeks :: proc "c" (
 	out_price: ^f64,
 	out_greeks: ^Finance_Greeks,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_price == nil {return _fail(.Invalid_Argument, "wotan_finance_price_and_greeks: out_price is NULL")}
@@ -2325,7 +2594,7 @@ wotan_finance_garch_term_structure_vol :: proc "c" (
 	horizon_days: i64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_garch_term_structure_vol: out_result is NULL")}
@@ -2351,7 +2620,7 @@ wotan_finance_garch_price_and_greeks :: proc "c" (
 	out_price: ^f64,
 	out_greeks: ^Finance_Greeks,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_price == nil {return _fail(.Invalid_Argument, "wotan_finance_garch_price_and_greeks: out_price is NULL")}
@@ -2380,7 +2649,7 @@ wotan_finance_monte_carlo_asian_option :: proc "c" (
 	out_delta: ^f64,
 	out_vega: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_price == nil {return _fail(.Invalid_Argument, "wotan_finance_monte_carlo_asian_option: out_price is NULL")}
@@ -2411,7 +2680,7 @@ wotan_finance_monte_carlo_barrier_asian_option :: proc "c" (
 	out_delta: ^f64,
 	out_vega: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_price == nil {return _fail(.Invalid_Argument, "wotan_finance_monte_carlo_barrier_asian_option: out_price is NULL")}
@@ -2449,7 +2718,7 @@ wotan_finance_monte_carlo_basket_option :: proc "c" (
 	out_vega1: ^f64,
 	out_vega2: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_price == nil {return _fail(.Invalid_Argument, "wotan_finance_monte_carlo_basket_option: out_price is NULL")}
@@ -2483,7 +2752,7 @@ wotan_finance_monte_carlo_lookback_call_option :: proc "c" (
 	out_delta: ^f64,
 	out_vega: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_price == nil {return _fail(.Invalid_Argument, "wotan_finance_monte_carlo_lookback_call_option: out_price is NULL")}
@@ -2517,7 +2786,7 @@ wotan_finance_monte_carlo_barrier_call_bs :: proc "c" (
 	out_delta: ^f64,
 	out_vega: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_price == nil {return _fail(.Invalid_Argument, "wotan_finance_monte_carlo_barrier_call_bs: out_price is NULL")}
@@ -2541,7 +2810,7 @@ wotan_finance_generate_fbm_path :: proc "c" (
 	H: f64,
 	out_result: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_generate_fbm_path: out_result is NULL")}
@@ -2565,7 +2834,7 @@ wotan_finance_fbm_european_call_closed_form :: proc "c" (
 	H: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_fbm_european_call_closed_form: out_result is NULL")}
@@ -2589,7 +2858,7 @@ wotan_finance_fbm_european_call_price :: proc "c" (
 	n_paths: i64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_fbm_european_call_price: out_result is NULL")}
@@ -2615,7 +2884,7 @@ wotan_finance_rbergomi_mc_call :: proc "c" (
 	n_steps: i64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_rbergomi_mc_call: out_result is NULL")}
@@ -2644,7 +2913,7 @@ wotan_finance_rbergomi_mc_calls :: proc "c" (
 	n_steps: i64,
 	out_result: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_rbergomi_mc_calls: out_result is NULL")}
@@ -2673,7 +2942,7 @@ wotan_finance_extract_market_factor :: proc "c" (
 	out_result0: ^^Array_F64,
 	out_result1: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result0 == nil {return _fail(.Invalid_Argument, "wotan_finance_extract_market_factor: out_result0 is NULL")}
@@ -2702,7 +2971,7 @@ wotan_finance_fx_gk_price :: proc "c" (
 	opt: Finance_FXOptionType,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_fx_gk_price: out_result is NULL")}
@@ -2724,7 +2993,7 @@ wotan_finance_fx_gk_greeks :: proc "c" (
 	opt: Finance_FXOptionType,
 	out_result: ^Finance_FXGKResult,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_fx_gk_greeks: out_result is NULL")}
@@ -2745,7 +3014,7 @@ wotan_finance_fx_gk_call :: proc "c" (
 	sigma: f64,
 	out_result: ^Finance_FXGKResult,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_fx_gk_call: out_result is NULL")}
@@ -2765,7 +3034,7 @@ wotan_finance_fx_gk_put :: proc "c" (
 	sigma: f64,
 	out_result: ^Finance_FXGKResult,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_fx_gk_put: out_result is NULL")}
@@ -2788,7 +3057,7 @@ wotan_finance_quanto_forward :: proc "c" (
 	rho: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_quanto_forward: out_result is NULL")}
@@ -2813,7 +3082,7 @@ wotan_finance_quanto_option :: proc "c" (
 	fixed_fx: f64,
 	out_result: ^Finance_QuantoResult,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_quanto_option: out_result is NULL")}
@@ -2838,7 +3107,7 @@ wotan_finance_fx_strike_from_delta :: proc "c" (
 	opt: Finance_FXOptionType,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_fx_strike_from_delta: out_result is NULL")}
@@ -2856,7 +3125,7 @@ wotan_finance_fx_smile_to_vols :: proc "c" (
 	smile_butterfly_25d: f64,
 	out_result: ^Finance_FXSmileVols,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_fx_smile_to_vols: out_result is NULL")}
@@ -2893,7 +3162,7 @@ wotan_finance_fx_vanna_volga_adjust :: proc "c" (
 	exotic_vega: f64,
 	out_result: ^Finance_VannaVolgaResult,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_fx_vanna_volga_adjust: out_result is NULL")}
@@ -2915,7 +3184,7 @@ wotan_finance_fx_digital_call_price :: proc "c" (
 	sigma: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_fx_digital_call_price: out_result is NULL")}
@@ -2939,7 +3208,7 @@ wotan_finance_fx_digital_call_sensitivities :: proc "c" (
 	out_volga: ^f64,
 	out_vega: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_vanna == nil {return _fail(.Invalid_Argument, "wotan_finance_fx_digital_call_sensitivities: out_vanna is NULL")}
@@ -2964,7 +3233,7 @@ wotan_finance_fx_down_and_out_digital_call_price :: proc "c" (
 	sigma: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_fx_down_and_out_digital_call_price: out_result is NULL")}
@@ -2989,7 +3258,7 @@ wotan_finance_fx_down_and_out_digital_call_sensitivities :: proc "c" (
 	out_volga: ^f64,
 	out_vega: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_vanna == nil {return _fail(.Invalid_Argument, "wotan_finance_fx_down_and_out_digital_call_sensitivities: out_vanna is NULL")}
@@ -3016,7 +3285,7 @@ wotan_finance_fx_dnt_pde_price :: proc "c" (
 	n_time: i64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_fx_dnt_pde_price: out_result is NULL")}
@@ -3041,7 +3310,7 @@ wotan_finance_fx_dnt_pde_sensitivities :: proc "c" (
 	out_volga: ^f64,
 	out_vega: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_vanna == nil {return _fail(.Invalid_Argument, "wotan_finance_fx_dnt_pde_sensitivities: out_vanna is NULL")}
@@ -3072,7 +3341,7 @@ wotan_finance_mc_generate_gbm_paths :: proc "c" (
 	norm_data_len: i64,
 	out_result: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_mc_generate_gbm_paths: out_result is NULL")}
@@ -3100,7 +3369,7 @@ wotan_finance_mc_generate_gbm_paths_antithetic :: proc "c" (
 	norm_data_len: i64,
 	out_result: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_mc_generate_gbm_paths_antithetic: out_result is NULL")}
@@ -3136,7 +3405,7 @@ wotan_finance_mc_generate_heston_paths :: proc "c" (
 	out_S_paths: ^^Array_F64,
 	out_V_paths: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_S_paths == nil {return _fail(.Invalid_Argument, "wotan_finance_mc_generate_heston_paths: out_S_paths is NULL")}
@@ -3175,7 +3444,7 @@ wotan_finance_mc_generate_mjd_paths :: proc "c" (
 	unif_data_len: i64,
 	out_result: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_mc_generate_mjd_paths: out_result is NULL")}
@@ -3207,7 +3476,7 @@ wotan_finance_mc_generate_hw1f_paths :: proc "c" (
 	norm_data_len: i64,
 	out_result: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_mc_generate_hw1f_paths: out_result is NULL")}
@@ -3230,7 +3499,7 @@ wotan_finance_mc_compute_asian_average :: proc "c" (
 	n_steps: i64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_mc_compute_asian_average: out_result is NULL")}
@@ -3254,7 +3523,7 @@ wotan_finance_mc_compute_asian_average_to_step :: proc "c" (
 	n_steps: i64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_mc_compute_asian_average_to_step: out_result is NULL")}
@@ -3280,7 +3549,7 @@ wotan_finance_mc_check_barrier_breached :: proc "c" (
 	is_up: i32,
 	out_result: ^i32,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_mc_check_barrier_breached: out_result is NULL")}
@@ -3305,7 +3574,7 @@ wotan_finance_mc_check_double_barrier_breached :: proc "c" (
 	upper: f64,
 	out_result: ^i32,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_mc_check_double_barrier_breached: out_result is NULL")}
@@ -3328,7 +3597,7 @@ wotan_finance_mc_compute_lookback_max :: proc "c" (
 	n_steps: i64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_mc_compute_lookback_max: out_result is NULL")}
@@ -3351,7 +3620,7 @@ wotan_finance_mc_compute_lookback_min :: proc "c" (
 	n_steps: i64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_mc_compute_lookback_min: out_result is NULL")}
@@ -3378,7 +3647,7 @@ wotan_finance_mc_apply_control_variate :: proc "c" (
 	out_adjusted_price: ^f64,
 	out_variance_reduction: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_adjusted_price == nil {return _fail(.Invalid_Argument, "wotan_finance_mc_apply_control_variate: out_adjusted_price is NULL")}
@@ -3401,7 +3670,7 @@ wotan_finance_mc_generate_normals :: proc "c" (
 	n: i64,
 	out_result: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_mc_generate_normals: out_result is NULL")}
@@ -3419,7 +3688,7 @@ wotan_finance_mc_generate_uniforms :: proc "c" (
 	n: i64,
 	out_result: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_mc_generate_uniforms: out_result is NULL")}
@@ -3441,7 +3710,7 @@ wotan_finance_simulate_terminal_prices :: proc "c" (
 	n_simulations: i64,
 	out_result: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_simulate_terminal_prices: out_result is NULL")}
@@ -3464,7 +3733,7 @@ wotan_finance_compute_distribution_metrics :: proc "c" (
 	values_len: i64,
 	out_result: ^Finance_DistributionMetrics,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_compute_distribution_metrics: out_result is NULL")}
@@ -3488,7 +3757,7 @@ wotan_finance_pdpm_horizon_returns :: proc "c" (
 	T: f64,
 	out_result: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_pdpm_horizon_returns: out_result is NULL")}
@@ -3510,7 +3779,7 @@ wotan_finance_calculate_momentum :: proc "c" (
 	window: i64,
 	out_result: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_calculate_momentum: out_result is NULL")}
@@ -3532,7 +3801,7 @@ wotan_finance_calculate_macro_factor :: proc "c" (
 	window: i64,
 	out_result: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_calculate_macro_factor: out_result is NULL")}
@@ -3555,7 +3824,7 @@ wotan_finance_portfolio_return :: proc "c" (
 	expected_returns_len: i64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_portfolio_return: out_result is NULL")}
@@ -3579,7 +3848,7 @@ wotan_finance_sharpe_ratio :: proc "c" (
 	risk_free_rate: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_sharpe_ratio: out_result is NULL")}
@@ -3597,7 +3866,7 @@ wotan_finance_annualize_return :: proc "c" (
 	trading_days: i64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_annualize_return: out_result is NULL")}
@@ -3615,7 +3884,7 @@ wotan_finance_annualize_volatility :: proc "c" (
 	trading_days: i64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_annualize_volatility: out_result is NULL")}
@@ -3632,7 +3901,7 @@ wotan_finance_gpd_pdf :: proc "c" (
 	beta: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_gpd_pdf: out_result is NULL")}
@@ -3649,7 +3918,7 @@ wotan_finance_gpd_cdf :: proc "c" (
 	beta: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_gpd_cdf: out_result is NULL")}
@@ -3666,7 +3935,7 @@ wotan_finance_gpd_quantile :: proc "c" (
 	beta: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_gpd_quantile: out_result is NULL")}
@@ -3692,7 +3961,7 @@ wotan_finance_gpd_fit :: proc "c" (
 	out_beta: ^f64,
 	out_converged: ^i32,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_xi == nil {return _fail(.Invalid_Argument, "wotan_finance_gpd_fit: out_xi is NULL")}
@@ -3721,7 +3990,7 @@ wotan_finance_evt_fit :: proc "c" (
 	threshold_percentile: f64,
 	out_result: ^Finance_EVT_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_evt_fit: out_result is NULL")}
@@ -3741,7 +4010,7 @@ wotan_finance_norm_inv :: proc "c" (
 	p: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_norm_inv: out_result is NULL")}
@@ -3761,7 +4030,7 @@ wotan_finance_t_quantile :: proc "c" (
 	nu: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_t_quantile: out_result is NULL")}
@@ -3780,7 +4049,7 @@ wotan_finance_var_historical :: proc "c" (
 	confidence: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_var_historical: out_result is NULL")}
@@ -3801,7 +4070,7 @@ wotan_finance_var_parametric :: proc "c" (
 	confidence: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_var_parametric: out_result is NULL")}
@@ -3825,7 +4094,7 @@ wotan_finance_var_monte_carlo :: proc "c" (
 	horizon: i64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_var_monte_carlo: out_result is NULL")}
@@ -3845,7 +4114,7 @@ wotan_finance_var_garch_single :: proc "c" (
 	confidence: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_var_garch_single: out_result is NULL")}
@@ -3872,7 +4141,7 @@ wotan_finance_value_at_risk :: proc "c" (
 	horizon: i64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_value_at_risk: out_result is NULL")}
@@ -3894,7 +4163,7 @@ wotan_finance_conditional_var :: proc "c" (
 	confidence: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_conditional_var: out_result is NULL")}
@@ -3913,7 +4182,7 @@ wotan_finance_expected_shortfall :: proc "c" (
 	confidence: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_expected_shortfall: out_result is NULL")}
@@ -3935,7 +4204,7 @@ wotan_finance_cvar_garch :: proc "c" (
 	confidence: f64,
 	out_result: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_cvar_garch: out_result is NULL")}
@@ -3962,7 +4231,7 @@ wotan_finance_backtest_var :: proc "c" (
 	confidence: f64,
 	out_result: ^Finance_VaR_BacktestResult,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_backtest_var: out_result is NULL")}
@@ -3985,7 +4254,7 @@ wotan_finance_historical_volatility :: proc "c" (
 	periods_per_year: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_historical_volatility: out_result is NULL")}
@@ -4008,7 +4277,7 @@ wotan_finance_ewma_volatility :: proc "c" (
 	periods_per_year: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_ewma_volatility: out_result is NULL")}
@@ -4028,7 +4297,7 @@ wotan_finance_drawdown_series :: proc "c" (
 	returns_len: i64,
 	out_result: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_drawdown_series: out_result is NULL")}
@@ -4049,7 +4318,7 @@ wotan_finance_max_drawdown :: proc "c" (
 	returns_len: i64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_max_drawdown: out_result is NULL")}
@@ -4069,7 +4338,7 @@ wotan_finance_avg_drawdown :: proc "c" (
 	returns_len: i64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_avg_drawdown: out_result is NULL")}
@@ -4091,7 +4360,7 @@ wotan_finance_sharpe_ratio_from_returns :: proc "c" (
 	periods_per_year: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_sharpe_ratio_from_returns: out_result is NULL")}
@@ -4115,7 +4384,7 @@ wotan_finance_sortino_ratio_from_returns :: proc "c" (
 	periods_per_year: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_sortino_ratio_from_returns: out_result is NULL")}
@@ -4136,7 +4405,7 @@ wotan_finance_calmar_ratio :: proc "c" (
 	periods_per_year: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_calmar_ratio: out_result is NULL")}
@@ -4158,7 +4427,7 @@ wotan_finance_beta :: proc "c" (
 	benchmark_returns_len: i64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_beta: out_result is NULL")}
@@ -4182,7 +4451,7 @@ wotan_finance_correlation :: proc "c" (
 	benchmark_returns_len: i64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_correlation: out_result is NULL")}
@@ -4207,7 +4476,7 @@ wotan_finance_tracking_error :: proc "c" (
 	benchmark_returns_len: i64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_tracking_error: out_result is NULL")}
@@ -4227,7 +4496,7 @@ wotan_finance_win_rate :: proc "c" (
 	returns_len: i64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_win_rate: out_result is NULL")}
@@ -4247,7 +4516,7 @@ wotan_finance_profit_factor :: proc "c" (
 	returns_len: i64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_profit_factor: out_result is NULL")}
@@ -4265,7 +4534,7 @@ wotan_finance_avg_win :: proc "c" (
 	returns_len: i64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_avg_win: out_result is NULL")}
@@ -4283,7 +4552,7 @@ wotan_finance_avg_loss :: proc "c" (
 	returns_len: i64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_avg_loss: out_result is NULL")}
@@ -4304,7 +4573,7 @@ wotan_finance_calculate_risk_metrics :: proc "c" (
 	risk_free_rate: f64,
 	out_result: ^Finance_RiskMetrics,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_calculate_risk_metrics: out_result is NULL")}
@@ -4329,7 +4598,7 @@ wotan_finance_risk_metrics_from_df :: proc "c" (
 	risk_free_rate: f64,
 	out_result: ^Finance_RiskMetrics,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_risk_metrics_from_df: out_result is NULL")}
@@ -4350,7 +4619,7 @@ wotan_finance_rolling_risk_metrics_df :: proc "c" (
 	risk_free_rate: f64,
 	out_result: ^^Core_Dataframe,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_rolling_risk_metrics_df: out_result is NULL")}
@@ -4369,7 +4638,7 @@ wotan_finance_returns_normality_test :: proc "c" (
 	out_jb_stat: ^f64,
 	out_p_value: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_jb_stat == nil {return _fail(.Invalid_Argument, "wotan_finance_returns_normality_test: out_jb_stat is NULL")}
@@ -4391,7 +4660,7 @@ wotan_finance_returns_autocorrelation_test :: proc "c" (
 	out_q_stat: ^f64,
 	out_p_value: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_q_stat == nil {return _fail(.Invalid_Argument, "wotan_finance_returns_autocorrelation_test: out_q_stat is NULL")}
@@ -4413,7 +4682,7 @@ wotan_finance_returns_stationarity_test :: proc "c" (
 	out_p_value: ^f64,
 	out_is_stationary: ^i32,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_stat == nil {return _fail(.Invalid_Argument, "wotan_finance_returns_stationarity_test: out_stat is NULL")}
@@ -4440,7 +4709,7 @@ wotan_finance_historical_var_rolling :: proc "c" (
 	window: i64,
 	out_result: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_historical_var_rolling: out_result is NULL")}
@@ -4464,7 +4733,7 @@ wotan_finance_historical_cvar_rolling :: proc "c" (
 	window: i64,
 	out_result: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_historical_cvar_rolling: out_result is NULL")}
@@ -4483,7 +4752,7 @@ wotan_finance_ged_pdf :: proc "c" (
 	shape: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_ged_pdf: out_result is NULL")}
@@ -4499,7 +4768,7 @@ wotan_finance_ged_cdf :: proc "c" (
 	shape: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_ged_cdf: out_result is NULL")}
@@ -4515,7 +4784,7 @@ wotan_finance_ged_quantile :: proc "c" (
 	shape: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_ged_quantile: out_result is NULL")}
@@ -4533,7 +4802,7 @@ wotan_finance_ged_cvar :: proc "c" (
 	shape: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_ged_cvar: out_result is NULL")}
@@ -4563,7 +4832,7 @@ wotan_finance_backtest_es :: proc "c" (
 	confidence: f64,
 	out_result: ^Finance_ES_BacktestResult,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_backtest_es: out_result is NULL")}
@@ -4590,7 +4859,7 @@ wotan_finance_portfolio_cvar_historical :: proc "c" (
 	confidence: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_portfolio_cvar_historical: out_result is NULL")}
@@ -4611,7 +4880,7 @@ wotan_finance_portfolio_cvar_evt :: proc "c" (
 	confidence: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_portfolio_cvar_evt: out_result is NULL")}
@@ -4636,7 +4905,7 @@ wotan_finance_cvar_scenario_weights :: proc "c" (
 	confidence: f64,
 	out_result: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_cvar_scenario_weights: out_result is NULL")}
@@ -4660,7 +4929,7 @@ wotan_finance_day_count_fraction :: proc "c" (
 	convention: Finance_DayCountConvention,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_day_count_fraction: out_result is NULL")}
@@ -4681,7 +4950,7 @@ wotan_finance_realized_variance :: proc "c" (
 	periods_per_year: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_realized_variance: out_result is NULL")}
@@ -4708,7 +4977,7 @@ wotan_finance_variance_swap_value :: proc "c" (
 	discount: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_variance_swap_value: out_result is NULL")}
@@ -4726,7 +4995,7 @@ wotan_finance_variance_notional_from_vega :: proc "c" (
 	strike_vol: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_variance_notional_from_vega: out_result is NULL")}
@@ -4748,7 +5017,7 @@ wotan_finance_heston_fair_variance :: proc "c" (
 	p_rho: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_heston_fair_variance: out_result is NULL")}
@@ -4777,7 +5046,7 @@ wotan_finance_heston_integrated_variance_laplace :: proc "c" (
 	p_rho: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_heston_integrated_variance_laplace: out_result is NULL")}
@@ -4802,7 +5071,7 @@ wotan_finance_heston_fair_volatility :: proc "c" (
 	p_rho: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_heston_fair_volatility: out_result is NULL")}
@@ -4829,7 +5098,7 @@ wotan_finance_sabr_implied_vol :: proc "c" (
 	params_nu: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_sabr_implied_vol: out_result is NULL")}
@@ -4850,7 +5119,7 @@ wotan_finance_black_scholes_call :: proc "c" (
 	sigma: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_black_scholes_call: out_result is NULL")}
@@ -4876,7 +5145,7 @@ wotan_finance_heston_price :: proc "c" (
 	q: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_heston_price: out_result is NULL")}

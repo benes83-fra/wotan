@@ -159,6 +159,13 @@ Stats_Divergence :: enum i32 {
 }
 #assert(len(Stats_Divergence) == len(w_stats.Divergence))
 
+Stats_Factor_Scores :: enum i32 {
+	None,
+	Regression,
+	Bartlett,
+}
+#assert(len(Stats_Factor_Scores) == len(w_stats.Factor_Scores))
+
 Stats_Family :: enum i32 {
 	Gaussian,
 	Binomial,
@@ -326,6 +333,12 @@ Stats_Logrank_Weight :: enum i32 {
 }
 #assert(len(Stats_Logrank_Weight) == len(w_stats.Logrank_Weight))
 
+Stats_Marginal_Weights :: enum i32 {
+	Equal,
+	Proportional,
+}
+#assert(len(Stats_Marginal_Weights) == len(w_stats.Marginal_Weights))
+
 Stats_Mean_Measure :: enum i32 {
 	Hedges_G,
 	Mean_Difference,
@@ -352,6 +365,12 @@ Stats_Mixed_Method :: enum i32 {
 	ML,
 }
 #assert(len(Stats_Mixed_Method) == len(w_stats.Mixed_Method))
+
+Stats_Model_Order :: enum i32 {
+	Patsy,
+	Formula,
+}
+#assert(len(Stats_Model_Order) == len(w_stats.Model_Order))
 
 Stats_Moment_Estimator :: enum i32 {
 	Adjusted,
@@ -1822,6 +1841,73 @@ _stats_gev_regression_options_in :: proc(p: ^Stats_Gev_Regression_Options) -> (o
 	return o, ""
 }
 
+// Options: zero the struct and set struct_size (or call wotan_stats_rotation_options_init); a zero field is the default.
+Stats_Rotation_Options :: struct {
+	struct_size: i64,
+	method: Stats_Rotation_Method,
+	no_normalize: i32, // skip Kaiser's normalisation (rows scaled to unit length during the rotation; R's normalize = FALSE)
+	eps: f64, // stop when the criterion grows by less than this factor (0 = 1e-14: the maximum; 1e-5 gives R's results)
+	power: f64, // promax exponent m (0 = 4, R's default)
+	max_iter: i64, // 0 = 1000, as R
+}
+
+// Sets the options to their defaults (zero) and struct_size.
+@(export, link_name = "wotan_stats_rotation_options_init")
+wotan_stats_rotation_options_init :: proc "c" (out: ^Stats_Rotation_Options) {
+	if out == nil {return}
+	out^ = {}
+	out.struct_size = size_of(Stats_Rotation_Options)
+}
+
+@(private)
+_stats_rotation_options_in :: proc(p: ^Stats_Rotation_Options) -> (o: w_stats.Rotation_Options, msg: string) {
+	m, ok := _read_options(p, Stats_Rotation_Options)
+	if !ok {return {}, "struct_size of the options is not set"}
+	if m.method < min(Stats_Rotation_Method) || m.method > max(Stats_Rotation_Method) {return {}, "options.method is out of range"}
+	o.method = w_stats.Rotation_Method(m.method)
+	o.no_normalize = m.no_normalize != 0
+	o.eps = m.eps
+	o.power = m.power
+	o.max_iter = int(m.max_iter)
+	return o, ""
+}
+
+// Options: zero the struct and set struct_size (or call wotan_stats_factanal_options_init); a zero field is the default.
+Stats_Factanal_Options :: struct {
+	struct_size: i64,
+	rotation: ^Stats_Rotation_Options, // varimax by default, to the maximum (eps = 1e-5 for R's iterations); see rotate_loadings (NULL: the defaults)
+	no_rotation: i32, // keep the unrotated solution (R's rotation = "none")
+	scores: Stats_Factor_Scores, // factanal only (needs the data)
+	lower: f64, // lower bound of the uniquenesses (0 = 0.005, R's default)
+	start: [^]f64, // starting uniquenesses (nil = R's (1 - k / 2p) / diag(R⁻¹))
+	start_len: i64,
+}
+
+// Sets the options to their defaults (zero) and struct_size.
+@(export, link_name = "wotan_stats_factanal_options_init")
+wotan_stats_factanal_options_init :: proc "c" (out: ^Stats_Factanal_Options) {
+	if out == nil {return}
+	out^ = {}
+	out.struct_size = size_of(Stats_Factanal_Options)
+}
+
+@(private)
+_stats_factanal_options_in :: proc(p: ^Stats_Factanal_Options) -> (o: w_stats.Factanal_Options, msg: string) {
+	m, ok := _read_options(p, Stats_Factanal_Options)
+	if !ok {return {}, "struct_size of the options is not set"}
+	rotation_o, rotation_msg := _stats_rotation_options_in(m.rotation)
+	if rotation_msg != "" {return {}, _nested_msg("rotation", rotation_msg)}
+	o.rotation = rotation_o
+	o.no_rotation = m.no_rotation != 0
+	if m.scores < min(Stats_Factor_Scores) || m.scores > max(Stats_Factor_Scores) {return {}, "options.scores is out of range"}
+	o.scores = w_stats.Factor_Scores(m.scores)
+	o.lower = m.lower
+	start_s, start_ok := _slice(m.start, m.start_len)
+	if !start_ok {return {}, "options.start is NULL or its length is negative"}
+	o.start = start_s
+	return o, ""
+}
+
 // Options: zero the struct and set struct_size (or call wotan_stats_parallel_options_init); a zero field is the default.
 Stats_Parallel_Options :: struct {
 	struct_size: i64,
@@ -2070,6 +2156,68 @@ _stats_glmm_options_in :: proc(p: ^Stats_Glmm_Options) -> (o: w_stats.Glmm_Optio
 	return o, ""
 }
 
+// A covariate held at a given value instead of its mean (emmeans' at)
+// Options: zero the struct and set struct_size (or call wotan_stats_marginal_at_init); a zero field is the default.
+Stats_Marginal_At :: struct {
+	struct_size: i64,
+	name: cstring,
+	value: f64,
+}
+
+// Sets the options to their defaults (zero) and struct_size.
+@(export, link_name = "wotan_stats_marginal_at_init")
+wotan_stats_marginal_at_init :: proc "c" (out: ^Stats_Marginal_At) {
+	if out == nil {return}
+	out^ = {}
+	out.struct_size = size_of(Stats_Marginal_At)
+}
+
+@(private)
+_stats_marginal_at_in :: proc(p: ^Stats_Marginal_At) -> (o: w_stats.Marginal_At, msg: string) {
+	m, ok := _read_options(p, Stats_Marginal_At)
+	if !ok {return {}, "struct_size of the options is not set"}
+	o.name = string(m.name)
+	o.value = m.value
+	return o, ""
+}
+
+// Options: zero the struct and set struct_size (or call wotan_stats_marginal_options_init); a zero field is the default.
+Stats_Marginal_Options :: struct {
+	struct_size: i64,
+	weights: Stats_Marginal_Weights,
+	at: [^]Stats_Marginal_At,
+	at_len: i64,
+	confidence: f64, // 0 = 0.95
+	reference_label: cstring, // label of a factor's reference level when the fit has no level names ("" = "reference")
+}
+
+// Sets the options to their defaults (zero) and struct_size.
+@(export, link_name = "wotan_stats_marginal_options_init")
+wotan_stats_marginal_options_init :: proc "c" (out: ^Stats_Marginal_Options) {
+	if out == nil {return}
+	out^ = {}
+	out.struct_size = size_of(Stats_Marginal_Options)
+}
+
+@(private)
+_stats_marginal_options_in :: proc(p: ^Stats_Marginal_Options) -> (o: w_stats.Marginal_Options, msg: string) {
+	m, ok := _read_options(p, Stats_Marginal_Options)
+	if !ok {return {}, "struct_size of the options is not set"}
+	if m.weights < min(Stats_Marginal_Weights) || m.weights > max(Stats_Marginal_Weights) {return {}, "options.weights is out of range"}
+	o.weights = w_stats.Marginal_Weights(m.weights)
+	at_s, at_ok := _slice(m.at, m.at_len)
+	if !at_ok {return {}, "options.at is NULL or its length is negative"}
+	o.at = make([]w_stats.Marginal_At, len(at_s), context.temp_allocator)
+	for &e, i in at_s {
+		emsg: string
+		o.at[i], emsg = _stats_marginal_at_in(&e)
+		if emsg != "" {return {}, _nested_msg("at[i]", emsg)}
+	}
+	o.confidence = m.confidence
+	o.reference_label = string(m.reference_label)
+	return o, ""
+}
+
 // Options of kde. The zero value is R's density(): Gaussian kernel,
 // bandwidth by Silverman's rule, equal weights.
 // Options: zero the struct and set struct_size (or call wotan_stats_kde_options_init); a zero field is the default.
@@ -2231,6 +2379,112 @@ _stats_mnlogit_options_in :: proc(p: ^Stats_Mnlogit_Options) -> (o: w_stats.Mnlo
 	o.no_intercept = m.no_intercept != 0
 	o.confidence = m.confidence
 	o.max_iter = int(m.max_iter)
+	return o, ""
+}
+
+// A categorical variable and its levels; the first is the reference
+// Options: zero the struct and set struct_size (or call wotan_stats_model_factor_init); a zero field is the default.
+Stats_Model_Factor :: struct {
+	struct_size: i64,
+	name: cstring,
+	levels: [^]cstring,
+	levels_len: i64,
+}
+
+// Sets the options to their defaults (zero) and struct_size.
+@(export, link_name = "wotan_stats_model_factor_init")
+wotan_stats_model_factor_init :: proc "c" (out: ^Stats_Model_Factor) {
+	if out == nil {return}
+	out^ = {}
+	out.struct_size = size_of(Stats_Model_Factor)
+}
+
+@(private)
+_stats_model_factor_in :: proc(p: ^Stats_Model_Factor) -> (o: w_stats.Model_Factor, msg: string) {
+	m, ok := _read_options(p, Stats_Model_Factor)
+	if !ok {return {}, "struct_size of the options is not set"}
+	o.name = string(m.name)
+	levels_s, levels_ok := _strings(m.levels, m.levels_len)
+	if !levels_ok {return {}, "options.levels is NULL or its length is negative"}
+	o.levels = levels_s
+	return o, ""
+}
+
+// Options: zero the struct and set struct_size (or call wotan_stats_model_matrix_options_init); a zero field is the default.
+Stats_Model_Matrix_Options :: struct {
+	struct_size: i64,
+	no_intercept: i32, // a model without intercept: the first categorical term is coded by all its indicators
+	intercept_column: i32, // put a column "Intercept" of ones first (patsy's dmatrix has it)
+	levels: [^]Stats_Model_Factor, // the order of a categorical variable's levels (all of them; the first is the reference); default sorted
+	levels_len: i64,
+	factors: [^]cstring, // Int or Bool columns to treat as categorical (labels as fmt prints them; Bool false, true)
+	factors_len: i64,
+	required: [^]cstring, // further columns whose nulls drop a row (the response, weights)
+	required_len: i64,
+	order: Stats_Model_Order,
+}
+
+// Sets the options to their defaults (zero) and struct_size.
+@(export, link_name = "wotan_stats_model_matrix_options_init")
+wotan_stats_model_matrix_options_init :: proc "c" (out: ^Stats_Model_Matrix_Options) {
+	if out == nil {return}
+	out^ = {}
+	out.struct_size = size_of(Stats_Model_Matrix_Options)
+}
+
+@(private)
+_stats_model_matrix_options_in :: proc(p: ^Stats_Model_Matrix_Options) -> (o: w_stats.Model_Matrix_Options, msg: string) {
+	m, ok := _read_options(p, Stats_Model_Matrix_Options)
+	if !ok {return {}, "struct_size of the options is not set"}
+	o.no_intercept = m.no_intercept != 0
+	o.intercept_column = m.intercept_column != 0
+	levels_s, levels_ok := _slice(m.levels, m.levels_len)
+	if !levels_ok {return {}, "options.levels is NULL or its length is negative"}
+	o.levels = make([]w_stats.Model_Factor, len(levels_s), context.temp_allocator)
+	for &e, i in levels_s {
+		emsg: string
+		o.levels[i], emsg = _stats_model_factor_in(&e)
+		if emsg != "" {return {}, _nested_msg("levels[i]", emsg)}
+	}
+	factors_s, factors_ok := _strings(m.factors, m.factors_len)
+	if !factors_ok {return {}, "options.factors is NULL or its length is negative"}
+	o.factors = factors_s
+	required_s, required_ok := _strings(m.required, m.required_len)
+	if !required_ok {return {}, "options.required is NULL or its length is negative"}
+	o.required = required_s
+	if m.order < min(Stats_Model_Order) || m.order > max(Stats_Model_Order) {return {}, "options.order is out of range"}
+	o.order = w_stats.Model_Order(m.order)
+	return o, ""
+}
+
+// Sets a variable of model_matrix_new to a value for every row: a numeric
+// variable to value (or with shift its own value plus value), a
+// categorical one to level
+// Options: zero the struct and set struct_size (or call wotan_stats_model_set_init); a zero field is the default.
+Stats_Model_Set :: struct {
+	struct_size: i64,
+	name: cstring,
+	value: f64,
+	shift: i32,
+	level: cstring,
+}
+
+// Sets the options to their defaults (zero) and struct_size.
+@(export, link_name = "wotan_stats_model_set_init")
+wotan_stats_model_set_init :: proc "c" (out: ^Stats_Model_Set) {
+	if out == nil {return}
+	out^ = {}
+	out.struct_size = size_of(Stats_Model_Set)
+}
+
+@(private)
+_stats_model_set_in :: proc(p: ^Stats_Model_Set) -> (o: w_stats.Model_Set, msg: string) {
+	m, ok := _read_options(p, Stats_Model_Set)
+	if !ok {return {}, "struct_size of the options is not set"}
+	o.name = string(m.name)
+	o.value = m.value
+	o.shift = m.shift != 0
+	o.level = string(m.level)
 	return o, ""
 }
 
@@ -2592,37 +2846,6 @@ _stats_quantreg_options_in :: proc(p: ^Stats_Quantreg_Options) -> (o: w_stats.Qu
 	o.bofinger = m.bofinger != 0
 	o.confidence = m.confidence
 	o.rank_nid = m.rank_nid != 0
-	return o, ""
-}
-
-// Options: zero the struct and set struct_size (or call wotan_stats_rotation_options_init); a zero field is the default.
-Stats_Rotation_Options :: struct {
-	struct_size: i64,
-	method: Stats_Rotation_Method,
-	no_normalize: i32, // skip Kaiser's normalisation (rows scaled to unit length during the rotation; R's normalize = FALSE)
-	eps: f64, // stop when the criterion grows by less than this factor (0 = 1e-14: the maximum; 1e-5 gives R's results)
-	power: f64, // promax exponent m (0 = 4, R's default)
-	max_iter: i64, // 0 = 1000, as R
-}
-
-// Sets the options to their defaults (zero) and struct_size.
-@(export, link_name = "wotan_stats_rotation_options_init")
-wotan_stats_rotation_options_init :: proc "c" (out: ^Stats_Rotation_Options) {
-	if out == nil {return}
-	out^ = {}
-	out.struct_size = size_of(Stats_Rotation_Options)
-}
-
-@(private)
-_stats_rotation_options_in :: proc(p: ^Stats_Rotation_Options) -> (o: w_stats.Rotation_Options, msg: string) {
-	m, ok := _read_options(p, Stats_Rotation_Options)
-	if !ok {return {}, "struct_size of the options is not set"}
-	if m.method < min(Stats_Rotation_Method) || m.method > max(Stats_Rotation_Method) {return {}, "options.method is out of range"}
-	o.method = w_stats.Rotation_Method(m.method)
-	o.no_normalize = m.no_normalize != 0
-	o.eps = m.eps
-	o.power = m.power
-	o.max_iter = int(m.max_iter)
 	return o, ""
 }
 
@@ -4908,6 +5131,188 @@ wotan_stats_gev_regression_result_get_converged :: proc "c" (h: ^Stats_Gev_Regre
 	return 1 if h.value.converged else 0
 }
 
+// A handle: read it with the wotan_stats_factanal_result_get_... functions, free it with wotan_stats_factanal_result_free.
+Stats_Factanal_Result :: struct {
+	value: w_stats.Factanal_Result,
+}
+
+// Frees the handle (NULL is ignored).
+@(export, link_name = "wotan_stats_factanal_result_free")
+wotan_stats_factanal_result_free :: proc "c" (h: ^Stats_Factanal_Result) {
+	if h == nil {return}
+	context = runtime.default_context()
+	w_stats.factanal_destroy(&h.value)
+	free(h)
+}
+
+// p x k row-major, rotated and ordered
+@(export, link_name = "wotan_stats_factanal_result_get_loadings")
+wotan_stats_factanal_result_get_loadings :: proc "c" (h: ^Stats_Factanal_Result, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.loadings))}
+	return ([^]f64)(raw_data(h.value.loadings))
+}
+
+// ψ_i (1 - communality)
+@(export, link_name = "wotan_stats_factanal_result_get_uniquenesses")
+wotan_stats_factanal_result_get_uniquenesses :: proc "c" (h: ^Stats_Factanal_Result, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.uniquenesses))}
+	return ([^]f64)(raw_data(h.value.uniquenesses))
+}
+
+// k x k: loadings = unrotated · rotation (unrotated: Ψ^(1/2) V_k diag(sqrt(e - 1)), each column summing positive), columns ordered with the loadings (nil without rotation)
+@(export, link_name = "wotan_stats_factanal_result_get_rotation")
+wotan_stats_factanal_result_get_rotation :: proc "c" (h: ^Stats_Factanal_Result, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.rotation))}
+	return ([^]f64)(raw_data(h.value.rotation))
+}
+
+// k x k factor correlations of an oblique rotation (nil otherwise)
+@(export, link_name = "wotan_stats_factanal_result_get_phi")
+wotan_stats_factanal_result_get_phi :: proc "c" (h: ^Stats_Factanal_Result, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.phi))}
+	return ([^]f64)(raw_data(h.value.phi))
+}
+
+// n x k row-major (nil unless asked)
+@(export, link_name = "wotan_stats_factanal_result_get_scores")
+wotan_stats_factanal_result_get_scores :: proc "c" (h: ^Stats_Factanal_Result, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.scores))}
+	return ([^]f64)(raw_data(h.value.scores))
+}
+
+// F at the minimum
+@(export, link_name = "wotan_stats_factanal_result_get_objective")
+wotan_stats_factanal_result_get_objective :: proc "c" (h: ^Stats_Factanal_Result, ) -> f64 {
+	if h == nil {return 0}
+	return h.value.objective
+}
+
+// Bartlett's χ² = (n - 1 - (2p + 5)/6 - 2k/3) F (NaN without n or with dof = 0)
+@(export, link_name = "wotan_stats_factanal_result_get_statistic")
+wotan_stats_factanal_result_get_statistic :: proc "c" (h: ^Stats_Factanal_Result, ) -> f64 {
+	if h == nil {return 0}
+	return h.value.statistic
+}
+
+// ((p - k)² - p - k) / 2
+@(export, link_name = "wotan_stats_factanal_result_get_dof")
+wotan_stats_factanal_result_get_dof :: proc "c" (h: ^Stats_Factanal_Result, ) -> f64 {
+	if h == nil {return 0}
+	return h.value.dof
+}
+
+@(export, link_name = "wotan_stats_factanal_result_get_p_value")
+wotan_stats_factanal_result_get_p_value :: proc "c" (h: ^Stats_Factanal_Result, ) -> f64 {
+	if h == nil {return 0}
+	return h.value.p_value
+}
+
+// sqrt(max(χ² - dof, 0) / (dof (n - 1)))
+@(export, link_name = "wotan_stats_factanal_result_get_rmsea")
+wotan_stats_factanal_result_get_rmsea :: proc "c" (h: ^Stats_Factanal_Result, ) -> f64 {
+	if h == nil {return 0}
+	return h.value.rmsea
+}
+
+// 90% interval from the noncentral χ² (Steiger and Lind)
+@(export, link_name = "wotan_stats_factanal_result_get_rmsea_low")
+wotan_stats_factanal_result_get_rmsea_low :: proc "c" (h: ^Stats_Factanal_Result, ) -> f64 {
+	if h == nil {return 0}
+	return h.value.rmsea_low
+}
+
+@(export, link_name = "wotan_stats_factanal_result_get_rmsea_high")
+wotan_stats_factanal_result_get_rmsea_high :: proc "c" (h: ^Stats_Factanal_Result, ) -> f64 {
+	if h == nil {return 0}
+	return h.value.rmsea_high
+}
+
+// Tucker-Lewis index (χ²₀/dof₀ - χ²/dof) / (χ²₀/dof₀ - 1)
+@(export, link_name = "wotan_stats_factanal_result_get_tli")
+wotan_stats_factanal_result_get_tli :: proc "c" (h: ^Stats_Factanal_Result, ) -> f64 {
+	if h == nil {return 0}
+	return h.value.tli
+}
+
+// comparative fit index 1 - max(χ² - dof, 0) / max(χ²₀ - dof₀, χ² - dof, 0)
+@(export, link_name = "wotan_stats_factanal_result_get_cfi")
+wotan_stats_factanal_result_get_cfi :: proc "c" (h: ^Stats_Factanal_Result, ) -> f64 {
+	if h == nil {return 0}
+	return h.value.cfi
+}
+
+// χ² - dof ln n (psych's BIC; compare models on the same data)
+@(export, link_name = "wotan_stats_factanal_result_get_bic")
+wotan_stats_factanal_result_get_bic :: proc "c" (h: ^Stats_Factanal_Result, ) -> f64 {
+	if h == nil {return 0}
+	return h.value.bic
+}
+
+// χ²₀ of independent variables: -(n - 1 - (2p + 5)/6) ln det R
+@(export, link_name = "wotan_stats_factanal_result_get_null_statistic")
+wotan_stats_factanal_result_get_null_statistic :: proc "c" (h: ^Stats_Factanal_Result, ) -> f64 {
+	if h == nil {return 0}
+	return h.value.null_statistic
+}
+
+// p (p - 1) / 2
+@(export, link_name = "wotan_stats_factanal_result_get_null_dof")
+wotan_stats_factanal_result_get_null_dof :: proc "c" (h: ^Stats_Factanal_Result, ) -> f64 {
+	if h == nil {return 0}
+	return h.value.null_dof
+}
+
+@(export, link_name = "wotan_stats_factanal_result_get_converged")
+wotan_stats_factanal_result_get_converged :: proc "c" (h: ^Stats_Factanal_Result, ) -> i32 {
+	if h == nil {return 0}
+	return 1 if h.value.converged else 0
+}
+
+@(export, link_name = "wotan_stats_factanal_result_get_iterations")
+wotan_stats_factanal_result_get_iterations :: proc "c" (h: ^Stats_Factanal_Result, ) -> i64 {
+	if h == nil {return 0}
+	return i64(h.value.iterations)
+}
+
+// 0 when the covariance came without n
+@(export, link_name = "wotan_stats_factanal_result_get_n_obs")
+wotan_stats_factanal_result_get_n_obs :: proc "c" (h: ^Stats_Factanal_Result, ) -> i64 {
+	if h == nil {return 0}
+	return i64(h.value.n_obs)
+}
+
+@(export, link_name = "wotan_stats_factanal_result_get_n_vars")
+wotan_stats_factanal_result_get_n_vars :: proc "c" (h: ^Stats_Factanal_Result, ) -> i64 {
+	if h == nil {return 0}
+	return i64(h.value.n_vars)
+}
+
+@(export, link_name = "wotan_stats_factanal_result_get_n_factors")
+wotan_stats_factanal_result_get_n_factors :: proc "c" (h: ^Stats_Factanal_Result, ) -> i64 {
+	if h == nil {return 0}
+	return i64(h.value.n_factors)
+}
+
 // A handle: read it with the wotan_stats_parallel_result_get_... functions, free it with wotan_stats_parallel_result_free.
 Stats_Parallel_Result :: struct {
 	value: w_stats.Parallel_Result,
@@ -6683,6 +7088,116 @@ wotan_stats_term_table_get_rows_p_value :: proc "c" (h: ^Stats_Term_Table, i: i6
 	return h.value.rows[i].p_value
 }
 
+// A handle: read it with the wotan_stats_marginal_means_get_... functions, free it with wotan_stats_marginal_means_free.
+Stats_Marginal_Means :: struct {
+	value: w_stats.Marginal_Means,
+}
+
+// Frees the handle (NULL is ignored).
+@(export, link_name = "wotan_stats_marginal_means_free")
+wotan_stats_marginal_means_free :: proc "c" (h: ^Stats_Marginal_Means) {
+	if h == nil {return}
+	context = runtime.default_context()
+	w_stats.marginal_means_destroy(&h.value)
+	free(h)
+}
+
+// The number of elements of labels.
+@(export, link_name = "wotan_stats_marginal_means_count_labels")
+wotan_stats_marginal_means_count_labels :: proc "c" (h: ^Stats_Marginal_Means) -> i64 {
+	if h == nil {return 0}
+	return i64(len(h.value.labels))
+}
+
+// one per cell: the levels, joined by ", " (the first factor varies fastest)
+@(export, link_name = "wotan_stats_marginal_means_get_labels")
+wotan_stats_marginal_means_get_labels :: proc "c" (h: ^Stats_Marginal_Means, i: i64, out_buf: [^]byte, buf_len: i64) -> i64 {
+	if h == nil || i < 0 || i >= i64(len(h.value.labels)) {return -1}
+	return _copy_string(h.value.labels[i], out_buf, buf_len)
+}
+
+// the mean of the linear predictor over the grid (emmeans' emmean on the link scale)
+@(export, link_name = "wotan_stats_marginal_means_get_linear")
+wotan_stats_marginal_means_get_linear :: proc "c" (h: ^Stats_Marginal_Means, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.linear))}
+	return ([^]f64)(raw_data(h.value.linear))
+}
+
+@(export, link_name = "wotan_stats_marginal_means_get_se_linear")
+wotan_stats_marginal_means_get_se_linear :: proc "c" (h: ^Stats_Marginal_Means, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.se_linear))}
+	return ([^]f64)(raw_data(h.value.se_linear))
+}
+
+// the inverse link of linear (emmeans' type = "response")
+@(export, link_name = "wotan_stats_marginal_means_get_fit")
+wotan_stats_marginal_means_get_fit :: proc "c" (h: ^Stats_Marginal_Means, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.fit))}
+	return ([^]f64)(raw_data(h.value.fit))
+}
+
+// delta method
+@(export, link_name = "wotan_stats_marginal_means_get_se_fit")
+wotan_stats_marginal_means_get_se_fit :: proc "c" (h: ^Stats_Marginal_Means, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.se_fit))}
+	return ([^]f64)(raw_data(h.value.se_fit))
+}
+
+// the interval of linear mapped through the inverse link
+@(export, link_name = "wotan_stats_marginal_means_get_ci_low")
+wotan_stats_marginal_means_get_ci_low :: proc "c" (h: ^Stats_Marginal_Means, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.ci_low))}
+	return ([^]f64)(raw_data(h.value.ci_low))
+}
+
+@(export, link_name = "wotan_stats_marginal_means_get_ci_high")
+wotan_stats_marginal_means_get_ci_high :: proc "c" (h: ^Stats_Marginal_Means, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.ci_high))}
+	return ([^]f64)(raw_data(h.value.ci_high))
+}
+
+// Inf: normal quantiles
+@(export, link_name = "wotan_stats_marginal_means_get_df")
+wotan_stats_marginal_means_get_df :: proc "c" (h: ^Stats_Marginal_Means, ) -> f64 {
+	if h == nil {return 0}
+	return h.value.df
+}
+
+// the grid row of every cell (cells x p row-major): linear = L β
+@(export, link_name = "wotan_stats_marginal_means_get_L")
+wotan_stats_marginal_means_get_L :: proc "c" (h: ^Stats_Marginal_Means, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.L))}
+	return ([^]f64)(raw_data(h.value.L))
+}
+
 // Influence measures of every observation (R's influence.measures and the
 // functions around it). n x p matrices are row-major: row i is
 // observation i, column j parameter j (in the order of the fit's names).
@@ -8068,6 +8583,131 @@ wotan_stats_mnlogit_result_get_iterations :: proc "c" (h: ^Stats_Mnlogit_Result,
 wotan_stats_mnlogit_result_get_converged :: proc "c" (h: ^Stats_Mnlogit_Result, ) -> i32 {
 	if h == nil {return 0}
 	return 1 if h.value.converged else 0
+}
+
+// A handle: read it with the wotan_stats_model_matrix_result_get_... functions, free it with wotan_stats_model_matrix_result_free.
+Stats_Model_Matrix_Result :: struct {
+	value: w_stats.Model_Matrix,
+}
+
+// Frees the handle (NULL is ignored).
+@(export, link_name = "wotan_stats_model_matrix_result_free")
+wotan_stats_model_matrix_result_free :: proc "c" (h: ^Stats_Model_Matrix_Result) {
+	if h == nil {return}
+	context = runtime.default_context()
+	w_stats.model_matrix_destroy(&h.value)
+	free(h)
+}
+
+@(export, link_name = "wotan_stats_model_matrix_result_get_n")
+wotan_stats_model_matrix_result_get_n :: proc "c" (h: ^Stats_Model_Matrix_Result, ) -> i64 {
+	if h == nil {return 0}
+	return i64(h.value.n)
+}
+
+@(export, link_name = "wotan_stats_model_matrix_result_get_p")
+wotan_stats_model_matrix_result_get_p :: proc "c" (h: ^Stats_Model_Matrix_Result, ) -> i64 {
+	if h == nil {return 0}
+	return i64(h.value.p)
+}
+
+// n x p row-major
+@(export, link_name = "wotan_stats_model_matrix_result_get_x")
+wotan_stats_model_matrix_result_get_x :: proc "c" (h: ^Stats_Model_Matrix_Result, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.x))}
+	return ([^]f64)(raw_data(h.value.x))
+}
+
+// The number of elements of names.
+@(export, link_name = "wotan_stats_model_matrix_result_count_names")
+wotan_stats_model_matrix_result_count_names :: proc "c" (h: ^Stats_Model_Matrix_Result) -> i64 {
+	if h == nil {return 0}
+	return i64(len(h.value.names))
+}
+
+// per column
+@(export, link_name = "wotan_stats_model_matrix_result_get_names")
+wotan_stats_model_matrix_result_get_names :: proc "c" (h: ^Stats_Model_Matrix_Result, i: i64, out_buf: [^]byte, buf_len: i64) -> i64 {
+	if h == nil || i < 0 || i >= i64(len(h.value.names)) {return -1}
+	return _copy_string(h.value.names[i], out_buf, buf_len)
+}
+
+// per column: its term in terms
+@(export, link_name = "wotan_stats_model_matrix_result_get_term_of")
+wotan_stats_model_matrix_result_get_term_of :: proc "c" (h: ^Stats_Model_Matrix_Result, out_len: ^i64) -> [^]i64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.term_of))}
+	return ([^]i64)(raw_data(h.value.term_of))
+}
+
+// The number of elements of terms.
+@(export, link_name = "wotan_stats_model_matrix_result_count_terms")
+wotan_stats_model_matrix_result_count_terms :: proc "c" (h: ^Stats_Model_Matrix_Result) -> i64 {
+	if h == nil {return 0}
+	return i64(len(h.value.terms))
+}
+
+// the terms in column order ("Intercept", "age", "region:sex", ...)
+@(export, link_name = "wotan_stats_model_matrix_result_get_terms")
+wotan_stats_model_matrix_result_get_terms :: proc "c" (h: ^Stats_Model_Matrix_Result, i: i64, out_buf: [^]byte, buf_len: i64) -> i64 {
+	if h == nil || i < 0 || i >= i64(len(h.value.terms)) {return -1}
+	return _copy_string(h.value.terms[i], out_buf, buf_len)
+}
+
+// the rows of the DataFrame used, in order
+@(export, link_name = "wotan_stats_model_matrix_result_get_rows")
+wotan_stats_model_matrix_result_get_rows :: proc "c" (h: ^Stats_Model_Matrix_Result, out_len: ^i64) -> [^]i64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.rows))}
+	return ([^]i64)(raw_data(h.value.rows))
+}
+
+// The number of elements of factors.
+@(export, link_name = "wotan_stats_model_matrix_result_count_factors")
+wotan_stats_model_matrix_result_count_factors :: proc "c" (h: ^Stats_Model_Matrix_Result) -> i64 {
+	if h == nil {return 0}
+	return i64(len(h.value.factors))
+}
+
+@(export, link_name = "wotan_stats_model_matrix_result_get_factors_name")
+wotan_stats_model_matrix_result_get_factors_name :: proc "c" (h: ^Stats_Model_Matrix_Result, i: i64, out_buf: [^]byte, buf_len: i64) -> i64 {
+	if h == nil || i < 0 || i >= i64(len(h.value.factors)) {return -1}
+	return _copy_string(h.value.factors[i].name, out_buf, buf_len)
+}
+
+// The number of elements of var_names.
+@(export, link_name = "wotan_stats_model_matrix_result_count_var_names")
+wotan_stats_model_matrix_result_count_var_names :: proc "c" (h: ^Stats_Model_Matrix_Result) -> i64 {
+	if h == nil {return 0}
+	return i64(len(h.value.var_names))
+}
+
+// every variable used
+@(export, link_name = "wotan_stats_model_matrix_result_get_var_names")
+wotan_stats_model_matrix_result_get_var_names :: proc "c" (h: ^Stats_Model_Matrix_Result, i: i64, out_buf: [^]byte, buf_len: i64) -> i64 {
+	if h == nil || i < 0 || i >= i64(len(h.value.var_names)) {return -1}
+	return _copy_string(h.value.var_names[i], out_buf, buf_len)
+}
+
+// per variable: its index in factors, or -1 if numeric
+@(export, link_name = "wotan_stats_model_matrix_result_get_var_cat")
+wotan_stats_model_matrix_result_get_var_cat :: proc "c" (h: ^Stats_Model_Matrix_Result, out_len: ^i64) -> [^]i64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.var_cat))}
+	return ([^]i64)(raw_data(h.value.var_cat))
 }
 
 // A handle: read it with the wotan_stats_step_result_get_... functions, free it with wotan_stats_step_result_free.
@@ -11363,7 +12003,7 @@ wotan_stats_cohen_kappa :: proc "c" (
 	confidence: f64,
 	out_res: ^Stats_Kappa_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_cohen_kappa: out_res is NULL")}
@@ -11396,7 +12036,7 @@ wotan_stats_cohen_kappa_from_df :: proc "c" (
 	confidence: f64,
 	out_res: ^Stats_Kappa_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_cohen_kappa_from_df: out_res is NULL")}
@@ -11426,7 +12066,7 @@ wotan_stats_fleiss_kappa :: proc "c" (
 	alternative: Stats_Alternative,
 	out_res: ^Stats_Fleiss_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_fleiss_kappa: out_res is NULL")}
@@ -11454,7 +12094,7 @@ wotan_stats_fleiss_kappa_from_df :: proc "c" (
 	alternative: Stats_Alternative,
 	out_res: ^Stats_Fleiss_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_fleiss_kappa_from_df: out_res is NULL")}
@@ -11486,7 +12126,7 @@ wotan_stats_krippendorff_alpha :: proc "c" (
 	metric: Stats_Alpha_Metric,
 	out_alpha: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_alpha == nil {return _fail(.Invalid_Argument, "wotan_stats_krippendorff_alpha: out_alpha is NULL")}
@@ -11513,7 +12153,7 @@ wotan_stats_krippendorff_alpha_from_df :: proc "c" (
 	metric: Stats_Alpha_Metric,
 	out_alpha: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_alpha == nil {return _fail(.Invalid_Argument, "wotan_stats_krippendorff_alpha_from_df: out_alpha is NULL")}
@@ -11544,7 +12184,7 @@ wotan_stats_dunn_test :: proc "c" (
 	adjust: Stats_P_Adjust_Kind,
 	out_res: ^^Stats_Dunn_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_dunn_test: out_res is NULL")}
@@ -11577,7 +12217,7 @@ wotan_stats_anova_oneway :: proc "c" (
 	variance: Stats_Oneway_Variance,
 	out_res: ^Stats_Oneway_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_anova_oneway: out_res is NULL")}
@@ -11622,7 +12262,7 @@ wotan_stats_anova :: proc "c" (
 	type: Stats_Anova_Type,
 	out_table: ^^Stats_Anova_Table,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_table == nil {return _fail(.Invalid_Argument, "wotan_stats_anova: out_table is NULL")}
@@ -11657,7 +12297,7 @@ wotan_stats_anova_from_df :: proc "c" (
 	type: Stats_Anova_Type,
 	out_table: ^^Stats_Anova_Table,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_table == nil {return _fail(.Invalid_Argument, "wotan_stats_anova_from_df: out_table is NULL")}
@@ -11687,7 +12327,7 @@ wotan_stats_tukey_hsd :: proc "c" (
 	confidence: f64,
 	out_res: ^^Stats_Tukey_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_tukey_hsd: out_res is NULL")}
@@ -11727,7 +12367,7 @@ wotan_stats_betareg :: proc "c" (
 	options: ^Stats_Betareg_Options,
 	out_res: ^^Stats_Betareg_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_betareg: out_res is NULL")}
@@ -11770,7 +12410,7 @@ wotan_stats_betareg_from_df :: proc "c" (
 	offset: cstring,
 	out_res: ^^Stats_Betareg_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_betareg_from_df: out_res is NULL")}
@@ -11807,7 +12447,7 @@ wotan_stats_betareg_predict :: proc "c" (
 	out_mean: ^^Array_F64,
 	out_precision: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_mean == nil {return _fail(.Invalid_Argument, "wotan_stats_betareg_predict: out_mean is NULL")}
@@ -11844,7 +12484,7 @@ wotan_stats_cancor :: proc "c" (
 	options: ^Stats_Cancor_Options,
 	out_res: ^^Stats_Cancor_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_cancor: out_res is NULL")}
@@ -11875,7 +12515,7 @@ wotan_stats_cancor_from_df :: proc "c" (
 	options: ^Stats_Cancor_Options,
 	out_res: ^^Stats_Cancor_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_cancor_from_df: out_res is NULL")}
@@ -11907,7 +12547,7 @@ wotan_stats_changepoints :: proc "c" (
 	options: ^Stats_Changepoint_Options,
 	out_res: ^^Stats_Changepoint_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_changepoints: out_res is NULL")}
@@ -11944,7 +12584,7 @@ wotan_stats_breakpoints :: proc "c" (
 	options: ^Stats_Breakpoints_Options,
 	out_res: ^^Stats_Breakpoints_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_breakpoints: out_res is NULL")}
@@ -11981,7 +12621,7 @@ wotan_stats_cumulative_incidence :: proc "c" (
 	options: ^Stats_Cif_Options,
 	out_res: ^^Stats_Cif_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_cumulative_incidence: out_res is NULL")}
@@ -12026,7 +12666,7 @@ wotan_stats_fine_gray :: proc "c" (
 	options: ^Stats_Fine_Gray_Options,
 	out_res: ^^Stats_Fine_Gray_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_fine_gray: out_res is NULL")}
@@ -12060,7 +12700,7 @@ wotan_stats_fine_gray_cif :: proc "c" (
 	t: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_fine_gray_cif: out_result is NULL")}
@@ -12088,7 +12728,7 @@ wotan_stats_fine_gray_from_df :: proc "c" (
 	options: ^Stats_Fine_Gray_Options,
 	out_res: ^^Stats_Fine_Gray_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_fine_gray_from_df: out_res is NULL")}
@@ -12121,7 +12761,7 @@ wotan_stats_chi_square_test :: proc "c" (
 	divergence: Stats_Divergence,
 	out_res: ^Stats_Test_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_chi_square_test: out_res is NULL")}
@@ -12156,7 +12796,7 @@ wotan_stats_chi_square_contingency :: proc "c" (
 	out_expected_len: i64,
 	out_res: ^Stats_Test_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_chi_square_contingency: out_res is NULL")}
@@ -12185,7 +12825,7 @@ wotan_stats_fisher_exact :: proc "c" (
 	alternative: Stats_Alternative,
 	out_res: ^Stats_Fisher_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_fisher_exact: out_res is NULL")}
@@ -12207,7 +12847,7 @@ wotan_stats_normal_pdf :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_normal_pdf: out_result is NULL")}
@@ -12224,7 +12864,7 @@ wotan_stats_normal_logpdf :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_normal_logpdf: out_result is NULL")}
@@ -12241,7 +12881,7 @@ wotan_stats_normal_cdf :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_normal_cdf: out_result is NULL")}
@@ -12258,7 +12898,7 @@ wotan_stats_normal_sf :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_normal_sf: out_result is NULL")}
@@ -12278,7 +12918,7 @@ wotan_stats_normal_logcdf :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_normal_logcdf: out_result is NULL")}
@@ -12295,7 +12935,7 @@ wotan_stats_normal_logsf :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_normal_logsf: out_result is NULL")}
@@ -12312,7 +12952,7 @@ wotan_stats_log1pexp :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_log1pexp: out_result is NULL")}
@@ -12329,7 +12969,7 @@ wotan_stats_normal_ppf :: proc "c" (
 	p: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_normal_ppf: out_result is NULL")}
@@ -12346,7 +12986,7 @@ wotan_stats_normal_isf :: proc "c" (
 	q: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_normal_isf: out_result is NULL")}
@@ -12362,7 +13002,7 @@ wotan_stats_normal_mean :: proc "c" (
 	d_sigma: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_normal_mean: out_result is NULL")}
@@ -12378,7 +13018,7 @@ wotan_stats_normal_variance :: proc "c" (
 	d_sigma: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_normal_variance: out_result is NULL")}
@@ -12395,7 +13035,7 @@ wotan_stats_log_normal_pdf :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_log_normal_pdf: out_result is NULL")}
@@ -12412,7 +13052,7 @@ wotan_stats_log_normal_logpdf :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_log_normal_logpdf: out_result is NULL")}
@@ -12429,7 +13069,7 @@ wotan_stats_log_normal_cdf :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_log_normal_cdf: out_result is NULL")}
@@ -12446,7 +13086,7 @@ wotan_stats_log_normal_sf :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_log_normal_sf: out_result is NULL")}
@@ -12463,7 +13103,7 @@ wotan_stats_log_normal_ppf :: proc "c" (
 	p: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_log_normal_ppf: out_result is NULL")}
@@ -12480,7 +13120,7 @@ wotan_stats_log_normal_isf :: proc "c" (
 	q: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_log_normal_isf: out_result is NULL")}
@@ -12496,7 +13136,7 @@ wotan_stats_log_normal_mean :: proc "c" (
 	d_sigma: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_log_normal_mean: out_result is NULL")}
@@ -12512,7 +13152,7 @@ wotan_stats_log_normal_variance :: proc "c" (
 	d_sigma: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_log_normal_variance: out_result is NULL")}
@@ -12528,7 +13168,7 @@ wotan_stats_student_t_pdf :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_student_t_pdf: out_result is NULL")}
@@ -12544,7 +13184,7 @@ wotan_stats_student_t_logpdf :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_student_t_logpdf: out_result is NULL")}
@@ -12560,7 +13200,7 @@ wotan_stats_student_t_cdf :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_student_t_cdf: out_result is NULL")}
@@ -12576,7 +13216,7 @@ wotan_stats_student_t_sf :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_student_t_sf: out_result is NULL")}
@@ -12592,7 +13232,7 @@ wotan_stats_student_t_ppf :: proc "c" (
 	p: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_student_t_ppf: out_result is NULL")}
@@ -12608,7 +13248,7 @@ wotan_stats_student_t_isf :: proc "c" (
 	q: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_student_t_isf: out_result is NULL")}
@@ -12625,7 +13265,7 @@ wotan_stats_student_t_mean :: proc "c" (
 	d_df: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_student_t_mean: out_result is NULL")}
@@ -12640,7 +13280,7 @@ wotan_stats_student_t_variance :: proc "c" (
 	d_df: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_student_t_variance: out_result is NULL")}
@@ -12657,7 +13297,7 @@ wotan_stats_gamma_pdf :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_gamma_pdf: out_result is NULL")}
@@ -12674,7 +13314,7 @@ wotan_stats_gamma_logpdf :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_gamma_logpdf: out_result is NULL")}
@@ -12691,7 +13331,7 @@ wotan_stats_gamma_cdf :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_gamma_cdf: out_result is NULL")}
@@ -12708,7 +13348,7 @@ wotan_stats_gamma_sf :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_gamma_sf: out_result is NULL")}
@@ -12725,7 +13365,7 @@ wotan_stats_gamma_ppf :: proc "c" (
 	p: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_gamma_ppf: out_result is NULL")}
@@ -12742,7 +13382,7 @@ wotan_stats_gamma_isf :: proc "c" (
 	q: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_gamma_isf: out_result is NULL")}
@@ -12758,7 +13398,7 @@ wotan_stats_gamma_mean :: proc "c" (
 	d_scale: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_gamma_mean: out_result is NULL")}
@@ -12774,7 +13414,7 @@ wotan_stats_gamma_variance :: proc "c" (
 	d_scale: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_gamma_variance: out_result is NULL")}
@@ -12790,7 +13430,7 @@ wotan_stats_chi_squared_pdf :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_chi_squared_pdf: out_result is NULL")}
@@ -12806,7 +13446,7 @@ wotan_stats_chi_squared_logpdf :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_chi_squared_logpdf: out_result is NULL")}
@@ -12822,7 +13462,7 @@ wotan_stats_chi_squared_cdf :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_chi_squared_cdf: out_result is NULL")}
@@ -12838,7 +13478,7 @@ wotan_stats_chi_squared_sf :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_chi_squared_sf: out_result is NULL")}
@@ -12854,7 +13494,7 @@ wotan_stats_chi_squared_ppf :: proc "c" (
 	p: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_chi_squared_ppf: out_result is NULL")}
@@ -12870,7 +13510,7 @@ wotan_stats_chi_squared_isf :: proc "c" (
 	q: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_chi_squared_isf: out_result is NULL")}
@@ -12885,7 +13525,7 @@ wotan_stats_chi_squared_mean :: proc "c" (
 	d_df: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_chi_squared_mean: out_result is NULL")}
@@ -12900,7 +13540,7 @@ wotan_stats_chi_squared_variance :: proc "c" (
 	d_df: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_chi_squared_variance: out_result is NULL")}
@@ -12916,7 +13556,7 @@ wotan_stats_exponential_pdf :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_exponential_pdf: out_result is NULL")}
@@ -12932,7 +13572,7 @@ wotan_stats_exponential_logpdf :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_exponential_logpdf: out_result is NULL")}
@@ -12948,7 +13588,7 @@ wotan_stats_exponential_cdf :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_exponential_cdf: out_result is NULL")}
@@ -12964,7 +13604,7 @@ wotan_stats_exponential_sf :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_exponential_sf: out_result is NULL")}
@@ -12980,7 +13620,7 @@ wotan_stats_exponential_ppf :: proc "c" (
 	p: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_exponential_ppf: out_result is NULL")}
@@ -12996,7 +13636,7 @@ wotan_stats_exponential_isf :: proc "c" (
 	q: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_exponential_isf: out_result is NULL")}
@@ -13011,7 +13651,7 @@ wotan_stats_exponential_mean :: proc "c" (
 	d_rate: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_exponential_mean: out_result is NULL")}
@@ -13026,7 +13666,7 @@ wotan_stats_exponential_variance :: proc "c" (
 	d_rate: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_exponential_variance: out_result is NULL")}
@@ -13043,7 +13683,7 @@ wotan_stats_beta_pdf :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_beta_pdf: out_result is NULL")}
@@ -13060,7 +13700,7 @@ wotan_stats_beta_logpdf :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_beta_logpdf: out_result is NULL")}
@@ -13077,7 +13717,7 @@ wotan_stats_beta_cdf :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_beta_cdf: out_result is NULL")}
@@ -13094,7 +13734,7 @@ wotan_stats_beta_sf :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_beta_sf: out_result is NULL")}
@@ -13111,7 +13751,7 @@ wotan_stats_beta_ppf :: proc "c" (
 	p: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_beta_ppf: out_result is NULL")}
@@ -13128,7 +13768,7 @@ wotan_stats_beta_isf :: proc "c" (
 	q: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_beta_isf: out_result is NULL")}
@@ -13144,7 +13784,7 @@ wotan_stats_beta_mean :: proc "c" (
 	d_b: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_beta_mean: out_result is NULL")}
@@ -13160,7 +13800,7 @@ wotan_stats_beta_variance :: proc "c" (
 	d_b: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_beta_variance: out_result is NULL")}
@@ -13177,7 +13817,7 @@ wotan_stats_fisher_f_pdf :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_fisher_f_pdf: out_result is NULL")}
@@ -13194,7 +13834,7 @@ wotan_stats_fisher_f_logpdf :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_fisher_f_logpdf: out_result is NULL")}
@@ -13211,7 +13851,7 @@ wotan_stats_fisher_f_cdf :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_fisher_f_cdf: out_result is NULL")}
@@ -13228,7 +13868,7 @@ wotan_stats_fisher_f_sf :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_fisher_f_sf: out_result is NULL")}
@@ -13245,7 +13885,7 @@ wotan_stats_fisher_f_ppf :: proc "c" (
 	p: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_fisher_f_ppf: out_result is NULL")}
@@ -13262,7 +13902,7 @@ wotan_stats_fisher_f_isf :: proc "c" (
 	q: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_fisher_f_isf: out_result is NULL")}
@@ -13278,7 +13918,7 @@ wotan_stats_fisher_f_mean :: proc "c" (
 	d_d2: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_fisher_f_mean: out_result is NULL")}
@@ -13296,7 +13936,7 @@ wotan_stats_fisher_f_variance :: proc "c" (
 	d_d2: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_fisher_f_variance: out_result is NULL")}
@@ -13313,7 +13953,7 @@ wotan_stats_inverse_gamma_pdf :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_inverse_gamma_pdf: out_result is NULL")}
@@ -13333,7 +13973,7 @@ wotan_stats_inverse_gamma_logpdf :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_inverse_gamma_logpdf: out_result is NULL")}
@@ -13352,7 +13992,7 @@ wotan_stats_inverse_gamma_cdf :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_inverse_gamma_cdf: out_result is NULL")}
@@ -13369,7 +14009,7 @@ wotan_stats_inverse_gamma_sf :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_inverse_gamma_sf: out_result is NULL")}
@@ -13386,7 +14026,7 @@ wotan_stats_inverse_gamma_ppf :: proc "c" (
 	p: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_inverse_gamma_ppf: out_result is NULL")}
@@ -13403,7 +14043,7 @@ wotan_stats_inverse_gamma_isf :: proc "c" (
 	q: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_inverse_gamma_isf: out_result is NULL")}
@@ -13419,7 +14059,7 @@ wotan_stats_inverse_gamma_mean :: proc "c" (
 	d_scale: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_inverse_gamma_mean: out_result is NULL")}
@@ -13435,7 +14075,7 @@ wotan_stats_inverse_gamma_variance :: proc "c" (
 	d_scale: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_inverse_gamma_variance: out_result is NULL")}
@@ -13451,7 +14091,7 @@ wotan_stats_inverse_gamma_random :: proc "c" (
 	d_scale: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_inverse_gamma_random: out_result is NULL")}
@@ -13468,7 +14108,7 @@ wotan_stats_inverse_gamma_sample :: proc "c" (
 	n: i64,
 	out_result: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_inverse_gamma_sample: out_result is NULL")}
@@ -13487,7 +14127,7 @@ wotan_stats_scaled_t_pdf :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_scaled_t_pdf: out_result is NULL")}
@@ -13505,7 +14145,7 @@ wotan_stats_scaled_t_logpdf :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_scaled_t_logpdf: out_result is NULL")}
@@ -13523,7 +14163,7 @@ wotan_stats_scaled_t_cdf :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_scaled_t_cdf: out_result is NULL")}
@@ -13541,7 +14181,7 @@ wotan_stats_scaled_t_sf :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_scaled_t_sf: out_result is NULL")}
@@ -13559,7 +14199,7 @@ wotan_stats_scaled_t_ppf :: proc "c" (
 	p: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_scaled_t_ppf: out_result is NULL")}
@@ -13577,7 +14217,7 @@ wotan_stats_scaled_t_isf :: proc "c" (
 	q: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_scaled_t_isf: out_result is NULL")}
@@ -13594,7 +14234,7 @@ wotan_stats_scaled_t_mean :: proc "c" (
 	d_scale: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_scaled_t_mean: out_result is NULL")}
@@ -13611,7 +14251,7 @@ wotan_stats_scaled_t_variance :: proc "c" (
 	d_scale: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_scaled_t_variance: out_result is NULL")}
@@ -13628,7 +14268,7 @@ wotan_stats_scaled_t_random :: proc "c" (
 	d_scale: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_scaled_t_random: out_result is NULL")}
@@ -13646,7 +14286,7 @@ wotan_stats_scaled_t_sample :: proc "c" (
 	n: i64,
 	out_result: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_scaled_t_sample: out_result is NULL")}
@@ -13674,7 +14314,7 @@ wotan_stats_pearson :: proc "c" (
 	confidence: f64,
 	out_res: ^Stats_Correlation_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_pearson: out_res is NULL")}
@@ -13703,7 +14343,7 @@ wotan_stats_spearman :: proc "c" (
 	alternative: Stats_Alternative,
 	out_res: ^Stats_Correlation_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_spearman: out_res is NULL")}
@@ -13736,7 +14376,7 @@ wotan_stats_kendall :: proc "c" (
 	method: Stats_Method,
 	out_res: ^Stats_Correlation_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_kendall: out_res is NULL")}
@@ -13776,7 +14416,7 @@ wotan_stats_partial_correlation :: proc "c" (
 	confidence: f64,
 	out_res: ^Stats_Partial_Correlation_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_partial_correlation: out_res is NULL")}
@@ -13808,7 +14448,7 @@ wotan_stats_compare_correlations :: proc "c" (
 	alternative: Stats_Alternative,
 	out_res: ^Stats_Test_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_compare_correlations: out_res is NULL")}
@@ -13834,7 +14474,7 @@ wotan_stats_compare_dependent_correlations :: proc "c" (
 	alternative: Stats_Alternative,
 	out_res: ^Stats_Test_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_compare_dependent_correlations: out_res is NULL")}
@@ -13865,7 +14505,7 @@ wotan_stats_compare_dependent_correlations_nonoverlapping :: proc "c" (
 	alternative: Stats_Alternative,
 	out_res: ^Stats_Test_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_compare_dependent_correlations_nonoverlapping: out_res is NULL")}
@@ -13892,7 +14532,7 @@ wotan_stats_poisson_test :: proc "c" (
 	two_sided_method: Stats_Two_Sided_Method,
 	out_res: ^Stats_Poisson_Test_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_poisson_test: out_res is NULL")}
@@ -13927,7 +14567,7 @@ wotan_stats_poisson_test_two_sample :: proc "c" (
 	two_sided_method: Stats_Two_Sided_Method,
 	out_res: ^Stats_Poisson_Test_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_poisson_test_two_sample: out_res is NULL")}
@@ -13962,7 +14602,7 @@ wotan_stats_cochran_armitage_test :: proc "c" (
 	alternative: Stats_Alternative,
 	out_res: ^Stats_Test_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_cochran_armitage_test: out_res is NULL")}
@@ -14006,7 +14646,7 @@ wotan_stats_cox_ph :: proc "c" (
 	options: ^Stats_Cox_Options,
 	out_res: ^^Stats_Cox_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_cox_ph: out_res is NULL")}
@@ -14056,7 +14696,7 @@ wotan_stats_cox_ph_from_df :: proc "c" (
 	cluster: cstring,
 	out_res: ^^Stats_Cox_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_cox_ph_from_df: out_res is NULL")}
@@ -14084,7 +14724,7 @@ wotan_stats_cox_predict :: proc "c" (
 	x_count: i64,
 	out_risk: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_risk == nil {return _fail(.Invalid_Argument, "wotan_stats_cox_predict: out_risk is NULL")}
@@ -14113,7 +14753,7 @@ wotan_stats_cox_survival :: proc "c" (
 	stratum: i64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_cox_survival: out_result is NULL")}
@@ -14152,7 +14792,7 @@ wotan_stats_concordance_index :: proc "c" (
 	options: ^Stats_Cox_Options,
 	out_c: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_c == nil {return _fail(.Invalid_Argument, "wotan_stats_concordance_index: out_c is NULL")}
@@ -14191,7 +14831,7 @@ wotan_stats_cox_residuals :: proc "c" (
 	collapse_len: i64,
 	out_res: ^^Stats_Cox_Residuals_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_cox_residuals: out_res is NULL")}
@@ -14224,7 +14864,7 @@ wotan_stats_cox_zph :: proc "c" (
 	transform: Stats_Cox_Zph_Transform,
 	out_res: ^^Stats_Cox_Zph_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_cox_zph: out_res is NULL")}
@@ -14246,7 +14886,7 @@ wotan_stats_column_values :: proc "c" (
 	name: cstring,
 	out_values: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_values == nil {return _fail(.Invalid_Argument, "wotan_stats_column_values: out_values is NULL")}
@@ -14270,7 +14910,7 @@ wotan_stats_paired_values :: proc "c" (
 	out_x: ^^Array_F64,
 	out_y: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_x == nil {return _fail(.Invalid_Argument, "wotan_stats_paired_values: out_x is NULL")}
@@ -14300,7 +14940,7 @@ wotan_stats_grouped_values :: proc "c" (
 	group: cstring,
 	out_g: ^^Stats_Groups,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_g == nil {return _fail(.Invalid_Argument, "wotan_stats_grouped_values: out_g is NULL")}
@@ -14323,7 +14963,7 @@ wotan_stats_crosstab :: proc "c" (
 	col: cstring,
 	out_t: ^^Stats_Table,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_t == nil {return _fail(.Invalid_Argument, "wotan_stats_crosstab: out_t is NULL")}
@@ -14348,7 +14988,7 @@ wotan_stats_quantile :: proc "c" (
 	type: i64,
 	out_q: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_q == nil {return _fail(.Invalid_Argument, "wotan_stats_quantile: out_q is NULL")}
@@ -14372,7 +15012,7 @@ wotan_stats_quantiles :: proc "c" (
 	type: i64,
 	out_q: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_q == nil {return _fail(.Invalid_Argument, "wotan_stats_quantiles: out_q is NULL")}
@@ -14400,7 +15040,7 @@ wotan_stats_quantile_sorted :: proc "c" (
 	type: i64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_quantile_sorted: out_result is NULL")}
@@ -14420,7 +15060,7 @@ wotan_stats_median :: proc "c" (
 	x_len: i64,
 	out_med: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_med == nil {return _fail(.Invalid_Argument, "wotan_stats_median: out_med is NULL")}
@@ -14443,7 +15083,7 @@ wotan_stats_iqr :: proc "c" (
 	type: i64,
 	out_range: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_range == nil {return _fail(.Invalid_Argument, "wotan_stats_iqr: out_range is NULL")}
@@ -14466,7 +15106,7 @@ wotan_stats_fivenum :: proc "c" (
 	x_len: i64,
 	out_summary: [^]f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_summary == nil {return _fail(.Invalid_Argument, "wotan_stats_fivenum: out_summary is NULL")}
@@ -14490,7 +15130,7 @@ wotan_stats_skewness :: proc "c" (
 	estimator: Stats_Moment_Estimator,
 	out_skew: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_skew == nil {return _fail(.Invalid_Argument, "wotan_stats_skewness: out_skew is NULL")}
@@ -14515,7 +15155,7 @@ wotan_stats_kurtosis :: proc "c" (
 	excess: i32,
 	out_kurt: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_kurt == nil {return _fail(.Invalid_Argument, "wotan_stats_kurtosis: out_kurt is NULL")}
@@ -14537,7 +15177,7 @@ wotan_stats_skewness_se :: proc "c" (
 	n: i64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_skewness_se: out_result is NULL")}
@@ -14555,7 +15195,7 @@ wotan_stats_kurtosis_se :: proc "c" (
 	n: i64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_kurtosis_se: out_result is NULL")}
@@ -14574,7 +15214,7 @@ wotan_stats_ecdf :: proc "c" (
 	x_len: i64,
 	out_e: ^^Stats_Ecdf_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_e == nil {return _fail(.Invalid_Argument, "wotan_stats_ecdf: out_e is NULL")}
@@ -14597,7 +15237,7 @@ wotan_stats_ecdf_eval :: proc "c" (
 	t: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_ecdf_eval: out_result is NULL")}
@@ -14619,7 +15259,7 @@ wotan_stats_weighted_mean :: proc "c" (
 	weights_len: i64,
 	out_mean: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_mean == nil {return _fail(.Invalid_Argument, "wotan_stats_weighted_mean: out_mean is NULL")}
@@ -14646,7 +15286,7 @@ wotan_stats_weighted_variance :: proc "c" (
 	kind: Stats_Weights_Kind,
 	out_variance: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_variance == nil {return _fail(.Invalid_Argument, "wotan_stats_weighted_variance: out_variance is NULL")}
@@ -14673,7 +15313,7 @@ wotan_stats_describe :: proc "c" (
 	options: ^Stats_Describe_Options,
 	out_d: ^Stats_Description,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_d == nil {return _fail(.Invalid_Argument, "wotan_stats_describe: out_d is NULL")}
@@ -14705,7 +15345,7 @@ wotan_stats_describe_from_df :: proc "c" (
 	options: ^Stats_Describe_Options,
 	out_out: ^^Core_Dataframe,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_out == nil {return _fail(.Invalid_Argument, "wotan_stats_describe_from_df: out_out is NULL")}
@@ -14729,7 +15369,7 @@ wotan_stats_binomial_pmf :: proc "c" (
 	k: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_binomial_pmf: out_result is NULL")}
@@ -14746,7 +15386,7 @@ wotan_stats_binomial_logpmf :: proc "c" (
 	k: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_binomial_logpmf: out_result is NULL")}
@@ -14763,7 +15403,7 @@ wotan_stats_binomial_cdf :: proc "c" (
 	k: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_binomial_cdf: out_result is NULL")}
@@ -14780,7 +15420,7 @@ wotan_stats_binomial_sf :: proc "c" (
 	k: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_binomial_sf: out_result is NULL")}
@@ -14797,7 +15437,7 @@ wotan_stats_binomial_ppf :: proc "c" (
 	p: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_binomial_ppf: out_result is NULL")}
@@ -14814,7 +15454,7 @@ wotan_stats_binomial_isf :: proc "c" (
 	q: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_binomial_isf: out_result is NULL")}
@@ -14830,7 +15470,7 @@ wotan_stats_binomial_mean :: proc "c" (
 	d_p: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_binomial_mean: out_result is NULL")}
@@ -14846,7 +15486,7 @@ wotan_stats_binomial_variance :: proc "c" (
 	d_p: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_binomial_variance: out_result is NULL")}
@@ -14862,7 +15502,7 @@ wotan_stats_poisson_pmf :: proc "c" (
 	k: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_poisson_pmf: out_result is NULL")}
@@ -14878,7 +15518,7 @@ wotan_stats_poisson_logpmf :: proc "c" (
 	k: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_poisson_logpmf: out_result is NULL")}
@@ -14894,7 +15534,7 @@ wotan_stats_poisson_cdf :: proc "c" (
 	k: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_poisson_cdf: out_result is NULL")}
@@ -14910,7 +15550,7 @@ wotan_stats_poisson_sf :: proc "c" (
 	k: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_poisson_sf: out_result is NULL")}
@@ -14926,7 +15566,7 @@ wotan_stats_poisson_ppf :: proc "c" (
 	p: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_poisson_ppf: out_result is NULL")}
@@ -14942,7 +15582,7 @@ wotan_stats_poisson_isf :: proc "c" (
 	q: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_poisson_isf: out_result is NULL")}
@@ -14957,7 +15597,7 @@ wotan_stats_poisson_mean :: proc "c" (
 	d_lambda: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_poisson_mean: out_result is NULL")}
@@ -14972,7 +15612,7 @@ wotan_stats_poisson_variance :: proc "c" (
 	d_lambda: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_poisson_variance: out_result is NULL")}
@@ -14989,7 +15629,7 @@ wotan_stats_negative_binomial_pmf :: proc "c" (
 	k: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_negative_binomial_pmf: out_result is NULL")}
@@ -15006,7 +15646,7 @@ wotan_stats_negative_binomial_logpmf :: proc "c" (
 	k: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_negative_binomial_logpmf: out_result is NULL")}
@@ -15023,7 +15663,7 @@ wotan_stats_negative_binomial_cdf :: proc "c" (
 	k: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_negative_binomial_cdf: out_result is NULL")}
@@ -15040,7 +15680,7 @@ wotan_stats_negative_binomial_sf :: proc "c" (
 	k: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_negative_binomial_sf: out_result is NULL")}
@@ -15057,7 +15697,7 @@ wotan_stats_negative_binomial_ppf :: proc "c" (
 	p: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_negative_binomial_ppf: out_result is NULL")}
@@ -15074,7 +15714,7 @@ wotan_stats_negative_binomial_isf :: proc "c" (
 	q: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_negative_binomial_isf: out_result is NULL")}
@@ -15090,7 +15730,7 @@ wotan_stats_negative_binomial_mean :: proc "c" (
 	d_p: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_negative_binomial_mean: out_result is NULL")}
@@ -15106,7 +15746,7 @@ wotan_stats_negative_binomial_variance :: proc "c" (
 	d_p: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_negative_binomial_variance: out_result is NULL")}
@@ -15122,7 +15762,7 @@ wotan_stats_geometric_pmf :: proc "c" (
 	k: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_geometric_pmf: out_result is NULL")}
@@ -15138,7 +15778,7 @@ wotan_stats_geometric_logpmf :: proc "c" (
 	k: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_geometric_logpmf: out_result is NULL")}
@@ -15156,7 +15796,7 @@ wotan_stats_geometric_cdf :: proc "c" (
 	k: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_geometric_cdf: out_result is NULL")}
@@ -15174,7 +15814,7 @@ wotan_stats_geometric_sf :: proc "c" (
 	k: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_geometric_sf: out_result is NULL")}
@@ -15190,7 +15830,7 @@ wotan_stats_geometric_ppf :: proc "c" (
 	p: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_geometric_ppf: out_result is NULL")}
@@ -15206,7 +15846,7 @@ wotan_stats_geometric_isf :: proc "c" (
 	q: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_geometric_isf: out_result is NULL")}
@@ -15221,7 +15861,7 @@ wotan_stats_geometric_mean :: proc "c" (
 	d_p: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_geometric_mean: out_result is NULL")}
@@ -15236,7 +15876,7 @@ wotan_stats_geometric_variance :: proc "c" (
 	d_p: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_geometric_variance: out_result is NULL")}
@@ -15251,7 +15891,7 @@ wotan_stats_geometric_random :: proc "c" (
 	d_p: f64,
 	out_result: ^i64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_geometric_random: out_result is NULL")}
@@ -15267,7 +15907,7 @@ wotan_stats_geometric_sample :: proc "c" (
 	n: i64,
 	out_result: ^^Array_I64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_geometric_sample: out_result is NULL")}
@@ -15286,7 +15926,7 @@ wotan_stats_hypergeometric_pmf :: proc "c" (
 	k: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_hypergeometric_pmf: out_result is NULL")}
@@ -15304,7 +15944,7 @@ wotan_stats_hypergeometric_logpmf :: proc "c" (
 	k: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_hypergeometric_logpmf: out_result is NULL")}
@@ -15322,7 +15962,7 @@ wotan_stats_hypergeometric_cdf :: proc "c" (
 	k: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_hypergeometric_cdf: out_result is NULL")}
@@ -15340,7 +15980,7 @@ wotan_stats_hypergeometric_sf :: proc "c" (
 	k: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_hypergeometric_sf: out_result is NULL")}
@@ -15358,7 +15998,7 @@ wotan_stats_hypergeometric_ppf :: proc "c" (
 	p: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_hypergeometric_ppf: out_result is NULL")}
@@ -15376,7 +16016,7 @@ wotan_stats_hypergeometric_isf :: proc "c" (
 	q: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_hypergeometric_isf: out_result is NULL")}
@@ -15393,7 +16033,7 @@ wotan_stats_hypergeometric_mean :: proc "c" (
 	d_draws: i64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_hypergeometric_mean: out_result is NULL")}
@@ -15412,7 +16052,7 @@ wotan_stats_hypergeometric_variance :: proc "c" (
 	d_draws: i64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_hypergeometric_variance: out_result is NULL")}
@@ -15431,7 +16071,7 @@ wotan_stats_hypergeometric_random :: proc "c" (
 	d_draws: i64,
 	out_result: ^i64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_hypergeometric_random: out_result is NULL")}
@@ -15449,7 +16089,7 @@ wotan_stats_hypergeometric_sample :: proc "c" (
 	n: i64,
 	out_result: ^^Array_I64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_hypergeometric_sample: out_result is NULL")}
@@ -15468,7 +16108,7 @@ wotan_stats_beta_binomial_pmf :: proc "c" (
 	k: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_beta_binomial_pmf: out_result is NULL")}
@@ -15489,7 +16129,7 @@ wotan_stats_beta_binomial_logpmf :: proc "c" (
 	k: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_beta_binomial_logpmf: out_result is NULL")}
@@ -15507,7 +16147,7 @@ wotan_stats_beta_binomial_cdf :: proc "c" (
 	k: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_beta_binomial_cdf: out_result is NULL")}
@@ -15525,7 +16165,7 @@ wotan_stats_beta_binomial_sf :: proc "c" (
 	k: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_beta_binomial_sf: out_result is NULL")}
@@ -15543,7 +16183,7 @@ wotan_stats_beta_binomial_ppf :: proc "c" (
 	p: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_beta_binomial_ppf: out_result is NULL")}
@@ -15561,7 +16201,7 @@ wotan_stats_beta_binomial_isf :: proc "c" (
 	q: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_beta_binomial_isf: out_result is NULL")}
@@ -15578,7 +16218,7 @@ wotan_stats_beta_binomial_mean :: proc "c" (
 	d_b: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_beta_binomial_mean: out_result is NULL")}
@@ -15597,7 +16237,7 @@ wotan_stats_beta_binomial_variance :: proc "c" (
 	d_b: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_beta_binomial_variance: out_result is NULL")}
@@ -15616,7 +16256,7 @@ wotan_stats_beta_binomial_random :: proc "c" (
 	d_b: f64,
 	out_result: ^i64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_beta_binomial_random: out_result is NULL")}
@@ -15634,7 +16274,7 @@ wotan_stats_beta_binomial_sample :: proc "c" (
 	n: i64,
 	out_result: ^^Array_I64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_beta_binomial_sample: out_result is NULL")}
@@ -15653,7 +16293,7 @@ wotan_stats_ecdf_band :: proc "c" (
 	prob: f64,
 	out_band: ^^Stats_Ecdf_Band_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_band == nil {return _fail(.Invalid_Argument, "wotan_stats_ecdf_band: out_band is NULL")}
@@ -15688,7 +16328,7 @@ wotan_stats_smd_two_sample :: proc "c" (
 	confidence: f64,
 	out_res: ^Stats_Effect_Size,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_smd_two_sample: out_res is NULL")}
@@ -15719,7 +16359,7 @@ wotan_stats_smd_one_sample :: proc "c" (
 	confidence: f64,
 	out_res: ^Stats_Effect_Size,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_smd_one_sample: out_res is NULL")}
@@ -15749,7 +16389,7 @@ wotan_stats_smd_paired :: proc "c" (
 	confidence: f64,
 	out_res: ^Stats_Effect_Size,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_smd_paired: out_res is NULL")}
@@ -15782,7 +16422,7 @@ wotan_stats_eta_squared_from_f :: proc "c" (
 	confidence: f64,
 	out_res: ^Stats_Effect_Size,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_eta_squared_from_f: out_res is NULL")}
@@ -15807,7 +16447,7 @@ wotan_stats_omega_squared_from_f :: proc "c" (
 	confidence: f64,
 	out_res: ^Stats_Effect_Size,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_omega_squared_from_f: out_res is NULL")}
@@ -15831,7 +16471,7 @@ wotan_stats_epsilon_squared_from_f :: proc "c" (
 	confidence: f64,
 	out_res: ^Stats_Effect_Size,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_epsilon_squared_from_f: out_res is NULL")}
@@ -15860,7 +16500,7 @@ wotan_stats_cramers_v :: proc "c" (
 	confidence: f64,
 	out_res: ^Stats_Effect_Size,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_cramers_v: out_res is NULL")}
@@ -15891,7 +16531,7 @@ wotan_stats_odds_ratio :: proc "c" (
 	confidence: f64,
 	out_res: ^Stats_Effect_Size,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_odds_ratio: out_res is NULL")}
@@ -15920,7 +16560,7 @@ wotan_stats_risk_ratio :: proc "c" (
 	confidence: f64,
 	out_res: ^Stats_Effect_Size,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_risk_ratio: out_res is NULL")}
@@ -15950,7 +16590,7 @@ wotan_stats_risk_difference :: proc "c" (
 	confidence: f64,
 	out_res: ^Stats_Effect_Size,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_risk_difference: out_res is NULL")}
@@ -15973,7 +16613,7 @@ wotan_stats_weibull_pdf :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_weibull_pdf: out_result is NULL")}
@@ -15990,7 +16630,7 @@ wotan_stats_weibull_logpdf :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_weibull_logpdf: out_result is NULL")}
@@ -16007,7 +16647,7 @@ wotan_stats_weibull_cdf :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_weibull_cdf: out_result is NULL")}
@@ -16024,7 +16664,7 @@ wotan_stats_weibull_sf :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_weibull_sf: out_result is NULL")}
@@ -16041,7 +16681,7 @@ wotan_stats_weibull_ppf :: proc "c" (
 	p: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_weibull_ppf: out_result is NULL")}
@@ -16058,7 +16698,7 @@ wotan_stats_weibull_isf :: proc "c" (
 	q: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_weibull_isf: out_result is NULL")}
@@ -16074,7 +16714,7 @@ wotan_stats_weibull_mean :: proc "c" (
 	d_scale: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_weibull_mean: out_result is NULL")}
@@ -16090,7 +16730,7 @@ wotan_stats_weibull_variance :: proc "c" (
 	d_scale: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_weibull_variance: out_result is NULL")}
@@ -16106,7 +16746,7 @@ wotan_stats_weibull_random :: proc "c" (
 	d_scale: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_weibull_random: out_result is NULL")}
@@ -16123,7 +16763,7 @@ wotan_stats_weibull_sample :: proc "c" (
 	n: i64,
 	out_result: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_weibull_sample: out_result is NULL")}
@@ -16142,7 +16782,7 @@ wotan_stats_gen_extreme_pdf :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_gen_extreme_pdf: out_result is NULL")}
@@ -16160,7 +16800,7 @@ wotan_stats_gen_extreme_logpdf :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_gen_extreme_logpdf: out_result is NULL")}
@@ -16178,7 +16818,7 @@ wotan_stats_gen_extreme_cdf :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_gen_extreme_cdf: out_result is NULL")}
@@ -16196,7 +16836,7 @@ wotan_stats_gen_extreme_sf :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_gen_extreme_sf: out_result is NULL")}
@@ -16214,7 +16854,7 @@ wotan_stats_gen_extreme_ppf :: proc "c" (
 	p: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_gen_extreme_ppf: out_result is NULL")}
@@ -16232,7 +16872,7 @@ wotan_stats_gen_extreme_isf :: proc "c" (
 	q: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_gen_extreme_isf: out_result is NULL")}
@@ -16251,7 +16891,7 @@ wotan_stats_gen_extreme_mean :: proc "c" (
 	d_scale: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_gen_extreme_mean: out_result is NULL")}
@@ -16270,7 +16910,7 @@ wotan_stats_gen_extreme_variance :: proc "c" (
 	d_scale: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_gen_extreme_variance: out_result is NULL")}
@@ -16287,7 +16927,7 @@ wotan_stats_gen_extreme_random :: proc "c" (
 	d_scale: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_gen_extreme_random: out_result is NULL")}
@@ -16305,7 +16945,7 @@ wotan_stats_gen_extreme_sample :: proc "c" (
 	n: i64,
 	out_result: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_gen_extreme_sample: out_result is NULL")}
@@ -16323,7 +16963,7 @@ wotan_stats_pareto_pdf :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_pareto_pdf: out_result is NULL")}
@@ -16340,7 +16980,7 @@ wotan_stats_pareto_logpdf :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_pareto_logpdf: out_result is NULL")}
@@ -16357,7 +16997,7 @@ wotan_stats_pareto_cdf :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_pareto_cdf: out_result is NULL")}
@@ -16374,7 +17014,7 @@ wotan_stats_pareto_sf :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_pareto_sf: out_result is NULL")}
@@ -16391,7 +17031,7 @@ wotan_stats_pareto_ppf :: proc "c" (
 	p: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_pareto_ppf: out_result is NULL")}
@@ -16408,7 +17048,7 @@ wotan_stats_pareto_isf :: proc "c" (
 	q: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_pareto_isf: out_result is NULL")}
@@ -16426,7 +17066,7 @@ wotan_stats_pareto_mean :: proc "c" (
 	d_scale: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_pareto_mean: out_result is NULL")}
@@ -16444,7 +17084,7 @@ wotan_stats_pareto_variance :: proc "c" (
 	d_scale: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_pareto_variance: out_result is NULL")}
@@ -16460,7 +17100,7 @@ wotan_stats_pareto_random :: proc "c" (
 	d_scale: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_pareto_random: out_result is NULL")}
@@ -16477,7 +17117,7 @@ wotan_stats_pareto_sample :: proc "c" (
 	n: i64,
 	out_result: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_pareto_sample: out_result is NULL")}
@@ -16496,7 +17136,7 @@ wotan_stats_gen_pareto_pdf :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_gen_pareto_pdf: out_result is NULL")}
@@ -16514,7 +17154,7 @@ wotan_stats_gen_pareto_logpdf :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_gen_pareto_logpdf: out_result is NULL")}
@@ -16532,7 +17172,7 @@ wotan_stats_gen_pareto_cdf :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_gen_pareto_cdf: out_result is NULL")}
@@ -16550,7 +17190,7 @@ wotan_stats_gen_pareto_sf :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_gen_pareto_sf: out_result is NULL")}
@@ -16568,7 +17208,7 @@ wotan_stats_gen_pareto_ppf :: proc "c" (
 	p: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_gen_pareto_ppf: out_result is NULL")}
@@ -16586,7 +17226,7 @@ wotan_stats_gen_pareto_isf :: proc "c" (
 	q: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_gen_pareto_isf: out_result is NULL")}
@@ -16605,7 +17245,7 @@ wotan_stats_gen_pareto_mean :: proc "c" (
 	d_scale: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_gen_pareto_mean: out_result is NULL")}
@@ -16624,7 +17264,7 @@ wotan_stats_gen_pareto_variance :: proc "c" (
 	d_scale: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_gen_pareto_variance: out_result is NULL")}
@@ -16641,7 +17281,7 @@ wotan_stats_gen_pareto_random :: proc "c" (
 	d_scale: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_gen_pareto_random: out_result is NULL")}
@@ -16659,7 +17299,7 @@ wotan_stats_gen_pareto_sample :: proc "c" (
 	n: i64,
 	out_result: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_gen_pareto_sample: out_result is NULL")}
@@ -16700,7 +17340,7 @@ wotan_stats_gev_regression :: proc "c" (
 	options: ^Stats_Gev_Regression_Options,
 	out_res: ^^Stats_Gev_Regression_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_gev_regression: out_res is NULL")}
@@ -16737,7 +17377,7 @@ wotan_stats_gev_regression_distribution :: proc "c" (
 	z_row_len: i64,
 	out_d: ^Stats_Gen_Extreme,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_d == nil {return _fail(.Invalid_Argument, "wotan_stats_gev_regression_distribution: out_d is NULL")}
@@ -16768,7 +17408,7 @@ wotan_stats_gev_regression_return_level :: proc "c" (
 	confidence: f64,
 	out_res: ^Stats_Return_Level,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_gev_regression_return_level: out_res is NULL")}
@@ -16780,6 +17420,95 @@ wotan_stats_gev_regression_return_level :: proc "c" (
 	res_res, res_ok := w_stats.gev_regression_return_level(r = &r.value, period = period, x_row = a_x_row, z_row = a_z_row, confidence = confidence)
 	if !res_ok {return _fail(.Failed, "wotan_stats_gev_regression_return_level: the input is not valid for stats.gev_regression_return_level")}
 	out_res^ = _stats_return_level(res_res)
+	return .Ok
+}
+
+// Factor analysis of the rows of x (n observations of p variables). ok is
+// false for ragged or non-finite rows, a constant column, a singular
+// correlation matrix, k < 1, too many factors (dof < 0, R's "factors are
+// too many"), n <= p, or invalid options.
+//
+// Wraps stats.factanal. options NULL = defaults.
+@(export, link_name = "wotan_stats_factanal")
+wotan_stats_factanal :: proc "c" (
+	x: [^][^]f64,
+	x_lens: [^]i64,
+	x_count: i64,
+	factors: i64,
+	options: ^Stats_Factanal_Options,
+	out_res: ^^Stats_Factanal_Result,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_factanal: out_res is NULL")}
+	out_res^ = nil
+	a_x, a_x_ok := _slices(x, x_lens, x_count)
+	if !a_x_ok {return _fail(.Invalid_Argument, "wotan_stats_factanal: x, x_lens or x_count is not valid")}
+	a_options, a_options_msg := _stats_factanal_options_in(options)
+	if a_options_msg != "" {return _fail_in(.Invalid_Argument, "wotan_stats_factanal", a_options_msg)}
+	res_res, res_ok := w_stats.factanal(x = a_x, factors = int(factors), options = a_options)
+	if !res_ok {return _fail(.Failed, "wotan_stats_factanal: the input is not valid for stats.factanal")}
+	out_res^ = new_clone(Stats_Factanal_Result{res_res})
+	return .Ok
+}
+
+// Factor analysis from a p x p covariance or correlation matrix
+// (factanal(covmat = , n.obs = )); n_obs = 0 leaves out the test. No
+// scores.
+//
+// Wraps stats.factanal_from_cov. Defaults in Odin: n_obs = 0. options NULL = defaults.
+@(export, link_name = "wotan_stats_factanal_from_cov")
+wotan_stats_factanal_from_cov :: proc "c" (
+	cov: [^][^]f64,
+	cov_lens: [^]i64,
+	cov_count: i64,
+	factors: i64,
+	n_obs: i64,
+	options: ^Stats_Factanal_Options,
+	out_res: ^^Stats_Factanal_Result,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_factanal_from_cov: out_res is NULL")}
+	out_res^ = nil
+	a_cov, a_cov_ok := _slices(cov, cov_lens, cov_count)
+	if !a_cov_ok {return _fail(.Invalid_Argument, "wotan_stats_factanal_from_cov: cov, cov_lens or cov_count is not valid")}
+	a_options, a_options_msg := _stats_factanal_options_in(options)
+	if a_options_msg != "" {return _fail_in(.Invalid_Argument, "wotan_stats_factanal_from_cov", a_options_msg)}
+	res_res, res_ok := w_stats.factanal_from_cov(cov = a_cov, factors = int(factors), n_obs = int(n_obs), options = a_options)
+	if !res_ok {return _fail(.Failed, "wotan_stats_factanal_from_cov: the input is not valid for stats.factanal_from_cov")}
+	out_res^ = new_clone(Stats_Factanal_Result{res_res})
+	return .Ok
+}
+
+// factanal on numeric DataFrame columns (all Int, Float and Bool columns
+// when names is nil), leaving out rows with a null or NaN.
+//
+// Wraps stats.factanal_from_df. options NULL = defaults.
+@(export, link_name = "wotan_stats_factanal_from_df")
+wotan_stats_factanal_from_df :: proc "c" (
+	df: ^Core_Dataframe,
+	factors: i64,
+	names: [^]cstring,
+	names_len: i64,
+	options: ^Stats_Factanal_Options,
+	out_res: ^^Stats_Factanal_Result,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_factanal_from_df: out_res is NULL")}
+	out_res^ = nil
+	if df == nil {return _fail(.Invalid_Argument, "wotan_stats_factanal_from_df: df is NULL")}
+	a_names, a_names_ok := _strings(names, names_len)
+	if !a_names_ok {return _fail(.Invalid_Argument, "wotan_stats_factanal_from_df: names is NULL or its length is negative")}
+	a_options, a_options_msg := _stats_factanal_options_in(options)
+	if a_options_msg != "" {return _fail_in(.Invalid_Argument, "wotan_stats_factanal_from_df", a_options_msg)}
+	res_res, res_ok := w_stats.factanal_from_df(df = &df.df, factors = int(factors), names = a_names, options = a_options)
+	if !res_ok {return _fail(.Failed, "wotan_stats_factanal_from_df: the input is not valid for stats.factanal_from_df")}
+	out_res^ = new_clone(Stats_Factanal_Result{res_res})
 	return .Ok
 }
 
@@ -16799,7 +17528,7 @@ wotan_stats_parallel_analysis :: proc "c" (
 	options: ^Stats_Parallel_Options,
 	out_res: ^^Stats_Parallel_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_parallel_analysis: out_res is NULL")}
@@ -16828,7 +17557,7 @@ wotan_stats_parallel_analysis_from_cor :: proc "c" (
 	options: ^Stats_Parallel_Options,
 	out_res: ^^Stats_Parallel_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_parallel_analysis_from_cor: out_res is NULL")}
@@ -16854,7 +17583,7 @@ wotan_stats_map_test :: proc "c" (
 	x_count: i64,
 	out_res: ^^Stats_Map_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_map_test: out_res is NULL")}
@@ -16877,7 +17606,7 @@ wotan_stats_map_test_from_cor :: proc "c" (
 	r_count: i64,
 	out_res: ^^Stats_Map_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_map_test_from_cor: out_res is NULL")}
@@ -16905,7 +17634,7 @@ wotan_stats_factor_congruence :: proc "c" (
 	p: i64,
 	out_phi: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_phi == nil {return _fail(.Invalid_Argument, "wotan_stats_factor_congruence: out_phi is NULL")}
@@ -16944,7 +17673,7 @@ wotan_stats_gam :: proc "c" (
 	options: ^Stats_Gam_Options,
 	out_res: ^^Stats_Gam_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_gam: out_res is NULL")}
@@ -16985,7 +17714,7 @@ wotan_stats_gam_from_df :: proc "c" (
 	offset: cstring,
 	out_res: ^^Stats_Gam_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_gam_from_df: out_res is NULL")}
@@ -17019,7 +17748,7 @@ wotan_stats_gam_predict :: proc "c" (
 	response: i32,
 	out_out: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_out == nil {return _fail(.Invalid_Argument, "wotan_stats_gam_predict: out_out is NULL")}
@@ -17044,7 +17773,7 @@ wotan_stats_gam_anova :: proc "c" (
 	r: ^Stats_Gam_Result,
 	out_result: ^^Stats_Gam_Anova_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_gam_anova: out_result is NULL")}
@@ -17081,7 +17810,7 @@ wotan_stats_gee :: proc "c" (
 	options: ^Stats_Gee_Options,
 	out_res: ^^Stats_Gee_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_gee: out_res is NULL")}
@@ -17122,7 +17851,7 @@ wotan_stats_gee_from_df :: proc "c" (
 	offset: cstring,
 	out_res: ^^Stats_Gee_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_gee_from_df: out_res is NULL")}
@@ -17153,7 +17882,7 @@ wotan_stats_gee_predict :: proc "c" (
 	offset_len: i64,
 	out_mean: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_mean == nil {return _fail(.Invalid_Argument, "wotan_stats_gee_predict: out_mean is NULL")}
@@ -17195,7 +17924,7 @@ wotan_stats_glm :: proc "c" (
 	options: ^Stats_Glm_Options,
 	out_res: ^^Stats_Glm_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_glm: out_res is NULL")}
@@ -17237,7 +17966,7 @@ wotan_stats_glm_from_df :: proc "c" (
 	offset: cstring,
 	out_res: ^^Stats_Glm_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_glm_from_df: out_res is NULL")}
@@ -17268,7 +17997,7 @@ wotan_stats_glm_predict :: proc "c" (
 	offset_len: i64,
 	out_mu: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_mu == nil {return _fail(.Invalid_Argument, "wotan_stats_glm_predict: out_mu is NULL")}
@@ -17309,7 +18038,7 @@ wotan_stats_glm_prediction :: proc "c" (
 	options: ^Stats_Predict_Options,
 	out_pred: ^^Stats_Model_Prediction,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_pred == nil {return _fail(.Invalid_Argument, "wotan_stats_glm_prediction: out_pred is NULL")}
@@ -17338,7 +18067,7 @@ wotan_stats_glm_lr_test :: proc "c" (
 	full: ^Stats_Glm_Result,
 	out_res: ^Stats_Test_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_glm_lr_test: out_res is NULL")}
@@ -17386,7 +18115,7 @@ wotan_stats_glmm :: proc "c" (
 	options: ^Stats_Glmm_Options,
 	out_res: ^^Stats_Glmm_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_glmm: out_res is NULL")}
@@ -17437,7 +18166,7 @@ wotan_stats_glmm_from_df :: proc "c" (
 	offset: cstring,
 	out_res: ^^Stats_Glmm_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_glmm_from_df: out_res is NULL")}
@@ -17480,7 +18209,7 @@ wotan_stats_glmm_predict :: proc "c" (
 	response: i32,
 	out_pred: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_pred == nil {return _fail(.Invalid_Argument, "wotan_stats_glmm_predict: out_pred is NULL")}
@@ -17513,7 +18242,7 @@ wotan_stats_glmm_lr_test :: proc "c" (
 	full: ^Stats_Glmm_Result,
 	out_res: ^Stats_Test_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_glmm_lr_test: out_res is NULL")}
@@ -17545,7 +18274,7 @@ wotan_stats_cramer_von_mises_two_sample :: proc "c" (
 	method: Stats_Method,
 	out_res: ^Stats_Test_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_cramer_von_mises_two_sample: out_res is NULL")}
@@ -17577,7 +18306,7 @@ wotan_stats_anderson_ksamp :: proc "c" (
 	midrank: i32,
 	out_res: ^Stats_Anderson_Ksamp_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_anderson_ksamp: out_res is NULL")}
@@ -17611,7 +18340,7 @@ wotan_stats_runs_test :: proc "c" (
 	correction: i32,
 	out_res: ^Stats_Runs_Test_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_runs_test: out_res is NULL")}
@@ -17639,7 +18368,7 @@ wotan_stats_distances :: proc "c" (
 	p: f64,
 	out_d: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_d == nil {return _fail(.Invalid_Argument, "wotan_stats_distances: out_d is NULL")}
@@ -17671,7 +18400,7 @@ wotan_stats_hclust :: proc "c" (
 	members_len: i64,
 	out_res: ^^Stats_Hclust_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_hclust: out_res is NULL")}
@@ -17700,7 +18429,7 @@ wotan_stats_hclust_rows :: proc "c" (
 	metric: Stats_Distance_Metric,
 	out_res: ^^Stats_Hclust_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_hclust_rows: out_res is NULL")}
@@ -17726,7 +18455,7 @@ wotan_stats_cutree :: proc "c" (
 	k: i64,
 	out_groups: ^^Array_I64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_groups == nil {return _fail(.Invalid_Argument, "wotan_stats_cutree: out_groups is NULL")}
@@ -17749,7 +18478,7 @@ wotan_stats_cutree_height :: proc "c" (
 	h: f64,
 	out_groups: ^^Array_I64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_groups == nil {return _fail(.Invalid_Argument, "wotan_stats_cutree_height: out_groups is NULL")}
@@ -17770,7 +18499,7 @@ wotan_stats_cophenetic :: proc "c" (
 	r: ^Stats_Hclust_Result,
 	out_result: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_cophenetic: out_result is NULL")}
@@ -17791,7 +18520,7 @@ wotan_stats_hclust_scipy_linkage :: proc "c" (
 	r: ^Stats_Hclust_Result,
 	out_result: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_hclust_scipy_linkage: out_result is NULL")}
@@ -17824,7 +18553,7 @@ wotan_stats_hotelling_one_sample :: proc "c" (
 	intervals: Stats_Hotelling_Interval,
 	out_res: ^^Stats_Hotelling_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_hotelling_one_sample: out_res is NULL")}
@@ -17873,7 +18602,7 @@ wotan_stats_hotelling_two_sample :: proc "c" (
 	intervals: Stats_Hotelling_Interval,
 	out_res: ^^Stats_Hotelling_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_hotelling_two_sample: out_res is NULL")}
@@ -17913,7 +18642,7 @@ wotan_stats_wald_test :: proc "c" (
 	df: f64,
 	out_res: ^Stats_Test_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_wald_test: out_res is NULL")}
@@ -17945,7 +18674,7 @@ wotan_stats_glm_wald_test :: proc "c" (
 	c_len: i64,
 	out_res: ^Stats_Test_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_glm_wald_test: out_res is NULL")}
@@ -17973,7 +18702,7 @@ wotan_stats_nls_wald_test :: proc "c" (
 	c_len: i64,
 	out_res: ^Stats_Test_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_nls_wald_test: out_res is NULL")}
@@ -18002,7 +18731,7 @@ wotan_stats_glm_wald_terms :: proc "c" (
 	r: ^Stats_Glm_Result,
 	out_t: ^^Stats_Term_Table,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_t == nil {return _fail(.Invalid_Argument, "wotan_stats_glm_wald_terms: out_t is NULL")}
@@ -18011,6 +18740,46 @@ wotan_stats_glm_wald_terms :: proc "c" (
 	res_t, res_ok := w_stats.glm_wald_terms(r = &r.value)
 	if !res_ok {return _fail(.Failed, "wotan_stats_glm_wald_terms: the input is not valid for stats.glm_wald_terms")}
 	out_t^ = new_clone(Stats_Term_Table{res_t})
+	return .Ok
+}
+
+// Estimated marginal means of a GLM for every combination of the levels
+// of factors (R's emmeans(fit, ~ a) or ~ a * b): the linear predictor
+// averaged over a reference grid in which the other factors take every
+// level (weighted by options.weights) and every covariate its mean (or
+// its value in options.at). The structure comes from the column names:
+// "g[T.x]" is level x of factor g, "a:b" the product of its parts, any
+// other name a covariate; a factor's levels are those of glm_from_df, else
+// the reference (options.reference_label) and the levels with columns. As
+// in emmeans each column of a product is evaluated at the grid point, so
+// a covariate and its square given as separate columns are both held at
+// their means. Covariates appearing only in products need options.at.
+// Intervals: linear ± q se_linear through the inverse link, q the t
+// quantile with use_t (as glm_wald_test), else normal. ok is false for an
+// unknown factor or covariate.
+//
+// Wraps stats.glm_marginal_means. options NULL = defaults.
+@(export, link_name = "wotan_stats_glm_marginal_means")
+wotan_stats_glm_marginal_means :: proc "c" (
+	r: ^Stats_Glm_Result,
+	factors: [^]cstring,
+	factors_len: i64,
+	options: ^Stats_Marginal_Options,
+	out_mm: ^^Stats_Marginal_Means,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_mm == nil {return _fail(.Invalid_Argument, "wotan_stats_glm_marginal_means: out_mm is NULL")}
+	out_mm^ = nil
+	if r == nil {return _fail(.Invalid_Argument, "wotan_stats_glm_marginal_means: r is NULL")}
+	a_factors, a_factors_ok := _strings(factors, factors_len)
+	if !a_factors_ok {return _fail(.Invalid_Argument, "wotan_stats_glm_marginal_means: factors is NULL or its length is negative")}
+	a_options, a_options_msg := _stats_marginal_options_in(options)
+	if a_options_msg != "" {return _fail_in(.Invalid_Argument, "wotan_stats_glm_marginal_means", a_options_msg)}
+	res_mm, res_ok := w_stats.glm_marginal_means(r = &r.value, factors = a_factors, options = a_options)
+	if !res_ok {return _fail(.Failed, "wotan_stats_glm_marginal_means: the input is not valid for stats.glm_marginal_means")}
+	out_mm^ = new_clone(Stats_Marginal_Means{res_mm})
 	return .Ok
 }
 
@@ -18025,7 +18794,7 @@ wotan_stats_glm_residuals :: proc "c" (
 	kind: Stats_Glm_Residual,
 	out_res: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_glm_residuals: out_res is NULL")}
@@ -18051,7 +18820,7 @@ wotan_stats_glm_influence :: proc "c" (
 	r: ^Stats_Glm_Result,
 	out_infl: ^^Stats_Glm_Influence_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_infl == nil {return _fail(.Invalid_Argument, "wotan_stats_glm_influence: out_infl is NULL")}
@@ -18077,7 +18846,7 @@ wotan_stats_vif :: proc "c" (
 	x_count: i64,
 	out_v: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_v == nil {return _fail(.Invalid_Argument, "wotan_stats_vif: out_v is NULL")}
@@ -18099,7 +18868,7 @@ wotan_stats_glm_vif :: proc "c" (
 	r: ^Stats_Glm_Result,
 	out_v: ^^Stats_Vif_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_v == nil {return _fail(.Invalid_Argument, "wotan_stats_glm_vif: out_v is NULL")}
@@ -18129,7 +18898,7 @@ wotan_stats_kde :: proc "c" (
 	options: ^Stats_Kde_Options,
 	out_k: ^^Stats_Kde_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_k == nil {return _fail(.Invalid_Argument, "wotan_stats_kde: out_k is NULL")}
@@ -18154,7 +18923,7 @@ wotan_stats_kernel_std :: proc "c" (
 	kernel: Stats_Kernel,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_kernel_std: out_result is NULL")}
@@ -18173,7 +18942,7 @@ wotan_stats_kde_pdf :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_kde_pdf: out_result is NULL")}
@@ -18193,7 +18962,7 @@ wotan_stats_kde_logpdf :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_kde_logpdf: out_result is NULL")}
@@ -18212,7 +18981,7 @@ wotan_stats_kde_cdf :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_kde_cdf: out_result is NULL")}
@@ -18231,7 +19000,7 @@ wotan_stats_kde_sf :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_kde_sf: out_result is NULL")}
@@ -18252,7 +19021,7 @@ wotan_stats_kde_evaluate :: proc "c" (
 	points_len: i64,
 	out_result: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_kde_evaluate: out_result is NULL")}
@@ -18277,7 +19046,7 @@ wotan_stats_kde_grid :: proc "c" (
 	out_x: ^^Array_F64,
 	out_density: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_x == nil {return _fail(.Invalid_Argument, "wotan_stats_kde_grid: out_x is NULL")}
@@ -18301,7 +19070,7 @@ wotan_stats_kde_sample :: proc "c" (
 	n: i64,
 	out_result: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_kde_sample: out_result is NULL")}
@@ -18345,7 +19114,7 @@ wotan_stats_kde_bandwidth :: proc "c" (
 	upper: f64,
 	out_bw: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_bw == nil {return _fail(.Invalid_Argument, "wotan_stats_kde_bandwidth: out_bw is NULL")}
@@ -18377,7 +19146,7 @@ wotan_stats_gaussian_kde :: proc "c" (
 	weights_len: i64,
 	out_k: ^^Stats_Gaussian_Kde_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_k == nil {return _fail(.Invalid_Argument, "wotan_stats_gaussian_kde: out_k is NULL")}
@@ -18403,7 +19172,7 @@ wotan_stats_gaussian_kde_pdf :: proc "c" (
 	x_len: i64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_gaussian_kde_pdf: out_result is NULL")}
@@ -18425,7 +19194,7 @@ wotan_stats_gaussian_kde_logpdf :: proc "c" (
 	x_len: i64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_gaussian_kde_logpdf: out_result is NULL")}
@@ -18449,7 +19218,7 @@ wotan_stats_gaussian_kde_evaluate :: proc "c" (
 	points_count: i64,
 	out_result: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_gaussian_kde_evaluate: out_result is NULL")}
@@ -18472,7 +19241,7 @@ wotan_stats_gaussian_kde_sample :: proc "c" (
 	n: i64,
 	out_result: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_gaussian_kde_sample: out_result is NULL")}
@@ -18502,7 +19271,7 @@ wotan_stats_ks_test_two_sample :: proc "c" (
 	method: Stats_Method,
 	out_res: ^Stats_Test_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_ks_test_two_sample: out_res is NULL")}
@@ -18536,7 +19305,7 @@ wotan_stats_lda :: proc "c" (
 	options: ^Stats_Lda_Options,
 	out_res: ^^Stats_Lda_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_lda: out_res is NULL")}
@@ -18567,7 +19336,7 @@ wotan_stats_lda_from_df :: proc "c" (
 	options: ^Stats_Lda_Options,
 	out_res: ^^Stats_Lda_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_lda_from_df: out_res is NULL")}
@@ -18601,7 +19370,7 @@ wotan_stats_lda_predict :: proc "c" (
 	dimen: i64,
 	out_pred: ^^Stats_Lda_Prediction,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_pred == nil {return _fail(.Invalid_Argument, "wotan_stats_lda_predict: out_pred is NULL")}
@@ -18625,7 +19394,7 @@ wotan_stats_uniform_pdf :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_uniform_pdf: out_result is NULL")}
@@ -18642,7 +19411,7 @@ wotan_stats_uniform_logpdf :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_uniform_logpdf: out_result is NULL")}
@@ -18659,7 +19428,7 @@ wotan_stats_uniform_cdf :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_uniform_cdf: out_result is NULL")}
@@ -18676,7 +19445,7 @@ wotan_stats_uniform_sf :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_uniform_sf: out_result is NULL")}
@@ -18693,7 +19462,7 @@ wotan_stats_uniform_ppf :: proc "c" (
 	p: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_uniform_ppf: out_result is NULL")}
@@ -18710,7 +19479,7 @@ wotan_stats_uniform_isf :: proc "c" (
 	q: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_uniform_isf: out_result is NULL")}
@@ -18726,7 +19495,7 @@ wotan_stats_uniform_mean :: proc "c" (
 	d_high: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_uniform_mean: out_result is NULL")}
@@ -18742,7 +19511,7 @@ wotan_stats_uniform_variance :: proc "c" (
 	d_high: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_uniform_variance: out_result is NULL")}
@@ -18758,7 +19527,7 @@ wotan_stats_uniform_random :: proc "c" (
 	d_high: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_uniform_random: out_result is NULL")}
@@ -18775,7 +19544,7 @@ wotan_stats_uniform_sample :: proc "c" (
 	n: i64,
 	out_result: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_uniform_sample: out_result is NULL")}
@@ -18793,7 +19562,7 @@ wotan_stats_cauchy_pdf :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_cauchy_pdf: out_result is NULL")}
@@ -18810,7 +19579,7 @@ wotan_stats_cauchy_logpdf :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_cauchy_logpdf: out_result is NULL")}
@@ -18830,7 +19599,7 @@ wotan_stats_cauchy_cdf :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_cauchy_cdf: out_result is NULL")}
@@ -18847,7 +19616,7 @@ wotan_stats_cauchy_sf :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_cauchy_sf: out_result is NULL")}
@@ -18864,7 +19633,7 @@ wotan_stats_cauchy_ppf :: proc "c" (
 	p: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_cauchy_ppf: out_result is NULL")}
@@ -18881,7 +19650,7 @@ wotan_stats_cauchy_isf :: proc "c" (
 	q: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_cauchy_isf: out_result is NULL")}
@@ -18897,7 +19666,7 @@ wotan_stats_cauchy_mean :: proc "c" (
 	d_scale: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_cauchy_mean: out_result is NULL")}
@@ -18913,7 +19682,7 @@ wotan_stats_cauchy_variance :: proc "c" (
 	d_scale: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_cauchy_variance: out_result is NULL")}
@@ -18929,7 +19698,7 @@ wotan_stats_cauchy_random :: proc "c" (
 	d_scale: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_cauchy_random: out_result is NULL")}
@@ -18946,7 +19715,7 @@ wotan_stats_cauchy_sample :: proc "c" (
 	n: i64,
 	out_result: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_cauchy_sample: out_result is NULL")}
@@ -18964,7 +19733,7 @@ wotan_stats_laplace_pdf :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_laplace_pdf: out_result is NULL")}
@@ -18981,7 +19750,7 @@ wotan_stats_laplace_logpdf :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_laplace_logpdf: out_result is NULL")}
@@ -18998,7 +19767,7 @@ wotan_stats_laplace_cdf :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_laplace_cdf: out_result is NULL")}
@@ -19015,7 +19784,7 @@ wotan_stats_laplace_sf :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_laplace_sf: out_result is NULL")}
@@ -19032,7 +19801,7 @@ wotan_stats_laplace_ppf :: proc "c" (
 	p: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_laplace_ppf: out_result is NULL")}
@@ -19049,7 +19818,7 @@ wotan_stats_laplace_isf :: proc "c" (
 	q: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_laplace_isf: out_result is NULL")}
@@ -19065,7 +19834,7 @@ wotan_stats_laplace_mean :: proc "c" (
 	d_scale: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_laplace_mean: out_result is NULL")}
@@ -19081,7 +19850,7 @@ wotan_stats_laplace_variance :: proc "c" (
 	d_scale: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_laplace_variance: out_result is NULL")}
@@ -19097,7 +19866,7 @@ wotan_stats_laplace_random :: proc "c" (
 	d_scale: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_laplace_random: out_result is NULL")}
@@ -19114,7 +19883,7 @@ wotan_stats_laplace_sample :: proc "c" (
 	n: i64,
 	out_result: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_laplace_sample: out_result is NULL")}
@@ -19132,7 +19901,7 @@ wotan_stats_logistic_pdf :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_logistic_pdf: out_result is NULL")}
@@ -19149,7 +19918,7 @@ wotan_stats_logistic_logpdf :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_logistic_logpdf: out_result is NULL")}
@@ -19166,7 +19935,7 @@ wotan_stats_logistic_cdf :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_logistic_cdf: out_result is NULL")}
@@ -19183,7 +19952,7 @@ wotan_stats_logistic_sf :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_logistic_sf: out_result is NULL")}
@@ -19200,7 +19969,7 @@ wotan_stats_logistic_ppf :: proc "c" (
 	p: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_logistic_ppf: out_result is NULL")}
@@ -19217,7 +19986,7 @@ wotan_stats_logistic_isf :: proc "c" (
 	q: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_logistic_isf: out_result is NULL")}
@@ -19233,7 +20002,7 @@ wotan_stats_logistic_mean :: proc "c" (
 	d_scale: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_logistic_mean: out_result is NULL")}
@@ -19249,7 +20018,7 @@ wotan_stats_logistic_variance :: proc "c" (
 	d_scale: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_logistic_variance: out_result is NULL")}
@@ -19265,7 +20034,7 @@ wotan_stats_logistic_random :: proc "c" (
 	d_scale: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_logistic_random: out_result is NULL")}
@@ -19282,7 +20051,7 @@ wotan_stats_logistic_sample :: proc "c" (
 	n: i64,
 	out_result: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_logistic_sample: out_result is NULL")}
@@ -19300,7 +20069,7 @@ wotan_stats_gumbel_pdf :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_gumbel_pdf: out_result is NULL")}
@@ -19317,7 +20086,7 @@ wotan_stats_gumbel_logpdf :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_gumbel_logpdf: out_result is NULL")}
@@ -19334,7 +20103,7 @@ wotan_stats_gumbel_cdf :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_gumbel_cdf: out_result is NULL")}
@@ -19351,7 +20120,7 @@ wotan_stats_gumbel_sf :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_gumbel_sf: out_result is NULL")}
@@ -19368,7 +20137,7 @@ wotan_stats_gumbel_ppf :: proc "c" (
 	p: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_gumbel_ppf: out_result is NULL")}
@@ -19385,7 +20154,7 @@ wotan_stats_gumbel_isf :: proc "c" (
 	q: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_gumbel_isf: out_result is NULL")}
@@ -19401,7 +20170,7 @@ wotan_stats_gumbel_mean :: proc "c" (
 	d_scale: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_gumbel_mean: out_result is NULL")}
@@ -19417,7 +20186,7 @@ wotan_stats_gumbel_variance :: proc "c" (
 	d_scale: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_gumbel_variance: out_result is NULL")}
@@ -19433,7 +20202,7 @@ wotan_stats_gumbel_random :: proc "c" (
 	d_scale: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_gumbel_random: out_result is NULL")}
@@ -19450,7 +20219,7 @@ wotan_stats_gumbel_sample :: proc "c" (
 	n: i64,
 	out_result: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_gumbel_sample: out_result is NULL")}
@@ -19480,7 +20249,7 @@ wotan_stats_median_test :: proc "c" (
 	divergence: Stats_Divergence,
 	out_res: ^Stats_Median_Test_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_median_test: out_res is NULL")}
@@ -19517,7 +20286,7 @@ wotan_stats_brunner_munzel_test :: proc "c" (
 	confidence: f64,
 	out_res: ^Stats_Brunner_Munzel_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_brunner_munzel_test: out_res is NULL")}
@@ -19554,7 +20323,7 @@ wotan_stats_jonckheere_terpstra_test :: proc "c" (
 	method: Stats_Method,
 	out_res: ^Stats_Test_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_jonckheere_terpstra_test: out_res is NULL")}
@@ -19585,7 +20354,7 @@ wotan_stats_meta_analysis :: proc "c" (
 	options: ^Stats_Meta_Options,
 	out_res: ^Stats_Meta_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_meta_analysis: out_res is NULL")}
@@ -19619,7 +20388,7 @@ wotan_stats_egger_test :: proc "c" (
 	classic: i32,
 	out_res: ^Stats_Egger_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_egger_test: out_res is NULL")}
@@ -19650,7 +20419,7 @@ wotan_stats_begg_test :: proc "c" (
 	vi_len: i64,
 	out_res: ^Stats_Correlation_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_begg_test: out_res is NULL")}
@@ -19685,7 +20454,7 @@ wotan_stats_trim_and_fill :: proc "c" (
 	side: Stats_Trim_Fill_Side,
 	out_res: ^^Stats_Trim_Fill_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_trim_and_fill: out_res is NULL")}
@@ -19727,7 +20496,7 @@ wotan_stats_effect_sizes_means :: proc "c" (
 	out_yi: ^^Array_F64,
 	out_vi: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_yi == nil {return _fail(.Invalid_Argument, "wotan_stats_effect_sizes_means: out_yi is NULL")}
@@ -19769,7 +20538,7 @@ wotan_stats_effect_sizes_correlations :: proc "c" (
 	out_yi: ^^Array_F64,
 	out_vi: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_yi == nil {return _fail(.Invalid_Argument, "wotan_stats_effect_sizes_correlations: out_yi is NULL")}
@@ -19802,7 +20571,7 @@ wotan_stats_effect_sizes_proportions :: proc "c" (
 	out_yi: ^^Array_F64,
 	out_vi: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_yi == nil {return _fail(.Invalid_Argument, "wotan_stats_effect_sizes_proportions: out_yi is NULL")}
@@ -19841,7 +20610,7 @@ wotan_stats_effect_sizes_rates :: proc "c" (
 	out_yi: ^^Array_F64,
 	out_vi: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_yi == nil {return _fail(.Invalid_Argument, "wotan_stats_effect_sizes_rates: out_yi is NULL")}
@@ -19885,7 +20654,7 @@ wotan_stats_meta_mantel_haenszel_rates :: proc "c" (
 	confidence: f64,
 	out_res: ^Stats_Meta_Mh_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_meta_mantel_haenszel_rates: out_res is NULL")}
@@ -19931,7 +20700,7 @@ wotan_stats_meta_regression :: proc "c" (
 	no_intercept: i32,
 	out_res: ^^Stats_Meta_Regression_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_meta_regression: out_res is NULL")}
@@ -19970,7 +20739,7 @@ wotan_stats_meta_regression_from_df :: proc "c" (
 	no_intercept: i32,
 	out_res: ^^Stats_Meta_Regression_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_meta_regression_from_df: out_res is NULL")}
@@ -20001,7 +20770,7 @@ wotan_stats_meta_subgroups :: proc "c" (
 	options: ^Stats_Meta_Options,
 	out_res: ^^Stats_Meta_Subgroup_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_meta_subgroups: out_res is NULL")}
@@ -20033,7 +20802,7 @@ wotan_stats_meta_subgroups_from_df :: proc "c" (
 	options: ^Stats_Meta_Options,
 	out_res: ^^Stats_Meta_Subgroup_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_meta_subgroups_from_df: out_res is NULL")}
@@ -20079,7 +20848,7 @@ wotan_stats_mixed_lm :: proc "c" (
 	options: ^Stats_Mixed_Options,
 	out_res: ^^Stats_Mixed_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_mixed_lm: out_res is NULL")}
@@ -20125,7 +20894,7 @@ wotan_stats_mixed_from_df :: proc "c" (
 	options: ^Stats_Mixed_Options,
 	out_res: ^^Stats_Mixed_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_mixed_from_df: out_res is NULL")}
@@ -20163,7 +20932,7 @@ wotan_stats_mixed_predict :: proc "c" (
 	z_count: i64,
 	out_pred: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_pred == nil {return _fail(.Invalid_Argument, "wotan_stats_mixed_predict: out_pred is NULL")}
@@ -20195,7 +20964,7 @@ wotan_stats_mixed_lr_test :: proc "c" (
 	full: ^Stats_Mixed_Result,
 	out_res: ^Stats_Test_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_mixed_lr_test: out_res is NULL")}
@@ -20229,7 +20998,7 @@ wotan_stats_mnlogit :: proc "c" (
 	options: ^Stats_Mnlogit_Options,
 	out_res: ^^Stats_Mnlogit_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_mnlogit: out_res is NULL")}
@@ -20268,7 +21037,7 @@ wotan_stats_mnlogit_from_df :: proc "c" (
 	weights: cstring,
 	out_res: ^^Stats_Mnlogit_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_mnlogit_from_df: out_res is NULL")}
@@ -20298,7 +21067,7 @@ wotan_stats_mnlogit_predict :: proc "c" (
 	x_count: i64,
 	out_probs: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_probs == nil {return _fail(.Invalid_Argument, "wotan_stats_mnlogit_predict: out_probs is NULL")}
@@ -20309,6 +21078,78 @@ wotan_stats_mnlogit_predict :: proc "c" (
 	res_probs, res_ok := w_stats.mnlogit_predict(r = &r.value, x = a_x)
 	if !res_ok {return _fail(.Failed, "wotan_stats_mnlogit_predict: the input is not valid for stats.mnlogit_predict")}
 	out_probs^ = new_clone(Array_F64{res_probs})
+	return .Ok
+}
+
+// The design matrix of terms on df's columns. ok = false for an unknown
+// column, a categorical variable of another type than String (unless in
+// options.factors), a numeric one that is not Int, Float or Bool, a level
+// of the data missing from options.levels, an empty term, more than 64
+// variables, or no rows without nulls.
+//
+// Wraps stats.model_matrix. options NULL = defaults.
+@(export, link_name = "wotan_stats_model_matrix")
+wotan_stats_model_matrix :: proc "c" (
+	df: ^Core_Dataframe,
+	terms: [^]cstring,
+	terms_len: i64,
+	options: ^Stats_Model_Matrix_Options,
+	out_mm: ^^Stats_Model_Matrix_Result,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_mm == nil {return _fail(.Invalid_Argument, "wotan_stats_model_matrix: out_mm is NULL")}
+	out_mm^ = nil
+	if df == nil {return _fail(.Invalid_Argument, "wotan_stats_model_matrix: df is NULL")}
+	a_terms, a_terms_ok := _strings(terms, terms_len)
+	if !a_terms_ok {return _fail(.Invalid_Argument, "wotan_stats_model_matrix: terms is NULL or its length is negative")}
+	a_options, a_options_msg := _stats_model_matrix_options_in(options)
+	if a_options_msg != "" {return _fail_in(.Invalid_Argument, "wotan_stats_model_matrix", a_options_msg)}
+	res_mm, res_ok := w_stats.model_matrix(df = &df.df, terms = a_terms, options = a_options)
+	if !res_ok {return _fail(.Failed, "wotan_stats_model_matrix: the input is not valid for stats.model_matrix")}
+	out_mm^ = new_clone(Stats_Model_Matrix_Result{res_mm})
+	return .Ok
+}
+
+// The design matrix of mm's terms and coding on another DataFrame (or the
+// same, for predictions and counterfactual averages), with the variables in
+// set overridden for every row. Rows with a null in a variable used (and
+// not set) are dropped; rows lists the ones kept. ok = false for a missing
+// column, a level unknown to mm (outside the rows where its variable is
+// set), or a set naming a variable mm does not use or an unknown level.
+//
+// Wraps stats.model_matrix_new. Defaults in Odin: set = nil.
+@(export, link_name = "wotan_stats_model_matrix_new")
+wotan_stats_model_matrix_new :: proc "c" (
+	mm: ^Stats_Model_Matrix_Result,
+	df: ^Core_Dataframe,
+	set: [^]Stats_Model_Set,
+	set_len: i64,
+	out_x: ^^Array_F64,
+	out_rows: ^^Array_I64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_x == nil {return _fail(.Invalid_Argument, "wotan_stats_model_matrix_new: out_x is NULL")}
+	out_x^ = nil
+	if out_rows == nil {return _fail(.Invalid_Argument, "wotan_stats_model_matrix_new: out_rows is NULL")}
+	out_rows^ = nil
+	if mm == nil {return _fail(.Invalid_Argument, "wotan_stats_model_matrix_new: mm is NULL")}
+	if df == nil {return _fail(.Invalid_Argument, "wotan_stats_model_matrix_new: df is NULL")}
+	a_set_c, a_set_ok := _slice(set, set_len)
+	if !a_set_ok {return _fail(.Invalid_Argument, "wotan_stats_model_matrix_new: set is NULL or its length is negative")}
+	a_set := make([]w_stats.Model_Set, len(a_set_c), context.temp_allocator)
+	for &e, i in a_set_c {
+		emsg: string
+		a_set[i], emsg = _stats_model_set_in(&e)
+		if emsg != "" {return _fail_in(.Invalid_Argument, "wotan_stats_model_matrix_new", _nested_msg("set[i]", emsg))}
+	}
+	res_x, res_rows, res_ok := w_stats.model_matrix_new(mm = &mm.value, df = &df.df, set = a_set)
+	if !res_ok {return _fail(.Failed, "wotan_stats_model_matrix_new: the input is not valid for stats.model_matrix_new")}
+	out_x^ = new_clone(Array_F64{res_x})
+	out_rows^ = new_clone(Array_I64{transmute([]i64)res_rows})
 	return .Ok
 }
 
@@ -20327,7 +21168,7 @@ wotan_stats_information_criteria :: proc "c" (
 	out_bic: ^f64,
 	out_hqic: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_aic == nil {return _fail(.Invalid_Argument, "wotan_stats_information_criteria: out_aic is NULL")}
@@ -20353,7 +21194,7 @@ wotan_stats_akaike_weights :: proc "c" (
 	criteria_len: i64,
 	out_weights: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_weights == nil {return _fail(.Invalid_Argument, "wotan_stats_akaike_weights: out_weights is NULL")}
@@ -20384,7 +21225,7 @@ wotan_stats_glm_extract_aic :: proc "c" (
 	out_edf: ^f64,
 	out_aic: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_edf == nil {return _fail(.Invalid_Argument, "wotan_stats_glm_extract_aic: out_edf is NULL")}
@@ -20412,7 +21253,7 @@ wotan_stats_glm_drop1 :: proc "c" (
 	k: f64,
 	out_table: ^^Stats_Term_Table,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_table == nil {return _fail(.Invalid_Argument, "wotan_stats_glm_drop1: out_table is NULL")}
@@ -20442,7 +21283,7 @@ wotan_stats_glm_add1 :: proc "c" (
 	k: f64,
 	out_table: ^^Stats_Term_Table,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_table == nil {return _fail(.Invalid_Argument, "wotan_stats_glm_add1: out_table is NULL")}
@@ -20482,7 +21323,7 @@ wotan_stats_glm_step :: proc "c" (
 	options: ^Stats_Step_Options,
 	out_res: ^^Stats_Step_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_glm_step: out_res is NULL")}
@@ -20512,7 +21353,7 @@ wotan_stats_p_adjust :: proc "c" (
 	method: Stats_P_Adjust_Kind,
 	out_adjusted: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_adjusted == nil {return _fail(.Invalid_Argument, "wotan_stats_p_adjust: out_adjusted is NULL")}
@@ -20536,7 +21377,7 @@ wotan_stats_log_multigamma :: proc "c" (
 	p: i64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_log_multigamma: out_result is NULL")}
@@ -20553,7 +21394,7 @@ wotan_stats_dirichlet_pdf :: proc "c" (
 	x_len: i64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_dirichlet_pdf: out_result is NULL")}
@@ -20577,7 +21418,7 @@ wotan_stats_dirichlet_logpdf :: proc "c" (
 	x_len: i64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_dirichlet_logpdf: out_result is NULL")}
@@ -20598,7 +21439,7 @@ wotan_stats_dirichlet_mean :: proc "c" (
 	d: ^Stats_Dirichlet,
 	out_result: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_dirichlet_mean: out_result is NULL")}
@@ -20619,7 +21460,7 @@ wotan_stats_dirichlet_covariance :: proc "c" (
 	d: ^Stats_Dirichlet,
 	out_result: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_dirichlet_covariance: out_result is NULL")}
@@ -20641,7 +21482,7 @@ wotan_stats_dirichlet_random :: proc "c" (
 	out_len: i64,
 	out_result: ^i32,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_dirichlet_random: out_result is NULL")}
@@ -20661,7 +21502,7 @@ wotan_stats_dirichlet_sample :: proc "c" (
 	n: i64,
 	out_draws: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_draws == nil {return _fail(.Invalid_Argument, "wotan_stats_dirichlet_sample: out_draws is NULL")}
@@ -20682,7 +21523,7 @@ wotan_stats_mv_normal_pdf :: proc "c" (
 	x_len: i64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_mv_normal_pdf: out_result is NULL")}
@@ -20703,7 +21544,7 @@ wotan_stats_mv_normal_logpdf :: proc "c" (
 	x_len: i64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_mv_normal_logpdf: out_result is NULL")}
@@ -20724,7 +21565,7 @@ wotan_stats_mv_normal_random :: proc "c" (
 	out_len: i64,
 	out_result: ^i32,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_mv_normal_random: out_result is NULL")}
@@ -20744,7 +21585,7 @@ wotan_stats_mv_normal_sample :: proc "c" (
 	n: i64,
 	out_draws: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_draws == nil {return _fail(.Invalid_Argument, "wotan_stats_mv_normal_sample: out_draws is NULL")}
@@ -20765,7 +21606,7 @@ wotan_stats_mv_t_pdf :: proc "c" (
 	x_len: i64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_mv_t_pdf: out_result is NULL")}
@@ -20786,7 +21627,7 @@ wotan_stats_mv_t_logpdf :: proc "c" (
 	x_len: i64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_mv_t_logpdf: out_result is NULL")}
@@ -20807,7 +21648,7 @@ wotan_stats_mv_t_random :: proc "c" (
 	out_len: i64,
 	out_result: ^i32,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_mv_t_random: out_result is NULL")}
@@ -20827,7 +21668,7 @@ wotan_stats_mv_t_sample :: proc "c" (
 	n: i64,
 	out_draws: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_draws == nil {return _fail(.Invalid_Argument, "wotan_stats_mv_t_sample: out_draws is NULL")}
@@ -20848,7 +21689,7 @@ wotan_stats_wishart_pdf :: proc "c" (
 	x_len: i64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_wishart_pdf: out_result is NULL")}
@@ -20872,7 +21713,7 @@ wotan_stats_wishart_logpdf :: proc "c" (
 	x_len: i64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_wishart_logpdf: out_result is NULL")}
@@ -20893,7 +21734,7 @@ wotan_stats_inverse_wishart_pdf :: proc "c" (
 	x_len: i64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_inverse_wishart_pdf: out_result is NULL")}
@@ -20917,7 +21758,7 @@ wotan_stats_inverse_wishart_logpdf :: proc "c" (
 	x_len: i64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_inverse_wishart_logpdf: out_result is NULL")}
@@ -20938,7 +21779,7 @@ wotan_stats_wishart_mean :: proc "c" (
 	d: ^Stats_Wishart,
 	out_result: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_wishart_mean: out_result is NULL")}
@@ -20958,7 +21799,7 @@ wotan_stats_inverse_wishart_mean :: proc "c" (
 	d: ^Stats_Inverse_Wishart,
 	out_result: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_inverse_wishart_mean: out_result is NULL")}
@@ -20978,7 +21819,7 @@ wotan_stats_wishart_random :: proc "c" (
 	out_len: i64,
 	out_result: ^i32,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_wishart_random: out_result is NULL")}
@@ -20999,7 +21840,7 @@ wotan_stats_inverse_wishart_random :: proc "c" (
 	out_len: i64,
 	out_result: ^i32,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_inverse_wishart_random: out_result is NULL")}
@@ -21019,7 +21860,7 @@ wotan_stats_wishart_sample :: proc "c" (
 	n: i64,
 	out_draws: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_draws == nil {return _fail(.Invalid_Argument, "wotan_stats_wishart_sample: out_draws is NULL")}
@@ -21039,7 +21880,7 @@ wotan_stats_inverse_wishart_sample :: proc "c" (
 	n: i64,
 	out_draws: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_draws == nil {return _fail(.Invalid_Argument, "wotan_stats_inverse_wishart_sample: out_draws is NULL")}
@@ -21068,7 +21909,7 @@ wotan_stats_mardia :: proc "c" (
 	x_count: i64,
 	out_res: ^Stats_Mardia_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_mardia: out_res is NULL")}
@@ -21097,7 +21938,7 @@ wotan_stats_henze_zirkler :: proc "c" (
 	x_count: i64,
 	out_res: ^Stats_Test_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_henze_zirkler: out_res is NULL")}
@@ -21127,7 +21968,7 @@ wotan_stats_royston :: proc "c" (
 	x_count: i64,
 	out_res: ^Stats_Test_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_royston: out_res is NULL")}
@@ -21154,7 +21995,7 @@ wotan_stats_shapiro_francia :: proc "c" (
 	x_len: i64,
 	out_res: ^Stats_Test_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_shapiro_francia: out_res is NULL")}
@@ -21183,7 +22024,7 @@ wotan_stats_bartlett_sphericity :: proc "c" (
 	x_count: i64,
 	out_res: ^Stats_Test_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_bartlett_sphericity: out_res is NULL")}
@@ -21213,7 +22054,7 @@ wotan_stats_nls_profile_intervals :: proc "c" (
 	out_low: ^^Array_F64,
 	out_high: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_low == nil {return _fail(.Invalid_Argument, "wotan_stats_nls_profile_intervals: out_low is NULL")}
@@ -21241,7 +22082,7 @@ wotan_stats_nls_profile_point :: proc "c" (
 	out_tau: ^f64,
 	out_params: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_tau == nil {return _fail(.Invalid_Argument, "wotan_stats_nls_profile_point: out_tau is NULL")}
@@ -21269,7 +22110,7 @@ wotan_stats_nls_robust_cov :: proc "c" (
 	options: ^Stats_Robust_Cov_Options,
 	out_cov: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_cov == nil {return _fail(.Invalid_Argument, "wotan_stats_nls_robust_cov: out_cov is NULL")}
@@ -21295,7 +22136,7 @@ wotan_stats_nls_set_robust_cov :: proc "c" (
 	r: ^Stats_Nls_Result,
 	options: ^Stats_Robust_Cov_Options,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if r == nil {return _fail(.Invalid_Argument, "wotan_stats_nls_set_robust_cov: r is NULL")}
@@ -21316,7 +22157,7 @@ wotan_stats_nls_anova :: proc "c" (
 	full: ^Stats_Nls_Result,
 	out_res: ^Stats_Test_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_nls_anova: out_res is NULL")}
@@ -21336,7 +22177,7 @@ wotan_stats_noncentral_chi_squared_pdf :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_noncentral_chi_squared_pdf: out_result is NULL")}
@@ -21353,7 +22194,7 @@ wotan_stats_noncentral_chi_squared_logpdf :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_noncentral_chi_squared_logpdf: out_result is NULL")}
@@ -21370,7 +22211,7 @@ wotan_stats_noncentral_chi_squared_cdf :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_noncentral_chi_squared_cdf: out_result is NULL")}
@@ -21387,7 +22228,7 @@ wotan_stats_noncentral_chi_squared_sf :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_noncentral_chi_squared_sf: out_result is NULL")}
@@ -21404,7 +22245,7 @@ wotan_stats_noncentral_chi_squared_ppf :: proc "c" (
 	p: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_noncentral_chi_squared_ppf: out_result is NULL")}
@@ -21421,7 +22262,7 @@ wotan_stats_noncentral_chi_squared_isf :: proc "c" (
 	q: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_noncentral_chi_squared_isf: out_result is NULL")}
@@ -21437,7 +22278,7 @@ wotan_stats_noncentral_chi_squared_mean :: proc "c" (
 	d_nc: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_noncentral_chi_squared_mean: out_result is NULL")}
@@ -21453,7 +22294,7 @@ wotan_stats_noncentral_chi_squared_variance :: proc "c" (
 	d_nc: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_noncentral_chi_squared_variance: out_result is NULL")}
@@ -21471,7 +22312,7 @@ wotan_stats_noncentral_f_pdf :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_noncentral_f_pdf: out_result is NULL")}
@@ -21489,7 +22330,7 @@ wotan_stats_noncentral_f_logpdf :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_noncentral_f_logpdf: out_result is NULL")}
@@ -21507,7 +22348,7 @@ wotan_stats_noncentral_f_cdf :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_noncentral_f_cdf: out_result is NULL")}
@@ -21525,7 +22366,7 @@ wotan_stats_noncentral_f_sf :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_noncentral_f_sf: out_result is NULL")}
@@ -21543,7 +22384,7 @@ wotan_stats_noncentral_f_ppf :: proc "c" (
 	p: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_noncentral_f_ppf: out_result is NULL")}
@@ -21561,7 +22402,7 @@ wotan_stats_noncentral_f_isf :: proc "c" (
 	q: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_noncentral_f_isf: out_result is NULL")}
@@ -21580,7 +22421,7 @@ wotan_stats_noncentral_f_mean :: proc "c" (
 	d_nc: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_noncentral_f_mean: out_result is NULL")}
@@ -21599,7 +22440,7 @@ wotan_stats_noncentral_f_variance :: proc "c" (
 	d_nc: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_noncentral_f_variance: out_result is NULL")}
@@ -21616,7 +22457,7 @@ wotan_stats_noncentral_t_pdf :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_noncentral_t_pdf: out_result is NULL")}
@@ -21633,7 +22474,7 @@ wotan_stats_noncentral_t_logpdf :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_noncentral_t_logpdf: out_result is NULL")}
@@ -21650,7 +22491,7 @@ wotan_stats_noncentral_t_cdf :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_noncentral_t_cdf: out_result is NULL")}
@@ -21667,7 +22508,7 @@ wotan_stats_noncentral_t_sf :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_noncentral_t_sf: out_result is NULL")}
@@ -21684,7 +22525,7 @@ wotan_stats_noncentral_t_ppf :: proc "c" (
 	p: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_noncentral_t_ppf: out_result is NULL")}
@@ -21701,7 +22542,7 @@ wotan_stats_noncentral_t_isf :: proc "c" (
 	q: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_noncentral_t_isf: out_result is NULL")}
@@ -21719,7 +22560,7 @@ wotan_stats_noncentral_t_mean :: proc "c" (
 	d_nc: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_noncentral_t_mean: out_result is NULL")}
@@ -21737,7 +22578,7 @@ wotan_stats_noncentral_t_variance :: proc "c" (
 	d_nc: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_noncentral_t_variance: out_result is NULL")}
@@ -21753,7 +22594,7 @@ wotan_stats_noncentral_chi_squared_random :: proc "c" (
 	d_nc: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_noncentral_chi_squared_random: out_result is NULL")}
@@ -21770,7 +22611,7 @@ wotan_stats_noncentral_f_random :: proc "c" (
 	d_nc: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_noncentral_f_random: out_result is NULL")}
@@ -21786,7 +22627,7 @@ wotan_stats_noncentral_t_random :: proc "c" (
 	d_nc: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_noncentral_t_random: out_result is NULL")}
@@ -21803,7 +22644,7 @@ wotan_stats_noncentral_chi_squared_sample :: proc "c" (
 	n: i64,
 	out_result: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_noncentral_chi_squared_sample: out_result is NULL")}
@@ -21822,7 +22663,7 @@ wotan_stats_noncentral_f_sample :: proc "c" (
 	n: i64,
 	out_result: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_noncentral_f_sample: out_result is NULL")}
@@ -21840,7 +22681,7 @@ wotan_stats_noncentral_t_sample :: proc "c" (
 	n: i64,
 	out_result: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_noncentral_t_sample: out_result is NULL")}
@@ -21864,7 +22705,7 @@ wotan_stats_shapiro_wilk :: proc "c" (
 	x_len: i64,
 	out_res: ^Stats_Test_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_shapiro_wilk: out_res is NULL")}
@@ -21887,7 +22728,7 @@ wotan_stats_anderson_darling :: proc "c" (
 	x_len: i64,
 	out_res: ^Stats_Anderson_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_anderson_darling: out_res is NULL")}
@@ -21910,7 +22751,7 @@ wotan_stats_skew_test :: proc "c" (
 	alternative: Stats_Alternative,
 	out_res: ^Stats_Test_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_skew_test: out_res is NULL")}
@@ -21934,7 +22775,7 @@ wotan_stats_kurtosis_test :: proc "c" (
 	alternative: Stats_Alternative,
 	out_res: ^Stats_Test_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_kurtosis_test: out_res is NULL")}
@@ -21958,7 +22799,7 @@ wotan_stats_dagostino_pearson :: proc "c" (
 	x_len: i64,
 	out_res: ^Stats_Test_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_dagostino_pearson: out_res is NULL")}
@@ -21981,7 +22822,7 @@ wotan_stats_jarque_bera :: proc "c" (
 	x_len: i64,
 	out_res: ^Stats_Test_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_jarque_bera: out_res is NULL")}
@@ -22016,7 +22857,7 @@ wotan_stats_polr :: proc "c" (
 	options: ^Stats_Polr_Options,
 	out_res: ^^Stats_Polr_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_polr: out_res is NULL")}
@@ -22056,7 +22897,7 @@ wotan_stats_polr_from_df :: proc "c" (
 	offset: cstring,
 	out_res: ^^Stats_Polr_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_polr_from_df: out_res is NULL")}
@@ -22088,7 +22929,7 @@ wotan_stats_polr_predict :: proc "c" (
 	offset_len: i64,
 	out_probs: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_probs == nil {return _fail(.Invalid_Argument, "wotan_stats_polr_predict: out_probs is NULL")}
@@ -22120,7 +22961,7 @@ wotan_stats_sign_test :: proc "c" (
 	alternative: Stats_Alternative,
 	out_res: ^Stats_Sign_Test_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_sign_test: out_res is NULL")}
@@ -22147,7 +22988,7 @@ wotan_stats_sign_test_paired :: proc "c" (
 	alternative: Stats_Alternative,
 	out_res: ^Stats_Sign_Test_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_sign_test_paired: out_res is NULL")}
@@ -22182,7 +23023,7 @@ wotan_stats_mcnemar :: proc "c" (
 	correction: i32,
 	out_res: ^Stats_Test_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_mcnemar: out_res is NULL")}
@@ -22209,7 +23050,7 @@ wotan_stats_bowker :: proc "c" (
 	table_len: i64,
 	out_res: ^Stats_Test_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_bowker: out_res is NULL")}
@@ -22239,7 +23080,7 @@ wotan_stats_marginal_homogeneity :: proc "c" (
 	method: Stats_Homogeneity_Method,
 	out_res: ^Stats_Test_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_marginal_homogeneity: out_res is NULL")}
@@ -22268,7 +23109,7 @@ wotan_stats_cochran_q :: proc "c" (
 	x_count: i64,
 	out_res: ^Stats_Test_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_cochran_q: out_res is NULL")}
@@ -22292,7 +23133,7 @@ wotan_stats_cochran_q_from_df :: proc "c" (
 	columns_len: i64,
 	out_res: ^Stats_Test_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_cochran_q_from_df: out_res is NULL")}
@@ -22324,7 +23165,7 @@ wotan_stats_paired_table :: proc "c" (
 	second: cstring,
 	out_t: ^^Stats_Table,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_t == nil {return _fail(.Invalid_Argument, "wotan_stats_paired_table: out_t is NULL")}
@@ -22353,7 +23194,7 @@ wotan_stats_games_howell :: proc "c" (
 	confidence: f64,
 	out_res: ^^Stats_Games_Howell_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_games_howell: out_res is NULL")}
@@ -22387,7 +23228,7 @@ wotan_stats_dunnett :: proc "c" (
 	confidence: f64,
 	out_res: ^^Stats_Dunnett_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_dunnett: out_res is NULL")}
@@ -22418,7 +23259,7 @@ wotan_stats_extremal_index :: proc "c" (
 	threshold: f64,
 	out_res: ^Stats_Extremal_Index_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_extremal_index: out_res is NULL")}
@@ -22451,7 +23292,7 @@ wotan_stats_pot_fit :: proc "c" (
 	options: ^Stats_Pot_Options,
 	out_res: ^^Stats_Pot_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_pot_fit: out_res is NULL")}
@@ -22488,7 +23329,7 @@ wotan_stats_pot_return_level :: proc "c" (
 	method: Stats_Return_Level_Method,
 	out_res: ^Stats_Return_Level,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_pot_return_level: out_res is NULL")}
@@ -22511,7 +23352,7 @@ wotan_stats_pot_return_period :: proc "c" (
 	level: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_pot_return_period: out_result is NULL")}
@@ -22533,7 +23374,7 @@ wotan_stats_power_t_one_sample :: proc "c" (
 	alternative: Stats_Alternative,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_power_t_one_sample: out_result is NULL")}
@@ -22557,7 +23398,7 @@ wotan_stats_power_t_two_sample :: proc "c" (
 	alternative: Stats_Alternative,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_power_t_two_sample: out_result is NULL")}
@@ -22578,7 +23419,7 @@ wotan_stats_power_z_one_sample :: proc "c" (
 	alternative: Stats_Alternative,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_power_z_one_sample: out_result is NULL")}
@@ -22602,7 +23443,7 @@ wotan_stats_power_z_two_sample :: proc "c" (
 	alternative: Stats_Alternative,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_power_z_two_sample: out_result is NULL")}
@@ -22625,7 +23466,7 @@ wotan_stats_power_anova :: proc "c" (
 	k_groups: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_power_anova: out_result is NULL")}
@@ -22647,7 +23488,7 @@ wotan_stats_power_chi2_gof :: proc "c" (
 	ddof: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_power_chi2_gof: out_result is NULL")}
@@ -22671,7 +23512,7 @@ wotan_stats_power_f_test :: proc "c" (
 	ncc: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_power_f_test: out_result is NULL")}
@@ -22690,7 +23531,7 @@ wotan_stats_solve_power_t_one_sample :: proc "c" (
 	alternative: Stats_Alternative,
 	out_value: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_value == nil {return _fail(.Invalid_Argument, "wotan_stats_solve_power_t_one_sample: out_value is NULL")}
@@ -22712,7 +23553,7 @@ wotan_stats_solve_power_t_two_sample :: proc "c" (
 	alternative: Stats_Alternative,
 	out_value: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_value == nil {return _fail(.Invalid_Argument, "wotan_stats_solve_power_t_two_sample: out_value is NULL")}
@@ -22733,7 +23574,7 @@ wotan_stats_solve_power_z_one_sample :: proc "c" (
 	alternative: Stats_Alternative,
 	out_value: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_value == nil {return _fail(.Invalid_Argument, "wotan_stats_solve_power_z_one_sample: out_value is NULL")}
@@ -22755,7 +23596,7 @@ wotan_stats_solve_power_z_two_sample :: proc "c" (
 	alternative: Stats_Alternative,
 	out_value: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_value == nil {return _fail(.Invalid_Argument, "wotan_stats_solve_power_z_two_sample: out_value is NULL")}
@@ -22776,7 +23617,7 @@ wotan_stats_solve_power_anova :: proc "c" (
 	k_groups: f64,
 	out_value: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_value == nil {return _fail(.Invalid_Argument, "wotan_stats_solve_power_anova: out_value is NULL")}
@@ -22797,7 +23638,7 @@ wotan_stats_solve_power_chi2_gof :: proc "c" (
 	ddof: f64,
 	out_value: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_value == nil {return _fail(.Invalid_Argument, "wotan_stats_solve_power_chi2_gof: out_value is NULL")}
@@ -22820,7 +23661,7 @@ wotan_stats_solve_power_f_test :: proc "c" (
 	ncc: f64,
 	out_value: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_value == nil {return _fail(.Invalid_Argument, "wotan_stats_solve_power_f_test: out_value is NULL")}
@@ -22848,7 +23689,7 @@ wotan_stats_power_logrank :: proc "c" (
 	alternative: Stats_Alternative,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_power_logrank: out_result is NULL")}
@@ -22879,7 +23720,7 @@ wotan_stats_solve_power_logrank :: proc "c" (
 	alternative: Stats_Alternative,
 	out_value: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_value == nil {return _fail(.Invalid_Argument, "wotan_stats_solve_power_logrank: out_value is NULL")}
@@ -22901,7 +23742,7 @@ wotan_stats_cohen_h :: proc "c" (
 	p2: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_cohen_h: out_result is NULL")}
@@ -22923,7 +23764,7 @@ wotan_stats_cohen_d :: proc "c" (
 	y_len: i64,
 	out_d: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_d == nil {return _fail(.Invalid_Argument, "wotan_stats_cohen_d: out_d is NULL")}
@@ -22947,7 +23788,7 @@ wotan_stats_cohen_d_one_sample :: proc "c" (
 	mu: f64,
 	out_d: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_d == nil {return _fail(.Invalid_Argument, "wotan_stats_cohen_d_one_sample: out_d is NULL")}
@@ -22968,7 +23809,7 @@ wotan_stats_cohen_f :: proc "c" (
 	eta_squared: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_cohen_f: out_result is NULL")}
@@ -22992,7 +23833,7 @@ wotan_stats_cohen_w :: proc "c" (
 	p1_len: i64,
 	out_w: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_w == nil {return _fail(.Invalid_Argument, "wotan_stats_cohen_w: out_w is NULL")}
@@ -23018,7 +23859,7 @@ wotan_stats_power_transform :: proc "c" (
 	family: Stats_Power_Family,
 	out_y: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_y == nil {return _fail(.Invalid_Argument, "wotan_stats_power_transform: out_y is NULL")}
@@ -23045,7 +23886,7 @@ wotan_stats_power_transform_inverse :: proc "c" (
 	family: Stats_Power_Family,
 	out_x: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_x == nil {return _fail(.Invalid_Argument, "wotan_stats_power_transform_inverse: out_x is NULL")}
@@ -23080,7 +23921,7 @@ wotan_stats_power_log_likelihood :: proc "c" (
 	no_intercept: i32,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_power_log_likelihood: out_result is NULL")}
@@ -23108,7 +23949,7 @@ wotan_stats_pca :: proc "c" (
 	options: ^Stats_Pca_Options,
 	out_res: ^^Stats_Pca_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_pca: out_res is NULL")}
@@ -23141,7 +23982,7 @@ wotan_stats_pca_from_cov :: proc "c" (
 	options: ^Stats_Pca_Options,
 	out_res: ^^Stats_Pca_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_pca_from_cov: out_res is NULL")}
@@ -23168,7 +24009,7 @@ wotan_stats_pca_from_df :: proc "c" (
 	options: ^Stats_Pca_Options,
 	out_res: ^^Stats_Pca_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_pca_from_df: out_res is NULL")}
@@ -23197,7 +24038,7 @@ wotan_stats_pca_predict :: proc "c" (
 	newdata_count: i64,
 	out_scores: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_scores == nil {return _fail(.Invalid_Argument, "wotan_stats_pca_predict: out_scores is NULL")}
@@ -23220,7 +24061,7 @@ wotan_stats_plotting_positions :: proc "c" (
 	method: Stats_Plotting_Positions_Kind,
 	out_result: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_plotting_positions: out_result is NULL")}
@@ -23245,7 +24086,7 @@ wotan_stats_binomial_test :: proc "c" (
 	confidence: f64,
 	out_res: ^Stats_Binomial_Test_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_binomial_test: out_res is NULL")}
@@ -23273,7 +24114,7 @@ wotan_stats_proportion_ci :: proc "c" (
 	out_lo: ^f64,
 	out_hi: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_lo == nil {return _fail(.Invalid_Argument, "wotan_stats_proportion_ci: out_lo is NULL")}
@@ -23301,7 +24142,7 @@ wotan_stats_proportion_z_test_one_sample :: proc "c" (
 	null_variance: i32,
 	out_res: ^Stats_Test_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_proportion_z_test_one_sample: out_res is NULL")}
@@ -23327,7 +24168,7 @@ wotan_stats_proportion_z_test_two_sample :: proc "c" (
 	alternative: Stats_Alternative,
 	out_res: ^Stats_Test_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_proportion_z_test_two_sample: out_res is NULL")}
@@ -23363,7 +24204,7 @@ wotan_stats_quantreg :: proc "c" (
 	options: ^Stats_Quantreg_Options,
 	out_res: ^^Stats_Quantreg_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_quantreg: out_res is NULL")}
@@ -23399,7 +24240,7 @@ wotan_stats_quantreg_from_df :: proc "c" (
 	weights: cstring,
 	out_res: ^^Stats_Quantreg_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_quantreg_from_df: out_res is NULL")}
@@ -23427,7 +24268,7 @@ wotan_stats_quantreg_predict :: proc "c" (
 	x_count: i64,
 	out_q: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_q == nil {return _fail(.Invalid_Argument, "wotan_stats_quantreg_predict: out_q is NULL")}
@@ -23448,7 +24289,7 @@ wotan_stats_normal_random :: proc "c" (
 	d_sigma: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_normal_random: out_result is NULL")}
@@ -23464,7 +24305,7 @@ wotan_stats_log_normal_random :: proc "c" (
 	d_sigma: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_log_normal_random: out_result is NULL")}
@@ -23480,7 +24321,7 @@ wotan_stats_gamma_random :: proc "c" (
 	d_scale: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_gamma_random: out_result is NULL")}
@@ -23495,7 +24336,7 @@ wotan_stats_chi_squared_random :: proc "c" (
 	d_df: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_chi_squared_random: out_result is NULL")}
@@ -23510,7 +24351,7 @@ wotan_stats_exponential_random :: proc "c" (
 	d_rate: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_exponential_random: out_result is NULL")}
@@ -23525,7 +24366,7 @@ wotan_stats_student_t_random :: proc "c" (
 	d_df: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_student_t_random: out_result is NULL")}
@@ -23541,7 +24382,7 @@ wotan_stats_beta_random :: proc "c" (
 	d_b: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_beta_random: out_result is NULL")}
@@ -23557,7 +24398,7 @@ wotan_stats_fisher_f_random :: proc "c" (
 	d_d2: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_fisher_f_random: out_result is NULL")}
@@ -23572,7 +24413,7 @@ wotan_stats_poisson_random :: proc "c" (
 	d_lambda: f64,
 	out_result: ^i64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_poisson_random: out_result is NULL")}
@@ -23588,7 +24429,7 @@ wotan_stats_binomial_random :: proc "c" (
 	d_p: f64,
 	out_result: ^i64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_binomial_random: out_result is NULL")}
@@ -23604,7 +24445,7 @@ wotan_stats_negative_binomial_random :: proc "c" (
 	d_p: f64,
 	out_result: ^i64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_negative_binomial_random: out_result is NULL")}
@@ -23621,7 +24462,7 @@ wotan_stats_normal_sample :: proc "c" (
 	n: i64,
 	out_result: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_normal_sample: out_result is NULL")}
@@ -23639,7 +24480,7 @@ wotan_stats_log_normal_sample :: proc "c" (
 	n: i64,
 	out_result: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_log_normal_sample: out_result is NULL")}
@@ -23656,7 +24497,7 @@ wotan_stats_student_t_sample :: proc "c" (
 	n: i64,
 	out_result: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_student_t_sample: out_result is NULL")}
@@ -23674,7 +24515,7 @@ wotan_stats_gamma_sample :: proc "c" (
 	n: i64,
 	out_result: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_gamma_sample: out_result is NULL")}
@@ -23691,7 +24532,7 @@ wotan_stats_chi_squared_sample :: proc "c" (
 	n: i64,
 	out_result: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_chi_squared_sample: out_result is NULL")}
@@ -23708,7 +24549,7 @@ wotan_stats_exponential_sample :: proc "c" (
 	n: i64,
 	out_result: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_exponential_sample: out_result is NULL")}
@@ -23726,7 +24567,7 @@ wotan_stats_beta_sample :: proc "c" (
 	n: i64,
 	out_result: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_beta_sample: out_result is NULL")}
@@ -23744,7 +24585,7 @@ wotan_stats_fisher_f_sample :: proc "c" (
 	n: i64,
 	out_result: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_fisher_f_sample: out_result is NULL")}
@@ -23762,7 +24603,7 @@ wotan_stats_binomial_sample :: proc "c" (
 	n: i64,
 	out_result: ^^Array_I64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_binomial_sample: out_result is NULL")}
@@ -23779,7 +24620,7 @@ wotan_stats_poisson_sample :: proc "c" (
 	n: i64,
 	out_result: ^^Array_I64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_poisson_sample: out_result is NULL")}
@@ -23797,7 +24638,7 @@ wotan_stats_negative_binomial_sample :: proc "c" (
 	n: i64,
 	out_result: ^^Array_I64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_negative_binomial_sample: out_result is NULL")}
@@ -23827,7 +24668,7 @@ wotan_stats_mann_whitney_u :: proc "c" (
 	continuity: i32,
 	out_res: ^Stats_Test_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_mann_whitney_u: out_res is NULL")}
@@ -23865,7 +24706,7 @@ wotan_stats_wilcoxon_signed_rank :: proc "c" (
 	correction: i32,
 	out_res: ^Stats_Test_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_wilcoxon_signed_rank: out_res is NULL")}
@@ -23895,7 +24736,7 @@ wotan_stats_kruskal_wallis :: proc "c" (
 	samples_count: i64,
 	out_res: ^Stats_Test_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_kruskal_wallis: out_res is NULL")}
@@ -23922,7 +24763,7 @@ wotan_stats_cronbach_alpha :: proc "c" (
 	confidence: f64,
 	out_res: ^^Stats_Alpha_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_cronbach_alpha: out_res is NULL")}
@@ -23947,7 +24788,7 @@ wotan_stats_cronbach_alpha_from_df :: proc "c" (
 	confidence: f64,
 	out_res: ^^Stats_Alpha_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_cronbach_alpha_from_df: out_res is NULL")}
@@ -23975,7 +24816,7 @@ wotan_stats_mcdonald_omega :: proc "c" (
 	factors: i64,
 	out_res: ^^Stats_Omega_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_mcdonald_omega: out_res is NULL")}
@@ -24000,7 +24841,7 @@ wotan_stats_mcdonald_omega_from_df :: proc "c" (
 	factors: i64,
 	out_res: ^^Stats_Omega_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_mcdonald_omega_from_df: out_res is NULL")}
@@ -24034,7 +24875,7 @@ wotan_stats_friedman :: proc "c" (
 	x_count: i64,
 	out_res: ^Stats_Friedman_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_friedman: out_res is NULL")}
@@ -24078,7 +24919,7 @@ wotan_stats_page_trend_test :: proc "c" (
 	method: Stats_Method,
 	out_res: ^Stats_Test_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_page_trend_test: out_res is NULL")}
@@ -24128,7 +24969,7 @@ wotan_stats_anova_rm :: proc "c" (
 	aggregate: i32,
 	out_res: ^^Stats_Rm_Anova_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_anova_rm: out_res is NULL")}
@@ -24166,7 +25007,7 @@ wotan_stats_anova_rm_from_df :: proc "c" (
 	aggregate: i32,
 	out_res: ^^Stats_Rm_Anova_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_anova_rm_from_df: out_res is NULL")}
@@ -24192,7 +25033,7 @@ wotan_stats_rlm_predict :: proc "c" (
 	x_count: i64,
 	out_fitted: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_fitted == nil {return _fail(.Invalid_Argument, "wotan_stats_rlm_predict: out_fitted is NULL")}
@@ -24217,7 +25058,7 @@ wotan_stats_trimmed_mean :: proc "c" (
 	trim: f64,
 	out_mean: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_mean == nil {return _fail(.Invalid_Argument, "wotan_stats_trimmed_mean: out_mean is NULL")}
@@ -24241,7 +25082,7 @@ wotan_stats_winsorized_variance :: proc "c" (
 	trim: f64,
 	out_variance: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_variance == nil {return _fail(.Invalid_Argument, "wotan_stats_winsorized_variance: out_variance is NULL")}
@@ -24269,7 +25110,7 @@ wotan_stats_trimmed_t_test_one_sample :: proc "c" (
 	confidence: f64,
 	out_res: ^Stats_Mean_Test_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_trimmed_t_test_one_sample: out_res is NULL")}
@@ -24301,7 +25142,7 @@ wotan_stats_trimmed_t_test_paired :: proc "c" (
 	confidence: f64,
 	out_res: ^Stats_Mean_Test_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_trimmed_t_test_paired: out_res is NULL")}
@@ -24334,7 +25175,7 @@ wotan_stats_trimmed_t_test_two_sample :: proc "c" (
 	confidence: f64,
 	out_res: ^Stats_Mean_Test_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_trimmed_t_test_two_sample: out_res is NULL")}
@@ -24360,7 +25201,7 @@ wotan_stats_mad :: proc "c" (
 	constant: f64,
 	out_scale: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_scale == nil {return _fail(.Invalid_Argument, "wotan_stats_mad: out_scale is NULL")}
@@ -24388,7 +25229,7 @@ wotan_stats_qn_scale :: proc "c" (
 	finite_correction: i32,
 	out_scale: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_scale == nil {return _fail(.Invalid_Argument, "wotan_stats_qn_scale: out_scale is NULL")}
@@ -24414,7 +25255,7 @@ wotan_stats_sn_scale :: proc "c" (
 	finite_correction: i32,
 	out_scale: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_scale == nil {return _fail(.Invalid_Argument, "wotan_stats_sn_scale: out_scale is NULL")}
@@ -24441,7 +25282,7 @@ wotan_stats_huber_location :: proc "c" (
 	scale: f64,
 	out_res: ^Stats_M_Estimate,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_huber_location: out_res is NULL")}
@@ -24467,7 +25308,7 @@ wotan_stats_huber_proposal2 :: proc "c" (
 	k: f64,
 	out_res: ^Stats_M_Estimate,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_huber_proposal2: out_res is NULL")}
@@ -24495,7 +25336,7 @@ wotan_stats_tukey_biweight_location :: proc "c" (
 	scale: f64,
 	out_res: ^Stats_M_Estimate,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_tukey_biweight_location: out_res is NULL")}
@@ -24531,7 +25372,7 @@ wotan_stats_sandwich_cov :: proc "c" (
 	out_cov: ^^Array_F64,
 	out_clusters: ^i64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_cov == nil {return _fail(.Invalid_Argument, "wotan_stats_sandwich_cov: out_cov is NULL")}
@@ -24571,7 +25412,7 @@ wotan_stats_glm_robust_cov :: proc "c" (
 	options: ^Stats_Robust_Cov_Options,
 	out_cov: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_cov == nil {return _fail(.Invalid_Argument, "wotan_stats_glm_robust_cov: out_cov is NULL")}
@@ -24598,7 +25439,7 @@ wotan_stats_glm_set_robust_cov :: proc "c" (
 	r: ^Stats_Glm_Result,
 	options: ^Stats_Robust_Cov_Options,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if r == nil {return _fail(.Invalid_Argument, "wotan_stats_glm_set_robust_cov: r is NULL")}
@@ -24625,7 +25466,7 @@ wotan_stats_rotate_loadings :: proc "c" (
 	options: ^Stats_Rotation_Options,
 	out_res: ^^Stats_Rotation_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_rotate_loadings: out_res is NULL")}
@@ -24659,7 +25500,7 @@ wotan_stats_fligner_killeen :: proc "c" (
 	proportion_to_cut: f64,
 	out_res: ^Stats_Test_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_fligner_killeen: out_res is NULL")}
@@ -24695,7 +25536,7 @@ wotan_stats_ansari_bradley :: proc "c" (
 	method: Stats_Method,
 	out_res: ^Stats_Test_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_ansari_bradley: out_res is NULL")}
@@ -24729,7 +25570,7 @@ wotan_stats_mood_test :: proc "c" (
 	alternative: Stats_Alternative,
 	out_res: ^Stats_Test_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_mood_test: out_res is NULL")}
@@ -24757,7 +25598,7 @@ wotan_stats_smooth_spline_predict :: proc "c" (
 	deriv: i64,
 	out_out: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_out == nil {return _fail(.Invalid_Argument, "wotan_stats_smooth_spline_predict: out_out is NULL")}
@@ -24779,7 +25620,7 @@ wotan_stats_smooth_spline_nknots :: proc "c" (
 	n: i64,
 	out_result: ^i64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_smooth_spline_nknots: out_result is NULL")}
@@ -24803,7 +25644,7 @@ wotan_stats_loess_predict :: proc "c" (
 	level: f64,
 	out_p: ^^Stats_Loess_Prediction,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_p == nil {return _fail(.Invalid_Argument, "wotan_stats_loess_predict: out_p is NULL")}
@@ -24827,7 +25668,7 @@ wotan_stats_loess_anova :: proc "c" (
 	b: ^Stats_Loess_Result,
 	out_t: ^Stats_Test_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_t == nil {return _fail(.Invalid_Argument, "wotan_stats_loess_anova: out_t is NULL")}
@@ -24847,7 +25688,7 @@ wotan_stats_expm1 :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_expm1: out_result is NULL")}
@@ -24864,7 +25705,7 @@ wotan_stats_log1pmx :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_log1pmx: out_result is NULL")}
@@ -24884,7 +25725,7 @@ wotan_stats_digamma :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_digamma: out_result is NULL")}
@@ -24903,7 +25744,7 @@ wotan_stats_trigamma :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_trigamma: out_result is NULL")}
@@ -24920,7 +25761,7 @@ wotan_stats_log_gamma :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_log_gamma: out_result is NULL")}
@@ -24939,7 +25780,7 @@ wotan_stats_log_beta :: proc "c" (
 	b: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_log_beta: out_result is NULL")}
@@ -24959,7 +25800,7 @@ wotan_stats_gamma_pq :: proc "c" (
 	out_p: ^f64,
 	out_q: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_p == nil {return _fail(.Invalid_Argument, "wotan_stats_gamma_pq: out_p is NULL")}
@@ -24979,7 +25820,7 @@ wotan_stats_gamma_p :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_gamma_p: out_result is NULL")}
@@ -24997,7 +25838,7 @@ wotan_stats_gamma_q :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_gamma_q: out_result is NULL")}
@@ -25015,7 +25856,7 @@ wotan_stats_gamma_p_inv :: proc "c" (
 	p: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_gamma_p_inv: out_result is NULL")}
@@ -25034,7 +25875,7 @@ wotan_stats_gamma_q_inv :: proc "c" (
 	q: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_gamma_q_inv: out_result is NULL")}
@@ -25056,7 +25897,7 @@ wotan_stats_beta_inc_pair :: proc "c" (
 	out_i: ^f64,
 	out_ic: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_i == nil {return _fail(.Invalid_Argument, "wotan_stats_beta_inc_pair: out_i is NULL")}
@@ -25077,7 +25918,7 @@ wotan_stats_beta_inc :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_beta_inc: out_result is NULL")}
@@ -25096,7 +25937,7 @@ wotan_stats_beta_inc_c :: proc "c" (
 	x: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_beta_inc_c: out_result is NULL")}
@@ -25115,7 +25956,7 @@ wotan_stats_beta_inc_inv :: proc "c" (
 	p: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_beta_inc_inv: out_result is NULL")}
@@ -25137,7 +25978,7 @@ wotan_stats_beta_inc_inv_pair :: proc "c" (
 	out_x: ^f64,
 	out_y: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_x == nil {return _fail(.Invalid_Argument, "wotan_stats_beta_inc_inv_pair: out_x is NULL")}
@@ -25156,7 +25997,7 @@ wotan_stats_erf_inv :: proc "c" (
 	y: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_erf_inv: out_result is NULL")}
@@ -25173,7 +26014,7 @@ wotan_stats_erfc_inv :: proc "c" (
 	y: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_erfc_inv: out_result is NULL")}
@@ -25198,7 +26039,7 @@ wotan_stats_spec_pgram :: proc "c" (
 	options: ^Stats_Spectrum_Options,
 	out_s: ^^Stats_Spectrum,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_s == nil {return _fail(.Invalid_Argument, "wotan_stats_spec_pgram: out_s is NULL")}
@@ -25226,7 +26067,7 @@ wotan_stats_spectrum_ci :: proc "c" (
 	out_lower: ^f64,
 	out_upper: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_lower == nil {return _fail(.Invalid_Argument, "wotan_stats_spectrum_ci: out_lower is NULL")}
@@ -25254,7 +26095,7 @@ wotan_stats_cross_spectrum :: proc "c" (
 	options: ^Stats_Spectrum_Options,
 	out_c: ^^Stats_Cross_Spectrum_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_c == nil {return _fail(.Invalid_Argument, "wotan_stats_cross_spectrum: out_c is NULL")}
@@ -25284,7 +26125,7 @@ wotan_stats_coherency_ci :: proc "c" (
 	out_lower: ^f64,
 	out_upper: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_lower == nil {return _fail(.Invalid_Argument, "wotan_stats_coherency_ci: out_lower is NULL")}
@@ -25310,7 +26151,7 @@ wotan_stats_phase_ci :: proc "c" (
 	confidence: f64,
 	out_half_width: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_half_width == nil {return _fail(.Invalid_Argument, "wotan_stats_phase_ci: out_half_width is NULL")}
@@ -25339,7 +26180,7 @@ wotan_stats_ar_yule_walker :: proc "c" (
 	demean: i32,
 	out_res: ^^Stats_Ar_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_ar_yule_walker: out_res is NULL")}
@@ -25367,7 +26208,7 @@ wotan_stats_spec_ar :: proc "c" (
 	frequency: f64,
 	out_s: ^^Stats_Spectrum,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_s == nil {return _fail(.Invalid_Argument, "wotan_stats_spec_ar: out_s is NULL")}
@@ -25397,7 +26238,7 @@ wotan_stats_welch :: proc "c" (
 	options: ^Stats_Welch_Options,
 	out_s: ^^Stats_Spectrum,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_s == nil {return _fail(.Invalid_Argument, "wotan_stats_welch: out_s is NULL")}
@@ -25429,7 +26270,7 @@ wotan_stats_fisher_g_test :: proc "c" (
 	frequency: f64,
 	out_res: ^Stats_Periodicity_Test,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_fisher_g_test: out_res is NULL")}
@@ -25462,7 +26303,7 @@ wotan_stats_cumulative_periodogram_test :: proc "c" (
 	out_res: ^Stats_Periodicity_Test,
 	out_cumulative: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_cumulative_periodogram_test: out_res is NULL")}
@@ -25485,7 +26326,7 @@ wotan_stats_studentized_range_cdf :: proc "c" (
 	q: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_studentized_range_cdf: out_result is NULL")}
@@ -25502,7 +26343,7 @@ wotan_stats_studentized_range_sf :: proc "c" (
 	q: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_studentized_range_sf: out_result is NULL")}
@@ -25519,7 +26360,7 @@ wotan_stats_studentized_range_ppf :: proc "c" (
 	p: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_studentized_range_ppf: out_result is NULL")}
@@ -25536,7 +26377,7 @@ wotan_stats_studentized_range_isf :: proc "c" (
 	q: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_studentized_range_isf: out_result is NULL")}
@@ -25564,7 +26405,7 @@ wotan_stats_kaplan_meier :: proc "c" (
 	options: ^Stats_Km_Options,
 	out_res: ^^Stats_Km_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_kaplan_meier: out_res is NULL")}
@@ -25592,7 +26433,7 @@ wotan_stats_km_survival_at :: proc "c" (
 	t: f64,
 	out_result: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_km_survival_at: out_result is NULL")}
@@ -25619,7 +26460,7 @@ wotan_stats_km_rmst :: proc "c" (
 	out_rmst: ^f64,
 	out_std_error: ^f64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_rmst == nil {return _fail(.Invalid_Argument, "wotan_stats_km_rmst: out_rmst is NULL")}
@@ -25656,7 +26497,7 @@ wotan_stats_rmst_test :: proc "c" (
 	confidence: f64,
 	out_res: ^Stats_Rmst_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_rmst_test: out_res is NULL")}
@@ -25690,7 +26531,7 @@ wotan_stats_nelson_aalen :: proc "c" (
 	options: ^Stats_Na_Options,
 	out_res: ^^Stats_Na_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_nelson_aalen: out_res is NULL")}
@@ -25725,7 +26566,7 @@ wotan_stats_logrank_test :: proc "c" (
 	options: ^Stats_Logrank_Options,
 	out_res: ^^Stats_Logrank_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_logrank_test: out_res is NULL")}
@@ -25770,7 +26611,7 @@ wotan_stats_survreg :: proc "c" (
 	options: ^Stats_Survreg_Options,
 	out_res: ^^Stats_Survreg_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_survreg: out_res is NULL")}
@@ -25814,7 +26655,7 @@ wotan_stats_survreg_from_df :: proc "c" (
 	strata: cstring,
 	out_res: ^^Stats_Survreg_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_survreg_from_df: out_res is NULL")}
@@ -25848,7 +26689,7 @@ wotan_stats_survreg_predict :: proc "c" (
 	strata_len: i64,
 	out_pred: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_pred == nil {return _fail(.Invalid_Argument, "wotan_stats_survreg_predict: out_pred is NULL")}
@@ -25887,7 +26728,7 @@ wotan_stats_tobit :: proc "c" (
 	options: ^Stats_Tobit_Options,
 	out_res: ^^Stats_Tobit_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_tobit: out_res is NULL")}
@@ -25923,7 +26764,7 @@ wotan_stats_tobit_from_df :: proc "c" (
 	offset: cstring,
 	out_res: ^^Stats_Tobit_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_tobit_from_df: out_res is NULL")}
@@ -25954,7 +26795,7 @@ wotan_stats_tobit_predict :: proc "c" (
 	offset_len: i64,
 	out_pred: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_pred == nil {return _fail(.Invalid_Argument, "wotan_stats_tobit_predict: out_pred is NULL")}
@@ -25982,7 +26823,7 @@ wotan_stats_tost_one_sample :: proc "c" (
 	confidence: f64,
 	out_res: ^Stats_Tost_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_tost_one_sample: out_res is NULL")}
@@ -26009,7 +26850,7 @@ wotan_stats_tost_paired :: proc "c" (
 	confidence: f64,
 	out_res: ^Stats_Tost_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_tost_paired: out_res is NULL")}
@@ -26041,7 +26882,7 @@ wotan_stats_tost_two_sample :: proc "c" (
 	confidence: f64,
 	out_res: ^Stats_Tost_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_tost_two_sample: out_res is NULL")}
@@ -26068,7 +26909,7 @@ wotan_stats_tost_z_one_sample :: proc "c" (
 	confidence: f64,
 	out_res: ^Stats_Tost_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_tost_z_one_sample: out_res is NULL")}
@@ -26095,7 +26936,7 @@ wotan_stats_tost_z_two_sample :: proc "c" (
 	confidence: f64,
 	out_res: ^Stats_Tost_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_tost_z_two_sample: out_res is NULL")}
@@ -26123,7 +26964,7 @@ wotan_stats_tost_proportion :: proc "c" (
 	confidence: f64,
 	out_res: ^Stats_Tost_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_tost_proportion: out_res is NULL")}
@@ -26152,7 +26993,7 @@ wotan_stats_tost_proportions_two_sample :: proc "c" (
 	confidence: f64,
 	out_res: ^Stats_Tost_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_tost_proportions_two_sample: out_res is NULL")}
@@ -26178,7 +27019,7 @@ wotan_stats_mann_kendall :: proc "c" (
 	options: ^Stats_Mann_Kendall_Options,
 	out_res: ^Stats_Mann_Kendall_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_mann_kendall: out_res is NULL")}
@@ -26210,7 +27051,7 @@ wotan_stats_seasonal_mann_kendall :: proc "c" (
 	options: ^Stats_Mann_Kendall_Options,
 	out_res: ^^Stats_Seasonal_Mann_Kendall_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_seasonal_mann_kendall: out_res is NULL")}
@@ -26243,7 +27084,7 @@ wotan_stats_sens_slope :: proc "c" (
 	confidence: f64,
 	out_res: ^Stats_Sens_Slope_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_sens_slope: out_res is NULL")}
@@ -26272,7 +27113,7 @@ wotan_stats_pettitt_test :: proc "c" (
 	x_len: i64,
 	out_res: ^Stats_Pettitt_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_pettitt_test: out_res is NULL")}
@@ -26296,7 +27137,7 @@ wotan_stats_t_test_one_sample :: proc "c" (
 	confidence: f64,
 	out_res: ^Stats_Mean_Test_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_t_test_one_sample: out_res is NULL")}
@@ -26323,7 +27164,7 @@ wotan_stats_t_test_paired :: proc "c" (
 	confidence: f64,
 	out_res: ^Stats_Mean_Test_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_t_test_paired: out_res is NULL")}
@@ -26356,7 +27197,7 @@ wotan_stats_t_test_two_sample :: proc "c" (
 	confidence: f64,
 	out_res: ^Stats_Mean_Test_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_t_test_two_sample: out_res is NULL")}
@@ -26384,7 +27225,7 @@ wotan_stats_z_test_one_sample :: proc "c" (
 	confidence: f64,
 	out_res: ^Stats_Mean_Test_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_z_test_one_sample: out_res is NULL")}
@@ -26412,7 +27253,7 @@ wotan_stats_z_test_two_sample :: proc "c" (
 	confidence: f64,
 	out_res: ^Stats_Mean_Test_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_z_test_two_sample: out_res is NULL")}
@@ -26442,7 +27283,7 @@ wotan_stats_levene :: proc "c" (
 	proportion_to_cut: f64,
 	out_res: ^Stats_Test_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_levene: out_res is NULL")}
@@ -26467,7 +27308,7 @@ wotan_stats_bartlett :: proc "c" (
 	samples_count: i64,
 	out_res: ^Stats_Test_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_bartlett: out_res is NULL")}
@@ -26508,7 +27349,7 @@ wotan_stats_zeroinfl :: proc "c" (
 	options: ^Stats_Zero_Count_Options,
 	out_res: ^^Stats_Zero_Count_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_zeroinfl: out_res is NULL")}
@@ -26552,7 +27393,7 @@ wotan_stats_hurdle :: proc "c" (
 	options: ^Stats_Zero_Count_Options,
 	out_res: ^^Stats_Zero_Count_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_hurdle: out_res is NULL")}
@@ -26597,7 +27438,7 @@ wotan_stats_zeroinfl_from_df :: proc "c" (
 	zero_offset: cstring,
 	out_res: ^^Stats_Zero_Count_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_zeroinfl_from_df: out_res is NULL")}
@@ -26632,7 +27473,7 @@ wotan_stats_hurdle_from_df :: proc "c" (
 	zero_offset: cstring,
 	out_res: ^^Stats_Zero_Count_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_hurdle_from_df: out_res is NULL")}
@@ -26671,7 +27512,7 @@ wotan_stats_zero_count_predict :: proc "c" (
 	out_mean: ^^Array_F64,
 	out_zero_prob: ^^Array_F64,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_mean == nil {return _fail(.Invalid_Argument, "wotan_stats_zero_count_predict: out_mean is NULL")}

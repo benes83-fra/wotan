@@ -16,12 +16,14 @@ package capi_gen
 // generate(write = false) only checks that the files are current.
 
 import "core:fmt"
+import "core:math"
 import "core:odin/ast"
 import "core:odin/parser"
 import "core:odin/tokenizer"
 import "core:os"
 import "core:path/filepath"
 import "core:slice"
+import "core:strconv"
 import "core:strings"
 
 // The packages whose procedures are wrapped. Add a package here once its
@@ -171,6 +173,66 @@ _parse :: proc(dir: string) -> (pkg: ^ast.Package, ok: bool) {
 	return parser.parse_package_from_path(dir, &p)
 }
 
+// the value of a constant expression: literals, + - * /, parentheses, the
+// package's constants and a few of core:math's; is_float unless all are integers
+_eval :: proc(exprs: map[string]^ast.Expr, e: ^ast.Expr, depth: int) -> (x: f64, is_float, ok: bool) {
+	if e == nil || depth > 20 {return}
+	#partial switch v in e.derived_expr {
+	case ^ast.Basic_Lit:
+		#partial switch v.tok.kind {
+		case .Integer, .Float:
+			text, _ := strings.replace_all(v.tok.text, "_", "", context.temp_allocator)
+			val, vok := strconv.parse_f64(text)
+			return val, v.tok.kind == .Float, vok
+		}
+	case ^ast.Paren_Expr:
+		return _eval(exprs, v.expr, depth + 1)
+	case ^ast.Unary_Expr:
+		a, af, aok := _eval(exprs, v.expr, depth + 1)
+		if !aok {return}
+		#partial switch v.op.kind {
+		case .Sub:
+			return -a, af, true
+		case .Add:
+			return a, af, true
+		}
+	case ^ast.Binary_Expr:
+		a, af := _eval(exprs, v.left, depth + 1) or_return
+		b, bf := _eval(exprs, v.right, depth + 1) or_return
+		fl := af || bf
+		#partial switch v.op.kind {
+		case .Add:
+			return a + b, fl, true
+		case .Sub:
+			return a - b, fl, true
+		case .Mul:
+			return a * b, fl, true
+		case .Quo:
+			if !fl {return} // integer division: leave it out
+			return a / b, true, true
+		}
+	case ^ast.Ident:
+		if inner, found := exprs[v.name]; found {return _eval(exprs, inner, depth + 1)}
+	case ^ast.Selector_Expr:
+		if _name_of(v.expr) != "math" {return}
+		switch v.field.name {
+		case "PI":
+			return math.PI, true, true
+		case "TAU":
+			return math.TAU, true, true
+		case "E":
+			return math.E, true, true
+		case "SQRT_TWO":
+			return math.SQRT_TWO, true, true
+		case "LN2":
+			return math.LN2, true, true
+		case "LN10":
+			return math.LN10, true, true
+		}
+	}
+	return
+}
+
 _sorted_files :: proc(pkg: ^ast.Package, first := "") -> []^ast.File {
 	files := make([dynamic]^ast.File)
 	for _, f in pkg.files {append(&files, f)}
@@ -213,6 +275,13 @@ _src :: proc(f: ^ast.File, n: ^ast.Node) -> string {
 
 _collect :: proc(pkg: ^ast.Package) -> Package_Info {
 	info: Package_Info
+	exprs := make(map[string]^ast.Expr) // every constant's value, for _eval
+	for f in _sorted_files(pkg) {
+		for d in f.decls {
+			vd, vok := d.derived_stmt.(^ast.Value_Decl)
+			if vok && !vd.is_mutable && len(vd.names) == 1 && len(vd.values) == 1 {exprs[_name_of(vd.names[0])] = vd.values[0]}
+		}
+	}
 	for f in _sorted_files(pkg) {
 		append(&info.files, f)
 		for d in f.decls {
@@ -248,6 +317,11 @@ _collect :: proc(pkg: ^ast.Package) -> Package_Info {
 				}
 				if lok && lit.tok.kind == .Float {info.consts[name] = {{kind = .F64}, _src(f, vd.values[0])}}
 				if lok && lit.tok.kind == .Integer {info.consts[name] = {{kind = .Int}, _src(f, vd.values[0])}}
+			case ^ast.Binary_Expr, ^ast.Paren_Expr:
+				// arithmetic on literals, constants and core:math's constants
+				if x, is_float, eok := _eval(exprs, vd.values[0], 0); eok {
+					info.consts[name] = {{kind = .F64 if is_float else .Int}, fmt.aprintf("%.17g", x)}
+				}
 			}
 		}
 	}
@@ -389,6 +463,20 @@ _c_type :: proc(h: ^Header_State, t: ^ast.Expr, mutable: bool) -> (ctype: string
 	return "", false
 }
 
+// a fixed array of a C type with a literal length: [4]f64, [4]Stats_Prior
+_fixed_field :: proc(h: ^Header_State, t: ^ast.Expr) -> (elem: string, n: int, ok: bool) {
+	a := t.derived_expr.(^ast.Array_Type) or_return
+	if a.len == nil {return}
+	lit := a.len.derived_expr.(^ast.Basic_Lit) or_return
+	if lit.tok.kind != .Integer {return}
+	for c in lit.tok.text {
+		if c < '0' || c > '9' {return}
+		n = n * 10 + int(c - '0')
+	}
+	elem = _c_type(h, a.elem, false) or_return
+	return elem, n, !strings.has_suffix(elem, "*")
+}
+
 _decl :: proc(ctype, name: string) -> string {
 	if strings.has_suffix(ctype, "*") {return fmt.aprintf("%s%s", ctype, name)}
 	return fmt.aprintf("%s %s", ctype, name)
@@ -523,7 +611,7 @@ _header :: proc(dir: string, overrides: map[string]string) -> (header: string, o
 			st, sok := vd.values[0].derived_expr.(^ast.Struct_Type)
 			if !sok || h.types[name] != .Struct {continue}
 			for fld in st.fields.list {
-				if _, _, aok := _fixed_array(fld.type); aok {continue}
+				if _, _, aok := _fixed_field(&h, fld.type); aok {continue}
 				if _, cok := _c_type(&h, fld.type, false); !cok || .Using in fld.flags {
 					h.types[name] = .Opaque
 					break
@@ -625,8 +713,8 @@ _header :: proc(dir: string, overrides: map[string]string) -> (header: string, o
 					for fn in fld.names {
 						fname := _name_of(fn)
 						decl: string
-						if elem, n, aok := _fixed_array(fld.type); aok {
-							decl = fmt.aprintf("%s %s[%d]", "double" if elem == "f64" else "int64_t", fname, n)
+						if elem, n, aok := _fixed_field(&h, fld.type); aok {
+							decl = fmt.aprintf("%s %s[%d]", elem, fname, n)
 						} else {
 							ct, _ := _c_type(&h, fld.type, false)
 							decl = _decl(ct, fname)

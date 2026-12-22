@@ -1,7 +1,6 @@
 package capi
 
 import "base:runtime"
-import "core:math/rand"
 import bay "../bayes"
 
 // ---------------------------------------------------------------------------
@@ -13,20 +12,6 @@ import bay "../bayes"
 // only the value is needed. It is called from several threads at once (one
 // per chain) unless serial is set.
 Bayes_Log_Density :: #type proc "c" (x: [^]f64, grad: [^]f64, dim: i64, user: rawptr) -> f64
-
-Bayes_Sample_Options :: struct {
-	struct_size:  i64,
-	sampler:      Bayes_Sampler, // NUTS (default), Metropolis, Slice, Variational
-	chains:       i32, // 0 = 4
-	warmup:       i32, // 0 = 1000, -1 = none
-	draws:        i32, // 0 = 1000
-	has_gradient: i32, // the log density fills grad; otherwise central differences
-	serial:       i32, // run the chains one after another on the calling thread
-	seed:         u64, // 0 = a random seed
-	init_radius:  f64, // random starts uniform in (-r, r); 0 = 2
-	init:         [^]f64, // NULL, or the start of every chain (dim values)
-}
-#assert(size_of(Bayes_Sample_Options) == 56)
 
 @(private = "file")
 _Callback :: struct {
@@ -40,16 +25,9 @@ _trampoline :: proc(x: []f64, grad: []f64, data: rawptr) -> f64 {
 	return cb.f(raw_data(x), raw_data(grad), i64(len(x)), cb.user)
 }
 
-// Sets the options to their defaults (zero) and struct_size.
-@(export, link_name = "wotan_bayes_sample_options_init")
-wotan_bayes_sample_options_init :: proc "c" (out: ^Bayes_Sample_Options) {
-	if out == nil {return}
-	out^ = {}
-	out.struct_size = size_of(Bayes_Sample_Options)
-}
-
 // Draws from the distribution with log density f over dim coordinates; user
-// is passed to f. options NULL = defaults. Free the result with
+// is passed to f. options NULL = defaults (NUTS, 4 chains of 1000 draws after
+// 1000 warmup iterations); seed with wotan_set_seed. Free the result with
 // wotan_bayes_sample_result_free.
 @(export, link_name = "wotan_bayes_sample")
 wotan_bayes_sample :: proc "c" (
@@ -59,35 +37,17 @@ wotan_bayes_sample :: proc "c" (
 	options: ^Bayes_Sample_Options,
 	out: ^^Bayes_Sample_Result,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD() // rolls back only this call's temp memory
 	_clear_error()
 	if out == nil {return _fail(.Invalid_Argument, "wotan_bayes_sample: out is NULL")}
 	out^ = nil
-	o, ook := _read_options(options, Bayes_Sample_Options)
-	if f == nil || dim < 1 || !ook {
-		return _fail(.Invalid_Argument, "wotan_bayes_sample: needs a log density, dim >= 1 and options with struct_size set")
+	if f == nil || dim < 1 {return _fail(.Invalid_Argument, "wotan_bayes_sample: needs a log density and dim >= 1")}
+	so, msg := _bayes_sample_options_in(options)
+	if msg != "" {return _fail_in(.Invalid_Argument, "wotan_bayes_sample", msg)}
+	if so.sampler == .SMC {
+		return _fail(.Invalid_Argument, "wotan_bayes_sample: SMC needs the prior and the likelihood apart; it is not for a log density")
 	}
-	if o.sampler < .NUTS || o.sampler > .Variational {
-		return _fail(.Invalid_Argument, "wotan_bayes_sample: sampler is not a valid wotan_bayes_sampler")
-	}
-	if o.chains < 0 || o.draws < 0 || o.warmup < -1 {
-		return _fail(.Invalid_Argument, "wotan_bayes_sample: chains and draws must be >= 0, warmup >= -1")
-	}
-	init, _ := _slice(o.init, dim if o.init != nil else 0)
-	so := bay.Sample_Options {
-		sampler      = bay.Sampler(o.sampler),
-		chains       = int(o.chains),
-		warmup       = int(o.warmup),
-		draws        = int(o.draws),
-		has_gradient = o.has_gradient != 0,
-		serial       = o.serial != 0,
-		init_radius  = o.init_radius,
-		init         = init,
-	}
-	// at function scope: a context change inside a block ends with the block
-	state := rand.create(o.seed if o.seed != 0 else rand.uint64())
-	context.random_generator = rand.default_random_generator(&state)
 	cb := _Callback{f, user}
 	res := new(Bayes_Sample_Result)
 	ok: bool
@@ -130,16 +90,12 @@ wotan_bayes_sample_summary :: proc "c" (
 
 Bayes_Glm_Options :: struct {
 	struct_size: i64,
-	chains:      i32, // 0 = 4
-	warmup:      i32, // 0 = 1000, -1 = none
-	draws:       i32, // 0 = 1000
-	serial:      i32, // run the chains one after another on the calling thread
-	seed:        u64, // 0 = a random seed
 	trials:      [^]f64, // binomial: n trials per row, or NULL (y in {0, 1})
 	offset:      [^]f64, // n values added to the linear predictor, or NULL
 	groups:      [^]i64, // n group indices 0 .. G-1 for a varying intercept, or NULL
+	sample:      ^Bayes_Sample_Options, // the sampler's options, or NULL for its defaults
 }
-#assert(size_of(Bayes_Glm_Options) == 56)
+#assert(size_of(Bayes_Glm_Options) == 40)
 
 // Sets the options to their defaults (zero) and struct_size.
 @(export, link_name = "wotan_bayes_glm_options_init")
@@ -162,7 +118,7 @@ wotan_bayes_glm :: proc "c" (
 	options: ^Bayes_Glm_Options,
 	out: ^^Bayes_Bayes_Glm,
 ) -> Status {
-	context = runtime.default_context()
+	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD() // rolls back only this call's temp memory
 	_clear_error()
 	if out == nil {return _fail(.Invalid_Argument, "wotan_bayes_glm: out is NULL")}
@@ -178,9 +134,8 @@ wotan_bayes_glm :: proc "c" (
 	if family < min(Bayes_Glm_Family) || family > max(Bayes_Glm_Family) {
 		return _fail(.Invalid_Argument, "wotan_bayes_glm: family is not a valid wotan_bayes_glm_family")
 	}
-	if o.chains < 0 || o.draws < 0 || o.warmup < -1 {
-		return _fail(.Invalid_Argument, "wotan_bayes_glm: chains and draws must be >= 0, warmup >= -1")
-	}
+	so, msg := _bayes_sample_options_in(o.sample)
+	if msg != "" {return _fail_in(.Invalid_Argument, "wotan_bayes_glm", msg)}
 	trials, _ := _slice(o.trials, n if o.trials != nil else 0)
 	offset, _ := _slice(o.offset, n if o.offset != nil else 0)
 	groups, _ := _slice(o.groups, n if o.groups != nil else 0)
@@ -188,13 +143,8 @@ wotan_bayes_glm :: proc "c" (
 		trials = trials,
 		offset = offset,
 		groups = transmute([]int)groups,
+		sample = so,
 	}
-	go.sample.chains = int(o.chains)
-	go.sample.warmup = int(o.warmup)
-	go.sample.draws = int(o.draws)
-	go.sample.serial = o.serial != 0
-	state := rand.create(o.seed if o.seed != 0 else rand.uint64())
-	context.random_generator = rand.default_random_generator(&state)
 	fit := new(Bayes_Bayes_Glm)
 	ok: bool
 	fit.value, ok = bay.bayes_glm(xs, ys, int(p), bay.Glm_Family(family), go)

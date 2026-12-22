@@ -35,7 +35,8 @@ Kind :: enum {
 	Struct, // a struct of numbers, enums, fixed arrays and such structs: copied
 	Flat_Struct, // parameters: a struct of numbers and enums, one argument per field
 	Slice_Struct, // fields: a slice of Structs, read element by element
-	Slice_Row, // fields: a slice of structs with texts or arrays, read field by field
+	Slice_Row, // fields: a slice of structs with texts or arrays, read field by field; parameters: an array of options structs
+	Enum_Array, // options fields: [Enum]Struct of a flat struct, a fixed array in C
 	Options, // parameters: a struct of numbers, enums, strings and slices, by pointer
 	Handle, // a struct with a destroy procedure: an opaque handle
 	Handle_Ptr,
@@ -49,6 +50,7 @@ Ty :: struct {
 	name: string, // the type of an enum, struct or handle
 	n:    int, // fixed arrays: the length (the rows of [N][M])
 	m:    int, // [N][M]: the columns
+	key:  string, // Enum_Array: the enum indexing it
 }
 
 // names C or C++ reserve, given a trailing _
@@ -111,6 +113,16 @@ _fields_ok :: proc(info: ^Package_Info, name: string, allowed: bit_set[Kind], de
 	return true
 }
 
+// the structs (and slices of structs) an options struct holds are flat;
+// nested options structs are checked when they are classified
+_nested_flat :: proc(info: ^Package_Info, name: string, depth: int) -> bool {
+	for f in info.structs[name].fields.list {
+		ty := _ty(info, f.type, depth + 1)
+		if (ty.kind == .Struct || ty.kind == .Slice_Struct) && !_flat(info, ty.name) {return false}
+	}
+	return true
+}
+
 // the C form of an Odin type of a package, or Unsupported
 _ty :: proc(info: ^Package_Info, t: ^ast.Expr, depth := 0) -> Ty {
 	if t == nil || depth > 6 {return {}}
@@ -119,10 +131,12 @@ _ty :: proc(info: ^Package_Info, t: ^ast.Expr, depth := 0) -> Ty {
 		if s, ok := _scalar(info, v.name); ok {return s}
 		if _, ok := info.structs[v.name]; ok {
 			if _, has := info.destroy[v.name]; has {return {kind = .Handle, name = v.name}}
-			if _fields_ok(info, v.name, {.F64, .Int, .Bool, .Enum, .Fixed_F64, .Fixed_Int, .Struct}, depth) {
+			// a struct named ..._Options is always an options struct, also inside another one
+			if !strings.has_suffix(v.name, "_Options") && _fields_ok(info, v.name, {.F64, .Int, .Bool, .Enum, .Fixed_F64, .Fixed_Int, .Struct}, depth) {
 				return {kind = .Struct, name = v.name}
 			}
-			if _fields_ok(info, v.name, {.F64, .Int, .Bool, .Enum, .String, .Maybe_F64, .Maybe_Int, .Slice_F64, .Slice_Int, .Slice_String}, depth) {
+			if _fields_ok(info, v.name, {.F64, .Int, .Bool, .Enum, .String, .Maybe_F64, .Maybe_Int, .Slice_F64, .Slice_Int, .Slice_String, .Struct, .Slice_Struct, .Options, .Enum_Array, .Slice_Row}, depth) &&
+			   _nested_flat(info, v.name, depth) {
 				return {kind = .Options, name = v.name}
 			}
 		}
@@ -143,6 +157,16 @@ _ty :: proc(info: ^Package_Info, t: ^ast.Expr, depth := 0) -> Ty {
 		}
 	case ^ast.Array_Type:
 		if v.len != nil {
+			// [Enum]Struct: an enumerated array of a flat struct
+			if key, kok := v.len.derived_expr.(^ast.Ident); kok {
+				if en, eok := info.enums[key.name]; eok && en.contiguous {
+					inner := _ty(info, v.elem, depth + 1)
+					if inner.kind == .Struct && _flat(info, inner.name) {
+						return {kind = .Enum_Array, name = inner.name, n = len(en.names), key = key.name}
+					}
+				}
+				return {}
+			}
 			e, n, ok := _fixed_array(t)
 			if ok {return {kind = .Fixed_F64 if e == "f64" else .Fixed_Int, n = n}}
 			// [N][M]f64 or [N][M]int
@@ -245,7 +269,7 @@ Signature :: struct {
 PARAM_KINDS :: bit_set[Kind]{
 	.F64, .Int, .Bool, .Enum, .String, .Slice_F64, .Slice_Int, .Slice_Bool, .Slice_String,
 	.Fixed_F64, .Fixed_Int, .Fixed2_F64, .Fixed2_Int,
-	.Slice_Slice_F64, .Slice_Slice_Int, .Flat_Struct, .Options, .Handle, .Handle_Ptr, .Frame_Ptr, .Drop,
+	.Slice_Slice_F64, .Slice_Slice_Int, .Flat_Struct, .Options, .Slice_Row, .Handle, .Handle_Ptr, .Frame_Ptr, .Drop,
 }
 RESULT_KINDS :: bit_set[Kind]{.F64, .Int, .Bool, .Enum, .Struct, .Fixed_F64, .Fixed_Int, .Slice_F64, .Slice_Int, .Handle, .Frame}
 
@@ -347,7 +371,7 @@ _reason :: proc(t: ^ast.Expr) -> string {
 		case "rawptr":
 			return "rawptr"
 		}
-		return "struct or enum with other fields"
+		return fmt.aprintf("struct or enum with other fields (%s)", v.name)
 	}
 	return "other"
 }
@@ -437,6 +461,8 @@ _need :: proc(s: ^Wrap_State, ty: Ty) {
 		}
 		for f in s.info.structs[ty.name].fields.list {_need(s, _ty(s.info, f.type))}
 		append(&s.structs, ty.name)
+	case .Enum_Array:
+		_need(s, {kind = .Struct, name = ty.name})
 	case .Slice_Row:
 		for f in s.info.structs[ty.name].fields.list {
 			fty := _ty(s.info, f.type)
@@ -444,7 +470,11 @@ _need :: proc(s: ^Wrap_State, ty: Ty) {
 		}
 	case .Options:
 		if slice.contains(s.options[:], ty.name) {return}
-		for f in s.info.structs[ty.name].fields.list {_need(s, _ty(s.info, f.type))}
+		for f in s.info.structs[ty.name].fields.list {
+			fty := _ty(s.info, f.type)
+			// an array of options structs: each element converted as options
+			if fty.kind == .Slice_Row {_need(s, {kind = .Options, name = fty.name})} else {_need(s, fty)}
+		}
 		append(&s.options, ty.name)
 	case .Handle, .Handle_Ptr:
 		if slice.contains(s.handles[:], ty.name) {return}
@@ -497,7 +527,10 @@ _wrap_package :: proc(root: string, p: Wrapped_Package, r: ^Report) -> (code: st
 		s.proc_names[pd.name] = true
 	}
 	for w in wrapped {
-		for prm in w.sig.params {_need(&s, prm.ty)}
+		for prm in w.sig.params {
+			// an array of options structs: each element converted as options
+			if prm.ty.kind == .Slice_Row {_need(&s, {kind = .Options, name = prm.ty.name})} else {_need(&s, prm.ty)}
+		}
 		for res in w.sig.results {_need(&s, res.ty)}
 	}
 	body := strings.builder_make()
@@ -637,12 +670,23 @@ _write_options :: proc(b: ^strings.Builder, s: ^Wrap_State, name: string) {
 				t = "[^]i64"
 			case .Slice_String:
 				t = "[^]cstring"
+			case .Struct:
+				t = _mirror(s, ty.name)
+			case .Slice_Struct, .Slice_Row:
+				t = fmt.aprintf("[^]%s", _mirror(s, ty.name))
+			case .Enum_Array:
+				t = fmt.aprintf("[%d]%s", ty.n, _mirror(s, ty.name))
+				idx := fmt.aprintf("indexed by %s", _c_base(s, ty.key))
+				comment = idx if comment == "" else fmt.aprintf("%s (%s)", comment, idx)
+			case .Options:
+				t = fmt.aprintf("^%s", _mirror(s, ty.name))
+				if comment == "" {comment = "NULL: the defaults"} else {comment = fmt.aprintf("%s (NULL: the defaults)", comment)}
 			}
 			fmt.sbprintf(b, "\t%s: %s,", n, t)
 			if comment != "" {fmt.sbprintf(b, " // %s", comment)}
 			strings.write_string(b, "\n")
 			#partial switch ty.kind {
-			case .Slice_F64, .Slice_Int, .Slice_String:
+			case .Slice_F64, .Slice_Int, .Slice_String, .Slice_Struct, .Slice_Row:
 				fmt.sbprintf(b, "\t%s_len: i64,\n", n)
 			}
 		}
@@ -683,10 +727,56 @@ _write_options :: proc(b: ^strings.Builder, s: ^Wrap_State, name: string) {
 				} else {
 					fmt.sbprintf(b, "\to.%s = %s_s\n", n, n)
 				}
+			case .Struct:
+				_write_flat_in(b, s, ty.name, fmt.tprintf("m.%s", n), fmt.tprintf("o.%s", n), fmt.tprintf("options.%s", n), "\t")
+			case .Slice_Struct:
+				fmt.sbprintf(b, "\t%s_s, %s_ok := _slice(m.%s, m.%s_len)\n", n, n, n, n)
+				fmt.sbprintf(b, "\tif !%s_ok {{return {{}}, \"options.%s is NULL or its length is negative\"}}\n", n, n)
+				fmt.sbprintf(b, "\to.%s = make([]%s.%s, len(%s_s), context.temp_allocator)\n", n, s.alias, ty.name, n)
+				fmt.sbprintf(b, "\tfor &e, i in %s_s {{\n", n)
+				_write_flat_in(b, s, ty.name, "e", fmt.tprintf("o.%s[i]", n), fmt.tprintf("options.%s", n), "\t\t")
+				strings.write_string(b, "\t}\n")
+			case .Slice_Row:
+				fmt.sbprintf(b, "\t%s_s, %s_ok := _slice(m.%s, m.%s_len)\n", n, n, n, n)
+				fmt.sbprintf(b, "\tif !%s_ok {{return {{}}, \"options.%s is NULL or its length is negative\"}}\n", n, n)
+				fmt.sbprintf(b, "\to.%s = make([]%s.%s, len(%s_s), context.temp_allocator)\n", n, s.alias, ty.name, n)
+				fmt.sbprintf(b, "\tfor &e, i in %s_s {{\n", n)
+				fmt.sbprintf(b, "\t\temsg: string\n\t\to.%s[i], emsg = _%s_in(&e)\n", n, strings.to_lower(_mirror(s, ty.name)))
+				fmt.sbprintf(b, "\t\tif emsg != \"\" {{return {{}}, _nested_msg(\"%s[i]\", emsg)}}\n\t}}\n", n)
+			case .Enum_Array:
+				fmt.sbprintf(b, "\tfor &e, i in m.%s {{\n", n)
+				_write_flat_in(b, s, ty.name, "e", fmt.tprintf("o.%s[%s.%s(i)]", n, s.alias, ty.key), fmt.tprintf("options.%s", n), "\t\t")
+				strings.write_string(b, "\t}\n")
+			case .Options:
+				fmt.sbprintf(b, "\t%s_o, %s_msg := _%s_in(m.%s)\n", n, n, strings.to_lower(_mirror(s, ty.name)), n)
+				fmt.sbprintf(b, "\tif %s_msg != \"\" {{return {{}}, _nested_msg(\"%s\", %s_msg)}}\n", n, n, n)
+				fmt.sbprintf(b, "\to.%s = %s_o\n", n, n)
 			}
 		}
 	}
 	strings.write_string(b, "\treturn o, \"\"\n}\n\n")
+}
+
+// the fields of a flat struct from its C mirror src into dst, enums checked
+_write_flat_in :: proc(b: ^strings.Builder, s: ^Wrap_State, name, src, dst, label, indent: string) {
+	for f in s.info.structs[name].fields.list {
+		ty := _ty(s.info, f.type)
+		for fn in f.names {
+			n := _name_of(fn)
+			#partial switch ty.kind {
+			case .F64:
+				fmt.sbprintf(b, "%s%s.%s = %s.%s\n", indent, dst, n, src, n)
+			case .Int:
+				fmt.sbprintf(b, "%s%s.%s = int(%s.%s)\n", indent, dst, n, src, n)
+			case .Bool:
+				fmt.sbprintf(b, "%s%s.%s = %s.%s != 0\n", indent, dst, n, src, n)
+			case .Enum:
+				em := _mirror(s, ty.name)
+				fmt.sbprintf(b, "%sif %s.%s < min(%s) || %s.%s > max(%s) {{return {{}}, \"%s.%s is out of range\"}}\n", indent, src, n, em, src, n, em, label, n)
+				fmt.sbprintf(b, "%s%s.%s = %s.%s(%s.%s)\n", indent, dst, n, s.alias, ty.name, src, n)
+			}
+		}
+	}
 }
 
 // does the destroy procedure's body mention .field (so the handle owns it)?
@@ -863,6 +953,8 @@ _param_decl :: proc(b: ^strings.Builder, s: ^Wrap_State, prm: Param) {
 		}
 	case .Options, .Handle, .Handle_Ptr:
 		fmt.sbprintf(b, "\t%s: ^%s,\n", n, _mirror(s, ty.name))
+	case .Slice_Row:
+		fmt.sbprintf(b, "\t%s: [^]%s,\n\t%s_len: i64,\n", n, _mirror(s, ty.name), n)
 	case .Frame_Ptr:
 		fmt.sbprintf(b, "\t%s: ^Core_Dataframe,\n", n)
 	case .Fixed_F64, .Fixed2_F64:
@@ -896,6 +988,7 @@ _c_default :: proc(s: ^Wrap_State, prm: Param) -> string {
 	}
 	if c, ok := s.info.consts[prm.default]; ok {return c.text}
 	if strings.has_suffix(prm.default, "QNAN_F64") {return "NAN"}
+	if strings.has_suffix(prm.default, "NEG_INF_F64") {return "-INFINITY"}
 	if strings.has_suffix(prm.default, "INF_F64") {return "INFINITY"}
 	return prm.default
 }
@@ -964,7 +1057,7 @@ _write_wrapper :: proc(b: ^strings.Builder, s: ^Wrap_State, pd: Proc_Decl, sig: 
 		}
 		fmt.sbprintf(b, "\tout_%s: %s,\n", res.name, t)
 	}
-	strings.write_string(b, ") -> Status {\n\tcontext = runtime.default_context()\n\truntime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()\n\t_clear_error()\n")
+	strings.write_string(b, ") -> Status {\n\tcontext = _context() // with the seed of wotan_set_seed\n\truntime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()\n\t_clear_error()\n")
 	// outputs first, so that a failure leaves handles NULL
 	for res in sig.results {
 		fmt.sbprintf(b, "\tif out_%s == nil {{return _fail(.Invalid_Argument, \"%s: out_%s is NULL\")}}\n", res.name, cfn, res.name)
@@ -998,6 +1091,13 @@ _write_wrapper :: proc(b: ^strings.Builder, s: ^Wrap_State, pd: Proc_Decl, sig: 
 				if fty.kind != .Enum {continue}
 				for fn in f.names {_enum_check(b, s, cfn, fmt.aprintf("%s_%s", n, _name_of(fn)), fty.name)}
 			}
+		case .Slice_Row:
+			fmt.sbprintf(b, "\ta_%s_c, a_%s_ok := _slice(%s, %s_len)\n", n, n, n, n)
+			fmt.sbprintf(b, "\tif !a_%s_ok {{return _fail(.Invalid_Argument, \"%s: %s is NULL or its length is negative\")}}\n", n, cfn, n)
+			fmt.sbprintf(b, "\ta_%s := make([]%s.%s, len(a_%s_c), context.temp_allocator)\n", n, s.alias, prm.ty.name, n)
+			fmt.sbprintf(b, "\tfor &e, i in a_%s_c {{\n", n)
+			fmt.sbprintf(b, "\t\temsg: string\n\t\ta_%s[i], emsg = _%s_in(&e)\n", n, strings.to_lower(_mirror(s, prm.ty.name)))
+			fmt.sbprintf(b, "\t\tif emsg != \"\" {{return _fail_in(.Invalid_Argument, \"%s\", _nested_msg(\"%s[i]\", emsg))}}\n\t}}\n", cfn, n)
 		case .Options:
 			fmt.sbprintf(b, "\ta_%s, a_%s_msg := _%s_in(%s)\n", n, n, strings.to_lower(_mirror(s, prm.ty.name)), n)
 			fmt.sbprintf(b, "\tif a_%s_msg != \"\" {{return _fail_in(.Invalid_Argument, \"%s\", a_%s_msg)}}\n", n, cfn, n)
@@ -1058,7 +1158,7 @@ _write_wrapper :: proc(b: ^strings.Builder, s: ^Wrap_State, pd: Proc_Decl, sig: 
 			fmt.sbprintf(b, "%s.%s(%s)", s.alias, prm.ty.name, n)
 		case .String:
 			fmt.sbprintf(b, "string(%s)", n)
-		case .Slice_F64, .Slice_Bool, .Slice_String, .Slice_Slice_F64, .Slice_Slice_Int, .Options, .Fixed_F64, .Fixed_Int, .Fixed2_F64, .Fixed2_Int:
+		case .Slice_F64, .Slice_Bool, .Slice_String, .Slice_Slice_F64, .Slice_Slice_Int, .Options, .Slice_Row, .Fixed_F64, .Fixed_Int, .Fixed2_F64, .Fixed2_Int:
 			fmt.sbprintf(b, "a_%s", n)
 		case .Slice_Int:
 			fmt.sbprintf(b, "transmute([]int)a_%s", n)

@@ -169,11 +169,15 @@ capi_test :: proc(allocator: mem.Allocator) {
 	{
 		o: c.Bayes_Glm_Options
 		c.wotan_bayes_glm_options_init(&o)
-		o.seed = 42
-		o.draws = 300
-		o.warmup = 300
+		so: c.Bayes_Sample_Options
+		c.wotan_bayes_sample_options_init(&so)
+		so.draws = 300
+		so.warmup = 300
+		o.sample = &so
 		fit: ^c.Bayes_Bayes_Glm
+		c.wotan_set_seed(42)
 		s := c.wotan_bayes_glm(&temp[0], &fail[0], 23, 1, .Binomial, &o, &fit)
+		c.wotan_set_seed(0)
 		state := rand.create(42)
 		ref: by.Bayes_Glm
 		ok: bool
@@ -233,10 +237,11 @@ capi_test :: proc(allocator: mem.Allocator) {
 		o: c.Bayes_Sample_Options
 		c.wotan_bayes_sample_options_init(&o)
 		o.has_gradient = 1
-		o.seed = 7
 		o.draws = 500
 		h: ^c.Bayes_Sample_Result
+		c.wotan_set_seed(7)
 		s := c.wotan_bayes_sample(logp_c, &rho, 2, &o, &h)
+		c.wotan_set_seed(0)
 		state := rand.create(7)
 		ref: by.Sample_Result
 		ok: bool
@@ -267,6 +272,56 @@ capi_test :: proc(allocator: mem.Allocator) {
 		bad := c.Bayes_Sample_Options{}
 		s3 := c.wotan_bayes_sample(logp_c, &rho, 2, &bad, &h)
 		expect(&passed, &total, s2 == .Ok && ch == 4 && nd == 1000 && s3 == .Invalid_Argument && h == nil, "options of an older caller (struct_size 8) get the defaults (4 chains x 1000 draws); struct_size 0 is refused")
+	}
+
+	// 6. nested options: a dynamic linear model whose options hold the sampler's options
+	{
+		spec: c.Bayes_Dlm_Spec
+		c.wotan_bayes_dlm_spec_init(&spec) // a local level model, default priors
+		so: c.Bayes_Sample_Options
+		c.wotan_bayes_sample_options_init(&so)
+		so.chains = 2
+		so.draws = 200
+		so.warmup = 200
+		o: c.Bayes_Dlm_Options
+		c.wotan_bayes_dlm_options_init(&o)
+		o.sample = &so
+		fit: ^c.Bayes_Dlm_Fit
+		c.wotan_set_seed(11)
+		s := c.wotan_bayes_dlm(&temp[0], 23, &spec, &o, &fit)
+		c.wotan_set_seed(0)
+		state := rand.create(11)
+		ref: by.Dlm_Fit
+		ok: bool
+		{
+			context.random_generator = rand.default_random_generator(&state)
+			opts: by.Dlm_Options
+			opts.sample.chains = 2
+			opts.sample.draws = 200
+			opts.sample.warmup = 200
+			ref, ok = by.dlm(temp, {}, opts)
+		}
+		defer by.dlm_destroy(&ref)
+		same := s == .Ok && ok
+		if same {
+			n, m: i64
+			sd := c.wotan_bayes_dlm_fit_get_sd(fit, &n)
+			lv := c.wotan_bayes_dlm_fit_get_level(fit, &m)
+			same = int(n) == len(ref.sd) && int(m) == len(ref.level)
+			for v, i in ref.sd {if !same {break}; same = sd[i] == v}
+			for v, i in ref.level {if !same {break}; same = lv[i] == v}
+		}
+		c.wotan_bayes_dlm_fit_free(fit)
+		so.metric = c.Bayes_Metric(9)
+		fit = nil
+		s2 := c.wotan_bayes_dlm(&temp[0], 23, &spec, &o, &fit)
+		m2 := last_error()
+		expect(
+			&passed,
+			&total,
+			same && s2 == .Invalid_Argument && fit == nil && strings.contains(m2, "options.sample.metric is out of range"),
+			"dlm (local level, Challenger temperatures) with sample options nested in its options, seed 11: sd and level draws of by.dlm; a bad nested field names its path",
+		)
 	}
 
 	// 7. finance and analytics: generated wrappers give the direct calls' results; input checks
