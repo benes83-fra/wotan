@@ -4,7 +4,7 @@
 package capi
 
 import "base:runtime"
-import w_bayes "../bayes"
+import w_bayes "../wotan/bayes"
 
 Bayes_Coef_Prior_Kind :: enum i32 {
 	Default,
@@ -245,6 +245,20 @@ _bayes_chain_summary :: proc "contextless" (v: w_bayes.Chain_Summary) -> (r: Bay
 	r.ess_bulk = v.ess_bulk
 	r.ess_tail = v.ess_tail
 	r.rhat = v.rhat
+	return
+}
+
+Bayes_Bridge_Result :: struct {
+	log_evidence: f64, // log p(y) = log ∫ p(y | θ) p(θ) dθ
+	rel_error: f64, // approximate relative error of the evidence (not the log), Frühwirth-Schnatter 2004
+	iterations: i64, // of the fixed-point iteration
+}
+
+@(private)
+_bayes_bridge_result :: proc "contextless" (v: w_bayes.Bridge_Result) -> (r: Bayes_Bridge_Result) {
+	r.log_evidence = v.log_evidence
+	r.rel_error = v.rel_error
+	r.iterations = i64(v.iterations)
 	return
 }
 
@@ -3495,6 +3509,55 @@ wotan_bayes_gp_fit_get_summary :: proc "c" (h: ^Bayes_Gp_Fit, i: i64, out: ^Baye
 	return .Ok
 }
 
+// A handle: read it with the wotan_bayes_laplace_result_get_... functions, free it with wotan_bayes_laplace_result_free.
+Bayes_Laplace_Result :: struct {
+	value: w_bayes.Laplace_Result,
+}
+
+// Frees the handle (NULL is ignored).
+@(export, link_name = "wotan_bayes_laplace_result_free")
+wotan_bayes_laplace_result_free :: proc "c" (h: ^Bayes_Laplace_Result) {
+	if h == nil {return}
+	context = runtime.default_context()
+	w_bayes.laplace_destroy(&h.value)
+	free(h)
+}
+
+@(export, link_name = "wotan_bayes_laplace_result_get_mode")
+wotan_bayes_laplace_result_get_mode :: proc "c" (h: ^Bayes_Laplace_Result, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.mode))}
+	return ([^]f64)(raw_data(h.value.mode))
+}
+
+// dim x dim, row-major: the inverse negative Hessian at the mode
+@(export, link_name = "wotan_bayes_laplace_result_get_cov")
+wotan_bayes_laplace_result_get_cov :: proc "c" (h: ^Bayes_Laplace_Result, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.cov))}
+	return ([^]f64)(raw_data(h.value.cov))
+}
+
+// at the mode
+@(export, link_name = "wotan_bayes_laplace_result_get_log_density")
+wotan_bayes_laplace_result_get_log_density :: proc "c" (h: ^Bayes_Laplace_Result, ) -> f64 {
+	if h == nil {return 0}
+	return h.value.log_density
+}
+
+// log_density + dim/2 log 2π + 1/2 log |cov|
+@(export, link_name = "wotan_bayes_laplace_result_get_log_evidence")
+wotan_bayes_laplace_result_get_log_evidence :: proc "c" (h: ^Bayes_Laplace_Result, ) -> f64 {
+	if h == nil {return 0}
+	return h.value.log_evidence
+}
+
 // The posterior of the linear model. mean, precision, factor, scale and
 // coefficients.scale are owned (coefficients.loc views mean); free with
 // linear_posterior_destroy. It has the form of the prior:
@@ -4773,6 +4836,45 @@ wotan_bayes_glm_new_data_get_aux_x :: proc "c" (h: ^Bayes_Glm_New_Data, out_len:
 	return ([^]f64)(raw_data(h.value.aux_x))
 }
 
+// The statistic of the data, its draws over the replicated data sets and
+// the posterior predictive p-value P(T(y_rep) ≥ T(y)). Free with
+// ppc_destroy.
+// A handle: read it with the wotan_bayes_ppc_result_get_... functions, free it with wotan_bayes_ppc_result_free.
+Bayes_Ppc_Result :: struct {
+	value: w_bayes.Ppc_Result,
+}
+
+// Frees the handle (NULL is ignored).
+@(export, link_name = "wotan_bayes_ppc_result_free")
+wotan_bayes_ppc_result_free :: proc "c" (h: ^Bayes_Ppc_Result) {
+	if h == nil {return}
+	context = runtime.default_context()
+	w_bayes.ppc_destroy(&h.value)
+	free(h)
+}
+
+@(export, link_name = "wotan_bayes_ppc_result_get_observed")
+wotan_bayes_ppc_result_get_observed :: proc "c" (h: ^Bayes_Ppc_Result, ) -> f64 {
+	if h == nil {return 0}
+	return h.value.observed
+}
+
+@(export, link_name = "wotan_bayes_ppc_result_get_replicated")
+wotan_bayes_ppc_result_get_replicated :: proc "c" (h: ^Bayes_Ppc_Result, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.replicated))}
+	return ([^]f64)(raw_data(h.value.replicated))
+}
+
+@(export, link_name = "wotan_bayes_ppc_result_get_p_value")
+wotan_bayes_ppc_result_get_p_value :: proc "c" (h: ^Bayes_Ppc_Result, ) -> f64 {
+	if h == nil {return 0}
+	return h.value.p_value
+}
+
 // A handle: read it with the wotan_bayes_param_layout_result_get_... functions, free it with wotan_bayes_param_layout_result_free.
 Bayes_Param_Layout_Result :: struct {
 	value: w_bayes.Param_Layout,
@@ -4798,6 +4900,130 @@ wotan_bayes_param_layout_result_get_dim :: proc "c" (h: ^Bayes_Param_Layout_Resu
 wotan_bayes_param_layout_result_get_n_values :: proc "c" (h: ^Bayes_Param_Layout_Result, ) -> i64 {
 	if h == nil {return 0}
 	return i64(h.value.n_values)
+}
+
+// The approximation and its draws. Free with vi_destroy.
+// A handle: read it with the wotan_bayes_vi_result_get_... functions, free it with wotan_bayes_vi_result_free.
+Bayes_Vi_Result :: struct {
+	value: w_bayes.Vi_Result,
+}
+
+// Frees the handle (NULL is ignored).
+@(export, link_name = "wotan_bayes_vi_result_free")
+wotan_bayes_vi_result_free :: proc "c" (h: ^Bayes_Vi_Result) {
+	if h == nil {return}
+	context = runtime.default_context()
+	w_bayes.vi_destroy(&h.value)
+	free(h)
+}
+
+@(export, link_name = "wotan_bayes_vi_result_get_method")
+wotan_bayes_vi_result_get_method :: proc "c" (h: ^Bayes_Vi_Result, ) -> Bayes_Vi_Method {
+	if h == nil {return {}}
+	return Bayes_Vi_Method(h.value.method)
+}
+
+@(export, link_name = "wotan_bayes_vi_result_get_dim")
+wotan_bayes_vi_result_get_dim :: proc "c" (h: ^Bayes_Vi_Result, ) -> i64 {
+	if h == nil {return 0}
+	return i64(h.value.dim)
+}
+
+// of the normal (Pathfinder: of the path with the highest ELBO)
+@(export, link_name = "wotan_bayes_vi_result_get_mean")
+wotan_bayes_vi_result_get_mean :: proc "c" (h: ^Bayes_Vi_Result, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.mean))}
+	return ([^]f64)(raw_data(h.value.mean))
+}
+
+// dim x dim, row-major
+@(export, link_name = "wotan_bayes_vi_result_get_cov")
+wotan_bayes_vi_result_get_cov :: proc "c" (h: ^Bayes_Vi_Result, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.cov))}
+	return ([^]f64)(raw_data(h.value.cov))
+}
+
+// ADVI: mean of log p - log q over the draws; Pathfinder: the best path's estimate
+@(export, link_name = "wotan_bayes_vi_result_get_elbo")
+wotan_bayes_vi_result_get_elbo :: proc "c" (h: ^Bayes_Vi_Result, ) -> f64 {
+	if h == nil {return 0}
+	return h.value.elbo
+}
+
+// the approximation's log density at each draw (Pathfinder: of the path that drew it)
+@(export, link_name = "wotan_bayes_vi_result_get_log_q")
+wotan_bayes_vi_result_get_log_q :: proc "c" (h: ^Bayes_Vi_Result, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.log_q))}
+	return ([^]f64)(raw_data(h.value.log_q))
+}
+
+// PSIS k̂ of log p - log q (Pathfinder: over the pooled draws before resampling)
+@(export, link_name = "wotan_bayes_vi_result_get_k_hat")
+wotan_bayes_vi_result_get_k_hat :: proc "c" (h: ^Bayes_Vi_Result, ) -> f64 {
+	if h == nil {return 0}
+	return h.value.k_hat
+}
+
+// ADVI: the scaled gradient (deterministic) or relative ELBO change (stochastic) test passed; Pathfinder: every path's L-BFGS stopped before its iteration limit
+@(export, link_name = "wotan_bayes_vi_result_get_converged")
+wotan_bayes_vi_result_get_converged :: proc "c" (h: ^Bayes_Vi_Result, ) -> i32 {
+	if h == nil {return 0}
+	return 1 if h.value.converged else 0
+}
+
+// L-BFGS iterations (summed over paths) or gradient steps
+@(export, link_name = "wotan_bayes_vi_result_get_iterations")
+wotan_bayes_vi_result_get_iterations :: proc "c" (h: ^Bayes_Vi_Result, ) -> i64 {
+	if h == nil {return 0}
+	return i64(h.value.iterations)
+}
+
+// calls of the log density, with or without gradient
+@(export, link_name = "wotan_bayes_vi_result_get_evaluations")
+wotan_bayes_vi_result_get_evaluations :: proc "c" (h: ^Bayes_Vi_Result, ) -> i64 {
+	if h == nil {return 0}
+	return i64(h.value.evaluations)
+}
+
+// stochastic ADVI: the step size used
+@(export, link_name = "wotan_bayes_vi_result_get_eta")
+wotan_bayes_vi_result_get_eta :: proc "c" (h: ^Bayes_Vi_Result, ) -> f64 {
+	if h == nil {return 0}
+	return h.value.eta
+}
+
+// Pathfinder: per path, -Inf where the path failed
+@(export, link_name = "wotan_bayes_vi_result_get_path_elbo")
+wotan_bayes_vi_result_get_path_elbo :: proc "c" (h: ^Bayes_Vi_Result, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.path_elbo))}
+	return ([^]f64)(raw_data(h.value.path_elbo))
+}
+
+// Pathfinder: the L-BFGS iteration of each path's best normal
+@(export, link_name = "wotan_bayes_vi_result_get_path_iteration")
+wotan_bayes_vi_result_get_path_iteration :: proc "c" (h: ^Bayes_Vi_Result, out_len: ^i64) -> [^]i64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.path_iteration))}
+	return ([^]i64)(raw_data(h.value.path_iteration))
 }
 
 // The normal N(x + H g, H) at an L-BFGS iterate x with gradient g of the log
@@ -4920,6 +5146,38 @@ wotan_bayes_lbfgs_normal_result_get_qraux :: proc "c" (h: ^Bayes_Lbfgs_Normal_Re
 	}
 	if out_len != nil {out_len^ = i64(len(h.value.qraux))}
 	return ([^]f64)(raw_data(h.value.qraux))
+}
+
+// The C form of bayes.Log_Density. It may be called from several threads at once when the procedure runs in parallel.
+Bayes_Log_Density :: #type proc "c" (x: [^]f64, x_len: i64, grad: [^]f64, grad_len: i64, data: rawptr) -> f64
+
+@(private)
+_Bayes_Log_Density_Ctx :: struct {
+	fn:        Bayes_Log_Density,
+	user_data: rawptr,
+}
+
+@(private)
+_bayes_log_density_tramp :: proc(x: []f64, grad: []f64, data: rawptr) -> f64 {
+	ctx := (^_Bayes_Log_Density_Ctx)(data)
+	return ctx.fn(raw_data(x), i64(len(x)), raw_data(grad), i64(len(grad)), ctx.user_data)
+}
+
+// A statistic of a data set, for ppc_stat; data is passed through.
+//
+// The C form of bayes.Ppc_Stat. It may be called from several threads at once when the procedure runs in parallel.
+Bayes_Ppc_Stat_Result :: #type proc "c" (y: [^]f64, y_len: i64, data: rawptr) -> f64
+
+@(private)
+_Bayes_Ppc_Stat_Result_Ctx :: struct {
+	fn:        Bayes_Ppc_Stat_Result,
+	user_data: rawptr,
+}
+
+@(private)
+_bayes_ppc_stat_result_tramp :: proc(y: []f64, data: rawptr) -> f64 {
+	ctx := (^_Bayes_Ppc_Stat_Result_Ctx)(data)
+	return ctx.fn(raw_data(y), i64(len(y)), ctx.user_data)
 }
 
 // The model of y. ok = false for p, q or d negative, values not finite, a
@@ -5234,6 +5492,42 @@ wotan_bayes_bma_predict :: proc "c" (
 	res_mean, res_sd := w_bayes.bma_predict(r = r.value, x_new = a_x_new)
 	out_mean^ = res_mean
 	out_sd^ = res_sd
+	return .Ok
+}
+
+// The log evidence from posterior draws, row-major draw by draw, `chains`
+// chains one after another (as Sample_Result.samples). The first half of
+// every chain fits a normal proposal (mean and covariance); the second
+// half, with as many draws from the proposal, enters the iterative bridge
+// estimate, in which the posterior draws count by their effective sample
+// size (the median over coordinates of ess_mean). The proposal draws come
+// from context.random_generator. The log density is called serially, with
+// grad = nil. False for fewer than 4 draws per chain or dim + 2 draws per
+// fitting half, draws not finite, a singular covariance, or a log density
+// that is NaN or +Inf at a draw.
+//
+// Wraps bayes.bridge_sampling. Defaults in Odin: chains = 1.
+@(export, link_name = "wotan_bayes_bridge_sampling")
+wotan_bayes_bridge_sampling :: proc "c" (
+	f: Bayes_Log_Density,
+	data: rawptr,
+	draws: [^]f64,
+	draws_len: i64,
+	dim: i64,
+	chains: i64,
+	out_res: ^Bayes_Bridge_Result,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_res == nil {return _fail(.Invalid_Argument, "wotan_bayes_bridge_sampling: out_res is NULL")}
+	if f == nil {return _fail(.Invalid_Argument, "wotan_bayes_bridge_sampling: f is NULL")}
+	a_f := _Bayes_Log_Density_Ctx{f, data}
+	a_draws, a_draws_ok := _slice(draws, draws_len)
+	if !a_draws_ok {return _fail(.Invalid_Argument, "wotan_bayes_bridge_sampling: draws is NULL or its length is negative")}
+	res_res, res_ok := w_bayes.bridge_sampling(f = _bayes_log_density_tramp, data = &a_f, draws = a_draws, dim = int(dim), chains = int(chains))
+	if !res_ok {return _fail(.Failed, "wotan_bayes_bridge_sampling: the input is not valid for bayes.bridge_sampling")}
+	out_res^ = _bayes_bridge_result(res_res)
 	return .Ok
 }
 
@@ -6785,6 +7079,36 @@ wotan_bayes_gp_predict_draws :: proc "c" (
 	return .Ok
 }
 
+// The Laplace approximation of the distribution with log density f from
+// init (nil = zeros). ok = false when the log density is not finite at
+// init, or the Hessian at the optimum is not negative definite (no mode).
+//
+// Wraps bayes.laplace. Defaults in Odin: has_gradient = 0.
+@(export, link_name = "wotan_bayes_laplace")
+wotan_bayes_laplace :: proc "c" (
+	f: Bayes_Log_Density,
+	data: rawptr,
+	dim: i64,
+	init: [^]f64,
+	init_len: i64,
+	has_gradient: i32,
+	out_res: ^^Bayes_Laplace_Result,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_res == nil {return _fail(.Invalid_Argument, "wotan_bayes_laplace: out_res is NULL")}
+	out_res^ = nil
+	if f == nil {return _fail(.Invalid_Argument, "wotan_bayes_laplace: f is NULL")}
+	a_f := _Bayes_Log_Density_Ctx{f, data}
+	a_init, a_init_ok := _slice(init, init_len)
+	if !a_init_ok {return _fail(.Invalid_Argument, "wotan_bayes_laplace: init is NULL or its length is negative")}
+	res_res, res_ok := w_bayes.laplace(f = _bayes_log_density_tramp, data = &a_f, dim = int(dim), init = a_init, has_gradient = has_gradient != 0)
+	if !res_ok {return _fail(.Failed, "wotan_bayes_laplace: the input is not valid for bayes.laplace")}
+	out_res^ = new_clone(Bayes_Laplace_Result{res_res})
+	return .Ok
+}
+
 // The posterior from the n x k design x (row-major) and y (n = len(y)). The
 // mean and scale come from a QR factorization of x stacked on the prior's
 // Cholesky factor, so the reference prior is as accurate as least squares.
@@ -7874,6 +8198,39 @@ wotan_bayes_bayes_glm_replicate :: proc "c" (
 	return .Ok
 }
 
+// The posterior (or prior) predictive check of statistic stat: its value on
+// the data y (n values) against its values on every replicated data set of
+// y_rep (S x n, row-major). ok = false for sizes that do not match or a NaN
+// statistic.
+//
+// Wraps bayes.ppc_stat. Defaults in Odin: data = nil.
+@(export, link_name = "wotan_bayes_ppc_stat")
+wotan_bayes_ppc_stat :: proc "c" (
+	y: [^]f64,
+	y_len: i64,
+	y_rep: [^]f64,
+	y_rep_len: i64,
+	stat: Bayes_Ppc_Stat_Result,
+	data: rawptr,
+	out_res: ^^Bayes_Ppc_Result,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_res == nil {return _fail(.Invalid_Argument, "wotan_bayes_ppc_stat: out_res is NULL")}
+	out_res^ = nil
+	a_y, a_y_ok := _slice(y, y_len)
+	if !a_y_ok {return _fail(.Invalid_Argument, "wotan_bayes_ppc_stat: y is NULL or its length is negative")}
+	a_y_rep, a_y_rep_ok := _slice(y_rep, y_rep_len)
+	if !a_y_rep_ok {return _fail(.Invalid_Argument, "wotan_bayes_ppc_stat: y_rep is NULL or its length is negative")}
+	if stat == nil {return _fail(.Invalid_Argument, "wotan_bayes_ppc_stat: stat is NULL")}
+	a_stat := _Bayes_Ppc_Stat_Result_Ctx{stat, data}
+	res_res, res_ok := w_bayes.ppc_stat(y = a_y, y_rep = a_y_rep, stat = _bayes_ppc_stat_result_tramp, data = &a_stat)
+	if !res_ok {return _fail(.Failed, "wotan_bayes_ppc_stat: the input is not valid for bayes.ppc_stat")}
+	out_res^ = new_clone(Bayes_Ppc_Result{res_res})
+	return .Ok
+}
+
 // The leave-one-out probability integral transform: for every observation,
 // P(y_rep_i ≤ y_i) under its leave-one-out predictive distribution, from
 // the replicated data y_rep and the pointwise log likelihood log_lik (both
@@ -8101,6 +8458,37 @@ wotan_bayes_params_draws :: proc "c" (
 	if r == nil {return _fail(.Invalid_Argument, "wotan_bayes_params_draws: r is NULL")}
 	res_result := w_bayes.params_draws(l = l.value, r = r.value)
 	out_result^ = new_clone(Bayes_Sample_Result{res_result})
+	return .Ok
+}
+
+// The normal approximation of the distribution with log density f (up to a
+// constant) over dim coordinates, and draws from it. ok = false for dim < 1,
+// an init, inits or base_draws of the wrong length, a negative
+// init_radius, a log density that is not finite at the start, or when no
+// Pathfinder path succeeds / the ADVI optimization fails (stochastic: no
+// step size raises the ELBO).
+//
+// Wraps bayes.variational. options NULL = defaults.
+@(export, link_name = "wotan_bayes_variational")
+wotan_bayes_variational :: proc "c" (
+	f: Bayes_Log_Density,
+	data: rawptr,
+	dim: i64,
+	options: ^Bayes_Vi_Options,
+	out_res: ^^Bayes_Vi_Result,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_res == nil {return _fail(.Invalid_Argument, "wotan_bayes_variational: out_res is NULL")}
+	out_res^ = nil
+	if f == nil {return _fail(.Invalid_Argument, "wotan_bayes_variational: f is NULL")}
+	a_f := _Bayes_Log_Density_Ctx{f, data}
+	a_options, a_options_msg := _bayes_vi_options_in(options)
+	if a_options_msg != "" {return _fail_in(.Invalid_Argument, "wotan_bayes_variational", a_options_msg)}
+	res_res, res_ok := w_bayes.variational(f = _bayes_log_density_tramp, data = &a_f, dim = int(dim), options = a_options)
+	if !res_ok {return _fail(.Failed, "wotan_bayes_variational: the input is not valid for bayes.variational")}
+	out_res^ = new_clone(Bayes_Vi_Result{res_res})
 	return .Ok
 }
 

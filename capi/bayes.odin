@@ -1,32 +1,17 @@
 package capi
 
 import "base:runtime"
-import bay "../bayes"
+import bay "../wotan/bayes"
 
 // ---------------------------------------------------------------------------
 // MCMC on a log density written in the calling language
 // ---------------------------------------------------------------------------
 
-// The log density (up to a constant) at x[0 .. dim-1]. With has_gradient
-// set, write the gradient into grad when grad is not NULL; grad is NULL when
-// only the value is needed. It is called from several threads at once (one
-// per chain) unless serial is set.
-Bayes_Log_Density :: #type proc "c" (x: [^]f64, grad: [^]f64, dim: i64, user: rawptr) -> f64
-
-@(private = "file")
-_Callback :: struct {
-	f:    Bayes_Log_Density,
-	user: rawptr,
-}
-
-@(private = "file")
-_trampoline :: proc(x: []f64, grad: []f64, data: rawptr) -> f64 {
-	cb := (^_Callback)(data)
-	return cb.f(raw_data(x), raw_data(grad), i64(len(x)), cb.user)
-}
-
-// Draws from the distribution with log density f over dim coordinates; user
-// is passed to f. options NULL = defaults (NUTS, 4 chains of 1000 draws after
+// Draws from the distribution with log density f (wotan_bayes_log_density,
+// generated) over dim coordinates; user is passed to f. With has_gradient
+// set, f writes the gradient into grad when grad_len > 0; grad is NULL when
+// only the value is needed. f is called from several threads at once (one per
+// chain) unless serial is set. options NULL = defaults (NUTS, 4 chains of 1000 draws after
 // 1000 warmup iterations); seed with wotan_set_seed. Free the result with
 // wotan_bayes_sample_result_free.
 @(export, link_name = "wotan_bayes_sample")
@@ -48,10 +33,10 @@ wotan_bayes_sample :: proc "c" (
 	if so.sampler == .SMC {
 		return _fail(.Invalid_Argument, "wotan_bayes_sample: SMC needs the prior and the likelihood apart; it is not for a log density")
 	}
-	cb := _Callback{f, user}
+	cb := _Bayes_Log_Density_Ctx{f, user}
 	res := new(Bayes_Sample_Result)
 	ok: bool
-	res.value, ok = bay.sample(_trampoline, &cb, int(dim), so)
+	res.value, ok = bay.sample(_bayes_log_density_tramp, &cb, int(dim), so)
 	if !ok {
 		free(res)
 		return _fail(.Failed, "wotan_bayes_sample: invalid options, or no chain found a finite starting point")

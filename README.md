@@ -135,7 +135,7 @@ Wotan is a library for data analysis, statistics and quantitative finance in Odi
 - PNG charts: line, multi-line, scatter, histogram, Q-Q, bar and heatmap
 
 **Other languages** (`capi`)
-- A shared library with a C interface and one header, `wotan.h`, for C, C++, Python, Rust, Java and any other language that can call C: procedures of `stats` (650), `finance` (176), `analytics` (68) and `bayes` (121) generated from their Odin source (fitted models as handles), DataFrames with their CSV and Parquet files, Bayesian GLMs, MCMC on a log density written in the calling language ([C interface guide](docs/capi_guide.md))
+- A shared library with a C interface and one header, `wotan.h`, for C, C++, Python, Rust, Java and any other language that can call C: procedures of `stats` (654), `finance` (192), `analytics` (82), `bayes` (125), `linalg` (61) and `optimize` (35) generated from their Odin source (fitted models as handles, callbacks as function pointers), DataFrames with their CSV and Parquet files, Bayesian GLMs, MCMC and optimization of functions written in the calling language ([C interface guide](docs/capi_guide.md))
 
 ## Getting started
 
@@ -183,13 +183,13 @@ import net   "wotan/net"
 
 ### Using Wotan from other languages
 
-The `wotan/capi` package builds Wotan as a shared library with a C interface:
+The `capi` package builds Wotan as a shared library with a C interface:
 
 ```sh
-odin build wotan/capi -build-mode:dll -o:speed -linker:lld -out:wotan.dll
+odin build capi -build-mode:dll -o:speed -linker:lld -out:wotan.dll
 ```
 
-Include [`wotan/capi/wotan.h`](wotan/capi/wotan.h) and link against `wotan.lib` (or `wotan.so` / `wotan.dylib`). Python reaches it through `ctypes`, Rust through `extern "C"`, Java through the Foreign Function & Memory API. The [C interface guide](docs/capi_guide.md) has an example for each, and explains the conventions: arrays, status codes, handles, options structs and log densities written in your own language. So far the library has been built and tested on Windows only.
+Include [`capi/wotan.h`](capi/wotan.h) and link against `wotan.lib` (or `wotan.so` / `wotan.dylib`). Python reaches it through `ctypes`, Rust through `extern "C"`, Java through the Foreign Function & Memory API. The [C interface guide](docs/capi_guide.md) has an example for each, and explains the conventions: arrays, status codes, handles, options structs and callbacks written in your own language. So far the library has been built and tested on Windows only.
 
 ## Examples
 
@@ -367,7 +367,6 @@ wotan/
 ├── ml_finance/         ML methods for finance
 ├── behavioral_finance/ prospect theory, anchoring, behavioural portfolios
 ├── net/                HTTP via libcurl, Yahoo Finance, CBOE
-├── capi/               C interface: shared library and wotan.h for other languages
 ├── plot/               PNG chart rendering
 ├── data/               dataset loaders (MNIST)
 ├── util/               shared worker pool for parallel loops
@@ -375,6 +374,7 @@ wotan/
 examples/               end-to-end example programs (output in examples/*/output/)
 tests/                  runnable examples and regression tests
 gpu_tests/              GPU test suite (separate program)
+capi/                   C interface: shared library and wotan.h for other languages
 tools/                  capi_gen, the generator of the C interface
 scripts/                scripts to download MNIST and convert Hugging Face models (FinBERT, DistilGPT-2)
 data/                   MNIST and stored SPY prices and options

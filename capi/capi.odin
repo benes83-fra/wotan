@@ -4,7 +4,7 @@ package capi
 // and any other language with a C foreign function interface can call. Build
 // it with
 //
-//     odin build wotan/capi -build-mode:dll -o:speed -linker:lld -out:wotan.dll
+//     odin build capi -build-mode:dll -o:speed -linker:lld -out:wotan.dll
 //
 // (wotan.so on Linux, wotan.dylib on macOS), which also writes the import
 // library wotan.lib on Windows. On Windows use lld: the default linker
@@ -34,8 +34,10 @@ package capi
 import "base:runtime"
 import "core:math/rand"
 import "core:mem"
+import "core:slice"
 import "core:strings"
-import "../util"
+import la "../wotan/linalg"
+import "../wotan/util"
 
 #assert(size_of(int) == 8, "the C interface assumes a 64-bit target")
 
@@ -228,6 +230,42 @@ wotan_array_f64_free :: proc "c" (h: ^Array_F64) {
 	context = runtime.default_context()
 	delete(h.data)
 	free(h)
+}
+
+// A matrix a function returned: read it with wotan_matrix_f64_data, free it
+// with wotan_matrix_f64_free.
+Matrix_F64 :: struct {
+	value: la.Matrix(f64),
+}
+
+// The values in row-major order, with the numbers of rows and columns;
+// borrowed until the matrix is freed.
+@(export, link_name = "wotan_matrix_f64_data")
+wotan_matrix_f64_data :: proc "c" (h: ^Matrix_F64, out_rows: ^i64, out_cols: ^i64) -> [^]f64 {
+	if out_rows != nil {out_rows^ = 0 if h == nil else i64(h.value.rows)}
+	if out_cols != nil {out_cols^ = 0 if h == nil else i64(h.value.cols)}
+	if h == nil {return nil}
+	return raw_data(h.value.data)
+}
+
+// Frees the matrix (NULL is ignored).
+@(export, link_name = "wotan_matrix_f64_free")
+wotan_matrix_f64_free :: proc "c" (h: ^Matrix_F64) {
+	if h == nil {return}
+	context = runtime.default_context()
+	la.matrix_free(&h.value)
+	free(h)
+}
+
+// a row-major matrix from a pointer and its dimensions: a copy in the temp
+// allocator (the procedure may overwrite it), or with view the caller's
+// memory (a matrix the procedure writes for the caller)
+@(private)
+_matrix :: proc(p: [^]f64, rows, cols: i64, view := false) -> (m: la.Matrix(f64), ok: bool) {
+	if rows < 0 || cols < 0 || (rows > 0 && cols > max(i64) / rows) || (p == nil && rows * cols > 0) {return}
+	data := p[:rows * cols]
+	if !view {data = slice.clone(data, context.temp_allocator)}
+	return {rows = int(rows), cols = int(cols), data = data, allocator = context.temp_allocator}, true
 }
 
 // An array of 64-bit integers a function returned: read it with

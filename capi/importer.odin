@@ -1,8 +1,8 @@
 package capi
 
 import "base:runtime"
-import ex "../exporter"
-import io "../importer"
+import ex "../wotan/exporter"
+import io "../wotan/importer"
 
 // Reads a CSV file (comma-separated, a header row, types inferred) into a
 // new DataFrame.

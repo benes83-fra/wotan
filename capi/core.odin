@@ -1,7 +1,7 @@
 package capi
 
 import "base:runtime"
-import w "../core"
+import w "../wotan/core"
 
 // The type of a DataFrame column
 Core_Column_Type :: enum i32 {

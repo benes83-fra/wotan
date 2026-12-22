@@ -4,7 +4,7 @@
 package capi
 
 import "base:runtime"
-import w_finance "../finance"
+import w_finance "../wotan/finance"
 
 Finance_BondType :: enum i32 {
 	Fixed,
@@ -211,6 +211,42 @@ _finance_bond :: proc "contextless" (v: w_finance.Bond) -> (r: Finance_Bond) {
 	return
 }
 
+Finance_CallDate :: struct {
+	time: f64, // Time from today (in years)
+	price: f64, // Call price (usually par or par + premium)
+}
+
+@(private)
+_finance_calldate :: proc "contextless" (v: w_finance.CallDate) -> (r: Finance_CallDate) {
+	r.time = v.time
+	r.price = v.price
+	return
+}
+
+Finance_CallableBondResult :: struct {
+	price: f64, // dirty (including accrued interest)
+	clean_price: f64, // price − accrued_interest
+	accrued_interest: f64,
+	straight_bond_price: f64,
+	embedded_call_value: f64,
+	effective_duration: f64, // −∂P/∂s / P for a parallel shift s of the initial curve
+	effective_convexity: f64, // ∂²P/∂s² / P
+	call_probability: f64, // Probability of being called
+}
+
+@(private)
+_finance_callablebondresult :: proc "contextless" (v: w_finance.CallableBondResult) -> (r: Finance_CallableBondResult) {
+	r.price = v.price
+	r.clean_price = v.clean_price
+	r.accrued_interest = v.accrued_interest
+	r.straight_bond_price = v.straight_bond_price
+	r.embedded_call_value = v.embedded_call_value
+	r.effective_duration = v.effective_duration
+	r.effective_convexity = v.effective_convexity
+	r.call_probability = v.call_probability
+	return
+}
+
 Finance_CDO_Name :: struct {
 	notional: f64, // relative size in the pool
 	lambda: f64, // hazard rate
@@ -355,6 +391,42 @@ _finance_distributionmetrics :: proc "contextless" (v: w_finance.DistributionMet
 	return
 }
 
+Finance_PutDate :: struct {
+	time: f64, // Time from today (in years)
+	price: f64, // Put price (usually par or par + premium)
+}
+
+@(private)
+_finance_putdate :: proc "contextless" (v: w_finance.PutDate) -> (r: Finance_PutDate) {
+	r.time = v.time
+	r.price = v.price
+	return
+}
+
+Finance_PuttableBondResult :: struct {
+	price: f64, // dirty (including accrued interest)
+	clean_price: f64, // price − accrued_interest
+	accrued_interest: f64,
+	straight_bond_price: f64,
+	embedded_put_value: f64, // Puttable bonds are worth MORE than straight bonds
+	effective_duration: f64, // −∂P/∂s / P for a parallel shift s of the initial curve
+	effective_convexity: f64, // ∂²P/∂s² / P
+	put_probability: f64, // Probability of being put
+}
+
+@(private)
+_finance_puttablebondresult :: proc "contextless" (v: w_finance.PuttableBondResult) -> (r: Finance_PuttableBondResult) {
+	r.price = v.price
+	r.clean_price = v.clean_price
+	r.accrued_interest = v.accrued_interest
+	r.straight_bond_price = v.straight_bond_price
+	r.embedded_put_value = v.embedded_put_value
+	r.effective_duration = v.effective_duration
+	r.effective_convexity = v.effective_convexity
+	r.put_probability = v.put_probability
+	return
+}
+
 Finance_EVT_Result :: struct {
 	threshold: f64, // Threshold u (a return level, negative in the loss tail)
 	xi: f64, // Shape parameter ξ
@@ -471,80 +543,49 @@ _finance_es_backtestresult :: proc "contextless" (v: w_finance.ES_BacktestResult
 	return
 }
 
-// RiskDecomp holds the breakdown of portfolio risk into individual asset contributions.
-// Options: zero the struct and set struct_size (or call wotan_finance_riskdecomp_init); a zero field is the default.
-Finance_RiskDecomp :: struct {
+// Coupons are paid at maturity − k/coupon_frequency. Each coupon accrues from
+// the previous coupon date, the first one from the later of that date and
+// issue_time (a short first period pays a pro-rata coupon). issue_time 0 is a
+// new issue; issue_time < 0 a bond issued in the past, whose accrued interest
+// is linear in time over the coupon period in progress. Call prices are clean:
+// exercising pays the call price plus the accrued interest, and on a call date
+// that is also a coupon date the coupon is paid as well.
+// Options: zero the struct and set struct_size (or call wotan_finance_callablebond_init); a zero field is the default.
+Finance_CallableBond :: struct {
 	struct_size: i64,
-	weights: [^]f64, // The caller's weights (not copied)
-	weights_len: i64,
-	mctr: [^]f64, // Marginal contribution to risk ∂σ/∂w_i = (Σw)_i / σ
-	mctr_len: i64,
-	ctr: [^]f64, // Component contribution w_i · MCTR_i (sums to total_risk)
-	ctr_len: i64,
-	total_risk: f64, // Portfolio volatility sqrt(wᵀΣw)
+	face_value: f64,
+	coupon_rate: f64, // Annual coupon rate
+	coupon_frequency: i64, // Payments per year (e.g., 2 for semi-annual)
+	maturity: f64, // Bond maturity in years
+	call_schedule: [^]Finance_CallDate, // Call dates and prices (dates outside (0, maturity) are ignored)
+	call_schedule_len: i64,
+	issue_time: f64, // issue date in years from today (≤ 0; 0 = issued today)
 }
 
 // Sets the options to their defaults (zero) and struct_size.
-@(export, link_name = "wotan_finance_riskdecomp_init")
-wotan_finance_riskdecomp_init :: proc "c" (out: ^Finance_RiskDecomp) {
+@(export, link_name = "wotan_finance_callablebond_init")
+wotan_finance_callablebond_init :: proc "c" (out: ^Finance_CallableBond) {
 	if out == nil {return}
 	out^ = {}
-	out.struct_size = size_of(Finance_RiskDecomp)
+	out.struct_size = size_of(Finance_CallableBond)
 }
 
 @(private)
-_finance_riskdecomp_in :: proc(p: ^Finance_RiskDecomp) -> (o: w_finance.RiskDecomp, msg: string) {
-	m, ok := _read_options(p, Finance_RiskDecomp)
+_finance_callablebond_in :: proc(p: ^Finance_CallableBond) -> (o: w_finance.CallableBond, msg: string) {
+	m, ok := _read_options(p, Finance_CallableBond)
 	if !ok {return {}, "struct_size of the options is not set"}
-	weights_s, weights_ok := _slice(m.weights, m.weights_len)
-	if !weights_ok {return {}, "options.weights is NULL or its length is negative"}
-	o.weights = weights_s
-	mctr_s, mctr_ok := _slice(m.mctr, m.mctr_len)
-	if !mctr_ok {return {}, "options.mctr is NULL or its length is negative"}
-	o.mctr = mctr_s
-	ctr_s, ctr_ok := _slice(m.ctr, m.ctr_len)
-	if !ctr_ok {return {}, "options.ctr is NULL or its length is negative"}
-	o.ctr = ctr_s
-	o.total_risk = m.total_risk
-	return o, ""
-}
-
-// Options: zero the struct and set struct_size (or call wotan_finance_localvolsurface_init); a zero field is the default.
-Finance_LocalVolSurface :: struct {
-	struct_size: i64,
-	strikes: [^]f64,
-	strikes_len: i64,
-	expiries: [^]f64,
-	expiries_len: i64,
-	lv_data: [^]f64, // Flattened 2D grid: lv_data[expiry_idx * num_strikes + strike_idx]
-	lv_data_len: i64,
-	num_strikes: i64,
-	num_expiries: i64,
-}
-
-// Sets the options to their defaults (zero) and struct_size.
-@(export, link_name = "wotan_finance_localvolsurface_init")
-wotan_finance_localvolsurface_init :: proc "c" (out: ^Finance_LocalVolSurface) {
-	if out == nil {return}
-	out^ = {}
-	out.struct_size = size_of(Finance_LocalVolSurface)
-}
-
-@(private)
-_finance_localvolsurface_in :: proc(p: ^Finance_LocalVolSurface) -> (o: w_finance.LocalVolSurface, msg: string) {
-	m, ok := _read_options(p, Finance_LocalVolSurface)
-	if !ok {return {}, "struct_size of the options is not set"}
-	strikes_s, strikes_ok := _slice(m.strikes, m.strikes_len)
-	if !strikes_ok {return {}, "options.strikes is NULL or its length is negative"}
-	o.strikes = strikes_s
-	expiries_s, expiries_ok := _slice(m.expiries, m.expiries_len)
-	if !expiries_ok {return {}, "options.expiries is NULL or its length is negative"}
-	o.expiries = expiries_s
-	lv_data_s, lv_data_ok := _slice(m.lv_data, m.lv_data_len)
-	if !lv_data_ok {return {}, "options.lv_data is NULL or its length is negative"}
-	o.lv_data = lv_data_s
-	o.num_strikes = int(m.num_strikes)
-	o.num_expiries = int(m.num_expiries)
+	o.face_value = m.face_value
+	o.coupon_rate = m.coupon_rate
+	o.coupon_frequency = int(m.coupon_frequency)
+	o.maturity = m.maturity
+	call_schedule_s, call_schedule_ok := _slice(m.call_schedule, m.call_schedule_len)
+	if !call_schedule_ok {return {}, "options.call_schedule is NULL or its length is negative"}
+	o.call_schedule = make([]w_finance.CallDate, len(call_schedule_s), context.temp_allocator)
+	for &e, i in call_schedule_s {
+		o.call_schedule[i].time = e.time
+		o.call_schedule[i].price = e.price
+	}
+	o.issue_time = m.issue_time
 	return o, ""
 }
 
@@ -695,6 +736,90 @@ _finance_cdo_params_in :: proc(p: ^Finance_CDO_Params) -> (o: w_finance.CDO_Para
 	return o, ""
 }
 
+// Same schedule conventions as CallableBond; put prices are clean.
+// Options: zero the struct and set struct_size (or call wotan_finance_puttablebond_init); a zero field is the default.
+Finance_PuttableBond :: struct {
+	struct_size: i64,
+	face_value: f64,
+	coupon_rate: f64, // Annual coupon rate
+	coupon_frequency: i64, // Payments per year (e.g., 2 for semi-annual)
+	maturity: f64, // Bond maturity in years
+	put_schedule: [^]Finance_PutDate, // Put dates and prices (dates outside (0, maturity) are ignored)
+	put_schedule_len: i64,
+	issue_time: f64, // issue date in years from today (≤ 0; 0 = issued today)
+}
+
+// Sets the options to their defaults (zero) and struct_size.
+@(export, link_name = "wotan_finance_puttablebond_init")
+wotan_finance_puttablebond_init :: proc "c" (out: ^Finance_PuttableBond) {
+	if out == nil {return}
+	out^ = {}
+	out.struct_size = size_of(Finance_PuttableBond)
+}
+
+@(private)
+_finance_puttablebond_in :: proc(p: ^Finance_PuttableBond) -> (o: w_finance.PuttableBond, msg: string) {
+	m, ok := _read_options(p, Finance_PuttableBond)
+	if !ok {return {}, "struct_size of the options is not set"}
+	o.face_value = m.face_value
+	o.coupon_rate = m.coupon_rate
+	o.coupon_frequency = int(m.coupon_frequency)
+	o.maturity = m.maturity
+	put_schedule_s, put_schedule_ok := _slice(m.put_schedule, m.put_schedule_len)
+	if !put_schedule_ok {return {}, "options.put_schedule is NULL or its length is negative"}
+	o.put_schedule = make([]w_finance.PutDate, len(put_schedule_s), context.temp_allocator)
+	for &e, i in put_schedule_s {
+		o.put_schedule[i].time = e.time
+		o.put_schedule[i].price = e.price
+	}
+	o.issue_time = m.issue_time
+	return o, ""
+}
+
+// RiskDecomp holds the breakdown of portfolio risk into individual asset contributions.
+// A handle: read it with the wotan_finance_riskdecomp_get_... functions, free it with wotan_finance_riskdecomp_free.
+Finance_RiskDecomp :: struct {
+	value: w_finance.RiskDecomp,
+}
+
+// Frees the handle (NULL is ignored).
+@(export, link_name = "wotan_finance_riskdecomp_free")
+wotan_finance_riskdecomp_free :: proc "c" (h: ^Finance_RiskDecomp) {
+	if h == nil {return}
+	context = runtime.default_context()
+	w_finance.risk_decomp_free(&h.value)
+	free(h)
+}
+
+// Marginal contribution to risk ∂σ/∂w_i = (Σw)_i / σ
+@(export, link_name = "wotan_finance_riskdecomp_get_mctr")
+wotan_finance_riskdecomp_get_mctr :: proc "c" (h: ^Finance_RiskDecomp, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.mctr))}
+	return ([^]f64)(raw_data(h.value.mctr))
+}
+
+// Component contribution w_i · MCTR_i (sums to total_risk)
+@(export, link_name = "wotan_finance_riskdecomp_get_ctr")
+wotan_finance_riskdecomp_get_ctr :: proc "c" (h: ^Finance_RiskDecomp, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.ctr))}
+	return ([^]f64)(raw_data(h.value.ctr))
+}
+
+// Portfolio volatility sqrt(wᵀΣw)
+@(export, link_name = "wotan_finance_riskdecomp_get_total_risk")
+wotan_finance_riskdecomp_get_total_risk :: proc "c" (h: ^Finance_RiskDecomp, ) -> f64 {
+	if h == nil {return 0}
+	return h.value.total_risk
+}
+
 // A handle: read it with the wotan_finance_portfolio_get_... functions, free it with wotan_finance_portfolio_free.
 Finance_Portfolio :: struct {
 	value: w_finance.Portfolio,
@@ -726,6 +851,245 @@ wotan_finance_portfolio_get_current_bar :: proc "c" (h: ^Finance_Portfolio, ) ->
 wotan_finance_portfolio_get_next_order_id :: proc "c" (h: ^Finance_Portfolio, ) -> i64 {
 	if h == nil {return 0}
 	return i64(h.value.next_order_id)
+}
+
+// A handle: read it with the wotan_finance_localvolsurface_get_... functions, free it with wotan_finance_localvolsurface_free.
+Finance_LocalVolSurface :: struct {
+	value: w_finance.LocalVolSurface,
+}
+
+// Frees the handle (NULL is ignored).
+@(export, link_name = "wotan_finance_localvolsurface_free")
+wotan_finance_localvolsurface_free :: proc "c" (h: ^Finance_LocalVolSurface) {
+	if h == nil {return}
+	context = runtime.default_context()
+	w_finance.lv_surface_free(&h.value)
+	free(h)
+}
+
+@(export, link_name = "wotan_finance_localvolsurface_get_strikes")
+wotan_finance_localvolsurface_get_strikes :: proc "c" (h: ^Finance_LocalVolSurface, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.strikes))}
+	return ([^]f64)(raw_data(h.value.strikes))
+}
+
+@(export, link_name = "wotan_finance_localvolsurface_get_expiries")
+wotan_finance_localvolsurface_get_expiries :: proc "c" (h: ^Finance_LocalVolSurface, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.expiries))}
+	return ([^]f64)(raw_data(h.value.expiries))
+}
+
+// Flattened 2D grid: lv_data[expiry_idx * num_strikes + strike_idx]
+@(export, link_name = "wotan_finance_localvolsurface_get_lv_data")
+wotan_finance_localvolsurface_get_lv_data :: proc "c" (h: ^Finance_LocalVolSurface, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.lv_data))}
+	return ([^]f64)(raw_data(h.value.lv_data))
+}
+
+@(export, link_name = "wotan_finance_localvolsurface_get_num_strikes")
+wotan_finance_localvolsurface_get_num_strikes :: proc "c" (h: ^Finance_LocalVolSurface, ) -> i64 {
+	if h == nil {return 0}
+	return i64(h.value.num_strikes)
+}
+
+@(export, link_name = "wotan_finance_localvolsurface_get_num_expiries")
+wotan_finance_localvolsurface_get_num_expiries :: proc "c" (h: ^Finance_LocalVolSurface, ) -> i64 {
+	if h == nil {return 0}
+	return i64(h.value.num_expiries)
+}
+
+// ============================================================================
+// Factor Analysis Result
+// ============================================================================
+// A handle: read it with the wotan_finance_factoranalysisresult_get_... functions, free it with wotan_finance_factoranalysisresult_free.
+Finance_FactorAnalysisResult :: struct {
+	value: w_finance.FactorAnalysisResult,
+}
+
+// Frees the handle (NULL is ignored).
+@(export, link_name = "wotan_finance_factoranalysisresult_free")
+wotan_finance_factoranalysisresult_free :: proc "c" (h: ^Finance_FactorAnalysisResult) {
+	if h == nil {return}
+	context = runtime.default_context()
+	w_finance.factor_analysis_free(&h.value)
+	free(h)
+}
+
+// The number of elements of loadings.
+@(export, link_name = "wotan_finance_factoranalysisresult_count_loadings")
+wotan_finance_factoranalysisresult_count_loadings :: proc "c" (h: ^Finance_FactorAnalysisResult) -> i64 {
+	if h == nil {return 0}
+	return i64(len(h.value.loadings))
+}
+
+@(export, link_name = "wotan_finance_factoranalysisresult_get_loadings")
+wotan_finance_factoranalysisresult_get_loadings :: proc "c" (h: ^Finance_FactorAnalysisResult, i: i64, out_len: ^i64) -> [^]f64 {
+	if h == nil || i < 0 || i >= i64(len(h.value.loadings)) {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.loadings[i]))}
+	return raw_data(h.value.loadings[i])
+}
+
+@(export, link_name = "wotan_finance_factoranalysisresult_get_communalities")
+wotan_finance_factoranalysisresult_get_communalities :: proc "c" (h: ^Finance_FactorAnalysisResult, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.communalities))}
+	return ([^]f64)(raw_data(h.value.communalities))
+}
+
+@(export, link_name = "wotan_finance_factoranalysisresult_get_uniqueness")
+wotan_finance_factoranalysisresult_get_uniqueness :: proc "c" (h: ^Finance_FactorAnalysisResult, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.uniqueness))}
+	return ([^]f64)(raw_data(h.value.uniqueness))
+}
+
+@(export, link_name = "wotan_finance_factoranalysisresult_get_eigenvalues")
+wotan_finance_factoranalysisresult_get_eigenvalues :: proc "c" (h: ^Finance_FactorAnalysisResult, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.eigenvalues))}
+	return ([^]f64)(raw_data(h.value.eigenvalues))
+}
+
+@(export, link_name = "wotan_finance_factoranalysisresult_get_n_factors")
+wotan_finance_factoranalysisresult_get_n_factors :: proc "c" (h: ^Finance_FactorAnalysisResult, ) -> i64 {
+	if h == nil {return 0}
+	return i64(h.value.n_factors)
+}
+
+@(export, link_name = "wotan_finance_factoranalysisresult_get_converged")
+wotan_finance_factoranalysisresult_get_converged :: proc "c" (h: ^Finance_FactorAnalysisResult, ) -> i32 {
+	if h == nil {return 0}
+	return 1 if h.value.converged else 0
+}
+
+@(export, link_name = "wotan_finance_factoranalysisresult_get_n_iterations")
+wotan_finance_factoranalysisresult_get_n_iterations :: proc "c" (h: ^Finance_FactorAnalysisResult, ) -> i64 {
+	if h == nil {return 0}
+	return i64(h.value.n_iterations)
+}
+
+// ============================================================================
+// Risk Decomposition
+// ============================================================================
+// A handle: read it with the wotan_finance_riskdecomposition_get_... functions, free it with wotan_finance_riskdecomposition_free.
+Finance_RiskDecomposition :: struct {
+	value: w_finance.RiskDecomposition,
+}
+
+// Frees the handle (NULL is ignored).
+@(export, link_name = "wotan_finance_riskdecomposition_free")
+wotan_finance_riskdecomposition_free :: proc "c" (h: ^Finance_RiskDecomposition) {
+	if h == nil {return}
+	context = runtime.default_context()
+	w_finance.risk_decomposition_free(&h.value)
+	free(h)
+}
+
+@(export, link_name = "wotan_finance_riskdecomposition_get_factor_variance")
+wotan_finance_riskdecomposition_get_factor_variance :: proc "c" (h: ^Finance_RiskDecomposition, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.factor_variance))}
+	return ([^]f64)(raw_data(h.value.factor_variance))
+}
+
+@(export, link_name = "wotan_finance_riskdecomposition_get_idiosyncratic_var")
+wotan_finance_riskdecomposition_get_idiosyncratic_var :: proc "c" (h: ^Finance_RiskDecomposition, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.idiosyncratic_var))}
+	return ([^]f64)(raw_data(h.value.idiosyncratic_var))
+}
+
+@(export, link_name = "wotan_finance_riskdecomposition_get_total_variance")
+wotan_finance_riskdecomposition_get_total_variance :: proc "c" (h: ^Finance_RiskDecomposition, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.total_variance))}
+	return ([^]f64)(raw_data(h.value.total_variance))
+}
+
+// The number of elements of factor_exposure.
+@(export, link_name = "wotan_finance_riskdecomposition_count_factor_exposure")
+wotan_finance_riskdecomposition_count_factor_exposure :: proc "c" (h: ^Finance_RiskDecomposition) -> i64 {
+	if h == nil {return 0}
+	return i64(len(h.value.factor_exposure))
+}
+
+@(export, link_name = "wotan_finance_riskdecomposition_get_factor_exposure")
+wotan_finance_riskdecomposition_get_factor_exposure :: proc "c" (h: ^Finance_RiskDecomposition, i: i64, out_len: ^i64) -> [^]f64 {
+	if h == nil || i < 0 || i >= i64(len(h.value.factor_exposure)) {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.factor_exposure[i]))}
+	return raw_data(h.value.factor_exposure[i])
+}
+
+// Market discount curve P(0, t). user_data is passed through unchanged, so a
+// curve can be given without a global (see discount_fn_yield_curve).
+//
+// The C form of finance.Discount_Fn. It may be called from several threads at once when the procedure runs in parallel.
+Finance_Discount_Fn :: #type proc "c" (t: f64, user_data: rawptr) -> f64
+
+@(private)
+_Finance_Discount_Fn_Ctx :: struct {
+	fn:        Finance_Discount_Fn,
+	user_data: rawptr,
+}
+
+@(private)
+_finance_discount_fn_tramp :: proc(t: f64, user_data: rawptr) -> f64 {
+	ctx := (^_Finance_Discount_Fn_Ctx)(user_data)
+	return ctx.fn(t, ctx.user_data)
+}
+
+// Price of a European option of strike K at the swap's maturity (any model:
+// Black-Scholes on a smile, Heston COS, ...)
+//
+// The C form of finance.OptionPriceFn. It may be called from several threads at once when the procedure runs in parallel.
+Finance_OptionPriceFn :: #type proc "c" (K: f64, opt: Finance_OptionType, data: rawptr) -> f64
+
+@(private)
+_Finance_OptionPriceFn_Ctx :: struct {
+	fn:        Finance_OptionPriceFn,
+	user_data: rawptr,
+}
+
+@(private)
+_finance_optionpricefn_tramp :: proc(K: f64, opt: w_finance.OptionType, data: rawptr) -> f64 {
+	ctx := (^_Finance_OptionPriceFn_Ctx)(data)
+	return ctx.fn(K, Finance_OptionType(opt), ctx.user_data)
 }
 
 // Wraps finance.calibrate_hull_white.
@@ -1354,7 +1718,7 @@ wotan_finance_plot_drawdown :: proc "c" (
 
 // plot_risk_decomposition creates a bar chart of Component Contribution to Risk (CTR).
 //
-// Wraps finance.plot_risk_decomposition. decomp NULL = defaults.
+// Wraps finance.plot_risk_decomposition.
 @(export, link_name = "wotan_finance_plot_risk_decomposition")
 wotan_finance_plot_risk_decomposition :: proc "c" (
 	decomp: ^Finance_RiskDecomp,
@@ -1367,11 +1731,10 @@ wotan_finance_plot_risk_decomposition :: proc "c" (
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_plot_risk_decomposition: out_result is NULL")}
-	a_decomp, a_decomp_msg := _finance_riskdecomp_in(decomp)
-	if a_decomp_msg != "" {return _fail_in(.Invalid_Argument, "wotan_finance_plot_risk_decomposition", a_decomp_msg)}
+	if decomp == nil {return _fail(.Invalid_Argument, "wotan_finance_plot_risk_decomposition: decomp is NULL")}
 	a_asset_names, a_asset_names_ok := _strings(asset_names, asset_names_len)
 	if !a_asset_names_ok {return _fail(.Invalid_Argument, "wotan_finance_plot_risk_decomposition: asset_names is NULL or its length is negative")}
-	res_result := w_finance.plot_risk_decomposition(decomp = a_decomp, asset_names = a_asset_names, path = string(path))
+	res_result := w_finance.plot_risk_decomposition(decomp = decomp.value, asset_names = a_asset_names, path = string(path))
 	out_result^ = 1 if res_result else 0
 	return .Ok
 }
@@ -1408,6 +1771,33 @@ wotan_finance_bl_market_risk_aversion :: proc "c" (
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_bl_market_risk_aversion: out_result is NULL")}
 	res_result := w_finance.bl_market_risk_aversion(market_return = market_return, market_variance = market_variance, risk_free = risk_free)
 	out_result^ = res_result
+	return .Ok
+}
+
+// Equilibrium excess returns Π = δ Σ w_mkt
+//
+// Wraps finance.bl_implied_returns. cov: cov_rows x cov_cols values, row-major.
+@(export, link_name = "wotan_finance_bl_implied_returns")
+wotan_finance_bl_implied_returns :: proc "c" (
+	cov: [^]f64,
+	cov_rows: i64,
+	cov_cols: i64,
+	market_weights: [^]f64,
+	market_weights_len: i64,
+	risk_aversion: f64,
+	out_result: ^^Array_F64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_bl_implied_returns: out_result is NULL")}
+	out_result^ = nil
+	a_cov, a_cov_ok := _matrix(cov, cov_rows, cov_cols)
+	if !a_cov_ok {return _fail(.Invalid_Argument, "wotan_finance_bl_implied_returns: cov is NULL or its dimensions are negative")}
+	a_market_weights, a_market_weights_ok := _slice(market_weights, market_weights_len)
+	if !a_market_weights_ok {return _fail(.Invalid_Argument, "wotan_finance_bl_implied_returns: market_weights is NULL or its length is negative")}
+	res_result := w_finance.bl_implied_returns(cov = &a_cov, market_weights = a_market_weights, risk_aversion = risk_aversion)
+	out_result^ = new_clone(Array_F64{res_result})
 	return .Ok
 }
 
@@ -1945,7 +2335,7 @@ wotan_finance_mjd_mc_asian_option :: proc "c" (
 
 // Helper: Bilinear interpolation for Local Volatility
 //
-// Wraps finance.get_local_vol. lv NULL = defaults.
+// Wraps finance.get_local_vol.
 @(export, link_name = "wotan_finance_get_local_vol")
 wotan_finance_get_local_vol :: proc "c" (
 	lv: ^Finance_LocalVolSurface,
@@ -1957,11 +2347,50 @@ wotan_finance_get_local_vol :: proc "c" (
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_get_local_vol: out_result is NULL")}
-	a_lv, a_lv_msg := _finance_localvolsurface_in(lv)
-	if a_lv_msg != "" {return _fail_in(.Invalid_Argument, "wotan_finance_get_local_vol", a_lv_msg)}
-	if _lv_bad(a_lv) {return _fail(.Invalid_Argument, "wotan_finance_get_local_vol: the surface needs at least 2 strikes and 2 expiries and arrays of those sizes")}
-	res_result := w_finance.get_local_vol(lv = a_lv, S = S, t = t)
+	if lv == nil {return _fail(.Invalid_Argument, "wotan_finance_get_local_vol: lv is NULL")}
+	if _lv_bad(lv.value) {return _fail(.Invalid_Argument, "wotan_finance_get_local_vol: the surface needs at least 2 strikes and 2 expiries and arrays of those sizes")}
+	res_result := w_finance.get_local_vol(lv = lv.value, S = S, t = t)
 	out_result^ = res_result
+	return .Ok
+}
+
+// Build LV Surface from Calibrated Heston Model using Dupire's Formula.
+// Without dividends: σ²_loc(K, T) = (∂C/∂T + r·K·∂C/∂K) / (½·K²·∂²C/∂K²).
+// Put-call parity leaves the formula unchanged for puts, which are used below
+// the forward so that deep in-the-money calls do not lose the derivatives to
+// cancellation. Free the result with lv_surface_free.
+//
+// Grid: num_strikes strikes evenly from strike_lo·S_0 to strike_hi·S_0, and
+// num_expiries expiries max_expiry / num_expiries, 2·max_expiry / num_expiries,
+// …, max_expiry (the default: 21 strikes 0.6–1.4·S_0, 10 expiries 0.1–1 year).
+// The edge rows and columns copy their nearest interior neighbour, so the
+// grid should reach past the spots and times the surface is used for.
+//
+// Wraps finance.build_lv_surface_from_heston. Defaults in Odin: strike_lo = 0.6, strike_hi = 1.4, max_expiry = 1.0, num_strikes = 21, num_expiries = 10.
+@(export, link_name = "wotan_finance_build_lv_surface_from_heston")
+wotan_finance_build_lv_surface_from_heston :: proc "c" (
+	S_0: f64,
+	r: f64,
+	params_v0: f64,
+	params_kappa: f64,
+	params_theta: f64,
+	params_sigma: f64,
+	params_rho: f64,
+	strike_lo: f64,
+	strike_hi: f64,
+	max_expiry: f64,
+	num_strikes: i64,
+	num_expiries: i64,
+	out_result: ^^Finance_LocalVolSurface,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_build_lv_surface_from_heston: out_result is NULL")}
+	out_result^ = nil
+	if num_strikes < 3 || num_expiries < 3 || !(0 < strike_lo && strike_lo < strike_hi) || !(2 * max_expiry / f64(num_expiries) > 1.0 / 365) {return _fail(.Invalid_Argument, "wotan_finance_build_lv_surface_from_heston: needs at least 3 strikes and 3 expiries, 0 < strike_lo < strike_hi, and max_expiry > num_expiries / 730")}
+	res_result := w_finance.build_lv_surface_from_heston(S_0 = S_0, r = r, params = w_finance.Heston_Params{v0 = params_v0, kappa = params_kappa, theta = params_theta, sigma = params_sigma, rho = params_rho}, strike_lo = strike_lo, strike_hi = strike_hi, max_expiry = max_expiry, num_strikes = int(num_strikes), num_expiries = int(num_expiries))
+	out_result^ = new_clone(Finance_LocalVolSurface{res_result})
 	return .Ok
 }
 
@@ -1969,7 +2398,7 @@ wotan_finance_get_local_vol :: proc "c" (
 // step is taken at its start. Vega is the derivative for a parallel shift of
 // the whole surface (σ_loc + h), so a flat surface σ gives the Black-Scholes vega.
 //
-// Wraps finance.lv_mc_barrier_option. lv NULL = defaults.
+// Wraps finance.lv_mc_barrier_option.
 @(export, link_name = "wotan_finance_lv_mc_barrier_option")
 wotan_finance_lv_mc_barrier_option :: proc "c" (
 	S_0: f64,
@@ -1993,13 +2422,83 @@ wotan_finance_lv_mc_barrier_option :: proc "c" (
 	if out_delta == nil {return _fail(.Invalid_Argument, "wotan_finance_lv_mc_barrier_option: out_delta is NULL")}
 	if out_vega == nil {return _fail(.Invalid_Argument, "wotan_finance_lv_mc_barrier_option: out_vega is NULL")}
 	if opt < min(Finance_OptionType) || opt > max(Finance_OptionType) {return _fail(.Invalid_Argument, "wotan_finance_lv_mc_barrier_option: opt is not a valid finance_optiontype")}
-	a_lv, a_lv_msg := _finance_localvolsurface_in(lv)
-	if a_lv_msg != "" {return _fail_in(.Invalid_Argument, "wotan_finance_lv_mc_barrier_option", a_lv_msg)}
-	if _lv_bad(a_lv) || n_paths < 1 || n_steps < 1 {return _fail(.Invalid_Argument, "wotan_finance_lv_mc_barrier_option: need a surface of at least 2 x 2, n_paths >= 1 and n_steps >= 1")}
-	res_price, res_delta, res_vega := w_finance.lv_mc_barrier_option(S_0 = S_0, K = K, T = T, r = r, barrier = barrier, is_up = is_up != 0, opt = w_finance.OptionType(opt), lv = a_lv, n_paths = int(n_paths), n_steps = int(n_steps))
+	if lv == nil {return _fail(.Invalid_Argument, "wotan_finance_lv_mc_barrier_option: lv is NULL")}
+	if _lv_bad(lv.value) || n_paths < 1 || n_steps < 1 {return _fail(.Invalid_Argument, "wotan_finance_lv_mc_barrier_option: need a surface of at least 2 x 2, n_paths >= 1 and n_steps >= 1")}
+	res_price, res_delta, res_vega := w_finance.lv_mc_barrier_option(S_0 = S_0, K = K, T = T, r = r, barrier = barrier, is_up = is_up != 0, opt = w_finance.OptionType(opt), lv = lv.value, n_paths = int(n_paths), n_steps = int(n_steps))
 	out_price^ = res_price
 	out_delta^ = res_delta
 	out_vega^ = res_vega
+	return .Ok
+}
+
+// ============================================================================
+// OAS SOLVER
+// ============================================================================
+// Constant spread over the Hull-White short rate (a parallel shift of the
+// initial curve) at which the model's clean price equals market_price (a clean
+// price, as quoted); NaN if no spread in [−100%, 100%] matches. The paths are
+// sampled exactly at the call dates. user_data is passed to P0T_func.
+//
+// Wraps finance.callable_bond_oas. Defaults in Odin: n_paths = 5000, poly_degree = 3, user_data = nil. bond NULL = defaults.
+@(export, link_name = "wotan_finance_callable_bond_oas")
+wotan_finance_callable_bond_oas :: proc "c" (
+	bond: ^Finance_CallableBond,
+	a: f64,
+	sigma: f64,
+	r0: f64,
+	P0T_func: Finance_Discount_Fn,
+	market_price: f64,
+	n_paths: i64,
+	poly_degree: i64,
+	user_data: rawptr,
+	out_result: ^f64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_callable_bond_oas: out_result is NULL")}
+	a_bond, a_bond_msg := _finance_callablebond_in(bond)
+	if a_bond_msg != "" {return _fail_in(.Invalid_Argument, "wotan_finance_callable_bond_oas", a_bond_msg)}
+	if P0T_func == nil {return _fail(.Invalid_Argument, "wotan_finance_callable_bond_oas: P0T_func is NULL")}
+	a_P0T_func := _Finance_Discount_Fn_Ctx{P0T_func, user_data}
+	res_result := w_finance.callable_bond_oas(bond = a_bond, a = a, sigma = sigma, r0 = r0, P0T_func = _finance_discount_fn_tramp, market_price = market_price, n_paths = int(n_paths), poly_degree = int(poly_degree), user_data = &a_P0T_func)
+	out_result^ = res_result
+	return .Ok
+}
+
+// ============================================================================
+// MAIN API: LSM FOR CALLABLE BONDS (HULL-WHITE 1F)
+// ============================================================================
+// Price at zero spread. r0 = f(0,0) makes the model fit P0T_func exactly; another
+// r0 starts the short rate off the curve. Effective duration and convexity use
+// ±50 bp parallel shifts on the same paths (the exercise policy is re-estimated
+// for each shift; smaller shifts amplify the regression noise). The paths are
+// sampled exactly at the call dates. user_data is passed to P0T_func.
+// For the option-adjusted spread at a market price, see callable_bond_oas.
+//
+// Wraps finance.callable_bond_lsm_hw1f. Defaults in Odin: n_paths = 10000, poly_degree = 3, user_data = nil. bond NULL = defaults.
+@(export, link_name = "wotan_finance_callable_bond_lsm_hw1f")
+wotan_finance_callable_bond_lsm_hw1f :: proc "c" (
+	bond: ^Finance_CallableBond,
+	a: f64,
+	sigma: f64,
+	r0: f64,
+	P0T_func: Finance_Discount_Fn,
+	n_paths: i64,
+	poly_degree: i64,
+	user_data: rawptr,
+	out_result: ^Finance_CallableBondResult,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_callable_bond_lsm_hw1f: out_result is NULL")}
+	a_bond, a_bond_msg := _finance_callablebond_in(bond)
+	if a_bond_msg != "" {return _fail_in(.Invalid_Argument, "wotan_finance_callable_bond_lsm_hw1f", a_bond_msg)}
+	if P0T_func == nil {return _fail(.Invalid_Argument, "wotan_finance_callable_bond_lsm_hw1f: P0T_func is NULL")}
+	a_P0T_func := _Finance_Discount_Fn_Ctx{P0T_func, user_data}
+	res_result := w_finance.callable_bond_lsm_hw1f(bond = a_bond, a = a, sigma = sigma, r0 = r0, P0T_func = _finance_discount_fn_tramp, n_paths = int(n_paths), poly_degree = int(poly_degree), user_data = &a_P0T_func)
+	out_result^ = _finance_callablebondresult(res_result)
 	return .Ok
 }
 
@@ -2045,6 +2544,33 @@ wotan_finance_project_constraints :: proc "c" (
 	a_constraints, a_constraints_msg := _finance_portfolioconstraints_in(constraints)
 	if a_constraints_msg != "" {return _fail_in(.Invalid_Argument, "wotan_finance_project_constraints", a_constraints_msg)}
 	res_result := w_finance.project_constraints(weights = a_weights, constraints = a_constraints)
+	out_result^ = new_clone(Array_F64{res_result})
+	return .Ok
+}
+
+// Constrained minimum variance portfolio: min wᵀΣw over the feasible set
+//
+// Wraps finance.constrained_min_variance_portfolio. Defaults in Odin: max_iter = 10_000, tol = 1e-12. cov: cov_rows x cov_cols values, row-major; constraints NULL = defaults.
+@(export, link_name = "wotan_finance_constrained_min_variance_portfolio")
+wotan_finance_constrained_min_variance_portfolio :: proc "c" (
+	cov: [^]f64,
+	cov_rows: i64,
+	cov_cols: i64,
+	constraints: ^Finance_PortfolioConstraints,
+	max_iter: i64,
+	tol: f64,
+	out_result: ^^Array_F64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_constrained_min_variance_portfolio: out_result is NULL")}
+	out_result^ = nil
+	a_cov, a_cov_ok := _matrix(cov, cov_rows, cov_cols)
+	if !a_cov_ok {return _fail(.Invalid_Argument, "wotan_finance_constrained_min_variance_portfolio: cov is NULL or its dimensions are negative")}
+	a_constraints, a_constraints_msg := _finance_portfolioconstraints_in(constraints)
+	if a_constraints_msg != "" {return _fail_in(.Invalid_Argument, "wotan_finance_constrained_min_variance_portfolio", a_constraints_msg)}
+	res_result := w_finance.constrained_min_variance_portfolio(cov = &a_cov, constraints = a_constraints, max_iter = int(max_iter), tol = tol)
 	out_result^ = new_clone(Array_F64{res_result})
 	return .Ok
 }
@@ -2799,6 +3325,28 @@ wotan_finance_monte_carlo_barrier_call_bs :: proc "c" (
 	return .Ok
 }
 
+// One fBm path from a factor built by fbm_cholesky (B^H = 0 exactly where t = 0)
+//
+// Wraps finance.fbm_path_from_cholesky. L: L_rows x L_cols values, row-major.
+@(export, link_name = "wotan_finance_fbm_path_from_cholesky")
+wotan_finance_fbm_path_from_cholesky :: proc "c" (
+	L: [^]f64,
+	L_rows: i64,
+	L_cols: i64,
+	out_result: ^^Array_F64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_fbm_path_from_cholesky: out_result is NULL")}
+	out_result^ = nil
+	a_L, a_L_ok := _matrix(L, L_rows, L_cols)
+	if !a_L_ok {return _fail(.Invalid_Argument, "wotan_finance_fbm_path_from_cholesky: L is NULL or its dimensions are negative")}
+	res_result := w_finance.fbm_path_from_cholesky(L = &a_L)
+	out_result^ = new_clone(Array_F64{res_result})
+	return .Ok
+}
+
 // One fBm path at the given times; caller deletes it. For many paths on the same
 // grid use fbm_cholesky + fbm_path_from_cholesky instead
 //
@@ -2927,6 +3475,41 @@ wotan_finance_rbergomi_mc_calls :: proc "c" (
 }
 
 // ============================================================================
+// Factor Analysis via Principal Axis Method
+// ============================================================================
+// Principal axis factoring of the correlation matrix (psych::fa(fm = "pa")):
+// start from the squared multiple correlations 1 - 1/(R⁻¹)_ii, replace the
+// diagonal of R by the communalities, take the top n_factors eigenpairs
+// (loadings = eigenvector·sqrt(eigenvalue)) and iterate until the communalities
+// change by less than tol. Communalities are clamped to [0, 1] (Heywood cases).
+// loadings[f][v]; eigenvalues are the sums of squared loadings per factor
+// (stats.factanal is the maximum-likelihood method with its test of fit)
+//
+// Wraps finance.factor_analysis. Defaults in Odin: max_iter = 1000, tol = 1e-9.
+@(export, link_name = "wotan_finance_factor_analysis")
+wotan_finance_factor_analysis :: proc "c" (
+	data: [^][^]f64,
+	data_lens: [^]i64,
+	data_count: i64,
+	n_factors: i64,
+	max_iter: i64,
+	tol: f64,
+	out_result: ^^Finance_FactorAnalysisResult,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_factor_analysis: out_result is NULL")}
+	out_result^ = nil
+	a_data, a_data_ok := _slices(data, data_lens, data_count)
+	if !a_data_ok {return _fail(.Invalid_Argument, "wotan_finance_factor_analysis: data, data_lens or data_count is not valid")}
+	if _return_rows_bad(a_data) {return _fail(.Invalid_Argument, "wotan_finance_factor_analysis: need at least 2 rows (observations) of equal length, no variable constant")}
+	res_result := w_finance.factor_analysis(data = a_data, n_factors = int(n_factors), max_iter = int(max_iter), tol = tol)
+	out_result^ = new_clone(Finance_FactorAnalysisResult{res_result})
+	return .Ok
+}
+
+// ============================================================================
 // Market Factor Extraction (SIMD Optimized)
 // ============================================================================
 // First principal component of the correlation matrix: scores of the
@@ -2954,6 +3537,59 @@ wotan_finance_extract_market_factor :: proc "c" (
 	res_result0, res_result1 := w_finance.extract_market_factor(returns_data = a_returns_data)
 	out_result0^ = new_clone(Array_F64{res_result0})
 	out_result1^ = res_result1
+	return .Ok
+}
+
+// Factor decomposition of each asset's STANDARDISED variance (principal axis on
+// the correlation matrix): factor_variance = communality, idiosyncratic_var =
+// uniqueness, total_variance = 1, factor_exposure = loadings. Multiply by an
+// asset's variance for return-variance units
+//
+// Wraps finance.decompose_risk.
+@(export, link_name = "wotan_finance_decompose_risk")
+wotan_finance_decompose_risk :: proc "c" (
+	returns_data: [^][^]f64,
+	returns_data_lens: [^]i64,
+	returns_data_count: i64,
+	n_factors: i64,
+	out_result: ^^Finance_RiskDecomposition,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_decompose_risk: out_result is NULL")}
+	out_result^ = nil
+	a_returns_data, a_returns_data_ok := _slices(returns_data, returns_data_lens, returns_data_count)
+	if !a_returns_data_ok {return _fail(.Invalid_Argument, "wotan_finance_decompose_risk: returns_data, returns_data_lens or returns_data_count is not valid")}
+	if _return_rows_bad(a_returns_data) {return _fail(.Invalid_Argument, "wotan_finance_decompose_risk: need at least 2 rows (observations) of equal length, no asset constant")}
+	res_result := w_finance.decompose_risk(returns_data = a_returns_data, n_factors = int(n_factors))
+	out_result^ = new_clone(Finance_RiskDecomposition{res_result})
+	return .Ok
+}
+
+// ============================================================================
+// DataFrame Integration
+// ============================================================================
+//
+// Wraps finance.factor_analysis_df.
+@(export, link_name = "wotan_finance_factor_analysis_df")
+wotan_finance_factor_analysis_df :: proc "c" (
+	df: ^Core_Dataframe,
+	cols: [^]cstring,
+	cols_len: i64,
+	n_factors: i64,
+	out_result: ^^Finance_FactorAnalysisResult,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_factor_analysis_df: out_result is NULL")}
+	out_result^ = nil
+	if df == nil {return _fail(.Invalid_Argument, "wotan_finance_factor_analysis_df: df is NULL")}
+	a_cols, a_cols_ok := _strings(cols, cols_len)
+	if !a_cols_ok {return _fail(.Invalid_Argument, "wotan_finance_factor_analysis_df: cols is NULL or its length is negative")}
+	res_result := w_finance.factor_analysis_df(df = &df.df, cols = a_cols, n_factors = int(n_factors))
+	out_result^ = new_clone(Finance_FactorAnalysisResult{res_result})
 	return .Ok
 }
 
@@ -3857,6 +4493,28 @@ wotan_finance_sharpe_ratio :: proc "c" (
 	return .Ok
 }
 
+// Arithmetic mean return of each asset (column)
+//
+// Wraps finance.expected_returns_from_history. returns_data: returns_data_rows x returns_data_cols values, row-major.
+@(export, link_name = "wotan_finance_expected_returns_from_history")
+wotan_finance_expected_returns_from_history :: proc "c" (
+	returns_data: [^]f64,
+	returns_data_rows: i64,
+	returns_data_cols: i64,
+	out_result: ^^Array_F64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_expected_returns_from_history: out_result is NULL")}
+	out_result^ = nil
+	a_returns_data, a_returns_data_ok := _matrix(returns_data, returns_data_rows, returns_data_cols)
+	if !a_returns_data_ok {return _fail(.Invalid_Argument, "wotan_finance_expected_returns_from_history: returns_data is NULL or its dimensions are negative")}
+	res_result := w_finance.expected_returns_from_history(returns_data = &a_returns_data)
+	out_result^ = new_clone(Array_F64{res_result})
+	return .Ok
+}
+
 // Annualize an arithmetic mean daily return (simple scaling, not compounding)
 //
 // Wraps finance.annualize_return. Defaults in Odin: trading_days = 252.
@@ -3890,6 +4548,73 @@ wotan_finance_annualize_volatility :: proc "c" (
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_annualize_volatility: out_result is NULL")}
 	res_result := w_finance.annualize_volatility(daily_volatility = daily_volatility, trading_days = int(trading_days))
 	out_result^ = res_result
+	return .Ok
+}
+
+// ============================================================================
+// OAS SOLVER FOR PUTTABLE BONDS
+// ============================================================================
+// Constant spread over the Hull-White short rate (a parallel shift of the
+// initial curve) at which the model's clean price equals market_price (a clean
+// price, as quoted); NaN if no spread in [−100%, 100%] matches. user_data is
+// passed to P0T_func.
+//
+// Wraps finance.puttable_bond_oas. Defaults in Odin: n_paths = 5000, poly_degree = 3, user_data = nil. bond NULL = defaults.
+@(export, link_name = "wotan_finance_puttable_bond_oas")
+wotan_finance_puttable_bond_oas :: proc "c" (
+	bond: ^Finance_PuttableBond,
+	a: f64,
+	sigma: f64,
+	r0: f64,
+	P0T_func: Finance_Discount_Fn,
+	market_price: f64,
+	n_paths: i64,
+	poly_degree: i64,
+	user_data: rawptr,
+	out_result: ^f64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_puttable_bond_oas: out_result is NULL")}
+	a_bond, a_bond_msg := _finance_puttablebond_in(bond)
+	if a_bond_msg != "" {return _fail_in(.Invalid_Argument, "wotan_finance_puttable_bond_oas", a_bond_msg)}
+	if P0T_func == nil {return _fail(.Invalid_Argument, "wotan_finance_puttable_bond_oas: P0T_func is NULL")}
+	a_P0T_func := _Finance_Discount_Fn_Ctx{P0T_func, user_data}
+	res_result := w_finance.puttable_bond_oas(bond = a_bond, a = a, sigma = sigma, r0 = r0, P0T_func = _finance_discount_fn_tramp, market_price = market_price, n_paths = int(n_paths), poly_degree = int(poly_degree), user_data = &a_P0T_func)
+	out_result^ = res_result
+	return .Ok
+}
+
+// ============================================================================
+// MAIN API: LSM FOR PUTTABLE BONDS (HULL-WHITE 1F)
+// ============================================================================
+// See callable_bond_lsm_hw1f; the investor puts when the put price exceeds the
+// continuation value.
+//
+// Wraps finance.puttable_bond_lsm_hw1f. Defaults in Odin: n_paths = 10000, poly_degree = 3, user_data = nil. bond NULL = defaults.
+@(export, link_name = "wotan_finance_puttable_bond_lsm_hw1f")
+wotan_finance_puttable_bond_lsm_hw1f :: proc "c" (
+	bond: ^Finance_PuttableBond,
+	a: f64,
+	sigma: f64,
+	r0: f64,
+	P0T_func: Finance_Discount_Fn,
+	n_paths: i64,
+	poly_degree: i64,
+	user_data: rawptr,
+	out_result: ^Finance_PuttableBondResult,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_puttable_bond_lsm_hw1f: out_result is NULL")}
+	a_bond, a_bond_msg := _finance_puttablebond_in(bond)
+	if a_bond_msg != "" {return _fail_in(.Invalid_Argument, "wotan_finance_puttable_bond_lsm_hw1f", a_bond_msg)}
+	if P0T_func == nil {return _fail(.Invalid_Argument, "wotan_finance_puttable_bond_lsm_hw1f: P0T_func is NULL")}
+	a_P0T_func := _Finance_Discount_Fn_Ctx{P0T_func, user_data}
+	res_result := w_finance.puttable_bond_lsm_hw1f(bond = a_bond, a = a, sigma = sigma, r0 = r0, P0T_func = _finance_discount_fn_tramp, n_paths = int(n_paths), poly_degree = int(poly_degree), user_data = &a_P0T_func)
+	out_result^ = _finance_puttablebondresult(res_result)
 	return .Ok
 }
 
@@ -4847,6 +5572,30 @@ wotan_finance_backtest_es :: proc "c" (
 	return .Ok
 }
 
+// RiskMetrics EWMA covariance (zero mean): Σ_t λ^{T-1-t} r_t r_tᵀ / Σ_t λ^{T-1-t},
+// the most recent row weighted 1 (the IGARCH(1,1) special case with a fixed λ)
+//
+// Wraps finance.ewma_covariance. Defaults in Odin: lambda = 0.94. returns_data: returns_data_rows x returns_data_cols values, row-major.
+@(export, link_name = "wotan_finance_ewma_covariance")
+wotan_finance_ewma_covariance :: proc "c" (
+	returns_data: [^]f64,
+	returns_data_rows: i64,
+	returns_data_cols: i64,
+	lambda: f64,
+	out_result: ^^Matrix_F64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_ewma_covariance: out_result is NULL")}
+	out_result^ = nil
+	a_returns_data, a_returns_data_ok := _matrix(returns_data, returns_data_rows, returns_data_cols)
+	if !a_returns_data_ok {return _fail(.Invalid_Argument, "wotan_finance_ewma_covariance: returns_data is NULL or its dimensions are negative")}
+	res_result := w_finance.ewma_covariance(returns_data = &a_returns_data, lambda = lambda)
+	out_result^ = new_clone(Matrix_F64{res_result})
+	return .Ok
+}
+
 // Historical CVaR as a positive loss: the Acerbi-Tasche mean of the worst
 // (1 - confidence)·n returns, the boundary return weighted by the fractional part
 // (same estimator as conditional_var / expected_shortfall)
@@ -4917,6 +5666,42 @@ wotan_finance_cvar_scenario_weights :: proc "c" (
 	return .Ok
 }
 
+// Long-only risk parity (equal risk contribution, or the given risk budgets b,
+// Σb = 1): every asset's share of the portfolio volatility equals b_i.
+// Cyclical coordinate descent on ½yᵀΣy - Σ b_i ln y_i (Griveau-Billion, Richard &
+// Roncalli 2013), which converges for any positive definite Σ; w = y / Σy.
+// The constraints are applied afterwards by exact projection: with binding
+// bounds or group limits the contributions are then no longer equal
+//
+// Wraps finance.risk_parity_portfolio. Defaults in Odin: max_iter = 1000, tol = 1e-12. cov_matrix: cov_matrix_rows x cov_matrix_cols values, row-major; constraints NULL = defaults.
+@(export, link_name = "wotan_finance_risk_parity_portfolio")
+wotan_finance_risk_parity_portfolio :: proc "c" (
+	cov_matrix: [^]f64,
+	cov_matrix_rows: i64,
+	cov_matrix_cols: i64,
+	constraints: ^Finance_PortfolioConstraints,
+	max_iter: i64,
+	tol: f64,
+	budgets: [^]f64,
+	budgets_len: i64,
+	out_result: ^^Array_F64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_risk_parity_portfolio: out_result is NULL")}
+	out_result^ = nil
+	a_cov_matrix, a_cov_matrix_ok := _matrix(cov_matrix, cov_matrix_rows, cov_matrix_cols)
+	if !a_cov_matrix_ok {return _fail(.Invalid_Argument, "wotan_finance_risk_parity_portfolio: cov_matrix is NULL or its dimensions are negative")}
+	a_constraints, a_constraints_msg := _finance_portfolioconstraints_in(constraints)
+	if a_constraints_msg != "" {return _fail_in(.Invalid_Argument, "wotan_finance_risk_parity_portfolio", a_constraints_msg)}
+	a_budgets, a_budgets_ok := _slice(budgets, budgets_len)
+	if !a_budgets_ok {return _fail(.Invalid_Argument, "wotan_finance_risk_parity_portfolio: budgets is NULL or its length is negative")}
+	res_result := w_finance.risk_parity_portfolio(cov_matrix = &a_cov_matrix, constraints = a_constraints, max_iter = int(max_iter), tol = tol, budgets = a_budgets)
+	out_result^ = new_clone(Array_F64{res_result})
+	return .Ok
+}
+
 // Times are ACT/365 year fractions, so ACT/360 scales them by 365/360 and the
 // other conventions use them as they are (see year_fraction for the exact
 // conventions on dates)
@@ -4935,6 +5720,74 @@ wotan_finance_day_count_fraction :: proc "c" (
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_day_count_fraction: out_result is NULL")}
 	if convention < min(Finance_DayCountConvention) || convention > max(Finance_DayCountConvention) {return _fail(.Invalid_Argument, "wotan_finance_day_count_fraction: convention is not a valid finance_daycountconvention")}
 	res_result := w_finance.day_count_fraction(t1 = t1, t2 = t2, convention = w_finance.DayCountConvention(convention))
+	out_result^ = res_result
+	return .Ok
+}
+
+// Fair variance from a finite strip of calls (strikes ≥ the boundary S*, the
+// lowest call strike) and puts (≤ S*, the highest put strike), as QuantLib's
+// ReplicatingVarianceSwapEngine: the log payoff (2/T)((K − S*)/S* − ln(K/S*))
+// is matched piecewise linearly between strikes (one extra strike dk beyond
+// each end), and
+//   K_var = 2/T [(r − q)T − (F/S* − 1) − ln(S* /S)] + e^{rT} Σ w_i O_i,
+// F = S e^{(r−q)T} (QuantLib omits q).
+//
+// Wraps finance.variance_swap_replication. Defaults in Odin: dk = 5.0.
+@(export, link_name = "wotan_finance_variance_swap_replication")
+wotan_finance_variance_swap_replication :: proc "c" (
+	S: f64,
+	T: f64,
+	r: f64,
+	q: f64,
+	call_strikes: [^]f64,
+	call_strikes_len: i64,
+	put_strikes: [^]f64,
+	put_strikes_len: i64,
+	price: Finance_OptionPriceFn,
+	data: rawptr,
+	dk: f64,
+	out_result: ^f64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_variance_swap_replication: out_result is NULL")}
+	a_call_strikes, a_call_strikes_ok := _slice(call_strikes, call_strikes_len)
+	if !a_call_strikes_ok {return _fail(.Invalid_Argument, "wotan_finance_variance_swap_replication: call_strikes is NULL or its length is negative")}
+	a_put_strikes, a_put_strikes_ok := _slice(put_strikes, put_strikes_len)
+	if !a_put_strikes_ok {return _fail(.Invalid_Argument, "wotan_finance_variance_swap_replication: put_strikes is NULL or its length is negative")}
+	if price == nil {return _fail(.Invalid_Argument, "wotan_finance_variance_swap_replication: price is NULL")}
+	a_price := _Finance_OptionPriceFn_Ctx{price, data}
+	res_result := w_finance.variance_swap_replication(S = S, T = T, r = r, q = q, call_strikes = a_call_strikes, put_strikes = a_put_strikes, price = _finance_optionpricefn_tramp, data = &a_price, dk = dk)
+	out_result^ = res_result
+	return .Ok
+}
+
+// Fair variance from a continuum of strikes (the exact limit of the strip):
+//   K_var = (2 e^{rT} / T) [∫_0^F P(K)/K² dK + ∫_F^∞ C(K)/K² dK],
+// integrated in log-strike x = ln(K/F) by 10-point Gauss-Legendre on
+// n_panels panels per side of the forward (where the integrand has a kink),
+// over a range widened until the out-of-the-money prices are negligible
+//
+// Wraps finance.variance_swap_fair_variance. Defaults in Odin: n_panels = 40.
+@(export, link_name = "wotan_finance_variance_swap_fair_variance")
+wotan_finance_variance_swap_fair_variance :: proc "c" (
+	S: f64,
+	T: f64,
+	r: f64,
+	q: f64,
+	price: Finance_OptionPriceFn,
+	data: rawptr,
+	n_panels: i64,
+	out_result: ^f64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_variance_swap_fair_variance: out_result is NULL")}
+	if price == nil {return _fail(.Invalid_Argument, "wotan_finance_variance_swap_fair_variance: price is NULL")}
+	a_price := _Finance_OptionPriceFn_Ctx{price, data}
+	res_result := w_finance.variance_swap_fair_variance(S = S, T = T, r = r, q = q, price = _finance_optionpricefn_tramp, data = &a_price, n_panels = int(n_panels))
 	out_result^ = res_result
 	return .Ok
 }

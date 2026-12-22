@@ -43,7 +43,7 @@ The packages build on each other in layers. Lower layers do not depend on higher
 | `behavioral_finance` | `bf "wotan/behavioral_finance"` | prospect theory, behavioural portfolios, sentiment, herding, heuristics |
 | `net` | `net "wotan/net"` | HTTP through libcurl, Yahoo Finance prices and option chains, CBOE index histories |
 | `plot` | `plot "wotan/plot"` | PNG charts: lines, scatter, histograms, bars, heatmaps, Q-Q, forest and funnel plots, and charts of Bayesian draws and checks |
-| `capi` | not imported: built as a shared library | the C interface for other languages (C, C++, Python, Rust, Java, ...): the header `wotan.h`, wrappers of 650 `stats`, 176 `finance`, 68 `analytics` and 121 `bayes` procedures generated from their source (fitted models as handles), DataFrames with their CSV and Parquet files, Bayesian GLMs, MCMC on a log density written in the calling language |
+| `capi` (in the repository root, beside `wotan/`) | not imported: built as a shared library | the C interface for other languages (C, C++, Python, Rust, Java, ...): the header `wotan.h`, wrappers of 654 `stats`, 192 `finance`, 82 `analytics`, 125 `bayes`, 61 `linalg` and 35 `optimize` procedures generated from their source (fitted models as handles, callbacks as function pointers), DataFrames with their CSV and Parquet files, Bayesian GLMs, MCMC and optimization of functions written in the calling language |
 
 The aliases are the ones the guides use; any alias works.
 
@@ -112,7 +112,7 @@ And one more guide:
 
 | Guide | Covers |
 |---|---|
-| [C interface](capi_guide.md) (`capi`) | building the shared library, a first call from C, the conventions (arrays, status codes, defaults, enums, handles, options structs, threads), fitted models as handles, DataFrames, examples in C++, Python, Rust and Java, log densities written in your own language, adding procedures with the generator `tools/capi_gen` |
+| [C interface](capi_guide.md) (`capi`) | building the shared library, a first call from C, the conventions (arrays, status codes, defaults, enums, handles, options structs, threads), fitted models as handles, DataFrames, examples in C++, Python, Rust and Java, callbacks (objectives, log densities) written in your own language, adding procedures with the generator `tools/capi_gen` |
 
 ### End-to-end examples
 

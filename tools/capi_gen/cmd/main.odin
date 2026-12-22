@@ -1,6 +1,6 @@
 package main
 
-// Regenerates wotan's C interface: wotan/capi/gen_*.odin and wotan/capi/wotan.h.
+// Regenerates wotan's C interface: capi/gen_*.odin and capi/wotan.h.
 // Run from the repository root:
 //     odin run tools/capi_gen/cmd             write the files
 //     odin run tools/capi_gen/cmd -- -check   only report whether they are current

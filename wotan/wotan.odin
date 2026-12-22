@@ -28,7 +28,6 @@
 //     finance              pricing, curves, credit, portfolios, risk, backtests
 //     ml_finance           machine learning for finance
 //     behavioral_finance   prospect theory, sentiment, herding
-//     capi                 the C interface: build it as a shared library for other languages
 //     util                 the shared thread pool (parallel_for) and sorting
 //     data                 the MNIST loader
 //     zip_min              reading ZIP archives (used by the Excel reader)

@@ -3,15 +3,15 @@ package capi_gen
 // The generator of wotan's C interface. It does two things:
 //
 // 1. For each package in PACKAGES it reads the package's source with Odin's
-//    own parser and writes wotan/capi/gen_<package>.odin: an exported C
+//    own parser and writes capi/gen_<package>.odin: an exported C
 //    wrapper for every public procedure whose signature has a C form (see
 //    _param_kind and _result_kind), with mirror structs and enums for the
 //    types they use.
-// 2. It reads every file of wotan/capi, the hand-written ones and the
-//    generated ones, and writes the C header wotan/capi/wotan.h from the
+// 2. It reads every file of capi, the hand-written ones and the
+//    generated ones, and writes the C header capi/wotan.h from the
 //    exported procedures, types and constants, with their comments.
 //
-// Run it from the repository root after changing wotan/capi or a wrapped
+// Run it from the repository root after changing capi or a wrapped
 // package:   odin run tools/capi_gen/cmd
 // generate(write = false) only checks that the files are current.
 
@@ -33,15 +33,69 @@ Wrapped_Package :: struct {
 	name:   string, // the directory under wotan/
 	prefix: string, // of the C names: wotan_<prefix>_...
 }
-PACKAGES := []Wrapped_Package{{"stats", "stats"}, {"finance", "finance"}, {"analytics", "analytics"}, {"bayes", "bayes"}}
+PACKAGES := []Wrapped_Package{{"stats", "stats"}, {"finance", "finance"}, {"analytics", "analytics"}, {"bayes", "bayes"}, {"optimize", "optimize"}, {"linalg", "linalg"}}
 
 // Procedures left out although their signature has a C form
-EXCLUDE := []string{}
+// (package.procedure); hand-written in capi instead
+EXCLUDE := []string {
+	"bayes.sample",
+	// LINPACK-style kernels that factor in place (a []bool output, packed
+	// layouts); qr_decompose and cholesky cover them
+	"linalg.chol_factor_semidefinite",
+	"linalg.qr_factor",
+	"linalg.band_chol_factor",
+	"linalg.tile_for_matmul", // internal: the tile size of the build
+	// procedures on linalg matrices that panic on dimensions that do not fit
+	// (the sweep finds them); wrapped once they have PRECHECKS
+	"analytics.arimax_fit",
+	"analytics.arimax_loglik",
+	"analytics.breusch_godfrey_test",
+	"analytics.breusch_pagan_test",
+	"analytics.johansen_test",
+	"analytics.var_fit",
+	"analytics.var_select_order",
+	"analytics.white_test",
+	"finance.bl_optimal_weights",
+	"finance.black_litterman",
+	"finance.constrained_max_sharpe_portfolio",
+	"finance.constrained_mean_variance_portfolio",
+	"finance.constrained_risk_aversion_portfolio",
+	"finance.covariance_matrix",
+	"finance.cvar_gradient",
+	"finance.fbm_cholesky",
+	"finance.max_sharpe_portfolio",
+	"finance.min_cvar_portfolio",
+	"finance.min_variance_portfolio",
+	"finance.negative_sharpe",
+	"finance.negative_sharpe_gradient",
+	"finance.portfolio_returns",
+	"finance.portfolio_variance",
+	"finance.portfolio_variance_gradient",
+	"finance.portfolio_volatility",
+	"finance.rbergomi_covariance",
+	"finance.risk_aversion_portfolio",
+	"finance.risk_contributions",
+	"finance.risk_decomposition",
+}
 
 // Slice parameters a wrapped procedure writes (package.procedure.parameter).
 // They are named out_<name> in C, which makes them non-const in the header.
 // Slice parameters whose Odin name starts with out are found without this.
-OUTPUT_PARAMS := []string{"stats.chi_square_contingency.expected"}
+OUTPUT_PARAMS := []string {
+	"stats.chi_square_contingency.expected",
+	// the start, overwritten with the minimiser
+	"optimize.lbfgs_minimize.x",
+	"optimize.newton_minimize.x",
+	"optimize.newton_maximize.x",
+	"stats.log_integrate_breaks.breaks",
+	// factored in place
+	"linalg.cholesky_try.A",
+	"linalg.chol_factor.a",
+	"linalg.lu_factor.a",
+	"linalg.lu_factor.piv",
+	"linalg.gauss_jordan_inverse.a",
+	"linalg.gauss_jordan_inverse.inv",
+}
 
 // Checks a wrapper makes before the call, for procedures that panic or
 // assert on bad input (which would end the calling process). The condition
@@ -54,6 +108,48 @@ Precheck :: struct {
 	msg:   string,
 }
 PRECHECKS := []Precheck {
+	{"linalg.back_subst_upper_simd", "_tri_bad(U_rows, U_cols, y_len)", "needs a square U and y of its size"},
+	{"linalg.backward_substitute_simd", "_tri_bad(L_rows, L_cols, z_len)", "needs a square L and z of its size"},
+	{"linalg.forward_substitute_simd", "_tri_bad(L_rows, L_cols, b_len)", "needs a square L and b of its size"},
+	{"linalg.forward_subst_unit_lower_simd", "_tri_bad(L_rows, L_cols, b_len)", "needs a square L and b of its size"},
+	{"linalg.upper_tri_solve", "R_rows < b_len || R_cols < b_len", "R needs at least len(b) rows and columns"},
+	{"linalg.cond2_sym", "_sq_bad(A_rows, A_cols)", "A must be square and non-empty"},
+	{"linalg.rcond2_sym", "_sq_bad(A_rows, A_cols)", "A must be square and non-empty"},
+	{"linalg.eigh", "_sq_bad(A_rows, A_cols)", "A must be square and non-empty"},
+	{"linalg.jacobi_eigen_symmetric", "_sq_bad(A_rows, A_cols)", "A must be square and non-empty"},
+	{"linalg.lu_decompose", "_sq_bad(A_rows, A_cols)", "A must be square and non-empty"},
+	{"linalg.lu_det", "_sq_bad(LU_rows, LU_cols)", "LU must be square and non-empty"},
+	{"linalg.lu_extract_LU", "_sq_bad(LU_rows, LU_cols)", "LU must be square and non-empty"},
+	{"linalg.mat_inverse_lu", "_sq_bad(A_rows, A_cols)", "A must be square and non-empty"},
+	{"linalg.matrix_inverse", "_sq_bad(A_rows, A_cols)", "A must be square and non-empty"},
+	{"linalg.rcond1", "_sq_bad(A_rows, A_cols) || Ainv_rows != A_rows || Ainv_cols != A_cols", "A and Ainv must be square, non-empty and of the same size"},
+	{"linalg.spd_inverse", "_spd_bad(a_A)", "A must be square and positive definite"},
+	{"linalg.solve_spd_cholesky", "b_len != A_rows || _spd_bad(a_A)", "A must be square and positive definite, b of its size"},
+	{"linalg.lu_solve", "_sq_bad(LU_rows, LU_cols) || b_len != LU_rows || _piv_bad(a_piv, LU_rows)", "needs a square LU, b of its size and its pivots from lu_decompose"},
+	{"linalg.lu_solve_simd", "_sq_bad(LU_rows, LU_cols) || b_len != LU_rows || _piv_bad(a_piv, LU_rows)", "needs a square LU, b of its size and its pivots from lu_decompose"},
+	{"linalg.apply_pivots_vec", "_piv_bad(a_piv, b_len)", "needs one pivot per value of b, each an index of b"},
+	{"linalg.lu_factor", "n < 1 || out_a_len < n * n || out_piv_len < n", "needs n >= 1, n * n values in out_a and n in out_piv"},
+	{"linalg.gauss_jordan_inverse", "n < 1 || out_a_len < n * n || out_inv_len < n * n", "needs n >= 1 and n * n values in out_a and out_inv"},
+	{"linalg.covariance", "X_rows < 2", "X needs at least 2 rows"},
+	{"linalg.correlation", "X_rows < 2", "X needs at least 2 rows"},
+	{"linalg.dot", "a_len != b_len", "a and b differ in length"},
+	{"linalg.dot_simd", "a_len != b_len", "a and b differ in length"},
+	{"linalg.matvec_dyn", "x_len != m_cols", "x needs one value per column of m"},
+	{"linalg.matvec_dyn_simd", "x_len != m_cols", "x needs one value per column of m"},
+	{"linalg.xty", "y_len != X_rows", "y needs one value per row of X"},
+	{"analytics.engle_granger", "_eg_bad(a_y0, a_y1, trend)", "y1 needs at least one series, each as long as y0, and y0 more values than the regressors plus 2"},
+	{"analytics.seasonal_decompose", "_decompose_bad(a_x, period, model == .Multiplicative)", "needs period >= 2 and two full periods of finite values (positive for the multiplicative model)"},
+	{"analytics.stl_decompose", "_stl_bad(len(a_x), params_period, params_seasonal, params_trend, params_low_pass)", "needs period >= 2, two full periods, and odd windows >= 3 where given"},
+	{"analytics.garch_fit", "p + q < 1", "needs p + q >= 1"},
+	{"analytics.holt_winters_filter", "_hw_bad(a_y, spec_trend, spec_damped, spec_seasonal, spec_period)", "needs two full seasons (at least 4 values), period >= 2 for a season, a trend to damp, positive values for multiplicative seasonality"},
+	{"analytics.holt_winters_fit", "_hw_bad(a_y, spec_trend, spec_damped, spec_seasonal, spec_period)", "needs two full seasons (at least 4 values), period >= 2 for a season, a trend to damp, positive values for multiplicative seasonality"},
+	{"finance.build_lv_surface_from_heston", "num_strikes < 3 || num_expiries < 3 || !(0 < strike_lo && strike_lo < strike_hi) || !(2 * max_expiry / f64(num_expiries) > 1.0 / 365)", "needs at least 3 strikes and 3 expiries, 0 < strike_lo < strike_hi, and max_expiry > num_expiries / 730"},
+	{"finance.factor_analysis", "_return_rows_bad(a_data)", "need at least 2 rows (observations) of equal length, no variable constant"},
+	{"finance.decompose_risk", "_return_rows_bad(a_returns_data)", "need at least 2 rows (observations) of equal length, no asset constant"},
+	{"optimize.lr_step_decay", "step_size < 1", "step_size must be positive"},
+	{"optimize.lr_linear_decay", "total_steps <= warmup_steps", "total_steps must exceed warmup_steps"},
+	{"optimize.lr_cosine", "total_steps <= warmup_steps", "total_steps must exceed warmup_steps"},
+	{"stats.log_integrate_breaks", "len(a_out_breaks) < w_stats.INTEGRATION_BREAKS", "out_breaks needs at least 128 values (stats.INTEGRATION_BREAKS)"},
 	{"finance.generate_fbm_path", "!(H > 0 && H < 1)", "H must be in (0, 1)"},
 	{"finance.portfolio_return", "len(a_weights) != len(a_expected_returns)", "weights and expected_returns differ in length"},
 	{"finance.rbergomi_mc_call", "!(params_H > 0 && params_H < 1) || n_steps < 1 || n_paths < 1", "need 0 < params.H < 1, n_steps >= 1 and n_paths >= 1"},
@@ -72,8 +168,8 @@ PRECHECKS := []Precheck {
 	{"analytics.kalman_filter_last_scalar", "_kalman_bad(N, a_F, a_Q, a_P0, a_H, a_R, a_x0)", "need N >= 1, F, Q, P0 of N * N values, H and x0 of N, R of 1"},
 	{"analytics.kalman_filter_residuals", "_kalman_bad(N, a_F, a_Q, a_P0, a_H, a_R, a_x0)", "need N >= 1, F, Q, P0 of N * N values, H and x0 of N, R of 1"},
 	{"finance.extract_market_factor", "_return_rows_bad(a_returns_data)", "need at least 2 rows (observations) of equal length, no asset constant"},
-	{"finance.get_local_vol", "_lv_bad(a_lv)", "the surface needs at least 2 strikes and 2 expiries and arrays of those sizes"},
-	{"finance.lv_mc_barrier_option", "_lv_bad(a_lv) || n_paths < 1 || n_steps < 1", "need a surface of at least 2 x 2, n_paths >= 1 and n_steps >= 1"},
+	{"finance.get_local_vol", "_lv_bad(lv.value)", "the surface needs at least 2 strikes and 2 expiries and arrays of those sizes"},
+	{"finance.lv_mc_barrier_option", "_lv_bad(lv.value) || n_paths < 1 || n_steps < 1", "need a surface of at least 2 x 2, n_paths >= 1 and n_steps >= 1"},
 	{"finance.mc_generate_heston_paths", "n_paths < 1 || n_steps < 1 || i64(len(a_norm_data)) < 2 * n_paths * n_steps", "need n_paths, n_steps >= 1 and 2 * n_paths * n_steps normal draws"},
 	{"finance.mc_generate_mjd_paths", "n_paths < 1 || n_steps < 1 || i64(len(a_norm_data)) < 2 * n_paths * n_steps || i64(len(a_unif_data)) < n_paths * n_steps", "need n_paths, n_steps >= 1, 2 * n_paths * n_steps normal and n_paths * n_steps uniform draws"},
 	{"finance.mc_compute_asian_average", "_path_bad(len(a_S_paths), path, n_steps)", "path is not a row of S_paths (rows of n_steps + 1 prices)"},
@@ -104,7 +200,7 @@ Report :: struct {
 // should be an arena.
 generate :: proc(root: string, write: bool) -> (r: Report, ok: bool) {
 	r.up_to_date = true
-	capi_dir := _join({root, "wotan", "capi"})
+	capi_dir := _join({root, "capi"})
 	outputs := make(map[string]string)
 	for p in PACKAGES {
 		code, gok := _wrap_package(root, p, &r)
@@ -148,7 +244,13 @@ Package_Info :: struct {
 	procs:       [dynamic]Proc_Decl,
 	destroy:     map[string]Proc_Decl, // struct name -> its public destroy procedure
 	consts:      map[string]Const_Info, // numeric constants, for default values
+	callbacks:   map[string]Callback_Info, // procedure types
 	files:       [dynamic]^ast.File,
+}
+
+Callback_Info :: struct {
+	pt:   ^ast.Proc_Type,
+	docs: ^ast.Comment_Group,
 }
 
 Const_Info :: struct {
@@ -310,6 +412,10 @@ _collect :: proc(pkg: ^ast.Package) -> Package_Info {
 				}
 			case ^ast.Proc_Lit:
 				if !_is_private(vd, name) {append(&info.procs, Proc_Decl{name, vd, v, f})}
+			case ^ast.Proc_Type:
+				if !_is_private(vd, name) {info.callbacks[name] = {v, vd.docs}}
+			case ^ast.Helper_Type:
+				if pt, pok := v.type.derived_expr.(^ast.Proc_Type); pok && !_is_private(vd, name) {info.callbacks[name] = {pt, vd.docs}}
 			case ^ast.Basic_Lit, ^ast.Unary_Expr:
 				lit, lok := vd.values[0].derived_expr.(^ast.Basic_Lit)
 				if u, uok := vd.values[0].derived_expr.(^ast.Unary_Expr); uok && u.expr != nil {
@@ -325,16 +431,17 @@ _collect :: proc(pkg: ^ast.Package) -> Package_Info {
 			}
 		}
 	}
-	// a destroy procedure: named ..._destroy, a pointer to a struct of the
-	// package first, every other parameter with a default
-	for pd in info.procs {
-		if !strings.has_suffix(pd.name, "_destroy") {continue}
+	// a destroy procedure: named ..._destroy (or ..._free when the struct has
+	// no _destroy), a pointer to a struct of the package first, every other
+	// parameter with a default
+	for suffix in ([]string{"_destroy", "_free"}) do for pd in info.procs {
+		if !strings.has_suffix(pd.name, suffix) {continue}
 		pt := pd.lit.type
 		if pt.params == nil || len(pt.params.list) == 0 || len(pt.params.list[0].names) != 1 {continue}
 		ptr, pok := pt.params.list[0].type.derived_expr.(^ast.Pointer_Type)
 		if !pok {continue}
 		tn := _name_of(ptr.elem)
-		if tn not_in info.structs {continue}
+		if tn not_in info.structs || tn in info.destroy {continue}
 		rest_default := true
 		for f in pt.params.list[1:] {if f.default_value == nil {rest_default = false}}
 		if rest_default && (pt.results == nil || len(pt.results.list) == 0) {info.destroy[tn] = pd}
@@ -349,11 +456,11 @@ _collect :: proc(pkg: ^ast.Package) -> Package_Info {
 HEADER_PRELUDE :: `/*
  * wotan.h: the C interface of wotan.
  *
- * Generated by tools/capi_gen from wotan/capi. DO NOT EDIT; regenerate with
+ * Generated by tools/capi_gen from capi. DO NOT EDIT; regenerate with
  *     odin run tools/capi_gen/cmd
  *
  * Build the library with
- *     odin build wotan/capi -build-mode:dll -o:speed -linker:lld -out:wotan.dll
+ *     odin build capi -build-mode:dll -o:speed -linker:lld -out:wotan.dll
  * and link against wotan.lib (Windows) or wotan.so / wotan.dylib. The guide is
  * docs/capi_guide.md.
  *
@@ -415,7 +522,7 @@ _c_type_name :: proc(name: string) -> string {
 	return fmt.aprintf("wotan_%s", strings.to_lower(name))
 }
 
-// the C type of an Odin type in wotan/capi; mutable: the pointee is written
+// the C type of an Odin type in capi; mutable: the pointee is written
 _c_type :: proc(h: ^Header_State, t: ^ast.Expr, mutable: bool) -> (ctype: string, ok: bool) {
 	#partial switch v in t.derived_expr {
 	case ^ast.Ident:

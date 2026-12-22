@@ -4,7 +4,7 @@
 package capi
 
 import "base:runtime"
-import w_analytics "../analytics"
+import w_analytics "../wotan/analytics"
 
 Analytics_CointTrend :: enum i32 {
 	None,
@@ -13,6 +13,48 @@ Analytics_CointTrend :: enum i32 {
 	ConstantTrendSq,
 }
 #assert(len(Analytics_CointTrend) == len(w_analytics.CointTrend))
+
+Analytics_DecomposeModel :: enum i32 {
+	Additive,
+	Multiplicative,
+}
+#assert(len(Analytics_DecomposeModel) == len(w_analytics.DecomposeModel))
+
+Analytics_GARCH_Dist :: enum i32 {
+	Normal,
+	StudentT,
+	GED,
+}
+#assert(len(Analytics_GARCH_Dist) == len(w_analytics.GARCH_Dist))
+
+Analytics_GARCH_Model_Type :: enum i32 {
+	ARCH,
+	GARCH,
+	GJR_GARCH,
+	StudentT,
+	GED,
+}
+#assert(len(Analytics_GARCH_Model_Type) == len(w_analytics.GARCH_Model_Type))
+
+Analytics_GARCH_Variance :: enum i32 {
+	GARCH,
+	GJR,
+	EGARCH,
+}
+#assert(len(Analytics_GARCH_Variance) == len(w_analytics.GARCH_Variance))
+
+Analytics_HWSeasonal :: enum i32 {
+	None,
+	Additive,
+	Multiplicative,
+}
+#assert(len(Analytics_HWSeasonal) == len(w_analytics.HWSeasonal))
+
+Analytics_HWTrend :: enum i32 {
+	None,
+	Additive,
+}
+#assert(len(Analytics_HWTrend) == len(w_analytics.HWTrend))
 
 Analytics_KPSS_Type :: enum i32 {
 	Level,
@@ -48,6 +90,42 @@ Analytics_StationarityDecision :: enum i32 {
 	Inconclusive,
 }
 #assert(len(Analytics_StationarityDecision) == len(w_analytics.StationarityDecision))
+
+Analytics_VARCausalityKind :: enum i32 {
+	F,
+	Wald,
+}
+#assert(len(Analytics_VARCausalityKind) == len(w_analytics.VARCausalityKind))
+
+Analytics_GARCH_Forecast_Result :: struct {
+	variance_forecast: f64,
+	std_forecast: f64,
+	confidence_95: [2]f64,
+}
+
+@(private)
+_analytics_garch_forecast_result :: proc "contextless" (v: w_analytics.GARCH_Forecast) -> (r: Analytics_GARCH_Forecast_Result) {
+	r.variance_forecast = v.variance_forecast
+	r.std_forecast = v.std_forecast
+	r.confidence_95 = v.confidence_95
+	return
+}
+
+Analytics_HoltWintersSpec :: struct {
+	trend: Analytics_HWTrend,
+	damped: i32, // damped trend (needs trend = .Additive)
+	seasonal: Analytics_HWSeasonal,
+	period: i64, // season length m (needs seasonal != .None)
+}
+
+@(private)
+_analytics_holtwintersspec :: proc "contextless" (v: w_analytics.HoltWintersSpec) -> (r: Analytics_HoltWintersSpec) {
+	r.trend = Analytics_HWTrend(v.trend)
+	r.damped = 1 if v.damped else 0
+	r.seasonal = Analytics_HWSeasonal(v.seasonal)
+	r.period = i64(v.period)
+	return
+}
 
 Analytics_PPResult :: struct {
 	statistic: f64,
@@ -85,6 +163,59 @@ _analytics_lmtestresult :: proc "contextless" (v: w_analytics.LMTestResult) -> (
 	r.f_pvalue = v.f_pvalue
 	r.df = v.df
 	return
+}
+
+Analytics_VARCausalityResult :: struct {
+	statistic: f64,
+	p_value: f64,
+	df_num: f64,
+	df_den: f64, // F test only (else NaN)
+}
+
+@(private)
+_analytics_varcausalityresult :: proc "contextless" (v: w_analytics.VARCausalityResult) -> (r: Analytics_VARCausalityResult) {
+	r.statistic = v.statistic
+	r.p_value = v.p_value
+	r.df_num = v.df_num
+	r.df_den = v.df_den
+	return
+}
+
+// Options: zero the struct and set struct_size (or call wotan_analytics_holtwintersparams_init); a zero field is the default.
+Analytics_HoltWintersParams :: struct {
+	struct_size: i64,
+	alpha: f64, // smoothing level / trend / seasonal, damping
+	beta: f64, // smoothing level / trend / seasonal, damping
+	gamma: f64, // smoothing level / trend / seasonal, damping
+	phi: f64, // smoothing level / trend / seasonal, damping
+	level0: f64, // initial level / trend
+	trend0: f64, // initial level / trend
+	season0: [^]f64, // initial seasonal states s_{1-m} … s_0 (m values)
+	season0_len: i64,
+}
+
+// Sets the options to their defaults (zero) and struct_size.
+@(export, link_name = "wotan_analytics_holtwintersparams_init")
+wotan_analytics_holtwintersparams_init :: proc "c" (out: ^Analytics_HoltWintersParams) {
+	if out == nil {return}
+	out^ = {}
+	out.struct_size = size_of(Analytics_HoltWintersParams)
+}
+
+@(private)
+_analytics_holtwintersparams_in :: proc(p: ^Analytics_HoltWintersParams) -> (o: w_analytics.HoltWintersParams, msg: string) {
+	m, ok := _read_options(p, Analytics_HoltWintersParams)
+	if !ok {return {}, "struct_size of the options is not set"}
+	o.alpha = m.alpha
+	o.beta = m.beta
+	o.gamma = m.gamma
+	o.phi = m.phi
+	o.level0 = m.level0
+	o.trend0 = m.trend0
+	season0_s, season0_ok := _slice(m.season0, m.season0_len)
+	if !season0_ok {return {}, "options.season0 is NULL or its length is negative"}
+	o.season0 = season0_s
+	return o, ""
 }
 
 // Options: zero the struct and set struct_size (or call wotan_analytics_arimafitresult_init); a zero field is the default.
@@ -125,6 +256,393 @@ _analytics_arimafitresult_in :: proc(p: ^Analytics_ArimaFitResult) -> (o: w_anal
 	o.bic = m.bic
 	o.converged = m.converged != 0
 	return o, ""
+}
+
+// A handle: read it with the wotan_analytics_englegrangerresult_get_... functions, free it with wotan_analytics_englegrangerresult_free.
+Analytics_EngleGrangerResult :: struct {
+	value: w_analytics.EngleGrangerResult,
+}
+
+// Frees the handle (NULL is ignored).
+@(export, link_name = "wotan_analytics_englegrangerresult_free")
+wotan_analytics_englegrangerresult_free :: proc "c" (h: ^Analytics_EngleGrangerResult) {
+	if h == nil {return}
+	context = runtime.default_context()
+	w_analytics.engle_granger_free(&h.value)
+	free(h)
+}
+
+// ADF t-statistic of the residuals (-Inf if y0 is a perfect fit)
+@(export, link_name = "wotan_analytics_englegrangerresult_get_statistic")
+wotan_analytics_englegrangerresult_get_statistic :: proc "c" (h: ^Analytics_EngleGrangerResult, ) -> f64 {
+	if h == nil {return 0}
+	return h.value.statistic
+}
+
+// MacKinnon asymptotic p-value (N = 1 + number of regressors)
+@(export, link_name = "wotan_analytics_englegrangerresult_get_p_value")
+wotan_analytics_englegrangerresult_get_p_value :: proc "c" (h: ^Analytics_EngleGrangerResult, ) -> f64 {
+	if h == nil {return 0}
+	return h.value.p_value
+}
+
+// 1 %, 5 %, 10 % critical values (NaN for trend .None)
+@(export, link_name = "wotan_analytics_englegrangerresult_get_crit")
+wotan_analytics_englegrangerresult_get_crit :: proc "c" (h: ^Analytics_EngleGrangerResult, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(3)}
+	return ([^]f64)(&h.value.crit[0])
+}
+
+// ADF lags chosen by AIC
+@(export, link_name = "wotan_analytics_englegrangerresult_get_lags_used")
+wotan_analytics_englegrangerresult_get_lags_used :: proc "c" (h: ^Analytics_EngleGrangerResult, ) -> i64 {
+	if h == nil {return 0}
+	return i64(h.value.lags_used)
+}
+
+// cointegrating regression: coefficients of y1 series, then const / trend terms
+@(export, link_name = "wotan_analytics_englegrangerresult_get_beta")
+wotan_analytics_englegrangerresult_get_beta :: proc "c" (h: ^Analytics_EngleGrangerResult, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.beta))}
+	return ([^]f64)(raw_data(h.value.beta))
+}
+
+// y0 - fitted (the spread)
+@(export, link_name = "wotan_analytics_englegrangerresult_get_residuals")
+wotan_analytics_englegrangerresult_get_residuals :: proc "c" (h: ^Analytics_EngleGrangerResult, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.residuals))}
+	return ([^]f64)(raw_data(h.value.residuals))
+}
+
+// A handle: read it with the wotan_analytics_decomposeresult_get_... functions, free it with wotan_analytics_decomposeresult_free.
+Analytics_DecomposeResult :: struct {
+	value: w_analytics.DecomposeResult,
+}
+
+// Frees the handle (NULL is ignored).
+@(export, link_name = "wotan_analytics_decomposeresult_free")
+wotan_analytics_decomposeresult_free :: proc "c" (h: ^Analytics_DecomposeResult) {
+	if h == nil {return}
+	context = runtime.default_context()
+	w_analytics.decompose_free(&h.value)
+	free(h)
+}
+
+// NaN where the moving average is not defined (classical)
+@(export, link_name = "wotan_analytics_decomposeresult_get_trend")
+wotan_analytics_decomposeresult_get_trend :: proc "c" (h: ^Analytics_DecomposeResult, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.trend))}
+	return ([^]f64)(raw_data(h.value.trend))
+}
+
+@(export, link_name = "wotan_analytics_decomposeresult_get_seasonal")
+wotan_analytics_decomposeresult_get_seasonal :: proc "c" (h: ^Analytics_DecomposeResult, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.seasonal))}
+	return ([^]f64)(raw_data(h.value.seasonal))
+}
+
+@(export, link_name = "wotan_analytics_decomposeresult_get_resid")
+wotan_analytics_decomposeresult_get_resid :: proc "c" (h: ^Analytics_DecomposeResult, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.resid))}
+	return ([^]f64)(raw_data(h.value.resid))
+}
+
+// STL robustness weights (1 if not robust; nil for classical)
+@(export, link_name = "wotan_analytics_decomposeresult_get_weights")
+wotan_analytics_decomposeresult_get_weights :: proc "c" (h: ^Analytics_DecomposeResult, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.weights))}
+	return ([^]f64)(raw_data(h.value.weights))
+}
+
+// A handle: read it with the wotan_analytics_garch_result_get_... functions, free it with wotan_analytics_garch_result_free.
+Analytics_GARCH_Result :: struct {
+	value: w_analytics.GARCH_Result,
+}
+
+// Frees the handle (NULL is ignored).
+@(export, link_name = "wotan_analytics_garch_result_free")
+wotan_analytics_garch_result_free :: proc "c" (h: ^Analytics_GARCH_Result) {
+	if h == nil {return}
+	context = runtime.default_context()
+	w_analytics.garch_result_free(&h.value)
+	free(h)
+}
+
+@(export, link_name = "wotan_analytics_garch_result_get_log_likelihood")
+wotan_analytics_garch_result_get_log_likelihood :: proc "c" (h: ^Analytics_GARCH_Result, ) -> f64 {
+	if h == nil {return 0}
+	return h.value.log_likelihood
+}
+
+@(export, link_name = "wotan_analytics_garch_result_get_aic")
+wotan_analytics_garch_result_get_aic :: proc "c" (h: ^Analytics_GARCH_Result, ) -> f64 {
+	if h == nil {return 0}
+	return h.value.aic
+}
+
+@(export, link_name = "wotan_analytics_garch_result_get_bic")
+wotan_analytics_garch_result_get_bic :: proc "c" (h: ^Analytics_GARCH_Result, ) -> f64 {
+	if h == nil {return 0}
+	return h.value.bic
+}
+
+@(export, link_name = "wotan_analytics_garch_result_get_conditional_var")
+wotan_analytics_garch_result_get_conditional_var :: proc "c" (h: ^Analytics_GARCH_Result, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.conditional_var))}
+	return ([^]f64)(raw_data(h.value.conditional_var))
+}
+
+@(export, link_name = "wotan_analytics_garch_result_get_standardized_resid")
+wotan_analytics_garch_result_get_standardized_resid :: proc "c" (h: ^Analytics_GARCH_Result, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.standardized_resid))}
+	return ([^]f64)(raw_data(h.value.standardized_resid))
+}
+
+@(export, link_name = "wotan_analytics_garch_result_get_converged")
+wotan_analytics_garch_result_get_converged :: proc "c" (h: ^Analytics_GARCH_Result, ) -> i32 {
+	if h == nil {return 0}
+	return 1 if h.value.converged else 0
+}
+
+@(export, link_name = "wotan_analytics_garch_result_get_n_iterations")
+wotan_analytics_garch_result_get_n_iterations :: proc "c" (h: ^Analytics_GARCH_Result, ) -> i64 {
+	if h == nil {return 0}
+	return i64(h.value.n_iterations)
+}
+
+// α + β (+ γ/2 for GJR); Σ β for EGARCH (log-variance persistence)
+@(export, link_name = "wotan_analytics_garch_result_get_persistence")
+wotan_analytics_garch_result_get_persistence :: proc "c" (h: ^Analytics_GARCH_Result, ) -> f64 {
+	if h == nil {return 0}
+	return h.value.persistence
+}
+
+// A handle: read it with the wotan_analytics_holtwintersresult_get_... functions, free it with wotan_analytics_holtwintersresult_free.
+Analytics_HoltWintersResult :: struct {
+	value: w_analytics.HoltWintersResult,
+}
+
+// Frees the handle (NULL is ignored).
+@(export, link_name = "wotan_analytics_holtwintersresult_free")
+wotan_analytics_holtwintersresult_free :: proc "c" (h: ^Analytics_HoltWintersResult) {
+	if h == nil {return}
+	context = runtime.default_context()
+	w_analytics.holt_winters_free(&h.value)
+	free(h)
+}
+
+@(export, link_name = "wotan_analytics_holtwintersresult_get_spec")
+wotan_analytics_holtwintersresult_get_spec :: proc "c" (h: ^Analytics_HoltWintersResult, out: ^Analytics_HoltWintersSpec) -> Status {
+	context = runtime.default_context()
+	if h == nil || out == nil {return _fail(.Invalid_Argument, "wotan_analytics_holtwintersresult_get_spec: invalid handle, index or output")}
+	out^ = _analytics_holtwintersspec(h.value.spec)
+	return .Ok
+}
+
+// one-step-ahead predictions ŷ_t
+@(export, link_name = "wotan_analytics_holtwintersresult_get_fitted")
+wotan_analytics_holtwintersresult_get_fitted :: proc "c" (h: ^Analytics_HoltWintersResult, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.fitted))}
+	return ([^]f64)(raw_data(h.value.fitted))
+}
+
+// y_t - ŷ_t
+@(export, link_name = "wotan_analytics_holtwintersresult_get_resid")
+wotan_analytics_holtwintersresult_get_resid :: proc "c" (h: ^Analytics_HoltWintersResult, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.resid))}
+	return ([^]f64)(raw_data(h.value.resid))
+}
+
+// l_t after observation t
+@(export, link_name = "wotan_analytics_holtwintersresult_get_level")
+wotan_analytics_holtwintersresult_get_level :: proc "c" (h: ^Analytics_HoltWintersResult, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.level))}
+	return ([^]f64)(raw_data(h.value.level))
+}
+
+// b_t after observation t (0 without trend)
+@(export, link_name = "wotan_analytics_holtwintersresult_get_trend")
+wotan_analytics_holtwintersresult_get_trend :: proc "c" (h: ^Analytics_HoltWintersResult, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.trend))}
+	return ([^]f64)(raw_data(h.value.trend))
+}
+
+// the seasonal state array (n + m values, statsmodels layout)
+@(export, link_name = "wotan_analytics_holtwintersresult_get_season")
+wotan_analytics_holtwintersresult_get_season :: proc "c" (h: ^Analytics_HoltWintersResult, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.season))}
+	return ([^]f64)(raw_data(h.value.season))
+}
+
+@(export, link_name = "wotan_analytics_holtwintersresult_get_sse")
+wotan_analytics_holtwintersresult_get_sse :: proc "c" (h: ^Analytics_HoltWintersResult, ) -> f64 {
+	if h == nil {return 0}
+	return h.value.sse
+}
+
+// statsmodels: n ln(SSE/n) + 2k etc., k counts initial states
+@(export, link_name = "wotan_analytics_holtwintersresult_get_aic")
+wotan_analytics_holtwintersresult_get_aic :: proc "c" (h: ^Analytics_HoltWintersResult, ) -> f64 {
+	if h == nil {return 0}
+	return h.value.aic
+}
+
+// statsmodels: n ln(SSE/n) + 2k etc., k counts initial states
+@(export, link_name = "wotan_analytics_holtwintersresult_get_aicc")
+wotan_analytics_holtwintersresult_get_aicc :: proc "c" (h: ^Analytics_HoltWintersResult, ) -> f64 {
+	if h == nil {return 0}
+	return h.value.aicc
+}
+
+// statsmodels: n ln(SSE/n) + 2k etc., k counts initial states
+@(export, link_name = "wotan_analytics_holtwintersresult_get_bic")
+wotan_analytics_holtwintersresult_get_bic :: proc "c" (h: ^Analytics_HoltWintersResult, ) -> f64 {
+	if h == nil {return 0}
+	return h.value.bic
+}
+
+// A handle: read it with the wotan_analytics_varresult_get_... functions, free it with wotan_analytics_varresult_free.
+Analytics_VARResult :: struct {
+	value: w_analytics.VARResult,
+}
+
+// Frees the handle (NULL is ignored).
+@(export, link_name = "wotan_analytics_varresult_free")
+wotan_analytics_varresult_free :: proc "c" (h: ^Analytics_VARResult) {
+	if h == nil {return}
+	context = runtime.default_context()
+	w_analytics.var_free(&h.value)
+	free(h)
+}
+
+// variables, lags
+@(export, link_name = "wotan_analytics_varresult_get_k")
+wotan_analytics_varresult_get_k :: proc "c" (h: ^Analytics_VARResult, ) -> i64 {
+	if h == nil {return 0}
+	return i64(h.value.k)
+}
+
+// variables, lags
+@(export, link_name = "wotan_analytics_varresult_get_p")
+wotan_analytics_varresult_get_p :: proc "c" (h: ^Analytics_VARResult, ) -> i64 {
+	if h == nil {return 0}
+	return i64(h.value.p)
+}
+
+// effective observations n - p
+@(export, link_name = "wotan_analytics_varresult_get_nobs")
+wotan_analytics_varresult_get_nobs :: proc "c" (h: ^Analytics_VARResult, ) -> i64 {
+	if h == nil {return 0}
+	return i64(h.value.nobs)
+}
+
+// nobs - (k·p + 1)
+@(export, link_name = "wotan_analytics_varresult_get_df_resid")
+wotan_analytics_varresult_get_df_resid :: proc "c" (h: ^Analytics_VARResult, ) -> i64 {
+	if h == nil {return 0}
+	return i64(h.value.df_resid)
+}
+
+// c (k)
+@(export, link_name = "wotan_analytics_varresult_get_intercept")
+wotan_analytics_varresult_get_intercept :: proc "c" (h: ^Analytics_VARResult, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.intercept))}
+	return ([^]f64)(raw_data(h.value.intercept))
+}
+
+// Gaussian log-likelihood at Σ_u,mle
+@(export, link_name = "wotan_analytics_varresult_get_llf")
+wotan_analytics_varresult_get_llf :: proc "c" (h: ^Analytics_VARResult, ) -> f64 {
+	if h == nil {return 0}
+	return h.value.llf
+}
+
+// statsmodels info_criteria
+@(export, link_name = "wotan_analytics_varresult_get_aic")
+wotan_analytics_varresult_get_aic :: proc "c" (h: ^Analytics_VARResult, ) -> f64 {
+	if h == nil {return 0}
+	return h.value.aic
+}
+
+// statsmodels info_criteria
+@(export, link_name = "wotan_analytics_varresult_get_bic")
+wotan_analytics_varresult_get_bic :: proc "c" (h: ^Analytics_VARResult, ) -> f64 {
+	if h == nil {return 0}
+	return h.value.bic
+}
+
+// statsmodels info_criteria
+@(export, link_name = "wotan_analytics_varresult_get_hqic")
+wotan_analytics_varresult_get_hqic :: proc "c" (h: ^Analytics_VARResult, ) -> f64 {
+	if h == nil {return 0}
+	return h.value.hqic
+}
+
+// statsmodels info_criteria
+@(export, link_name = "wotan_analytics_varresult_get_fpe")
+wotan_analytics_varresult_get_fpe :: proc "c" (h: ^Analytics_VARResult, ) -> f64 {
+	if h == nil {return 0}
+	return h.value.fpe
 }
 
 // If you don't already have this in your core:
@@ -976,6 +1494,40 @@ wotan_analytics_mackinnon_critical_values :: proc "c" (
 	return .Ok
 }
 
+// H0: no cointegration between y0 and the series y1[0], y1[1], …
+// (statsmodels coint(y0, y1, trend, autolag="aic")): OLS of y0 on [y1 …, deterministic
+// terms], then an ADF test without deterministic terms on the residuals, lag
+// length by AIC up to max_lags (< 0: ⌈12 (n/100)^¼⌉, capped at n/2 - 1).
+// A small statistic / p-value rejects H0, i.e. the series are cointegrated.
+//
+// Wraps analytics.engle_granger. Defaults in Odin: trend = WOTAN_ANALYTICS_COINTTREND_CONSTANT, max_lags = -1.
+@(export, link_name = "wotan_analytics_engle_granger")
+wotan_analytics_engle_granger :: proc "c" (
+	y0: [^]f64,
+	y0_len: i64,
+	y1: [^][^]f64,
+	y1_lens: [^]i64,
+	y1_count: i64,
+	trend: Analytics_CointTrend,
+	max_lags: i64,
+	out_result: ^^Analytics_EngleGrangerResult,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_analytics_engle_granger: out_result is NULL")}
+	out_result^ = nil
+	a_y0, a_y0_ok := _slice(y0, y0_len)
+	if !a_y0_ok {return _fail(.Invalid_Argument, "wotan_analytics_engle_granger: y0 is NULL or its length is negative")}
+	a_y1, a_y1_ok := _slices(y1, y1_lens, y1_count)
+	if !a_y1_ok {return _fail(.Invalid_Argument, "wotan_analytics_engle_granger: y1, y1_lens or y1_count is not valid")}
+	if trend < min(Analytics_CointTrend) || trend > max(Analytics_CointTrend) {return _fail(.Invalid_Argument, "wotan_analytics_engle_granger: trend is not a valid analytics_cointtrend")}
+	if _eg_bad(a_y0, a_y1, trend) {return _fail(.Invalid_Argument, "wotan_analytics_engle_granger: y1 needs at least one series, each as long as y0, and y0 more values than the regressors plus 2")}
+	res_result := w_analytics.engle_granger(y0 = a_y0, y1 = a_y1, trend = w_analytics.CointTrend(trend), max_lags = int(max_lags))
+	out_result^ = new_clone(Analytics_EngleGrangerResult{res_result})
+	return .Ok
+}
+
 // Hodrick-Prescott filter: trend τ = argmin Σ (x_t - τ_t)² + λ Σ (Δ²τ_t)², i.e.
 // (I + λ KᵀK) τ = x with K the second-difference matrix (statsmodels hpfilter).
 // λ = 1600 for quarterly, 129600 (Ravn-Uhlig) / 14400 for monthly, 6.25 / 100 annual data.
@@ -1006,6 +1558,165 @@ wotan_analytics_hp_filter :: proc "c" (
 	return .Ok
 }
 
+// Classical decomposition (statsmodels seasonal_decompose, two-sided filter,
+// no trend extrapolation): trend = centred moving average over one period
+// (weights ½, 1, …, 1, ½ / period for even periods), seasonal = mean of the
+// detrended values of each phase, centred to mean 0 (additive) / 1 (multiplicative).
+//
+// Wraps analytics.seasonal_decompose. Defaults in Odin: model = WOTAN_ANALYTICS_DECOMPOSEMODEL_ADDITIVE.
+@(export, link_name = "wotan_analytics_seasonal_decompose")
+wotan_analytics_seasonal_decompose :: proc "c" (
+	x: [^]f64,
+	x_len: i64,
+	period: i64,
+	model: Analytics_DecomposeModel,
+	out_result: ^^Analytics_DecomposeResult,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_analytics_seasonal_decompose: out_result is NULL")}
+	out_result^ = nil
+	a_x, a_x_ok := _slice(x, x_len)
+	if !a_x_ok {return _fail(.Invalid_Argument, "wotan_analytics_seasonal_decompose: x is NULL or its length is negative")}
+	if model < min(Analytics_DecomposeModel) || model > max(Analytics_DecomposeModel) {return _fail(.Invalid_Argument, "wotan_analytics_seasonal_decompose: model is not a valid analytics_decomposemodel")}
+	if _decompose_bad(a_x, period, model == .Multiplicative) {return _fail(.Invalid_Argument, "wotan_analytics_seasonal_decompose: needs period >= 2 and two full periods of finite values (positive for the multiplicative model)")}
+	res_result := w_analytics.seasonal_decompose(x = a_x, period = int(period), model = w_analytics.DecomposeModel(model))
+	out_result^ = new_clone(Analytics_DecomposeResult{res_result})
+	return .Ok
+}
+
+// STL decomposition x = trend + seasonal + resid (statsmodels STL(x, period, …).fit())
+//
+// Wraps analytics.stl_decompose.
+@(export, link_name = "wotan_analytics_stl_decompose")
+wotan_analytics_stl_decompose :: proc "c" (
+	x: [^]f64,
+	x_len: i64,
+	params_period: i64,
+	params_seasonal: i64,
+	params_trend: i64,
+	params_low_pass: i64,
+	params_seasonal_deg: i64,
+	params_trend_deg: i64,
+	params_low_pass_deg: i64,
+	params_robust: i32,
+	params_seasonal_jump: i64,
+	params_trend_jump: i64,
+	params_low_pass_jump: i64,
+	params_inner_iter: i64,
+	params_outer_iter: i64,
+	params_degrees_set: i32,
+	out_result: ^^Analytics_DecomposeResult,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_analytics_stl_decompose: out_result is NULL")}
+	out_result^ = nil
+	a_x, a_x_ok := _slice(x, x_len)
+	if !a_x_ok {return _fail(.Invalid_Argument, "wotan_analytics_stl_decompose: x is NULL or its length is negative")}
+	if _stl_bad(len(a_x), params_period, params_seasonal, params_trend, params_low_pass) {return _fail(.Invalid_Argument, "wotan_analytics_stl_decompose: needs period >= 2, two full periods, and odd windows >= 3 where given")}
+	res_result := w_analytics.stl_decompose(x = a_x, params = w_analytics.STLParams{period = int(params_period), seasonal = int(params_seasonal), trend = int(params_trend), low_pass = int(params_low_pass), seasonal_deg = int(params_seasonal_deg), trend_deg = int(params_trend_deg), low_pass_deg = int(params_low_pass_deg), robust = params_robust != 0, seasonal_jump = int(params_seasonal_jump), trend_jump = int(params_trend_jump), low_pass_jump = int(params_low_pass_jump), inner_iter = int(params_inner_iter), outer_iter = int(params_outer_iter), degrees_set = params_degrees_set != 0})
+	out_result^ = new_clone(Analytics_DecomposeResult{res_result})
+	return .Ok
+}
+
+// Legacy entry point: model_type selects variance equation and distribution
+// (ARCH / GARCH → GARCH + normal, GJR_GARCH → GJR + normal, StudentT → GARCH +
+// Student-t, GED → GARCH + GED). Use garch_fit_spec to combine them freely.
+// verbose prints the optimizer's progress.
+//
+// Wraps analytics.garch_fit. Defaults in Odin: model_type = WOTAN_ANALYTICS_GARCH_MODEL_TYPE_GARCH, p = 1, q = 1, max_iter = 2000, tolerance = 1e-4, verbose = 0.
+@(export, link_name = "wotan_analytics_garch_fit")
+wotan_analytics_garch_fit :: proc "c" (
+	residuals: [^]f64,
+	residuals_len: i64,
+	model_type: Analytics_GARCH_Model_Type,
+	p: i64,
+	q: i64,
+	max_iter: i64,
+	tolerance: f64,
+	verbose: i32,
+	out_result: ^^Analytics_GARCH_Result,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_analytics_garch_fit: out_result is NULL")}
+	out_result^ = nil
+	a_residuals, a_residuals_ok := _slice(residuals, residuals_len)
+	if !a_residuals_ok {return _fail(.Invalid_Argument, "wotan_analytics_garch_fit: residuals is NULL or its length is negative")}
+	if model_type < min(Analytics_GARCH_Model_Type) || model_type > max(Analytics_GARCH_Model_Type) {return _fail(.Invalid_Argument, "wotan_analytics_garch_fit: model_type is not a valid analytics_garch_model_type")}
+	if p + q < 1 {return _fail(.Invalid_Argument, "wotan_analytics_garch_fit: needs p + q >= 1")}
+	res_result := w_analytics.garch_fit(residuals = a_residuals, model_type = w_analytics.GARCH_Model_Type(model_type), p = int(p), q = int(q), max_iter = int(max_iter), tolerance = tolerance, verbose = verbose != 0)
+	out_result^ = new_clone(Analytics_GARCH_Result{res_result})
+	return .Ok
+}
+
+// Fit any combination of variance equation (GARCH, GJR, EGARCH) and error
+// distribution (normal, Student-t, GED) by conditional maximum likelihood:
+// L-BFGS (optimize.lbfgs_minimize) with the analytic gradient on the
+// unconstrained parameters, from three starting points. max_iter bounds the
+// iterations per start; the fit has converged when no gradient component
+// exceeds tolerance.
+// Free the result with garch_result_free.
+//
+// Wraps analytics.garch_fit_spec. Defaults in Odin: max_iter = 2000, tolerance = 1e-4, verbose = 0.
+@(export, link_name = "wotan_analytics_garch_fit_spec")
+wotan_analytics_garch_fit_spec :: proc "c" (
+	residuals: [^]f64,
+	residuals_len: i64,
+	spec_variance: Analytics_GARCH_Variance,
+	spec_dist: Analytics_GARCH_Dist,
+	spec_p: i64,
+	spec_q: i64,
+	max_iter: i64,
+	tolerance: f64,
+	verbose: i32,
+	out_result: ^^Analytics_GARCH_Result,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_analytics_garch_fit_spec: out_result is NULL")}
+	out_result^ = nil
+	a_residuals, a_residuals_ok := _slice(residuals, residuals_len)
+	if !a_residuals_ok {return _fail(.Invalid_Argument, "wotan_analytics_garch_fit_spec: residuals is NULL or its length is negative")}
+	if spec_variance < min(Analytics_GARCH_Variance) || spec_variance > max(Analytics_GARCH_Variance) {return _fail(.Invalid_Argument, "wotan_analytics_garch_fit_spec: spec_variance is not a valid analytics_garch_variance")}
+	if spec_dist < min(Analytics_GARCH_Dist) || spec_dist > max(Analytics_GARCH_Dist) {return _fail(.Invalid_Argument, "wotan_analytics_garch_fit_spec: spec_dist is not a valid analytics_garch_dist")}
+	res_result := w_analytics.garch_fit_spec(residuals = a_residuals, spec = w_analytics.GARCH_Spec{variance = w_analytics.GARCH_Variance(spec_variance), dist = w_analytics.GARCH_Dist(spec_dist), p = int(spec_p), q = int(spec_q)}, max_iter = int(max_iter), tolerance = tolerance, verbose = verbose != 0)
+	out_result^ = new_clone(Analytics_GARCH_Result{res_result})
+	return .Ok
+}
+
+// h-step-ahead conditional variance. The first step uses the observed lagged
+// residuals and variances; later steps replace ε² by its expectation σ² (and
+// ε² 1[ε < 0] by σ²/2 for GJR), so the forecast reverts to ω / (1 - persistence).
+// EGARCH: the log variance is forecast (E|z| - √(2/π) = 0 and E z = 0 for future
+// shocks) and exponentiated, exact for h = 1 and exp(E ln σ²) ≤ E σ² beyond.
+//
+// Wraps analytics.garch_forecast.
+@(export, link_name = "wotan_analytics_garch_forecast")
+wotan_analytics_garch_forecast :: proc "c" (
+	result: ^Analytics_GARCH_Result,
+	residuals: [^]f64,
+	residuals_len: i64,
+	horizon: i64,
+	out_result: ^Analytics_GARCH_Forecast_Result,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_analytics_garch_forecast: out_result is NULL")}
+	if result == nil {return _fail(.Invalid_Argument, "wotan_analytics_garch_forecast: result is NULL")}
+	a_residuals, a_residuals_ok := _slice(residuals, residuals_len)
+	if !a_residuals_ok {return _fail(.Invalid_Argument, "wotan_analytics_garch_forecast: residuals is NULL or its length is negative")}
+	res_result := w_analytics.garch_forecast(result = &result.value, residuals = a_residuals, horizon = int(horizon))
+	out_result^ = _analytics_garch_forecast_result(res_result)
+	return .Ok
+}
+
 // Wraps analytics.extract_residuals.
 @(export, link_name = "wotan_analytics_extract_residuals")
 wotan_analytics_extract_residuals :: proc "c" (
@@ -1021,6 +1732,114 @@ wotan_analytics_extract_residuals :: proc "c" (
 	a_series, a_series_ok := _slice(series, series_len)
 	if !a_series_ok {return _fail(.Invalid_Argument, "wotan_analytics_extract_residuals: series is NULL or its length is negative")}
 	res_result := w_analytics.extract_residuals(series = a_series)
+	out_result^ = new_clone(Array_F64{res_result})
+	return .Ok
+}
+
+// Compute VaR series from GARCH model
+// Returns 95% and 99% VaR for each time point (assuming mean ≈ 0)
+//
+// Wraps analytics.garch_var_series.
+@(export, link_name = "wotan_analytics_garch_var_series")
+wotan_analytics_garch_var_series :: proc "c" (
+	result: ^Analytics_GARCH_Result,
+	residuals: [^]f64,
+	residuals_len: i64,
+	out_var_95: ^^Array_F64,
+	out_var_99: ^^Array_F64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_var_95 == nil {return _fail(.Invalid_Argument, "wotan_analytics_garch_var_series: out_var_95 is NULL")}
+	out_var_95^ = nil
+	if out_var_99 == nil {return _fail(.Invalid_Argument, "wotan_analytics_garch_var_series: out_var_99 is NULL")}
+	out_var_99^ = nil
+	if result == nil {return _fail(.Invalid_Argument, "wotan_analytics_garch_var_series: result is NULL")}
+	a_residuals, a_residuals_ok := _slice(residuals, residuals_len)
+	if !a_residuals_ok {return _fail(.Invalid_Argument, "wotan_analytics_garch_var_series: residuals is NULL or its length is negative")}
+	res_var_95, res_var_99 := w_analytics.garch_var_series(result = &result.value, residuals = a_residuals)
+	out_var_95^ = new_clone(Array_F64{res_var_95})
+	out_var_99^ = new_clone(Array_F64{res_var_99})
+	return .Ok
+}
+
+// Run the recursions with given parameters (statsmodels fit(optimized=False)
+// with initialization_method="known")
+//
+// Wraps analytics.holt_winters_filter. params NULL = defaults.
+@(export, link_name = "wotan_analytics_holt_winters_filter")
+wotan_analytics_holt_winters_filter :: proc "c" (
+	y: [^]f64,
+	y_len: i64,
+	spec_trend: Analytics_HWTrend,
+	spec_damped: i32,
+	spec_seasonal: Analytics_HWSeasonal,
+	spec_period: i64,
+	params: ^Analytics_HoltWintersParams,
+	out_result: ^^Analytics_HoltWintersResult,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_analytics_holt_winters_filter: out_result is NULL")}
+	out_result^ = nil
+	a_y, a_y_ok := _slice(y, y_len)
+	if !a_y_ok {return _fail(.Invalid_Argument, "wotan_analytics_holt_winters_filter: y is NULL or its length is negative")}
+	if spec_trend < min(Analytics_HWTrend) || spec_trend > max(Analytics_HWTrend) {return _fail(.Invalid_Argument, "wotan_analytics_holt_winters_filter: spec_trend is not a valid analytics_hwtrend")}
+	if spec_seasonal < min(Analytics_HWSeasonal) || spec_seasonal > max(Analytics_HWSeasonal) {return _fail(.Invalid_Argument, "wotan_analytics_holt_winters_filter: spec_seasonal is not a valid analytics_hwseasonal")}
+	a_params, a_params_msg := _analytics_holtwintersparams_in(params)
+	if a_params_msg != "" {return _fail_in(.Invalid_Argument, "wotan_analytics_holt_winters_filter", a_params_msg)}
+	if _hw_bad(a_y, spec_trend, spec_damped, spec_seasonal, spec_period) {return _fail(.Invalid_Argument, "wotan_analytics_holt_winters_filter: needs two full seasons (at least 4 values), period >= 2 for a season, a trend to damp, positive values for multiplicative seasonality")}
+	res_result := w_analytics.holt_winters_filter(y = a_y, spec = w_analytics.HoltWintersSpec{trend = w_analytics.HWTrend(spec_trend), damped = spec_damped != 0, seasonal = w_analytics.HWSeasonal(spec_seasonal), period = int(spec_period)}, params = a_params)
+	out_result^ = new_clone(Analytics_HoltWintersResult{res_result})
+	return .Ok
+}
+
+// Least-squares fit of the smoothing parameters and initial states
+//
+// Wraps analytics.holt_winters_fit.
+@(export, link_name = "wotan_analytics_holt_winters_fit")
+wotan_analytics_holt_winters_fit :: proc "c" (
+	y: [^]f64,
+	y_len: i64,
+	spec_trend: Analytics_HWTrend,
+	spec_damped: i32,
+	spec_seasonal: Analytics_HWSeasonal,
+	spec_period: i64,
+	out_result: ^^Analytics_HoltWintersResult,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_analytics_holt_winters_fit: out_result is NULL")}
+	out_result^ = nil
+	a_y, a_y_ok := _slice(y, y_len)
+	if !a_y_ok {return _fail(.Invalid_Argument, "wotan_analytics_holt_winters_fit: y is NULL or its length is negative")}
+	if spec_trend < min(Analytics_HWTrend) || spec_trend > max(Analytics_HWTrend) {return _fail(.Invalid_Argument, "wotan_analytics_holt_winters_fit: spec_trend is not a valid analytics_hwtrend")}
+	if spec_seasonal < min(Analytics_HWSeasonal) || spec_seasonal > max(Analytics_HWSeasonal) {return _fail(.Invalid_Argument, "wotan_analytics_holt_winters_fit: spec_seasonal is not a valid analytics_hwseasonal")}
+	if _hw_bad(a_y, spec_trend, spec_damped, spec_seasonal, spec_period) {return _fail(.Invalid_Argument, "wotan_analytics_holt_winters_fit: needs two full seasons (at least 4 values), period >= 2 for a season, a trend to damp, positive values for multiplicative seasonality")}
+	res_result := w_analytics.holt_winters_fit(y = a_y, spec = w_analytics.HoltWintersSpec{trend = w_analytics.HWTrend(spec_trend), damped = spec_damped != 0, seasonal = w_analytics.HWSeasonal(spec_seasonal), period = int(spec_period)})
+	out_result^ = new_clone(Analytics_HoltWintersResult{res_result})
+	return .Ok
+}
+
+// h-step-ahead forecasts from the end of the fitted sample
+//
+// Wraps analytics.holt_winters_forecast.
+@(export, link_name = "wotan_analytics_holt_winters_forecast")
+wotan_analytics_holt_winters_forecast :: proc "c" (
+	res: ^Analytics_HoltWintersResult,
+	h: i64,
+	out_result: ^^Array_F64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_analytics_holt_winters_forecast: out_result is NULL")}
+	out_result^ = nil
+	if res == nil {return _fail(.Invalid_Argument, "wotan_analytics_holt_winters_forecast: res is NULL")}
+	res_result := w_analytics.holt_winters_forecast(res = &res.value, h = int(h))
 	out_result^ = new_clone(Array_F64{res_result})
 	return .Ok
 }
@@ -2106,6 +2925,105 @@ wotan_analytics_df_residuals :: proc "c" (
 	if a_fit_msg != "" {return _fail_in(.Invalid_Argument, "wotan_analytics_df_residuals", a_fit_msg)}
 	res_result := w_analytics.df_residuals(y = a_y, fit = a_fit, p = int(p), d = int(d), q = int(q))
 	out_result^ = new_clone(Core_Dataframe{res_result})
+	return .Ok
+}
+
+// h-step point forecasts (steps × k) from the end of the fitted sample
+//
+// Wraps analytics.var_forecast.
+@(export, link_name = "wotan_analytics_var_forecast")
+wotan_analytics_var_forecast :: proc "c" (
+	res: ^Analytics_VARResult,
+	steps: i64,
+	out_result: ^^Matrix_F64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_analytics_var_forecast: out_result is NULL")}
+	out_result^ = nil
+	if res == nil {return _fail(.Invalid_Argument, "wotan_analytics_var_forecast: res is NULL")}
+	res_result := w_analytics.var_forecast(res = &res.value, steps = int(steps))
+	out_result^ = new_clone(Matrix_F64{res_result})
+	return .Ok
+}
+
+// Forecasts with (1 - alpha) intervals point ± z·sqrt(diag MSE(h)),
+// MSE(h) = Σ_{i<h} Φ_i Σ_u Φ_iᵀ (statsmodels forecast_interval; no
+// parameter-uncertainty term)
+//
+// Wraps analytics.var_forecast_interval. Defaults in Odin: alpha = 0.05.
+@(export, link_name = "wotan_analytics_var_forecast_interval")
+wotan_analytics_var_forecast_interval :: proc "c" (
+	res: ^Analytics_VARResult,
+	steps: i64,
+	alpha: f64,
+	out_point: ^^Matrix_F64,
+	out_lower: ^^Matrix_F64,
+	out_upper: ^^Matrix_F64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_point == nil {return _fail(.Invalid_Argument, "wotan_analytics_var_forecast_interval: out_point is NULL")}
+	out_point^ = nil
+	if out_lower == nil {return _fail(.Invalid_Argument, "wotan_analytics_var_forecast_interval: out_lower is NULL")}
+	out_lower^ = nil
+	if out_upper == nil {return _fail(.Invalid_Argument, "wotan_analytics_var_forecast_interval: out_upper is NULL")}
+	out_upper^ = nil
+	if res == nil {return _fail(.Invalid_Argument, "wotan_analytics_var_forecast_interval: res is NULL")}
+	res_point, res_lower, res_upper := w_analytics.var_forecast_interval(res = &res.value, steps = int(steps), alpha = alpha)
+	out_point^ = new_clone(Matrix_F64{res_point})
+	out_lower^ = new_clone(Matrix_F64{res_lower})
+	out_upper^ = new_clone(Matrix_F64{res_upper})
+	return .Ok
+}
+
+// Stability: all eigenvalues of the companion matrix inside the unit circle
+// (statsmodels is_stable). Returns the largest modulus as well.
+//
+// Wraps analytics.var_is_stable.
+@(export, link_name = "wotan_analytics_var_is_stable")
+wotan_analytics_var_is_stable :: proc "c" (
+	res: ^Analytics_VARResult,
+	out_stable: ^i32,
+	out_max_modulus: ^f64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_stable == nil {return _fail(.Invalid_Argument, "wotan_analytics_var_is_stable: out_stable is NULL")}
+	if out_max_modulus == nil {return _fail(.Invalid_Argument, "wotan_analytics_var_is_stable: out_max_modulus is NULL")}
+	if res == nil {return _fail(.Invalid_Argument, "wotan_analytics_var_is_stable: res is NULL")}
+	res_stable, res_max_modulus := w_analytics.var_is_stable(res = &res.value)
+	out_stable^ = 1 if res_stable else 0
+	out_max_modulus^ = res_max_modulus
+	return .Ok
+}
+
+// Wraps analytics.var_test_causality. Defaults in Odin: kind = WOTAN_ANALYTICS_VARCAUSALITYKIND_F.
+@(export, link_name = "wotan_analytics_var_test_causality")
+wotan_analytics_var_test_causality :: proc "c" (
+	res: ^Analytics_VARResult,
+	caused: [^]i64,
+	caused_len: i64,
+	causing: [^]i64,
+	causing_len: i64,
+	kind: Analytics_VARCausalityKind,
+	out_result: ^Analytics_VARCausalityResult,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_analytics_var_test_causality: out_result is NULL")}
+	if res == nil {return _fail(.Invalid_Argument, "wotan_analytics_var_test_causality: res is NULL")}
+	a_caused, a_caused_ok := _slice(caused, caused_len)
+	if !a_caused_ok {return _fail(.Invalid_Argument, "wotan_analytics_var_test_causality: caused is NULL or its length is negative")}
+	a_causing, a_causing_ok := _slice(causing, causing_len)
+	if !a_causing_ok {return _fail(.Invalid_Argument, "wotan_analytics_var_test_causality: causing is NULL or its length is negative")}
+	if kind < min(Analytics_VARCausalityKind) || kind > max(Analytics_VARCausalityKind) {return _fail(.Invalid_Argument, "wotan_analytics_var_test_causality: kind is not a valid analytics_varcausalitykind")}
+	res_result := w_analytics.var_test_causality(res = &res.value, caused = transmute([]int)a_caused, causing = transmute([]int)a_causing, kind = w_analytics.VARCausalityKind(kind))
+	out_result^ = _analytics_varcausalityresult(res_result)
 	return .Ok
 }
 

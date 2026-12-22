@@ -1,16 +1,18 @@
 # Wotan from other languages: the C interface
 
-`wotan/capi` turns Wotan into a shared library with a C interface, `wotan.dll` (`wotan.so`, `wotan.dylib`), described by one header, [`wotan/capi/wotan.h`](../wotan/capi/wotan.h). Every language that can call C can use it: C and C++ directly, Python through `ctypes` (or cffi), Rust through `extern "C"`, Java through the Foreign Function & Memory API, and others such as C#, Go, Julia and R in the same way.
+`capi` turns Wotan into a shared library with a C interface, `wotan.dll` (`wotan.so`, `wotan.dylib`), described by one header, [`capi/wotan.h`](../capi/wotan.h). Every language that can call C can use it: C and C++ directly, Python through `ctypes` (or cffi), Rust through `extern "C"`, Java through the Foreign Function & Memory API, and others such as C#, Go, Julia and R in the same way.
 
-The header declares 2554 functions:
+The header declares 2843 functions:
 
-- **The `stats` package, generated from its source:** 650 procedures, which is all of `stats` except about a hundred (section 12 says which). They cover distributions, hypothesis tests, ANOVA, GLMs, survival analysis, mixed models, multivariate methods, smoothing, meta-analysis, power analysis and more. A fitted model is a *handle*, read through generated functions and freed with its `_free`; there are 65 kinds, from `wotan_stats_glm_result` to `wotan_stats_cox_result`.
-- **The `finance` and `analytics` packages, generated the same way:** 176 procedures of `finance` (option pricing and Greeks, implied volatility, Heston, local and rough volatility, Monte Carlo paths, bonds, Value at Risk, portfolio measures) and 68 of `analytics` (returns, stationarity and unit-root tests, the HP filter, Kalman filtering, ARIMA simulation, rolling covariance matrices of a DataFrame). Section 12 says what is left out.
-- **The `bayes` package, generated the same way:** 121 procedures: model fits (Bayesian GARCH and ARMA, Gaussian processes, dynamic linear models, multivariate regression, meta-analysis), posterior diagnostics (R-hat, ESS, MCSE, HDI), PSIS-LOO and WAIC, Bayesian meta-analysis, Bayes factors (t-tests, correlations, proportions, contingency tables), Bayesian linear regression, the Kalman machinery of dynamic linear models, Gaussian-process prediction, power-scaling sensitivity, and the predictions, LOO and saved files of a fitted GLM.
+- **The `stats` package, generated from its source:** 654 procedures, which is all of `stats` except about a hundred (section 12 says which). They cover distributions, hypothesis tests, ANOVA, GLMs, survival analysis, mixed models, multivariate methods, smoothing, meta-analysis, power analysis and more. A fitted model is a *handle*, read through generated functions and freed with its `_free`; there are 65 kinds, from `wotan_stats_glm_result` to `wotan_stats_cox_result`.
+- **The `finance` and `analytics` packages, generated the same way:** 192 procedures of `finance` (option pricing and Greeks, implied volatility, Heston, local and rough volatility, Monte Carlo paths, bonds, variance swaps, Value at Risk, factor models, portfolio measures) and 82 of `analytics` (returns, stationarity, unit-root and cointegration tests, the HP filter, seasonal and STL decompositions, Holt-Winters, GARCH, Kalman filtering, ARIMA simulation, rolling covariance matrices of a DataFrame). Section 12 says what is left out.
+- **The `bayes` package, generated the same way:** 125 procedures: model fits (Bayesian GARCH and ARMA, Gaussian processes, dynamic linear models, multivariate regression, meta-analysis), Laplace approximations, variational inference and bridge sampling of a log density you write, posterior diagnostics (R-hat, ESS, MCSE, HDI), PSIS-LOO and WAIC, Bayesian meta-analysis, Bayes factors (t-tests, correlations, proportions, contingency tables), Bayesian linear regression, the Kalman machinery of dynamic linear models, Gaussian-process prediction, power-scaling sensitivity, and the predictions, LOO and saved files of a fitted GLM.
+- **The `linalg` package, generated the same way:** 61 procedures: matrix inverses, LU, QR and Cholesky factorizations and solves, symmetric and general eigenvalues, the SVD and pseudo-inverse, condition numbers, covariance and correlation matrices, products and Kronecker products. A matrix goes in as a row-major array with its numbers of rows and columns, and comes back as a `wotan_matrix_f64`.
+- **The `optimize` package, generated the same way:** 35 procedures: L-BFGS, Nelder-Mead, Newton's method, least squares and calibration of a function you write, scalar root finding and minimisation, the assignment problem, the stateful optimizers (SGD, Adam, RMSProp, L-BFGS) as handles, and learning-rate schedules.
 - **DataFrames:** build one column by column or read a CSV or Parquet file, pass it to any `*_from_df` function, and write it back.
 - **Hand-written functions:** MCMC on a log density written in your language, and fitting a Bayesian GLM. Both return handles of the generated `bayes` types.
 
-A tool, `tools/capi_gen`, writes the wrappers of these four packages and the whole header from Odin's own source, so the header always matches the library.
+A tool, `tools/capi_gen`, writes the wrappers of these six packages and the whole header from Odin's own source, so the header always matches the library.
 
 This guide is for two readers. Sections 1 to 9 are for programmers who call Wotan from another language; section 10 is for Wotan developers who extend the interface. Every example was compiled and run against the current code, and the output shown is the real output.
 
@@ -24,7 +26,7 @@ This guide is for two readers. Sections 1 to 9 are for programmers who call Wota
 6. [DataFrames](#6-dataframes)
 7. [Rust](#7-rust)
 8. [Java](#8-java)
-9. [Your own log density](#9-your-own-log-density)
+9. [Your own functions: callbacks](#9-your-own-functions-callbacks)
 10. [Extending the interface](#10-extending-the-interface)
 11. [Accuracy and validation](#11-accuracy-and-validation)
 12. [Limits](#12-limits)
@@ -35,12 +37,12 @@ This guide is for two readers. Sections 1 to 9 are for programmers who call Wota
 From the repository root:
 
 ```
-odin build wotan/capi -build-mode:dll -o:speed -linker:lld -out:wotan.dll
+odin build capi -build-mode:dll -o:speed -linker:lld -out:wotan.dll
 ```
 
 This writes `wotan.dll` and its import library `wotan.lib`. Use `-linker:lld` on Windows: the default linker writes an import library whose entries name a descriptor it does not contain, and Microsoft's `link.exe` (used by Rust and MSVC C++) refuses it. MinGW's gcc links against the DLL itself and works either way. On Linux and macOS, name the output `libwotan.so` or `libwotan.dylib`. The library has been built and tested on Windows only so far.
 
-The DLL needs only Windows' own system libraries, not even a C runtime. Put it next to your program or on the `PATH`, and the header [`wotan/capi/wotan.h`](../wotan/capi/wotan.h) on your include path.
+The DLL needs only Windows' own system libraries, not even a C runtime. Put it next to your program or on the `PATH`, and the header [`capi/wotan.h`](../capi/wotan.h) on your include path.
 
 ## 2. A first call from C
 
@@ -109,7 +111,7 @@ The [statistics guide](stats_guide.md) describes each procedure in full. The C f
 
 **Names.** Functions are `wotan_<package>_<procedure>` and types `wotan_<package>_<type>`, all lower case. Enum constants are `WOTAN_<TYPE>_<VALUE>`, for example `WOTAN_STATS_ALTERNATIVE_LESS`. When an Odin type and a procedure would get the same C name, the type gets a suffix: `_result` for a struct (`wotan_stats_extremal_index_result`), `_kind` for an enum (`wotan_stats_p_adjust_kind`). The functions of a handle start with the handle's name: `wotan_stats_glm_result_get_params`, `..._count_names`, `..._free`.
 
-**Arrays in.** An Odin slice becomes a pointer and a length: `x` and `x_len`. A slice of slices (the groups of an ANOVA, the predictor columns of a GLM) becomes an array of pointers, their lengths and their count: `x`, `x_lens`, `x_count`. Matrices are row-major. Booleans are 32-bit integers in arrays too, and lists of names are arrays of C strings. A function only reads its arrays, which the header marks `const`; the arrays it writes are named `out...`.
+**Arrays in.** An Odin slice becomes a pointer and a length: `x` and `x_len`. A slice of slices (the groups of an ANOVA, the predictor columns of a GLM) becomes an array of pointers, their lengths and their count: `x`, `x_lens`, `x_count`. Matrices are row-major. Booleans are 32-bit integers in arrays too, and lists of names are arrays of C strings. A function only reads its arrays, which the header marks `const`; the arrays it writes are named `out...`. A matrix (`linalg.Matrix(f64)`) is a row-major pointer with its numbers of rows and columns: `A`, `A_rows`, `A_cols`.
 
 **Structs as arguments.** A parameter whose type is a small struct of numbers is passed one field at a time. The normal distribution `d: Normal` becomes `d_mu, d_sigma`. A fixed-size array, such as the 2 x 2 table of `wotan_stats_fisher_exact`, is a pointer to its values in row-major order; the comment says how many. A function that solves for one unknown, such as `wotan_stats_solve_power_t_two_sample`, takes NAN (from `<math.h>`) for it:
 
@@ -124,6 +126,8 @@ An options struct can hold others. A nested options struct is a pointer, NULL fo
 
 **Random numbers.** Functions that draw random numbers (MCMC, simulation, bootstraps) take them from a generator per calling thread. By default it starts from a random seed. `wotan_set_seed(seed)` seeds the calling thread's generator: the calls after it continue one stream from that seed, so the same seed followed by the same calls gives the same results, bit for bit, on any number of worker threads. `wotan_set_seed(0)` goes back to random seeds.
 
+**Callbacks.** A function that calls code of yours, such as an objective to minimise, takes a function pointer and a `void *user_data` that Wotan hands back to it unchanged. Its type is in the header (`wotan_optimize_valuegradfunc`). Section 9 shows how to write one.
+
 **Results.** Functions return a `wotan_status` and write their results through `out_...` pointers. The status is one of:
 
 | Status | Meaning |
@@ -134,7 +138,7 @@ An options struct can hold others. A nested options struct is a pointer, NULL fo
 
 After a failure, `wotan_last_error()` returns a message naming the function and the reason. The message belongs to the calling thread and stays valid until that thread's next call; a successful call clears it. Wotan's distribution procedures have no `ok` result and report invalid parameters (a negative standard deviation, a probability outside [0, 1]) as NaN, as in Odin. Their C functions return `WOTAN_STATUS_OK` with a NaN result in that case.
 
-**What comes back.** A number or a struct of numbers is written to your variable. An array comes back as a `wotan_array_f64` (or `wotan_array_i64`): read it with `wotan_array_f64_data(a, &len)` and free it with `wotan_array_f64_free`. A fitted model and any other result that holds arrays comes back as a handle (section 4). A function that returns a handle sets it to NULL when it fails.
+**What comes back.** A number or a struct of numbers is written to your variable. An array comes back as a `wotan_array_f64` (or `wotan_array_i64`): read it with `wotan_array_f64_data(a, &len)` and free it with `wotan_array_f64_free`. A matrix comes back as a `wotan_matrix_f64`: `wotan_matrix_f64_data(m, &rows, &cols)` gives its values in row-major order, and `wotan_matrix_f64_free` frees it. A fitted model and any other result that holds arrays comes back as a handle (section 4). A function that returns a handle sets it to NULL when it fails.
 
 **Text out.** A function that returns text copies it into your buffer: `(…, char *out_buf, int64_t buf_len)`. It writes at most `buf_len - 1` bytes and a terminating NUL, and returns the full length of the text. If the return value is `buf_len` or more, the text was cut; call again with a larger buffer.
 
@@ -510,15 +514,58 @@ t = -1.8608, df = 17.78, p = 0.0794
 
 Java 22 renamed two methods: `allocateArray` is `allocateFrom` and `getUtf8String` is `getString`. A pointer returned by Wotan (an error message, a handle, a borrowed array) arrives as a segment of length zero; `reinterpret` gives it a length. The `jextract` tool generates the handles and struct layouts from `wotan.h`.
 
-## 9. Your own log density
+## 9. Your own functions: callbacks
 
-`wotan_bayes_sample` runs NUTS (or Metropolis, slice sampling, variational inference) on a log density you write in your own language. You pass a function pointer of type `wotan_bayes_log_density`:
+Optimizers, root finders, `stats.nls` and the samplers of `bayes` call a function you write. You pass a function pointer and a `void *` for your data, which Wotan hands back to every call unchanged. Each callback type is in the header, named after its Odin type (`wotan_optimize_valuegradfunc` for `optimize.ValueGradFunc`). In a callback:
+
+- An array comes as a pointer and its length, as everywhere else: `x` and `x_len`.
+- The first array is the point to evaluate, and you only read it (`const`). The arrays after it are for you to fill, such as `grad` or `out_residuals`.
+- A callback whose Odin type also returns whether the value is defined, such as `wotan_optimize_newton_func`, gets `int32_t *out_ok`, set to 1. Set it to 0 to say the value is not defined at `x`.
+
+Passing NULL as the function is refused with `WOTAN_STATUS_INVALID_ARGUMENT`. Minimising Rosenbrock's function with L-BFGS, in C:
 
 ```c
-typedef double (*wotan_bayes_log_density)(const double *x, double *grad, int64_t dim, void *user);
+#include <stdio.h>
+#include "wotan.h"
+
+/* Rosenbrock's function with parameter a (passed as user data) and its gradient */
+static double rosenbrock(const double *x, int64_t x_len, double *grad, int64_t grad_len, void *user_data) {
+    double a = *(const double *)user_data;
+    double u = a - x[0], v = x[1] - x[0] * x[0];
+    if (grad_len > 0) {
+        grad[0] = -2.0 * u - 400.0 * x[0] * v;
+        grad[1] = 200.0 * v;
+    }
+    return u * u + 100.0 * v * v;
+}
+
+int main(void) {
+    double a = 1.0;
+    double x[2] = {-1.2, 1.0}; /* the start, overwritten with the minimiser */
+    wotan_optimize_lbfgs_result res;
+    if (wotan_optimize_lbfgs_minimize(rosenbrock, x, 2, &a, 1000, 1e-6, 10, &res) != WOTAN_STATUS_OK) {
+        fprintf(stderr, "%s\n", wotan_last_error());
+        return 1;
+    }
+    printf("minimum at (%.6f, %.6f), f = %.3g, %lld iterations, converged %d\n",
+           x[0], x[1], res.f, (long long)res.n_iter, res.converged);
+    return 0;
+}
 ```
 
-It returns the log density at `x` up to a constant. With `has_gradient` set in the options it also writes the gradient into `grad` when `grad` is not NULL. `grad` is NULL when only the value is needed. Without `has_gradient`, Wotan takes central differences, which costs 2 · dim extra calls per gradient. `user` is passed through unchanged, for your data.
+```
+minimum at (1.000000, 1.000000), f = 5.18e-17, 42 iterations, converged 1
+```
+
+### A log density
+
+`wotan_bayes_sample` runs NUTS (or Metropolis, slice sampling, variational inference) on a log density you write in your own language. `wotan_bayes_laplace`, `wotan_bayes_variational` and `wotan_bayes_bridge_sampling` take the same kind of function. Its type is `wotan_bayes_log_density`:
+
+```c
+typedef double (*wotan_bayes_log_density)(const double *x, int64_t x_len, double *grad, int64_t grad_len, void *data);
+```
+
+It returns the log density at `x` up to a constant. With `has_gradient` set in the options, it also writes the gradient into `grad` when `grad_len` is not 0. When only the value is needed, `grad` is NULL and `grad_len` is 0. Without `has_gradient`, Wotan takes central differences, which costs 2 · `x_len` extra calls per gradient.
 
 Continuing the Python example of section 5, a correlated normal written in Python:
 
@@ -531,7 +578,7 @@ class SampleOptions(C.Structure):
                 ("inv_metric_len", I64), ("serial", I32), ("vi", P), ("smc", P)]
 
 lib.wotan_set_seed.argtypes = [U64]
-LOGP = C.CFUNCTYPE(D, DP, DP, I64, P)
+LOGP = C.CFUNCTYPE(D, DP, I64, DP, I64, P)
 lib.wotan_bayes_sample.argtypes = [LOGP, P, I64, C.POINTER(SampleOptions), C.POINTER(P)]
 for f in ("chains", "draws", "dim"):
     getattr(lib, "wotan_bayes_sample_result_get_" + f).argtypes = [P]
@@ -543,10 +590,10 @@ lib.wotan_bayes_sample_result_free.argtypes = [P]
 RHO = 0.9
 
 @LOGP
-def logp(x, grad, dim, user):
+def logp(x, x_len, grad, grad_len, user):
     x0, x1 = x[0], x[1]
     d = 1.0 - RHO * RHO
-    if grad:
+    if grad_len:
         grad[0] = -(x0 - RHO * x1) / d
         grad[1] = -(x1 - RHO * x0) / d
     return -0.5 * (x0 * x0 - 2.0 * RHO * x0 * x1 + x1 * x1) / d
@@ -571,7 +618,7 @@ print(f"{x.shape}: means {flat.mean(axis=0).round(3)}, correlation {np.corrcoef(
 (4, 1000, 2): means [-0.059 -0.067], correlation 0.900
 ```
 
-**Threads.** The chains run in parallel, so the function is called from several of Wotan's worker threads at once. It must not change shared state without a lock. Set `serial = 1` to run the chains one after another on the calling thread. In Python, each call takes the GIL, so the chains take turns and a Python log density is no faster with four chains than with one. That is fine for small models. For large ones, write the density in C, Rust or Numba, or use the models Wotan has built in, such as `wotan_bayes_glm`. Java and Rust callbacks run truly in parallel.
+**Threads.** The chains run in parallel, so the function is called from several of Wotan's worker threads at once. Other procedures that run in parallel do the same, such as `least_squares` and `calibrate` with `parallel` set. It must not change shared state without a lock. Set `serial = 1` to run the chains one after another on the calling thread. In Python, each call takes the GIL, so the chains take turns and a Python log density is no faster with four chains than with one. That is fine for small models. For large ones, write the density in C, Rust or Numba, or use the models Wotan has built in, such as `wotan_bayes_glm`. Java and Rust callbacks run truly in parallel.
 
 **Errors in the callback.** Return NaN or −infinity for a point outside the support. Do not let an exception or a panic cross into Wotan: in Python, `ctypes` prints the exception and returns 0; in Rust, catch panics with `std::panic::catch_unwind`.
 
@@ -579,44 +626,43 @@ print(f"{x.shape}: means {flat.mean(axis=0).round(3)}, correlation {np.corrcoef(
 
 This section is for Wotan developers.
 
-**The generator.** `tools/capi_gen` reads the packages listed in its `PACKAGES` table with Odin's parser (`core:odin/parser`). It writes the exported wrappers into `wotan/capi/gen_<package>.odin`, together with the mirror types, handles, accessors and options structs they need. It then reads every file of `wotan/capi`, the hand-written ones and the generated ones, and writes `wotan/capi/wotan.h` from their exported procedures, types, constants and comments. After changing `wotan/capi` or a wrapped package, run it from the repository root:
+**The generator.** `tools/capi_gen` reads the packages listed in its `PACKAGES` table with Odin's parser (`core:odin/parser`). It writes the exported wrappers into `capi/gen_<package>.odin`, together with the mirror types, handles, accessors and options structs they need. It then reads every file of `capi`, the hand-written ones and the generated ones, and writes `capi/wotan.h` from their exported procedures, types, constants and comments. After changing `capi` or a wrapped package, run it from the repository root:
 
 ```
 odin run tools/capi_gen/cmd
 ```
 
 ```
-analytics: 68 procedures wrapped, 0 functions reading handles
-bayes: 121 procedures wrapped, 382 functions reading handles
-finance: 176 procedures wrapped, 3 functions reading handles
-stats: 650 procedures wrapped, 949 functions reading handles
+analytics: 82 procedures wrapped, 38 functions reading handles
+bayes: 125 procedures wrapped, 402 functions reading handles
+finance: 192 procedures wrapped, 24 functions reading handles
+linalg: 61 procedures wrapped, 6 functions reading handles
+optimize: 35 procedures wrapped, 42 functions reading handles
+stats: 654 procedures wrapped, 949 functions reading handles
 left out:
-   111  destroy procedure (the handle's _free)
-    22  generic
+   132  destroy procedure (the handle's _free)
+    34  excluded
+    26  generic
      2  map
-    14  no results
+    56  no results
      3  other
-   199  pointer to a type without a handle
+   142  pointer to a type without a handle
      7  procedure
-    18  rawptr
-    20  result: other
-    27  result: slice of another type
-    38  result: struct holding other types
+    22  rawptr without a callback
+    18  result: other
+    31  result: slice of another type
+    36  result: struct holding other types
      1  result: struct or enum with other fields (CDS_Curve)
-     2  result: struct or enum with other fields (DecomposeResult)
-     1  result: struct or enum with other fields (EngleGrangerResult)
-     2  result: struct or enum with other fields (FactorAnalysisResult)
      1  result: struct or enum with other fields (FactorModelCovariance)
-     2  result: struct or enum with other fields (HoltWintersResult)
      1  result: struct or enum with other fields (Loo_Model)
      2  result: struct or enum with other fields (MarketData)
      2  result: struct or enum with other fields (Normal_Posterior)
      3  result: struct or enum with other fields (PCAResult)
      1  result: struct or enum with other fields (Powerscale_Model)
      1  result: struct or enum with other fields (RS_GARCH_Result)
-     1  result: struct or enum with other fields (RiskDecomposition)
      1  result: struct or enum with other fields (RollingWindow)
      1  result: struct or enum with other fields (Smc_Model)
+     3  result: struct or enum with other fields (VolatilityModel)
      1  result: struct or enum with other fields (YieldCurve)
      1  result: struct or enum with other fields (complex128)
      8  result: struct or enum with other fields (string)
@@ -635,19 +681,13 @@ left out:
      8  struct or enum with other fields (DatedBond)
      2  struct or enum with other fields (DatedCDS)
      2  struct or enum with other fields (DatedSwap)
-     4  struct or enum with other fields (Discount_Fn)
      6  struct or enum with other fields (InflationLinkedBond)
      1  struct or enum with other fields (Kfold_Fit)
-     4  struct or enum with other fields (Log_Density)
-     3  struct or enum with other fields (Log_Integrand)
      1  struct or enum with other fields (Loo_Model)
-     1  struct or enum with other fields (Nls_Model_Func)
-     2  struct or enum with other fields (OptionPriceFn)
      4  struct or enum with other fields (PCAResult)
      3  struct or enum with other fields (Period)
      1  struct or enum with other fields (PortfolioStrategyFn)
      3  struct or enum with other fields (Powerscale_Model)
-     1  struct or enum with other fields (Ppc_Stat)
     10  struct or enum with other fields (Rate_Curve)
     36  struct or enum with other fields (RollingWindow)
      1  struct or enum with other fields (Sbc_Model)
@@ -695,25 +735,29 @@ all files are current
 | `[N]f64` (a result) | `out_x` receives N values |
 | a struct with a destroy procedure (a result, or `^T` and `T` parameters) | a handle with `_free` and accessors |
 | `[]f64`, `[]int` (a result) | `wotan_array_f64`, `wotan_array_i64` |
+| `linalg.Matrix(f64)`, `^linalg.Matrix(f64)` (a parameter) | a row-major pointer, `_rows` and `_cols`; Wotan works on a copy, unless the name is in `OUTPUT_PARAMS` (`out_A`, the caller's array) |
+| `linalg.Matrix(f64)` (a result) | `wotan_matrix_f64` |
 | `core.DataFrame` (a result), `^core.DataFrame` (a parameter) | `wotan_core_dataframe *` |
 | `allocator`, `#caller_location` | left out |
 | a default that names a constant (`QUANTILE_TYPE_DEFAULT`, `math.QNAN_F64`, `TTEST_SCALE :: math.SQRT_TWO / 2`) | its value in the comment (`7`, `NAN`, `0.70710678118654757`) |
+| a procedure type of numbers, enums and `[]f64` with one `rawptr` (a parameter, with its `rawptr`) | a function pointer type and `void *`; arrays as pointer and `_len`, those after the first named `out_` unless named `grad`; `(f64, bool)` as a `double` result and `int32_t *out_ok` |
+| a callback parameter with the default `nil`, a procedure-typed field of an options struct | left out (`nil` in Odin) |
 | a last result `ok: bool` | the status |
 
-**Handles.** A struct of the package becomes a handle when the package has a destroy procedure for it: a public procedure named `..._destroy` whose first parameter is a pointer to the struct and whose other parameters have defaults. The generator gives the handle a `_free` that calls it. A field gets an accessor only when its type has one (the table in section 4). Texts and arrays also need the destroy procedure's body to mention the field, so a handle never hands out memory it does not own. A procedure without results is wrapped when it takes a handle, since it changes the handle, as `glm_set_robust_cov` does.
+**Handles.** A struct of the package becomes a handle when the package has a destroy procedure for it: a public procedure named `..._destroy` (or `..._free`, when the struct has no `_destroy`) whose first parameter is a pointer to the struct and whose other parameters have defaults. The generator gives the handle a `_free` that calls it. A field gets an accessor only when its type has one (the table in section 4). Texts and arrays also need the destroy procedure's body to mention the field, so a handle never hands out memory it does not own. A procedure without results is wrapped when it takes a handle, since it changes the handle, as `glm_set_robust_cov` does.
 
 **The tables in the generator.**
 
 | Table | Purpose |
 |---|---|
 | `PACKAGES` | the packages to wrap, with the prefix of their C names |
-| `EXCLUDE` | procedures to leave out although their signature has a C form |
-| `PRECHECKS` | checks a wrapper makes before calling a procedure that would panic, assert or index out of bounds on some input: an Odin condition over the wrapper's parameters (`len(a_x) < 3` for `analytics.hp_filter`) and a message. True rejects the call with `WOTAN_STATUS_INVALID_ARGUMENT`. Longer conditions are private helpers in `wotan/capi/checks.odin`. An entry naming a procedure that is not wrapped is an error |
-| `OUTPUT_PARAMS` | slice parameters a procedure writes although their name does not start with `out` (`stats.chi_square_contingency.expected`); they become `out_<name>` in C, which makes them non-const in the header |
+| `EXCLUDE` | procedures to leave out although their signature has a C form, as `package.procedure`: `bayes.sample`, which is hand-written; `linalg` kernels that factor in place into packed layouts; procedures that panic on some input and have no `PRECHECKS` yet |
+| `PRECHECKS` | checks a wrapper makes before calling a procedure that would panic, assert or index out of bounds on some input: an Odin condition over the wrapper's parameters (`len(a_x) < 3` for `analytics.hp_filter`) and a message. True rejects the call with `WOTAN_STATUS_INVALID_ARGUMENT`. Longer conditions are private helpers in `capi/checks.odin`. An entry naming a procedure that is not wrapped is an error |
+| `OUTPUT_PARAMS` | slice parameters a procedure writes although their name does not start with `out` (`stats.chi_square_contingency.expected`, the start `x` that `optimize.lbfgs_minimize` overwrites); they become `out_<name>` in C, which makes them non-const in the header |
 
-**Adding a package.** A wrapper hands its arguments to the Odin procedure unchanged. If that procedure asserts or indexes out of bounds on bad input, the process of the caller ends, and a Python user loses their session. Before adding a package to `PACKAGES`, find the procedures that can panic on bad input: search the package and the packages it calls for `panic` and `assert`, then run the sweep of section 11, which also finds failed bounds checks. Give each such procedure an entry in `PRECHECKS` (or leave it out with `EXCLUDE`). `stats` needs none; `finance` and `analytics` have 30, for example for a Kalman filter whose matrices do not fit `N`, a Monte Carlo path index outside the array, or DataFrame columns that are missing or not numeric; `bayes` has 5, for example new data for a fitted GLM with the wrong number of predictors. A condition can read a handle's Odin value (`fit.value.model.p`). The generator assumes that slice parameters are only read, apart from those named `out...` and those in `OUTPUT_PARAMS`. Check new packages for procedures that write into their inputs.
+**Adding a package.** A wrapper hands its arguments to the Odin procedure unchanged. If that procedure asserts or indexes out of bounds on bad input, the process of the caller ends, and a Python user loses their session. Before adding a package to `PACKAGES`, find the procedures that can panic on bad input: search the package and the packages it calls for `panic` and `assert`, then run the sweep of section 11, which also finds failed bounds checks. Give each such procedure an entry in `PRECHECKS` (or leave it out with `EXCLUDE`). `stats` has 1; `linalg` has 29, mostly for matrices that are not square or do not fit the vector (and `spd_inverse`, which first tries a Cholesky factorization of a copy); `finance` and `analytics` have 39, for example for a Kalman filter whose matrices do not fit `N`, a Monte Carlo path index outside the array, a seasonal decomposition of less than two periods, or DataFrame columns that are missing or not numeric; `optimize` has 3, for learning-rate schedules that end before their warmup; `bayes` has 5, for example new data for a fitted GLM with the wrong number of predictors. A condition can read a handle's Odin value (`fit.value.model.p`). The generator assumes that slice parameters are only read, apart from those named `out...` and those in `OUTPUT_PARAMS`. Check new packages for procedures that write into their inputs.
 
-**Hand-written functions.** Write them in a file of `wotan/capi` named after the package (`bayes.odin`, `core.odin`, `importer.odin`); input checks for generated wrappers go in `checks.odin`. Write by hand only what the generator cannot express, such as a C callback or a curated options struct, and reuse the generated types: `wotan_bayes_sample` returns the generated handle `Bayes_Sample_Result`, whose fields and `_free` are generated. The header puts `capi.odin` first, then `core.odin`, the generated files and the other hand-written files, so a hand-written file may use generated types. Follow the rules the header generator relies on:
+**Hand-written functions.** Write them in a file of `capi` named after the package (`bayes.odin`, `core.odin`, `importer.odin`); input checks for generated wrappers go in `checks.odin`. Write by hand only what the generator cannot express, such as a curated options struct or a check the generated wrapper lacks, and reuse the generated types: `wotan_bayes_sample` takes the generated callback type `Bayes_Log_Density` and calls it through the generated trampoline, and returns the generated handle `Bayes_Sample_Result`, whose fields and `_free` are generated. The header puts `capi.odin` first, then `core.odin`, the generated files and the other hand-written files, so a hand-written file may use generated types. Follow the rules the header generator relies on:
 
 - Exported procedures use the `"c"` calling convention, carry `@(export, link_name = "wotan_<package>_<name>")` with the procedure's own name, and return a `Status` when they can fail.
 - The first statement sets the context: `context = _context()` (Odin's default context, with the generator of `wotan_set_seed`). Roll temp memory back with `runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()`, never `free_all`, so that an Odin caller on the same thread keeps its own temp memory.
@@ -729,13 +773,13 @@ The generator fails with a message when two declarations would get the same C na
 
 - **The interface changes no bit.** Five programs ran the same computations: native Odin calling Wotan directly, and C (gcc), Python (`ctypes`), Rust (`rustc`) and Java 21 through the DLL. They printed the raw bits of every result: the t-test, the draws, summaries and posterior means of a seeded Bayesian GLM, and NUTS draws of a log density written in each language. All five printed the same bits. The callbacks of the other languages ran on Wotan's worker threads.
 - **The values are right.** The t-test matches scipy's `ttest_ind(equal_var = False)` within 7e-16. The Bayesian GLM's posterior means and standard deviations on the Challenger data are within 0.84 Monte Carlo standard errors of the exact posterior (from quadrature), with R-hat below 1.001.
-- **Invalid input does not crash.** A sweep called each of the 2553 functions other than `wotan_bayes_sample` (which needs a callback) in its own process, four times. The arguments were:
+- **Invalid input does not crash.** A sweep called each of the 2843 functions in its own process, four times. The arguments were:
   1. empty arrays and zeros;
   2. one element of 1.0;
   3. three NaNs;
   4. varied values in arrays of unequal length (the first 5 long, the others 3), with a DataFrame holding a numeric column `x` wherever a DataFrame is taken, a fitted binomial GLM wherever a `wotan_bayes_bayes_glm` is taken, and a NUTS sample wherever a `wotan_bayes_sample_result` is taken.
 
-  Options were at their defaults and other handles NULL. Before the checks of `PRECHECKS` were added, 17 functions of `finance` and `analytics` and 5 of `bayes` crashed on some of these inputs. With them, none of the 10212 calls crashes or hangs: each returns a status, NaN or an empty result. The sweep catches crashes: a deliberate write through a NULL pointer showed up as one. Functions that take a handle other than a DataFrame, a GLM fit or a sample were only called with NULL.
+  Options were at their defaults and other handles NULL. Callbacks were NULL in the first case; in the others a stub computed Σ (x_i − 0.3)² (negated for log densities) and its gradient. Before the checks of `PRECHECKS` were added, 30 functions of `finance` and `analytics`, 29 of `linalg`, 5 of `bayes`, 3 of `optimize` and 1 of `stats` crashed on some of these inputs. With them, none of the 11372 calls crashes or hangs: each returns a status, NaN or an empty result. The sweep catches crashes: a deliberate write through a NULL pointer showed up as one. Functions that take a handle other than a DataFrame, a GLM fit or a sample were only called with NULL.
 - **Threads.** Eight host threads fitting the same seeded GLM at once got the same bits as one thread. Each thread got its own error message.
 - **Memory.** 300 fits in a row with create and free left the process memory unchanged. The tests run under a tracking allocator and leak nothing.
 - **The tests.** `capi_test` and `capi_handles_test` (see the [test catalog](test_catalog.md)) run in the test suite. They check that the generated files are current, and compare generated and hand-written functions with the Odin procedures they wrap, bit for bit:
@@ -747,25 +791,33 @@ The generator fails with a message when two declarations would get the same C na
   - `compute_greeks`, `implied_volatility`, `hp_filter` and `adf_test`, and inputs that `PRECHECKS` refuses;
   - a Bayesian GLM and a NUTS sample read through the generated `bayes` handles and their summaries, seeded with `wotan_set_seed`;
   - a dynamic linear model whose options hold the sampler's options, and the path an error in a nested field names;
+  - `linalg` on a 3 x 3 matrix: the inverse, `eigh` (also against numpy), a Cholesky solve and `lu_factor` writing the caller's arrays; a non-square inverse and a matrix that is not positive definite are refused;
+  - C callbacks: L-BFGS and Nelder-Mead on Rosenbrock's function, a root, and least squares of a curve with user data (also checked against scipy), `out_ok = 0`, and a NULL callback;
   - every error path and the versioning of options structs.
 
 ## 12. Limits
 
 - **Platforms.** Built and tested on Windows x64 only. Linux and macOS builds should need only the output name, but have not been tried.
-- **Coverage.** All of `stats` but about 100 procedures, 172 of `finance`'s 435, 68 of `analytics`'s 206 and 121 of `bayes`'s 298; `-- -list` names the rest. In `stats`, those left out are mostly:
+- **Coverage.** All of `stats` but about 100 procedures, 192 of `finance`'s 435, 82 of `analytics`'s 206, 125 of `bayes`'s 298, 61 of `linalg`'s 112 and 35 of `optimize`'s 50; `-- -list` names the rest. In `stats`, those left out are mostly:
   - the generic distribution fits (`fit_gamma` and its kind, which return `Fit_Result(D)`);
-  - procedures that take a callback or options holding one (`nls`, `bootstrap`, `permutation_test`);
+  - procedures whose callback takes other types (`bootstrap` and `permutation_test`, whose statistic takes `[][]f64`) or that take `rawptr` without a callback;
   - procedures whose options or results hold other structs (`loess`, `factanal`, the `*_summary` tables);
   - procedures that return arrays of texts or of arrays (`bs_basis`, `meta_predict`).
 
-  In `finance` and `analytics`, most of those left out take or return a struct that has no `_destroy` procedure and holds arrays or other structs: models and their results (`Portfolio`, `ArimaFitResult`), calibration results, curves. They need handles, which the generator makes only for structs with a destroy procedure. Others use dates, maps or callbacks.
+  In `finance` and `analytics`, most of those left out take or return a struct that has no `_destroy` procedure and holds arrays or other structs: models and their results (`Portfolio`, `ArimaFitResult`), calibration results, curves. They need handles, which the generator makes only for structs with a destroy procedure. Others use dates, maps, `complex128` or callbacks of other types (`constrained_minimize`).
 
   In `bayes`, those left out are mostly:
-  - fits that take a log density or a model as a callback (`laplace`, `variational`, `smc`, `sbc`, `kfold`, `bridge_sampling`); `wotan_bayes_sample` is the hand-written way to sample your own density;
+  - fits that take a model as a struct of callbacks (`smc`, `sbc`, `kfold`, `loo_moment_match`) and `laplace_normal`, which returns a `stats` distribution;
   - the change-point models and Bayes factors whose arguments hold `stats` distributions or a struct constant as default (`bocpd`, `regression_bf`);
   - most of `bayes_glm`'s options (group terms, censoring, smooth terms, the zero-inflation prior); the hand-written `wotan_bayes_glm` takes trials, offsets, a varying intercept and the sampler's options;
   - the conjugate updates and HDIs of `stats` distributions (`binomial_posterior`, `hdi_gamma`), which take a type of another package;
   - the tensor log densities (`lp_normal` and the rest) and procedures that take a log density as `rawptr`, which are for Odin models.
+
+  In `finance` and `analytics`, 29 procedures that take a matrix are in `EXCLUDE` until they have `PRECHECKS`, because they panic on dimensions that do not fit: the mean-variance and Black-Litterman portfolios, VAR fits, the Johansen test, ARIMAX and the regression diagnostics.
+
+  In `linalg`, those left out are generic (`matmul` on fixed-size matrices), work in place without a result (`cholesky`, `chol_solve`, `qr_qty`, the SIMD vector kernels), or return a struct holding other types (`lstsq`).
+
+  In `optimize`, the procedures left out update arrays in place without results (`adam_update`, `hessian_from_gradient`) or take a matrix (`optimizer_*_step_mat`). Options fields that are callbacks, such as the analytic Jacobian of `least_squares` and the `stop` test of `newton_minimize`, are not in the C structs, so Wotan's defaults apply (central differences, no early stop).
 
   Of the other packages, the interface has DataFrames and their files.
 - **Crashes instead of errors.** Inputs are checked at the boundary (with `PRECHECKS` where a procedure would panic), and the sweep found no crash. A bug in Wotan that asserts or indexes out of bounds would still end the calling process, as it ends an Odin program. Functions that take a handle check the handle, but the sweep tried them with valid handles and mismatched data only for GLM fits, samples and DataFrames.
@@ -784,6 +836,7 @@ The generator fails with a message when two declarations would get the same C na
 | `wotan_set_max_threads(n)` | cap Wotan's worker threads (0 = all, 1 = serial) |
 | `wotan_set_seed(seed)` | seed this thread's random numbers (0 = random seeds) |
 | `wotan_array_f64_data(a, &len)`, `wotan_array_f64_free(a)` | an array of doubles a function returned (also `_i64`) |
+| `wotan_matrix_f64_data(m, &rows, &cols)`, `wotan_matrix_f64_free(m)` | a matrix a function returned, row-major |
 
 **Generated (`stats`)**: search `wotan.h` for a procedure's name.
 
@@ -846,4 +899,4 @@ The generator fails with a message when two declarations would get the same C na
 | `odin run tools/capi_gen/cmd` | regenerate `gen_*.odin` and `wotan.h` |
 | `odin run tools/capi_gen/cmd -- -check` | report whether they are current |
 | `odin run tools/capi_gen/cmd -- -list` | also list what is left out, with the reason |
-| `odin build wotan/capi -build-mode:dll -o:speed -linker:lld -out:wotan.dll` | build the library |
+| `odin build capi -build-mode:dll -o:speed -linker:lld -out:wotan.dll` | build the library |

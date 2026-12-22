@@ -4,7 +4,7 @@
 package capi
 
 import "base:runtime"
-import w_stats "../stats"
+import w_stats "../wotan/stats"
 
 Stats_Alpha_Metric :: enum i32 {
 	Nominal,
@@ -2677,6 +2677,45 @@ _stats_inverse_wishart_in :: proc(p: ^Stats_Inverse_Wishart) -> (o: w_stats.Inve
 	scale_s, scale_ok := _slice(m.scale, m.scale_len)
 	if !scale_ok {return {}, "options.scale is NULL or its length is negative"}
 	o.scale = scale_s
+	return o, ""
+}
+
+// Options: zero the struct and set struct_size (or call wotan_stats_nls_options_init); a zero field is the default.
+Stats_Nls_Options :: struct {
+	struct_size: i64,
+	weights: [^]f64, // prior weights >= 0 (nil = 1); weight 0 leaves an observation out
+	weights_len: i64,
+	lower: [^]f64, // bounds per parameter (nil = none; ±Inf allowed)
+	lower_len: i64,
+	upper: [^]f64,
+	upper_len: i64,
+	max_iter: i64, // trust-region iterations (0 = 500)
+	confidence: f64, // level of ci_low / ci_high (0 = 0.95)
+}
+
+// Sets the options to their defaults (zero) and struct_size.
+@(export, link_name = "wotan_stats_nls_options_init")
+wotan_stats_nls_options_init :: proc "c" (out: ^Stats_Nls_Options) {
+	if out == nil {return}
+	out^ = {}
+	out.struct_size = size_of(Stats_Nls_Options)
+}
+
+@(private)
+_stats_nls_options_in :: proc(p: ^Stats_Nls_Options) -> (o: w_stats.Nls_Options, msg: string) {
+	m, ok := _read_options(p, Stats_Nls_Options)
+	if !ok {return {}, "struct_size of the options is not set"}
+	weights_s, weights_ok := _slice(m.weights, m.weights_len)
+	if !weights_ok {return {}, "options.weights is NULL or its length is negative"}
+	o.weights = weights_s
+	lower_s, lower_ok := _slice(m.lower, m.lower_len)
+	if !lower_ok {return {}, "options.lower is NULL or its length is negative"}
+	o.lower = lower_s
+	upper_s, upper_ok := _slice(m.upper, m.upper_len)
+	if !upper_ok {return {}, "options.upper is NULL or its length is negative"}
+	o.upper = upper_s
+	o.max_iter = int(m.max_iter)
+	o.confidence = m.confidence
 	return o, ""
 }
 
@@ -11979,6 +12018,40 @@ wotan_stats_zero_count_result_get_iterations :: proc "c" (h: ^Stats_Zero_Count_R
 wotan_stats_zero_count_result_get_converged :: proc "c" (h: ^Stats_Zero_Count_Result, ) -> i32 {
 	if h == nil {return 0}
 	return 1 if h.value.converged else 0
+}
+
+// the log of an integrand for log_integrate, with a pointer to its data
+//
+// The C form of stats.Log_Integrand. It may be called from several threads at once when the procedure runs in parallel.
+Stats_Log_Integrand :: #type proc "c" (data: rawptr, x: f64) -> f64
+
+@(private)
+_Stats_Log_Integrand_Ctx :: struct {
+	fn:        Stats_Log_Integrand,
+	user_data: rawptr,
+}
+
+@(private)
+_stats_log_integrand_tramp :: proc(data: rawptr, x: f64) -> f64 {
+	ctx := (^_Stats_Log_Integrand_Ctx)(data)
+	return ctx.fn(ctx.user_data, x)
+}
+
+// Fills fitted (one value per observation) with the model at params.
+//
+// The C form of stats.Nls_Model_Func. It may be called from several threads at once when the procedure runs in parallel.
+Stats_Nls_Model_Func :: #type proc "c" (params: [^]f64, params_len: i64, out_fitted: [^]f64, out_fitted_len: i64, user_data: rawptr)
+
+@(private)
+_Stats_Nls_Model_Func_Ctx :: struct {
+	fn:        Stats_Nls_Model_Func,
+	user_data: rawptr,
+}
+
+@(private)
+_stats_nls_model_func_tramp :: proc(params: []f64, fitted: []f64, user_data: rawptr) {
+	ctx := (^_Stats_Nls_Model_Func_Ctx)(user_data)
+	ctx.fn(raw_data(params), i64(len(params)), raw_data(fitted), i64(len(fitted)), ctx.user_data)
 }
 
 // Cohen's kappa for two raters, from the k x k table of their ratings
@@ -21893,6 +21966,105 @@ wotan_stats_inverse_wishart_sample :: proc "c" (
 	return .Ok
 }
 
+// ln ∫ e^g(x) dx over [lo, hi] (either may be infinite) for a unimodal
+// g that changes on the scale h or faster, to about 1e-13 relative error:
+// the mode is bracketed by doubling steps from the guess and located by
+// golden sections; the panels then grow geometrically away from it, from
+// the distance at which g has dropped by 1, until g has dropped by 45, so
+// that a narrow peak is never missed. Adaptive Gauss-Kronrod on the panels.
+// Working on the log scale keeps integrands far below or above the double
+// range (likelihoods of large samples) exact. A second mode is only
+// integrated if it lies within the 45-unit fall from the first.
+//
+// Wraps stats.log_integrate.
+@(export, link_name = "wotan_stats_log_integrate")
+wotan_stats_log_integrate :: proc "c" (
+	g: Stats_Log_Integrand,
+	data: rawptr,
+	lo: f64,
+	hi: f64,
+	guess: f64,
+	h: f64,
+	out_result: ^f64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_log_integrate: out_result is NULL")}
+	if g == nil {return _fail(.Invalid_Argument, "wotan_stats_log_integrate: g is NULL")}
+	a_g := _Stats_Log_Integrand_Ctx{g, data}
+	res_result := w_stats.log_integrate(g = _stats_log_integrand_tramp, data = &a_g, lo = lo, hi = hi, guess = guess, h = h)
+	out_result^ = res_result
+	return .Ok
+}
+
+// The panels of log_integrate: fills breaks (at least INTEGRATION_BREAKS
+// long) with the n panel boundaries around the mode of g, and returns the
+// peak value of g. Other integrands concentrated where e^g is, such as e^g
+// times a bounded function, can then be integrated over the same panels
+// with integrate_panels, shifted by the peak:
+// ∫ f(x) e^(g(x) - peak) dx.
+//
+// Wraps stats.log_integrate_breaks.
+@(export, link_name = "wotan_stats_log_integrate_breaks")
+wotan_stats_log_integrate_breaks :: proc "c" (
+	g: Stats_Log_Integrand,
+	data: rawptr,
+	lo: f64,
+	hi: f64,
+	guess: f64,
+	h: f64,
+	out_breaks: [^]f64,
+	out_breaks_len: i64,
+	out_n: ^i64,
+	out_peak: ^f64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_n == nil {return _fail(.Invalid_Argument, "wotan_stats_log_integrate_breaks: out_n is NULL")}
+	if out_peak == nil {return _fail(.Invalid_Argument, "wotan_stats_log_integrate_breaks: out_peak is NULL")}
+	if g == nil {return _fail(.Invalid_Argument, "wotan_stats_log_integrate_breaks: g is NULL")}
+	a_g := _Stats_Log_Integrand_Ctx{g, data}
+	a_out_breaks, a_out_breaks_ok := _slice(out_breaks, out_breaks_len)
+	if !a_out_breaks_ok {return _fail(.Invalid_Argument, "wotan_stats_log_integrate_breaks: out_breaks is NULL or its length is negative")}
+	if len(a_out_breaks) < w_stats.INTEGRATION_BREAKS {return _fail(.Invalid_Argument, "wotan_stats_log_integrate_breaks: out_breaks needs at least 128 values (stats.INTEGRATION_BREAKS)")}
+	res_n, res_peak := w_stats.log_integrate_breaks(g = _stats_log_integrand_tramp, data = &a_g, lo = lo, hi = hi, guess = guess, h = h, breaks = a_out_breaks)
+	out_n^ = i64(res_n)
+	out_peak^ = res_peak
+	return .Ok
+}
+
+// ∫ f over [breaks[0], breaks[n-1]] by adaptive Gauss-Kronrod (21 points)
+// on the panels between the breaks, bisecting the panel with the largest
+// error estimate until the summed estimates fall below tol times |total|,
+// or abs_tol, or 500 panels are reached. f must be finite on the open
+// panels.
+//
+// Wraps stats.integrate_panels. Defaults in Odin: tol = 1e-13, abs_tol = 0.0.
+@(export, link_name = "wotan_stats_integrate_panels")
+wotan_stats_integrate_panels :: proc "c" (
+	f: Stats_Log_Integrand,
+	data: rawptr,
+	breaks: [^]f64,
+	breaks_len: i64,
+	tol: f64,
+	abs_tol: f64,
+	out_result: ^f64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_integrate_panels: out_result is NULL")}
+	if f == nil {return _fail(.Invalid_Argument, "wotan_stats_integrate_panels: f is NULL")}
+	a_f := _Stats_Log_Integrand_Ctx{f, data}
+	a_breaks, a_breaks_ok := _slice(breaks, breaks_len)
+	if !a_breaks_ok {return _fail(.Invalid_Argument, "wotan_stats_integrate_panels: breaks is NULL or its length is negative")}
+	res_result := w_stats.integrate_panels(f = _stats_log_integrand_tramp, data = &a_f, breaks = a_breaks, tol = tol, abs_tol = abs_tol)
+	out_result^ = res_result
+	return .Ok
+}
+
 // Mardia's tests of multivariate skewness and kurtosis, as R's MVN::mvn
 // (mvn_test = "mardia"): with the covariance S of divisor n and the
 // centred rows x_i, d_ij = x_i' S⁻¹ x_j, b1,p = Σ_ij d_ij³ / n² and
@@ -22033,6 +22205,56 @@ wotan_stats_bartlett_sphericity :: proc "c" (
 	res_res, res_ok := w_stats.bartlett_sphericity(x = a_x)
 	if !res_ok {return _fail(.Failed, "wotan_stats_bartlett_sphericity: the input is not valid for stats.bartlett_sphericity")}
 	out_res^ = _stats_test_result(res_res)
+	return .Ok
+}
+
+// Fits the model to y from the start values. names (one per parameter)
+// may be nil ("b1", "b2", ... then). ok is false for invalid input (lengths
+// that differ, non-finite y or start, negative weights, start outside the
+// bounds, no more observations than parameters) or when the model gives
+// non-finite values at the start. A fit whose Jacobian is rank deficient
+// at the solution has NaN standard errors.
+//
+//     // y = b1 (1 - exp(-b2 x))
+//     model :: proc(b: []f64, f: []f64, data: rawptr) {
+//         x := (^[]f64)(data)^
+//         for xi, i in x {f[i] = b[0] * (1 - math.exp(-b[1] * xi))}
+//     }
+//     fit, _ := stats.nls(y, model, {500, 1e-4}, {"b1", "b2"}, &x)
+//     defer stats.nls_destroy(&fit)
+//
+// Wraps stats.nls. Defaults in Odin: user_data = nil. options NULL = defaults.
+@(export, link_name = "wotan_stats_nls")
+wotan_stats_nls :: proc "c" (
+	y: [^]f64,
+	y_len: i64,
+	model: Stats_Nls_Model_Func,
+	start: [^]f64,
+	start_len: i64,
+	names: [^]cstring,
+	names_len: i64,
+	user_data: rawptr,
+	options: ^Stats_Nls_Options,
+	out_res: ^^Stats_Nls_Result,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_nls: out_res is NULL")}
+	out_res^ = nil
+	a_y, a_y_ok := _slice(y, y_len)
+	if !a_y_ok {return _fail(.Invalid_Argument, "wotan_stats_nls: y is NULL or its length is negative")}
+	if model == nil {return _fail(.Invalid_Argument, "wotan_stats_nls: model is NULL")}
+	a_model := _Stats_Nls_Model_Func_Ctx{model, user_data}
+	a_start, a_start_ok := _slice(start, start_len)
+	if !a_start_ok {return _fail(.Invalid_Argument, "wotan_stats_nls: start is NULL or its length is negative")}
+	a_names, a_names_ok := _strings(names, names_len)
+	if !a_names_ok {return _fail(.Invalid_Argument, "wotan_stats_nls: names is NULL or its length is negative")}
+	a_options, a_options_msg := _stats_nls_options_in(options)
+	if a_options_msg != "" {return _fail_in(.Invalid_Argument, "wotan_stats_nls", a_options_msg)}
+	res_res, res_ok := w_stats.nls(y = a_y, model = _stats_nls_model_func_tramp, start = a_start, names = a_names, user_data = &a_model, options = a_options)
+	if !res_ok {return _fail(.Failed, "wotan_stats_nls: the input is not valid for stats.nls")}
+	out_res^ = new_clone(Stats_Nls_Result{res_res})
 	return .Ok
 }
 

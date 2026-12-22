@@ -1,12 +1,12 @@
 package tests
 
-import c "../wotan/capi"
+import c "../capi"
 import st "../wotan/stats"
 import "core:fmt"
 import "core:math"
 import "core:mem"
 
-// Handles in the C interface (wotan/capi), called through its exported
+// Handles in the C interface (capi), called through its exported
 // procedures:
 //
 // - a fitted model as a handle: Doll and Hill's British doctors (Poisson
@@ -25,7 +25,7 @@ import "core:mem"
 // - NULL handles and options without struct_size give Invalid_Argument.
 capi_handles_test :: proc(allocator: mem.Allocator) {
 	seed_test(#procedure)
-	fmt.println("\n=== C interface: handles (wotan/capi) ===")
+	fmt.println("\n=== C interface: handles (capi) ===")
 	context.allocator = allocator
 	passed, total := 0, 0
 	expect :: proc(passed, total: ^int, ok: bool, name: string) {

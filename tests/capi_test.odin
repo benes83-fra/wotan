@@ -3,8 +3,10 @@ package tests
 import gen "../tools/capi_gen"
 import an "../wotan/analytics"
 import by "../wotan/bayes"
-import c "../wotan/capi"
+import c "../capi"
 import fin "../wotan/finance"
+import la "../wotan/linalg"
+import opt "../wotan/optimize"
 import st "../wotan/stats"
 import "core:fmt"
 import "core:math/rand"
@@ -12,10 +14,10 @@ import "core:mem"
 import "core:mem/virtual"
 import "core:strings"
 
-// The C interface (wotan/capi), called from Odin through its exported "c"
+// The C interface (capi), called from Odin through its exported "c"
 // procedures:
 //
-// - the generated files (wotan/capi/gen_stats.odin, wotan/capi/wotan.h) are
+// - the generated files (capi/gen_stats.odin, capi/wotan.h) are
 //   what tools/capi_gen writes from the current sources;
 // - generated wrappers give the bits of the wrapped procedure: Welch's
 //   t-test (R's sleep data), the normal cdf (a struct parameter flattened),
@@ -33,7 +35,7 @@ import "core:strings"
 //   (a shorter struct_size) get the defaults, a struct_size of 0 is refused.
 capi_test :: proc(allocator: mem.Allocator) {
 	seed_test(#procedure)
-	fmt.println("\n=== C interface (wotan/capi) ===")
+	fmt.println("\n=== C interface (capi) ===")
 	context.allocator = allocator
 	passed, total := 0, 0
 	expect :: proc(passed, total: ^int, ok: bool, name: string) {
@@ -221,7 +223,7 @@ capi_test :: proc(allocator: mem.Allocator) {
 		expect(&passed, &total, same, fmt.tprintf("bayes_glm (Challenger), seed 42: the %d draws, P(failure at 31 °F) and summaries of the direct call; two predictors or probs refused", S * q))
 	}
 	{
-		logp_c :: proc "c" (x: [^]f64, grad: [^]f64, dim: i64, user: rawptr) -> f64 {
+		logp_c :: proc "c" (x: [^]f64, x_len: i64, grad: [^]f64, grad_len: i64, user: rawptr) -> f64 {
 			rho := (^f64)(user)^
 			d := 1 - rho * rho
 			if grad != nil {
@@ -231,7 +233,7 @@ capi_test :: proc(allocator: mem.Allocator) {
 			return -0.5 * ((x[0] * x[0] - 2 * rho * x[0] * x[1] + x[1] * x[1]) / d)
 		}
 		logp :: proc(x: []f64, grad: []f64, data: rawptr) -> f64 {
-			return logp_c(raw_data(x), raw_data(grad), i64(len(x)), data)
+			return logp_c(raw_data(x), i64(len(x)), raw_data(grad), i64(len(grad)), data)
 		}
 		rho := 0.9
 		o: c.Bayes_Sample_Options
@@ -360,6 +362,181 @@ capi_test :: proc(allocator: mem.Allocator) {
 		er := []f64{0.1, 0.2, 0.3}
 		b3 := c.wotan_finance_portfolio_return(&wts[0], 2, &er[0], 3, &pv)
 		expect(&passed, &total, b1 == .Invalid_Argument && cyc == nil && b2 == .Invalid_Argument && b3 == .Invalid_Argument && strings.contains(last_error(), "differ in length"), "input the Odin procedures panic on (2 points for hp_filter, n_vars 7, unequal lengths) is refused with Invalid_Argument")
+	}
+
+	// 8. optimize: C callbacks through the generated trampolines give the bits of
+	// the direct calls with the same callbacks
+	{
+		rosen_c :: proc "c" (x: [^]f64, x_len: i64, grad: [^]f64, grad_len: i64, user: rawptr) -> f64 {
+			a := (^f64)(user)^
+			if grad_len > 0 {
+				grad[0] = -2 * (a - x[0]) - 400 * x[0] * (x[1] - x[0] * x[0])
+				grad[1] = 200 * (x[1] - x[0] * x[0])
+			}
+			return (a - x[0]) * (a - x[0]) + 100 * (x[1] - x[0] * x[0]) * (x[1] - x[0] * x[0])
+		}
+		rosen :: proc(x, grad: []f64, user: rawptr) -> f64 {
+			return rosen_c(raw_data(x), i64(len(x)), raw_data(grad), i64(len(grad)), user)
+		}
+		value_c :: proc "c" (x: [^]f64, x_len: i64, user: rawptr) -> f64 {return rosen_c(x, x_len, nil, 0, user)}
+		value :: proc(x: []f64, user: rawptr) -> f64 {return value_c(raw_data(x), i64(len(x)), user)}
+		a := 1.0
+		xc := [2]f64{-1.2, 1}
+		xo := [2]f64{-1.2, 1}
+		lr: c.Optimize_LBFGS_Result
+		sl := c.wotan_optimize_lbfgs_minimize(rosen_c, &xc[0], 2, &a, 1000, 1e-6, 10, &lr)
+		wr := opt.lbfgs_minimize(rosen, xo[:], &a)
+		lbfgs_ok := sl == .Ok && xc == xo && lr.f == wr.f && int(lr.n_iter) == wr.n_iter && int(lr.n_eval) == wr.n_eval && (lr.converged != 0) == wr.converged && wr.converged && abs(xc[0] - 1) < 1e-5
+
+		x0 := []f64{-1.2, 1}
+		bx: ^c.Array_F64
+		bf: f64
+		bc: i32
+		sn := c.wotan_optimize_nelder_mead(value_c, &x0[0], 2, &a, 1000, 1e-8, 0, &bx, &bf, &bc)
+		wx, wf, wc := opt.nelder_mead(value, x0, &a)
+		nb: i64
+		pb := c.wotan_array_f64_data(bx, &nb)
+		nm_ok := sn == .Ok && nb == 2 && pb[0] == wx[0] && pb[1] == wx[1] && bf == wf && (bc != 0) == wc
+		c.wotan_array_f64_free(bx)
+		delete(wx)
+
+		cube_c :: proc "c" (x: f64, user: rawptr) -> f64 {return x * x * x - (^f64)(user)^}
+		cube :: proc(x: f64, user: rawptr) -> f64 {return cube_c(x, user)}
+		two := 2.0
+		rx: f64
+		sr := c.wotan_optimize_find_root(cube_c, 0, 2, &two, 0, &rx)
+		wrx, wok := opt.find_root(cube, 0, 2, &two)
+		root_ok := sr == .Ok && wok && rx == wrx && abs(rx * rx * rx - 2) < 1e-12
+
+		// y = p0 / (1 + p1 t), slightly perturbed: a residual callback with data
+		Curve :: struct {
+			t, y: [^]f64,
+		}
+		resid_c :: proc "c" (x: [^]f64, x_len: i64, r: [^]f64, r_len: i64, user: rawptr) {
+			d := (^Curve)(user)
+			for i in 0 ..< r_len {r[i] = x[0] / (1 + x[1] * d.t[i]) - d.y[i]}
+		}
+		resid :: proc(x, r: []f64, user: rawptr) {resid_c(raw_data(x), i64(len(x)), raw_data(r), i64(len(r)), user)}
+		ts := []f64{0, 1, 2, 3, 4, 5, 6, 7}
+		ys := []f64{3.02, 1.98, 1.51, 1.19, 1.01, 0.85, 0.76, 0.66}
+		curve := Curve{raw_data(ts), raw_data(ys)}
+		cps: [2]c.Optimize_Calibration_Param
+		for &p in cps {
+			c.wotan_optimize_calibration_param_init(&p)
+			p.init, p.lower, p.upper = 1, 0.01, 10
+		}
+		wps := []opt.Calibration_Param{{name = "", init = 1, lower = 0.01, upper = 10}, {name = "", init = 1, lower = 0.01, upper = 10}}
+		lsh: ^c.Optimize_Least_Squares_Result
+		sls := c.wotan_optimize_least_squares(&cps[0], 2, resid_c, 8, &curve, nil, &lsh)
+		wls := opt.least_squares(wps, resid, 8, &curve)
+		defer opt.least_squares_result_free(&wls)
+		nx: i64
+		px := c.wotan_optimize_least_squares_result_get_x(lsh, &nx)
+		ls_ok :=
+			sls == .Ok &&
+			nx == 2 &&
+			px[0] == wls.x[0] &&
+			px[1] == wls.x[1] &&
+			c.wotan_optimize_least_squares_result_get_cost(lsh) == wls.cost &&
+			int(c.wotan_optimize_least_squares_result_get_evaluations(lsh)) == wls.evaluations &&
+			abs(px[0] - 3) < 0.05 &&
+			abs(px[1] - 0.5) < 0.05
+		fit0, fit1: f64
+		if nx == 2 {fit0, fit1 = px[0], px[1]}
+		c.wotan_optimize_least_squares_result_free(lsh)
+
+		// out_ok = 0: f is not defined at the start; a NULL callback is refused
+		undefined_c :: proc "c" (x: [^]f64, x_len: i64, g: [^]f64, g_len: i64, h: [^]f64, h_len: i64, ok: ^i32, user: rawptr) -> f64 {
+			ok^ = 0
+			return 0
+		}
+		nr: c.Optimize_Newton_Result
+		xs := []f64{1}
+		snw := c.wotan_optimize_newton_minimize(undefined_c, &xs[0], 1, nil, nil, &nr)
+		sbad := c.wotan_optimize_lbfgs_minimize(nil, &xc[0], 2, nil, 1000, 1e-6, 10, &lr)
+		bad_ok := snw == .Ok && nr.ok == 0 && sbad == .Invalid_Argument && strings.contains(last_error(), "fg is NULL")
+		expect(&passed, &total, lbfgs_ok && nm_ok && root_ok && ls_ok && bad_ok, fmt.tprintf("optimize callbacks: lbfgs and Nelder-Mead on Rosenbrock (minimum %.6f, %.6f), find_root of x^3 - 2, least_squares of a curve with data (%.4f, %.4f): the direct calls' bits; out_ok = 0 and a NULL callback", xc[0], xc[1], fit0, fit1))
+	}
+
+	// 9. linalg: matrices in as row-major arrays, out as wotan_matrix_f64
+	// handles; in-place factorizations write the caller's arrays
+	{
+		A := [9]f64{4, 1, 2, 1, 3, 0, 2, 0, 5} // symmetric positive definite
+		wA := la.matrix_from_flat(A[:], 3, 3)
+		defer la.matrix_free(&wA)
+		mat_eq :: proc(h: ^c.Matrix_F64, w: la.Matrix(f64)) -> bool {
+			r, k: i64
+			p := c.wotan_matrix_f64_data(h, &r, &k)
+			if int(r) != w.rows || int(k) != w.cols {return false}
+			for v, i in w.data {if p[i] != v {return false}}
+			return true
+		}
+		arr_eq :: proc(h: ^c.Array_F64, w: []f64) -> bool {
+			n: i64
+			p := c.wotan_array_f64_data(h, &n)
+			if int(n) != len(w) {return false}
+			for v, i in w {if p[i] != v {return false}}
+			return true
+		}
+		inv: ^c.Matrix_F64
+		si := c.wotan_linalg_matrix_inverse(&A[0], 3, 3, &inv)
+		winv, wok := la.matrix_inverse(&wA)
+		inv_ok := si == .Ok && wok && mat_eq(inv, winv)
+		r, k: i64
+		pi := c.wotan_matrix_f64_data(inv, &r, &k)
+		// A A⁻¹ = I
+		for i in 0 ..< 3 {
+			for j in 0 ..< 3 {
+				e := 0.0
+				for l in 0 ..< 3 {e += A[i * 3 + l] * pi[l * 3 + j]}
+				inv_ok &&= abs(e - (1 if i == j else 0)) < 1e-14
+			}
+		}
+		c.wotan_matrix_f64_free(inv)
+		la.matrix_free(&winv)
+
+		W: ^c.Array_F64
+		V: ^c.Matrix_F64
+		se := c.wotan_linalg_eigh(&A[0], 3, 3, .Ascending, &W, &V)
+		wW, wV, eok := la.eigh(&wA)
+		eig_ok := se == .Ok && eok && arr_eq(W, wW) && mat_eq(V, wV)
+		nW: i64
+		pW := c.wotan_array_f64_data(W, &nW)
+		// numpy.linalg.eigvalsh([[4,1,2],[1,3,0],[2,0,5]])
+		ref := [3]f64{1.854897308799577, 3.4760236029181337, 6.669079088282288}
+		for i in 0 ..< 3 {eig_ok &&= abs(pW[i] - ref[i]) < 1e-12}
+		c.wotan_array_f64_free(W)
+		c.wotan_matrix_f64_free(V)
+		delete(wW)
+		la.matrix_free(&wV)
+
+		b := []f64{1, 2, 3}
+		x: ^c.Array_F64
+		ss := c.wotan_linalg_solve_spd_cholesky(&A[0], 3, 3, &b[0], 3, .Blocked, &x)
+		wx := la.solve_spd_cholesky(&wA, b)
+		solve_ok := ss == .Ok && arr_eq(x, wx)
+		c.wotan_array_f64_free(x)
+		delete(wx)
+
+		// lu_factor overwrites out_a and out_piv; the direct call on a copy
+		a := A
+		wa := A
+		piv: [3]i64
+		wpiv: [3]int
+		fr: i32
+		sf := c.wotan_linalg_lu_factor(&a[0], 9, 3, &piv[0], 3, 0, &fr)
+		wf := la.lu_factor(wa[:], 3, wpiv[:])
+		lu_ok := sf == .Ok && fr == 1 && wf && a == wa && piv[0] == i64(wpiv[0]) && piv[1] == i64(wpiv[1]) && piv[2] == i64(wpiv[2])
+
+		// refused: a non-square matrix, a matrix that is not positive definite
+		N := [6]f64{1, 2, 3, 4, 5, 6}
+		I := [4]f64{1, 2, 2, 1} // eigenvalues 3 and -1
+		bad: ^c.Matrix_F64
+		s1 := c.wotan_linalg_matrix_inverse(&N[0], 2, 3, &bad)
+		m1 := strings.clone(last_error(), context.temp_allocator)
+		s2 := c.wotan_linalg_spd_inverse(&I[0], 2, 2, .Blocked, &bad)
+		bad_ok := s1 == .Invalid_Argument && strings.contains(m1, "square") && s2 == .Invalid_Argument && strings.contains(last_error(), "positive definite") && bad == nil
+		expect(&passed, &total, inv_ok && eig_ok && solve_ok && lu_ok && bad_ok, "linalg on a 3 x 3 SPD matrix: matrix_inverse (A A^-1 = I), eigh (numpy's eigenvalues), solve_spd_cholesky and lu_factor in place give the direct calls' bits; a 2 x 3 inverse and a non-SPD spd_inverse are refused")
 	}
 
 	fmt.printf("capi: %d/%d passed\n", passed, total)

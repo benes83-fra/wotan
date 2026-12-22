@@ -1,6 +1,6 @@
 package capi_gen
 
-// Writing wotan/capi/gen_<package>.odin: the C wrappers of a package's
+// Writing capi/gen_<package>.odin: the C wrappers of a package's
 // procedures, the mirror types they use, the handles of results that hold
 // memory (with their _free and accessor functions) and the options structs.
 
@@ -43,6 +43,11 @@ Kind :: enum {
 	Frame, // core's DataFrame
 	Frame_Ptr,
 	Drop, // the allocator and #caller_location: not passed from C
+	Callback, // a procedure type of numbers, enums, []f64 and one rawptr: a C function pointer
+	User_Data, // rawptr: the user data of the callback
+	Proc_Field, // options fields of a procedure type: left out in C (nil in Odin)
+	Matrix, // linalg.Matrix(f64): a row-major pointer with _rows and _cols in, a wotan_matrix_f64 out
+	Matrix_Ptr,
 }
 
 Ty :: struct {
@@ -129,17 +134,24 @@ _ty :: proc(info: ^Package_Info, t: ^ast.Expr, depth := 0) -> Ty {
 	#partial switch v in t.derived_expr {
 	case ^ast.Ident:
 		if s, ok := _scalar(info, v.name); ok {return s}
+		if v.name == "rawptr" {return {kind = .User_Data}}
+		if cb, ok := info.callbacks[v.name]; ok {
+			if _callback_ok(info, cb.pt) {return {kind = .Callback, name = v.name}}
+			return {kind = .Proc_Field, name = v.name}
+		}
 		if _, ok := info.structs[v.name]; ok {
 			if _, has := info.destroy[v.name]; has {return {kind = .Handle, name = v.name}}
 			// a struct named ..._Options is always an options struct, also inside another one
 			if !strings.has_suffix(v.name, "_Options") && _fields_ok(info, v.name, {.F64, .Int, .Bool, .Enum, .Fixed_F64, .Fixed_Int, .Struct}, depth) {
 				return {kind = .Struct, name = v.name}
 			}
-			if _fields_ok(info, v.name, {.F64, .Int, .Bool, .Enum, .String, .Maybe_F64, .Maybe_Int, .Slice_F64, .Slice_Int, .Slice_String, .Struct, .Slice_Struct, .Options, .Enum_Array, .Slice_Row}, depth) &&
+			if _fields_ok(info, v.name, {.F64, .Int, .Bool, .Enum, .String, .Maybe_F64, .Maybe_Int, .Slice_F64, .Slice_Int, .Slice_String, .Struct, .Slice_Struct, .Options, .Enum_Array, .Slice_Row, .Callback, .Proc_Field}, depth) &&
 			   _nested_flat(info, v.name, depth) {
 				return {kind = .Options, name = v.name}
 			}
 		}
+	case ^ast.Proc_Type:
+		return {kind = .Proc_Field}
 	case ^ast.Pointer_Type:
 		inner := _ty(info, v.elem, depth + 1)
 		#partial switch inner.kind {
@@ -147,6 +159,8 @@ _ty :: proc(info: ^Package_Info, t: ^ast.Expr, depth := 0) -> Ty {
 			return {kind = .Handle_Ptr, name = inner.name}
 		case .Frame:
 			return {kind = .Frame_Ptr}
+		case .Matrix:
+			return {kind = .Matrix_Ptr}
 		}
 	case ^ast.Selector_Expr:
 		switch v.field.name {
@@ -198,6 +212,9 @@ _ty :: proc(info: ^Package_Info, t: ^ast.Expr, depth := 0) -> Ty {
 			return {kind = .Slice_Row, name = inner.name}
 		}
 	case ^ast.Call_Expr:
+		callee := _name_of(v.expr)
+		if sel, sok := v.expr.derived_expr.(^ast.Selector_Expr); sok {callee = sel.field.name}
+		if callee == "Matrix" && len(v.args) == 1 && _name_of(v.args[0]) == "f64" {return {kind = .Matrix}}
 		if _name_of(v.expr) == "Maybe" && len(v.args) == 1 {
 			switch _name_of(v.args[0]) {
 			case "f64":
@@ -208,6 +225,46 @@ _ty :: proc(info: ^Package_Info, t: ^ast.Expr, depth := 0) -> Ty {
 		}
 	}
 	return {}
+}
+
+// a procedure type C can call through: parameters f64, int, bool, enums and
+// []f64 plus exactly one rawptr (the user data); results none, f64, int,
+// bool or (f64, bool)
+_callback_ok :: proc(info: ^Package_Info, pt: ^ast.Proc_Type) -> bool {
+	if pt.generic || pt.params == nil {return false}
+	users := 0
+	for f in pt.params.list {
+		if _name_of(f.type) == "rawptr" {
+			users += len(f.names)
+			continue
+		}
+		#partial switch _ty(info, f.type, 5).kind {
+		case .F64, .Int, .Bool, .Enum, .Slice_F64:
+		case:
+			return false
+		}
+	}
+	if users != 1 {return false}
+	ks := _callback_results(info, pt)
+	switch len(ks) {
+	case 0:
+		return true
+	case 1:
+		return ks[0] == .F64 || ks[0] == .Int || ks[0] == .Bool
+	case 2:
+		return ks[0] == .F64 && ks[1] == .Bool
+	}
+	return false
+}
+
+_callback_results :: proc(info: ^Package_Info, pt: ^ast.Proc_Type) -> []Kind {
+	ks := make([dynamic]Kind)
+	if pt.results == nil {return ks[:]}
+	for f in pt.results.list {
+		k := _ty(info, f.type, 5).kind
+		for _ in 0 ..< max(1, len(f.names)) {append(&ks, k)}
+	}
+	return ks[:]
 }
 
 // the type of a parameter given by its default value only
@@ -270,8 +327,9 @@ PARAM_KINDS :: bit_set[Kind]{
 	.F64, .Int, .Bool, .Enum, .String, .Slice_F64, .Slice_Int, .Slice_Bool, .Slice_String,
 	.Fixed_F64, .Fixed_Int, .Fixed2_F64, .Fixed2_Int,
 	.Slice_Slice_F64, .Slice_Slice_Int, .Flat_Struct, .Options, .Slice_Row, .Handle, .Handle_Ptr, .Frame_Ptr, .Drop,
+	.Callback, .User_Data, .Matrix, .Matrix_Ptr,
 }
-RESULT_KINDS :: bit_set[Kind]{.F64, .Int, .Bool, .Enum, .Struct, .Fixed_F64, .Fixed_Int, .Slice_F64, .Slice_Int, .Handle, .Frame}
+RESULT_KINDS :: bit_set[Kind]{.F64, .Int, .Bool, .Enum, .Struct, .Fixed_F64, .Fixed_Int, .Slice_F64, .Slice_Int, .Handle, .Frame, .Matrix}
 
 // the C form of a procedure's signature, or the reason it has none
 _signature :: proc(info: ^Package_Info, pd: Proc_Decl) -> (sig: Signature, reason: string) {
@@ -285,6 +343,8 @@ _signature :: proc(info: ^Package_Info, pd: Proc_Decl) -> (sig: Signature, reaso
 			if .Ellipsis in f.flags || .Using in f.flags {return {}, "variadic or using parameter"}
 			ty := _ty(info, f.type) if f.type != nil else (_default_ty(info, f.default_value) if f.default_value != nil else Ty{})
 			def := _src(pd.file, f.default_value) if f.default_value != nil else ""
+			// an optional callback: not passed from C, so Odin's nil applies
+			if ty.kind == .Callback && def == "nil" {continue}
 			if ty.kind == .Struct || ty.kind == .Options {
 				if strings.has_suffix(ty.name, "_Options") && ty.kind == .Struct {
 					ty.kind = .Options
@@ -292,7 +352,7 @@ _signature :: proc(info: ^Package_Info, pd: Proc_Decl) -> (sig: Signature, reaso
 					if !_flat(info, ty.name) {return {}, "struct parameter with arrays"}
 					ty.kind = .Flat_Struct
 				}
-				if ty.kind == .Options && def != "" && strings.trim_space(def) != fmt.tprintf("%s{{}}", ty.name) {
+				if ty.kind == .Options && def != "" && strings.trim_space(def) != "{}" && strings.trim_space(def) != fmt.tprintf("%s{{}}", ty.name) {
 					return {}, "options with a default that is not zero"
 				}
 			}
@@ -328,6 +388,13 @@ _signature :: proc(info: ^Package_Info, pd: Proc_Decl) -> (sig: Signature, reaso
 			}
 		}
 	}
+	callbacks, users := 0, 0
+	for p in params {
+		if p.ty.kind == .Callback {callbacks += 1}
+		if p.ty.kind == .User_Data {users += 1}
+	}
+	if callbacks > 1 {return {}, "several callbacks"}
+	if callbacks != users {return {}, "rawptr without a callback" if users > callbacks else "callback without user data"}
 	if len(results) > 0 {
 		last := results[len(results) - 1]
 		sig.has_ok = last.name == "ok" && last.ty.kind == .Bool
@@ -410,6 +477,8 @@ _comment_lines :: proc(g: ^ast.Comment_Group) -> []string {
 			}
 		}
 	}
+	// a comment closer would end the C comment of the header
+	for &l in lines {l, _ = strings.replace_all(l, "*/", "* /")}
 	return lines[:]
 }
 
@@ -429,6 +498,7 @@ Wrap_State :: struct {
 	structs:       [dynamic]string, // nested first
 	options:       [dynamic]string,
 	handles:       [dynamic]string,
+	callbacks:     [dynamic]string,
 	no_accessor:   [dynamic]string, // "Type.field" of handles
 	accessors:     int,
 }
@@ -473,9 +543,14 @@ _need :: proc(s: ^Wrap_State, ty: Ty) {
 		for f in s.info.structs[ty.name].fields.list {
 			fty := _ty(s.info, f.type)
 			// an array of options structs: each element converted as options
+			if fty.kind == .Callback {continue} // left out in C
 			if fty.kind == .Slice_Row {_need(s, {kind = .Options, name = fty.name})} else {_need(s, fty)}
 		}
 		append(&s.options, ty.name)
+	case .Callback:
+		if slice.contains(s.callbacks[:], ty.name) {return}
+		for f in s.info.callbacks[ty.name].pt.params.list {_need(s, _ty(s.info, f.type))}
+		append(&s.callbacks, ty.name)
 	case .Handle, .Handle_Ptr:
 		if slice.contains(s.handles[:], ty.name) {return}
 		append(&s.handles, ty.name)
@@ -508,7 +583,7 @@ _wrap_package :: proc(root: string, p: Wrapped_Package, r: ^Report) -> (code: st
 	}
 	wrapped := make([dynamic]Wrapped)
 	for pd in info.procs {
-		if slice.contains(EXCLUDE, pd.name) {
+		if slice.contains(EXCLUDE, fmt.tprintf("%s.%s", p.name, pd.name)) {
 			r.skipped["excluded"] += 1
 			continue
 		}
@@ -547,7 +622,7 @@ _wrap_package :: proc(root: string, p: Wrapped_Package, r: ^Report) -> (code: st
 	b := strings.builder_make()
 	fmt.sbprintf(&b, "// Code generated by tools/capi_gen from wotan/%s. DO NOT EDIT.\n", p.name)
 	fmt.sbprintf(&b, "// Regenerate with: odin run tools/capi_gen/cmd\n\npackage capi\n\n")
-	fmt.sbprintf(&b, "import \"base:runtime\"\nimport %s \"../%s\"\n\n", s.alias, p.name)
+	fmt.sbprintf(&b, "import \"base:runtime\"\nimport %s \"../wotan/%s\"\n\n", s.alias, p.name)
 	enum_names := make([dynamic]string)
 	for n in s.enums {append(&enum_names, n)}
 	slice.sort(enum_names[:])
@@ -560,6 +635,7 @@ _wrap_package :: proc(root: string, p: Wrapped_Package, r: ^Report) -> (code: st
 	for n in s.structs {_write_struct(&b, &s, n)}
 	for n in s.options {_write_options(&b, &s, n)}
 	for n in s.handles {_write_handle(&b, &s, n, r)}
+	for n in s.callbacks {_write_callback(&b, &s, n)}
 	strings.write_string(&b, strings.to_string(body))
 	r.accessors[p.name] = s.accessors
 	for f in s.no_accessor {append(&r.left_out, fmt.aprintf("%s.%s: field without accessor", p.name, f))}
@@ -643,6 +719,7 @@ _write_options :: proc(b: ^strings.Builder, s: ^Wrap_State, name: string) {
 	fmt.sbprintf(b, "%s :: struct {{\n\tstruct_size: i64,\n", mirror)
 	for f in st.fields.list {
 		ty := _ty(s.info, f.type)
+		if ty.kind == .Callback || ty.kind == .Proc_Field {continue}
 		comment := strings.join(_comment_lines(f.comment), " ")
 		for fn in f.names {
 			n := _name_of(fn)
@@ -699,6 +776,7 @@ _write_options :: proc(b: ^strings.Builder, s: ^Wrap_State, name: string) {
 	fmt.sbprintf(b, "\tm, ok := _read_options(p, %s)\n\tif !ok {{return {{}}, \"struct_size of the options is not set\"}}\n", mirror)
 	for f in st.fields.list {
 		ty := _ty(s.info, f.type)
+		if ty.kind == .Callback || ty.kind == .Proc_Field {continue}
 		for fn in f.names {
 			n := _name_of(fn)
 			#partial switch ty.kind {
@@ -957,6 +1035,12 @@ _param_decl :: proc(b: ^strings.Builder, s: ^Wrap_State, prm: Param) {
 		fmt.sbprintf(b, "\t%s: [^]%s,\n\t%s_len: i64,\n", n, _mirror(s, ty.name), n)
 	case .Frame_Ptr:
 		fmt.sbprintf(b, "\t%s: ^Core_Dataframe,\n", n)
+	case .Matrix, .Matrix_Ptr:
+		fmt.sbprintf(b, "\t%s: [^]f64,\n\t%s_rows: i64,\n\t%s_cols: i64,\n", n, n, n)
+	case .Callback:
+		fmt.sbprintf(b, "\t%s: %s,\n", n, _mirror(s, ty.name))
+	case .User_Data:
+		fmt.sbprintf(b, "\t%s: rawptr,\n", n)
 	case .Fixed_F64, .Fixed2_F64:
 		fmt.sbprintf(b, "\t%s: [^]f64,\n", n)
 	case .Fixed_Int, .Fixed2_Int:
@@ -1016,6 +1100,8 @@ _write_wrapper :: proc(b: ^strings.Builder, s: ^Wrap_State, pd: Proc_Decl, sig: 
 			append(&notes, fmt.aprintf("%s: %d values", prm.cname, prm.ty.n))
 		case .Fixed2_F64, .Fixed2_Int:
 			append(&notes, fmt.aprintf("%s: %d x %d values, row-major", prm.cname, prm.ty.n, prm.ty.m))
+		case .Matrix, .Matrix_Ptr:
+			append(&notes, fmt.aprintf("%s: %s_rows x %s_cols values, row-major", prm.cname, prm.cname, prm.cname))
 		}
 	}
 	for res in sig.results {
@@ -1050,6 +1136,8 @@ _write_wrapper :: proc(b: ^strings.Builder, s: ^Wrap_State, pd: Proc_Decl, sig: 
 			t = fmt.aprintf("^^%s", _mirror(s, res.ty.name))
 		case .Frame:
 			t = "^^Core_Dataframe"
+		case .Matrix:
+			t = "^^Matrix_F64"
 		case .Fixed_F64:
 			t = "[^]f64"
 		case .Fixed_Int:
@@ -1062,7 +1150,7 @@ _write_wrapper :: proc(b: ^strings.Builder, s: ^Wrap_State, pd: Proc_Decl, sig: 
 	for res in sig.results {
 		fmt.sbprintf(b, "\tif out_%s == nil {{return _fail(.Invalid_Argument, \"%s: out_%s is NULL\")}}\n", res.name, cfn, res.name)
 		#partial switch res.ty.kind {
-		case .Slice_F64, .Slice_Int, .Handle, .Frame:
+		case .Slice_F64, .Slice_Int, .Handle, .Frame, .Matrix:
 			fmt.sbprintf(b, "\tout_%s^ = nil\n", res.name)
 		}
 	}
@@ -1103,6 +1191,15 @@ _write_wrapper :: proc(b: ^strings.Builder, s: ^Wrap_State, pd: Proc_Decl, sig: 
 			fmt.sbprintf(b, "\tif a_%s_msg != \"\" {{return _fail_in(.Invalid_Argument, \"%s\", a_%s_msg)}}\n", n, cfn, n)
 		case .Handle, .Handle_Ptr, .Frame_Ptr:
 			fmt.sbprintf(b, "\tif %s == nil {{return _fail(.Invalid_Argument, \"%s: %s is NULL\")}}\n", n, cfn, n)
+		case .Matrix, .Matrix_Ptr:
+			view := ", view = true" if strings.has_prefix(n, "out") else ""
+			fmt.sbprintf(b, "\ta_%s, a_%s_ok := _matrix(%s, %s_rows, %s_cols%s)\n", n, n, n, n, n, view)
+			fmt.sbprintf(b, "\tif !a_%s_ok {{return _fail(.Invalid_Argument, \"%s: %s is NULL or its dimensions are negative\")}}\n", n, cfn, n)
+		case .Callback:
+			fmt.sbprintf(b, "\tif %s == nil {{return _fail(.Invalid_Argument, \"%s: %s is NULL\")}}\n", n, cfn, n)
+			user := ""
+			for q in sig.params {if q.ty.kind == .User_Data {user = q.cname}}
+			fmt.sbprintf(b, "\ta_%s := _%s_Ctx{{%s, %s}}\n", n, _mirror(s, prm.ty.name), n, user)
 		case .Fixed_F64, .Fixed_Int, .Fixed2_F64, .Fixed2_Int:
 			fmt.sbprintf(b, "\tif %s == nil {{return _fail(.Invalid_Argument, \"%s: %s is NULL\")}}\n", n, cfn, n)
 			elem := "f64" if prm.ty.kind == .Fixed_F64 || prm.ty.kind == .Fixed2_F64 else "int"
@@ -1164,6 +1261,14 @@ _write_wrapper :: proc(b: ^strings.Builder, s: ^Wrap_State, pd: Proc_Decl, sig: 
 			fmt.sbprintf(b, "transmute([]int)a_%s", n)
 		case .Handle:
 			fmt.sbprintf(b, "%s.value", n)
+		case .Matrix:
+			fmt.sbprintf(b, "a_%s", n)
+		case .Matrix_Ptr:
+			fmt.sbprintf(b, "&a_%s", n)
+		case .Callback:
+			fmt.sbprintf(b, "_%s_tramp", strings.to_lower(_mirror(s, prm.ty.name)))
+		case .User_Data:
+			for q in sig.params {if q.ty.kind == .Callback {fmt.sbprintf(b, "&a_%s", q.cname)}}
 		case .Handle_Ptr:
 			fmt.sbprintf(b, "&%s.value", n)
 		case .Frame_Ptr:
@@ -1210,6 +1315,8 @@ _write_wrapper :: proc(b: ^strings.Builder, s: ^Wrap_State, pd: Proc_Decl, sig: 
 			fmt.sbprintf(b, "\t%s^ = new_clone(%s{{%s}})\n", o, _mirror(s, res.ty.name), rv)
 		case .Frame:
 			fmt.sbprintf(b, "\t%s^ = new_clone(Core_Dataframe{{%s}})\n", o, rv)
+		case .Matrix:
+			fmt.sbprintf(b, "\t%s^ = new_clone(Matrix_F64{{%s}})\n", o, rv)
 		case .Fixed_F64:
 			fmt.sbprintf(b, "\tfor i in 0 ..< %d {{%s[i] = %s[i]}}\n", res.ty.n, o, rv)
 		case .Fixed_Int:
@@ -1219,3 +1326,93 @@ _write_wrapper :: proc(b: ^strings.Builder, s: ^Wrap_State, pd: Proc_Decl, sig: 
 	strings.write_string(b, "\treturn .Ok\n}\n\n")
 }
 
+
+// a callback type: its C function pointer type, which takes slices as pointer
+// and length (slices after the first are the callback's outputs, out_ in C)
+// and, for an (f64, bool) result, the bool through out_ok (preset to 1); and
+// the trampoline that wotan calls, which calls the C function with the
+// caller's user data
+_write_callback :: proc(b: ^strings.Builder, s: ^Wrap_State, name: string) {
+	cb := s.info.callbacks[name]
+	m := _mirror(s, name)
+	ks := _callback_results(s.info, cb.pt)
+	cps := make([dynamic]string) // the C function's parameters
+	tps := make([dynamic]string) // the trampoline's
+	args := make([dynamic]string) // the trampoline's call of the C function
+	user := ""
+	first_slice := true
+	for f in cb.pt.params.list {
+		ty := _ty(s.info, f.type)
+		for nm in f.names {
+			n := _cname(_name_of(nm))
+			if ty.kind == .User_Data {
+				user = n
+				if len(ks) == 2 {
+					append(&cps, "out_ok: ^i32")
+					append(&args, "&ok")
+				}
+				append(&cps, fmt.aprintf("%s: rawptr", n))
+				append(&tps, fmt.aprintf("%s: rawptr", n))
+				append(&args, "ctx.user_data")
+				continue
+			}
+			#partial switch ty.kind {
+			case .F64:
+				append(&cps, fmt.aprintf("%s: f64", n))
+				append(&tps, fmt.aprintf("%s: f64", n))
+				append(&args, n)
+			case .Int:
+				append(&cps, fmt.aprintf("%s: i64", n))
+				append(&tps, fmt.aprintf("%s: int", n))
+				append(&args, fmt.aprintf("i64(%s)", n))
+			case .Bool:
+				append(&cps, fmt.aprintf("%s: i32", n))
+				append(&tps, fmt.aprintf("%s: bool", n))
+				append(&args, fmt.aprintf("i32(1) if %s else 0", n))
+			case .Enum:
+				append(&cps, fmt.aprintf("%s: %s", n, _mirror(s, ty.name)))
+				append(&tps, fmt.aprintf("%s: %s.%s", n, s.alias, ty.name))
+				append(&args, fmt.aprintf("%s(%s)", _mirror(s, ty.name), n))
+			case .Slice_F64:
+				cn := n if first_slice || _mutable_name(n) else fmt.aprintf("out_%s", n)
+				first_slice = false
+				append(&cps, fmt.aprintf("%s: [^]f64", cn), fmt.aprintf("%s_len: i64", cn))
+				append(&tps, fmt.aprintf("%s: []f64", n))
+				append(&args, fmt.aprintf("raw_data(%s)", n), fmt.aprintf("i64(len(%s))", n))
+			}
+		}
+	}
+	cret, tret := "", ""
+	if len(ks) > 0 {
+		#partial switch ks[0] {
+		case .F64:
+			cret, tret = " -> f64", " -> f64"
+		case .Int:
+			cret, tret = " -> i64", " -> int"
+		case .Bool:
+			cret, tret = " -> i32", " -> bool"
+		}
+		if len(ks) == 2 {tret = " -> (f64, bool)"}
+	}
+	_write_comment(b, _comment_lines(cb.docs))
+	if cb.docs != nil {strings.write_string(b, "//\n")}
+	fmt.sbprintf(b, "// The C form of %s.%s. It may be called from several threads at once when the procedure runs in parallel.\n", s.pkg.name, name)
+	fmt.sbprintf(b, "%s :: #type proc \"c\" (%s)%s\n\n", m, strings.join(cps[:], ", "), cret)
+	fmt.sbprintf(b, "@(private)\n_%s_Ctx :: struct {{\n\tfn:        %s,\n\tuser_data: rawptr,\n}}\n\n", m, m)
+	fmt.sbprintf(b, "@(private)\n_%s_tramp :: proc(%s)%s {{\n", strings.to_lower(m), strings.join(tps[:], ", "), tret)
+	fmt.sbprintf(b, "\tctx := (^_%s_Ctx)(%s)\n", m, user)
+	call := fmt.aprintf("ctx.fn(%s)", strings.join(args[:], ", "))
+	switch {
+	case len(ks) == 0:
+		fmt.sbprintf(b, "\t%s\n", call)
+	case len(ks) == 2:
+		fmt.sbprintf(b, "\tok: i32 = 1\n\tf := %s\n\treturn f, ok != 0\n", call)
+	case ks[0] == .Bool:
+		fmt.sbprintf(b, "\treturn %s != 0\n", call)
+	case ks[0] == .Int:
+		fmt.sbprintf(b, "\treturn int(%s)\n", call)
+	case:
+		fmt.sbprintf(b, "\treturn %s\n", call)
+	}
+	strings.write_string(b, "}\n\n")
+}

@@ -4,8 +4,10 @@ package capi
 // would panic, assert or index out of bounds on bad input (see PRECHECKS in
 // tools/capi_gen). Each returns true when the input must be rejected.
 
-import bay "../bayes"
-import fin "../finance"
+import "core:slice"
+import bay "../wotan/bayes"
+import fin "../wotan/finance"
+import la "../wotan/linalg"
 
 // does every name in cols name an Int or Float column of h?
 @(private)
@@ -83,4 +85,72 @@ _square_bad :: proc(n: int, d: i64) -> bool {
 _glm_new_bad :: proc(f: ^bay.Bayes_Glm, n_x, n_zi, n_smooth, n_aux: int) -> bool {
 	m := &f.model
 	return m.family == .Categorical || n_x != m.p || n_zi != m.zi_p || n_aux != m.aux_p || n_smooth != len(f.smooths)
+}
+
+// engle_granger: at least one series in y1, each as long as y0, and more
+// observations than the regressors (the series and the trend terms) plus 2
+@(private)
+_eg_bad :: proc "contextless" (y0: []f64, y1: [][]f64, trend: Analytics_CointTrend) -> bool {
+	if len(y1) < 1 {return true}
+	for s in y1 {if len(s) != len(y0) {return true}}
+	return len(y0) <= len(y1) + int(trend) + 2
+}
+
+// seasonal_decompose: two full periods of finite values (positive for the
+// multiplicative model)
+@(private)
+_decompose_bad :: proc "contextless" (x: []f64, period: i64, multiplicative: bool) -> bool {
+	if period < 2 || i64(len(x)) < 2 * period {return true}
+	for v in x {if !(v - v == 0) || (multiplicative && !(v > 0)) {return true}}
+	return false
+}
+
+// stl_decompose: two full periods; the window lengths given (> 0) odd and >= 3
+@(private)
+_stl_bad :: proc "contextless" (n: int, period, seasonal, trend, low_pass: i64) -> bool {
+	if period < 2 || i64(n) < 2 * period {return true}
+	for w in ([3]i64{seasonal, trend, low_pass}) {if w > 0 && (w < 3 || w % 2 == 0) {return true}}
+	return false
+}
+
+// Holt-Winters: a damped trend needs a trend, a season period >= 2, two full
+// seasons (at least 4 values), positive values for multiplicative seasonality
+@(private)
+_hw_bad :: proc "contextless" (y: []f64, trend: Analytics_HWTrend, damped: i32, seasonal: Analytics_HWSeasonal, period: i64) -> bool {
+	if damped != 0 && trend == .None {return true}
+	if seasonal != .None && period < 2 {return true}
+	m := period if seasonal != .None else 0
+	if i64(len(y)) < max(2 * m, 4) {return true}
+	if seasonal == .Multiplicative {for v in y {if !(v > 0) {return true}}}
+	return false
+}
+
+// not a non-empty square matrix
+@(private)
+_sq_bad :: proc "contextless" (rows, cols: i64) -> bool {
+	return rows < 1 || rows != cols
+}
+
+// a triangular solve: a non-empty square matrix and a right-hand side of its size
+@(private)
+_tri_bad :: proc "contextless" (rows, cols, n: i64) -> bool {
+	return _sq_bad(rows, cols) || n != rows
+}
+
+// pivots from lu_decompose: n of them, each a row index below n
+@(private)
+_piv_bad :: proc "contextless" (piv: []i64, n: i64) -> bool {
+	if i64(len(piv)) != n {return true}
+	for p in piv {if p < 0 || p >= n {return true}}
+	return false
+}
+
+// not positive definite (or not square): a Cholesky factorization of a copy
+// fails, where the procedure would panic
+@(private)
+_spd_bad :: proc(m: la.Matrix(f64)) -> bool {
+	if m.rows < 1 || m.rows != m.cols {return true}
+	c := m
+	c.data = slice.clone(m.data, context.temp_allocator)
+	return !la.cholesky_try(&c)
 }
