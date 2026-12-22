@@ -91,179 +91,6 @@ WOTAN_API const int64_t *wotan_array_i64_data(wotan_array_i64 *h, int64_t *out_l
 /* Frees the array (NULL is ignored). */
 WOTAN_API void wotan_array_i64_free(wotan_array_i64 *h);
 
-/* ---- bayes ---- */
-
-/* The summary of one parameter's draws over all chains */
-typedef struct wotan_bayes_chain_summary {
-    int64_t n; /* draws over all chains */
-    double mean;
-    double sd;
-    double median;
-    double lower; /* equal-tailed interval */
-    double upper;
-    double hdi_lower; /* highest-density interval */
-    double hdi_upper;
-    double prob; /* the intervals' probability */
-    double mcse_mean;
-    double mcse_sd;
-    double ess_bulk;
-    double ess_tail;
-    double rhat; /* NaN for a single chain */
-} wotan_bayes_chain_summary;
-
-/*
- * The log density (up to a constant) at x[0 .. dim-1]. With has_gradient
- * set, write the gradient into grad when grad is not NULL; grad is NULL when
- * only the value is needed. It is called from several threads at once (one
- * per chain) unless serial is set.
- */
-typedef double (*wotan_bayes_log_density)(const double *x, double *grad, int64_t dim, void *user);
-
-typedef int32_t wotan_bayes_sampler;
-enum {
-    WOTAN_BAYES_SAMPLER_NUTS = 0,
-    WOTAN_BAYES_SAMPLER_METROPOLIS = 1,
-    WOTAN_BAYES_SAMPLER_SLICE = 2,
-    WOTAN_BAYES_SAMPLER_VARIATIONAL = 3,
-};
-
-typedef struct wotan_bayes_sample_options {
-    int64_t struct_size;
-    wotan_bayes_sampler sampler; /* NUTS (default), Metropolis, Slice, Variational */
-    int32_t chains; /* 0 = 4 */
-    int32_t warmup; /* 0 = 1000, -1 = none */
-    int32_t draws; /* 0 = 1000 */
-    int32_t has_gradient; /* the log density fills grad; otherwise central differences */
-    int32_t serial; /* run the chains one after another on the calling thread */
-    uint64_t seed; /* 0 = a random seed */
-    double init_radius; /* random starts uniform in (-r, r); 0 = 2 */
-    const double *init; /* NULL, or the start of every chain (dim values) */
-} wotan_bayes_sample_options;
-
-/* The draws of wotan_bayes_sample, with the sampler's statistics */
-typedef struct wotan_bayes_sample_result wotan_bayes_sample_result;
-
-/* Sets the options to their defaults (zero) and struct_size. */
-WOTAN_API void wotan_bayes_sample_options_init(wotan_bayes_sample_options *out);
-
-/*
- * Draws from the distribution with log density f over dim coordinates; user
- * is passed to f. options NULL = defaults. Free the result with
- * wotan_bayes_sample_free.
- */
-WOTAN_API wotan_status wotan_bayes_sample(
-    wotan_bayes_log_density f,
-    void *user,
-    int64_t dim,
-    const wotan_bayes_sample_options *options,
-    wotan_bayes_sample_result **out);
-
-WOTAN_API void wotan_bayes_sample_free(wotan_bayes_sample_result *h);
-
-WOTAN_API void wotan_bayes_sample_dims(
-    wotan_bayes_sample_result *h,
-    int64_t *out_chains,
-    int64_t *out_draws,
-    int64_t *out_dim);
-
-/* Chain c, draw i, coordinate j at [(c * draws + i) * dim + j]; borrowed. */
-WOTAN_API const double *wotan_bayes_sample_draws(wotan_bayes_sample_result *h);
-
-/* NUTS transitions whose energy error exceeded 1000, over all chains */
-WOTAN_API int64_t wotan_bayes_sample_divergences(wotan_bayes_sample_result *h);
-
-/* The summary and diagnostics of coordinate j over all chains; prob 0 = 0.95. */
-WOTAN_API wotan_status wotan_bayes_sample_summary(
-    wotan_bayes_sample_result *h,
-    int64_t j,
-    double prob,
-    wotan_bayes_chain_summary *out);
-
-typedef int32_t wotan_bayes_glm_family;
-enum {
-    WOTAN_BAYES_GLM_FAMILY_GAUSSIAN = 0,
-    WOTAN_BAYES_GLM_FAMILY_BINOMIAL = 1,
-    WOTAN_BAYES_GLM_FAMILY_POISSON = 2,
-    WOTAN_BAYES_GLM_FAMILY_NEGATIVE_BINOMIAL = 3,
-    WOTAN_BAYES_GLM_FAMILY_GAMMA = 4,
-    WOTAN_BAYES_GLM_FAMILY_STUDENT_T = 5,
-    WOTAN_BAYES_GLM_FAMILY_ORDINAL = 6,
-    WOTAN_BAYES_GLM_FAMILY_BETA = 7,
-    WOTAN_BAYES_GLM_FAMILY_EXPONENTIAL = 8,
-    WOTAN_BAYES_GLM_FAMILY_WEIBULL = 9,
-    WOTAN_BAYES_GLM_FAMILY_LOGNORMAL = 10,
-    WOTAN_BAYES_GLM_FAMILY_ZERO_INFLATED_POISSON = 11,
-    WOTAN_BAYES_GLM_FAMILY_ZERO_INFLATED_NEGATIVE_BINOMIAL = 12,
-    WOTAN_BAYES_GLM_FAMILY_HURDLE_POISSON = 13,
-    WOTAN_BAYES_GLM_FAMILY_HURDLE_NEGATIVE_BINOMIAL = 14,
-    WOTAN_BAYES_GLM_FAMILY_CATEGORICAL = 15,
-};
-
-typedef struct wotan_bayes_glm_options {
-    int64_t struct_size;
-    int32_t chains; /* 0 = 4 */
-    int32_t warmup; /* 0 = 1000, -1 = none */
-    int32_t draws; /* 0 = 1000 */
-    int32_t serial; /* run the chains one after another on the calling thread */
-    uint64_t seed; /* 0 = a random seed */
-    const double *trials; /* binomial: n trials per row, or NULL (y in {0, 1}) */
-    const double *offset; /* n values added to the linear predictor, or NULL */
-    const int64_t *groups; /* n group indices 0 .. G-1 for a varying intercept, or NULL */
-} wotan_bayes_glm_options;
-
-/* A fitted Bayesian GLM */
-typedef struct wotan_bayes_glm_fit wotan_bayes_glm_fit;
-
-/* Sets the options to their defaults (zero) and struct_size. */
-WOTAN_API void wotan_bayes_glm_options_init(wotan_bayes_glm_options *out);
-
-/*
- * A Bayesian GLM sampled by NUTS with wotan's default priors. x: n x p
- * predictors, row-major, without an intercept column; y: n values. options
- * NULL = defaults. Free the fit with wotan_bayes_glm_free.
- */
-WOTAN_API wotan_status wotan_bayes_glm(
-    const double *x,
-    const double *y,
-    int64_t n,
-    int64_t p,
-    wotan_bayes_glm_family family,
-    const wotan_bayes_glm_options *options,
-    wotan_bayes_glm_fit **out);
-
-WOTAN_API void wotan_bayes_glm_free(wotan_bayes_glm_fit *h);
-
-/*
- * The draws over all chains, and q, the parameters per draw: the intercept
- * first, the p slopes from slope_index, then the family's other parameters.
- */
-WOTAN_API void wotan_bayes_glm_dims(
-    wotan_bayes_glm_fit *h,
-    int64_t *out_draws,
-    int64_t *out_q,
-    int64_t *out_slope_index);
-
-/* Draw s, parameter j at [s * q + j]; borrowed. */
-WOTAN_API const double *wotan_bayes_glm_draws(wotan_bayes_glm_fit *h);
-
-/* The summary of parameter j (0 .. q-1). */
-WOTAN_API wotan_status wotan_bayes_glm_summary(wotan_bayes_glm_fit *h, int64_t j, wotan_bayes_chain_summary *out);
-
-/*
- * The draws of the mean response at the p predictors x_new, into out (at
- * least draws values). group: a fitted group, or -1 for a new one. Not for
- * categorical fits or fits with zero-inflation, auxiliary or smooth predictors.
- */
-WOTAN_API wotan_status wotan_bayes_glm_mean(
-    wotan_bayes_glm_fit *h,
-    const double *x_new,
-    int64_t p,
-    int64_t group,
-    double *out,
-    int64_t out_len);
-
-/* ---- checks ---- */
-
 /* ---- core ---- */
 
 /* The type of a DataFrame column */
@@ -1340,6 +1167,3068 @@ WOTAN_API wotan_status wotan_analytics_df_residuals(
     int64_t d,
     int64_t q,
     wotan_core_dataframe **out_result);
+
+/* ---- bayes (generated from the package's procedures) ---- */
+
+typedef int32_t wotan_bayes_coef_prior_kind;
+enum {
+    WOTAN_BAYES_COEF_PRIOR_KIND_DEFAULT = 0,
+    WOTAN_BAYES_COEF_PRIOR_KIND_NORMAL = 1,
+    WOTAN_BAYES_COEF_PRIOR_KIND_STUDENT_T = 2,
+    WOTAN_BAYES_COEF_PRIOR_KIND_FLAT = 3,
+    WOTAN_BAYES_COEF_PRIOR_KIND_HORSESHOE = 4,
+};
+
+typedef int32_t wotan_bayes_contingency_sampling;
+enum {
+    WOTAN_BAYES_CONTINGENCY_SAMPLING_POISSON = 0,
+    WOTAN_BAYES_CONTINGENCY_SAMPLING_JOINT_MULTINOMIAL = 1,
+    WOTAN_BAYES_CONTINGENCY_SAMPLING_ROWS_FIXED = 2,
+    WOTAN_BAYES_CONTINGENCY_SAMPLING_COLS_FIXED = 3,
+    WOTAN_BAYES_CONTINGENCY_SAMPLING_HYPERGEOMETRIC = 4,
+};
+
+typedef int32_t wotan_bayes_dlm_trend;
+enum {
+    WOTAN_BAYES_DLM_TREND_LOCAL_LEVEL = 0,
+    WOTAN_BAYES_DLM_TREND_LOCAL_LINEAR_TREND = 1,
+    WOTAN_BAYES_DLM_TREND_SMOOTH_TREND = 2,
+    WOTAN_BAYES_DLM_TREND_RANDOM_WALK_DRIFT = 3,
+    WOTAN_BAYES_DLM_TREND_CONSTANT = 4,
+    WOTAN_BAYES_DLM_TREND_NONE = 5,
+};
+
+typedef int32_t wotan_bayes_garch_dist;
+enum {
+    WOTAN_BAYES_GARCH_DIST_NORMAL = 0,
+    WOTAN_BAYES_GARCH_DIST_STUDENT_T = 1,
+};
+
+typedef int32_t wotan_bayes_glm_family;
+enum {
+    WOTAN_BAYES_GLM_FAMILY_GAUSSIAN = 0,
+    WOTAN_BAYES_GLM_FAMILY_BINOMIAL = 1,
+    WOTAN_BAYES_GLM_FAMILY_POISSON = 2,
+    WOTAN_BAYES_GLM_FAMILY_NEGATIVE_BINOMIAL = 3,
+    WOTAN_BAYES_GLM_FAMILY_GAMMA = 4,
+    WOTAN_BAYES_GLM_FAMILY_STUDENT_T = 5,
+    WOTAN_BAYES_GLM_FAMILY_ORDINAL = 6,
+    WOTAN_BAYES_GLM_FAMILY_BETA = 7,
+    WOTAN_BAYES_GLM_FAMILY_EXPONENTIAL = 8,
+    WOTAN_BAYES_GLM_FAMILY_WEIBULL = 9,
+    WOTAN_BAYES_GLM_FAMILY_LOGNORMAL = 10,
+    WOTAN_BAYES_GLM_FAMILY_ZERO_INFLATED_POISSON = 11,
+    WOTAN_BAYES_GLM_FAMILY_ZERO_INFLATED_NEGATIVE_BINOMIAL = 12,
+    WOTAN_BAYES_GLM_FAMILY_HURDLE_POISSON = 13,
+    WOTAN_BAYES_GLM_FAMILY_HURDLE_NEGATIVE_BINOMIAL = 14,
+    WOTAN_BAYES_GLM_FAMILY_CATEGORICAL = 15,
+};
+
+typedef int32_t wotan_bayes_glm_smooth_kind;
+enum {
+    WOTAN_BAYES_GLM_SMOOTH_KIND_SPLINE = 0,
+    WOTAN_BAYES_GLM_SMOOTH_KIND_GP = 1,
+};
+
+typedef int32_t wotan_bayes_gp_approx;
+enum {
+    WOTAN_BAYES_GP_APPROX_EXACT = 0,
+    WOTAN_BAYES_GP_APPROX_VFE = 1,
+    WOTAN_BAYES_GP_APPROX_FITC = 2,
+};
+
+typedef int32_t wotan_bayes_gp_kernel;
+enum {
+    WOTAN_BAYES_GP_KERNEL_SQUARED_EXPONENTIAL = 0,
+    WOTAN_BAYES_GP_KERNEL_MATERN12 = 1,
+    WOTAN_BAYES_GP_KERNEL_MATERN32 = 2,
+    WOTAN_BAYES_GP_KERNEL_MATERN52 = 3,
+    WOTAN_BAYES_GP_KERNEL_RATIONAL_QUADRATIC = 4,
+    WOTAN_BAYES_GP_KERNEL_PERIODIC = 5,
+    WOTAN_BAYES_GP_KERNEL_LINEAR = 6,
+};
+
+typedef int32_t wotan_bayes_gp_mean;
+enum {
+    WOTAN_BAYES_GP_MEAN_ZERO = 0,
+    WOTAN_BAYES_GP_MEAN_CONSTANT = 1,
+    WOTAN_BAYES_GP_MEAN_LINEAR = 2,
+    WOTAN_BAYES_GP_MEAN_BASIS = 3,
+};
+
+typedef int32_t wotan_bayes_metric;
+enum {
+    WOTAN_BAYES_METRIC_DIAGONAL = 0,
+    WOTAN_BAYES_METRIC_DENSE = 1,
+};
+
+typedef int32_t wotan_bayes_mixture_kind;
+enum {
+    WOTAN_BAYES_MIXTURE_KIND_FINITE = 0,
+    WOTAN_BAYES_MIXTURE_KIND_DIRICHLET_PROCESS = 1,
+};
+
+typedef int32_t wotan_bayes_mvreg_family;
+enum {
+    WOTAN_BAYES_MVREG_FAMILY_GAUSSIAN = 0,
+    WOTAN_BAYES_MVREG_FAMILY_STUDENT_T = 1,
+};
+
+typedef int32_t wotan_bayes_rope_decision_kind;
+enum {
+    WOTAN_BAYES_ROPE_DECISION_KIND_UNDECIDED = 0,
+    WOTAN_BAYES_ROPE_DECISION_KIND_REJECT = 1,
+    WOTAN_BAYES_ROPE_DECISION_KIND_ACCEPT = 2,
+};
+
+typedef int32_t wotan_bayes_sampler;
+enum {
+    WOTAN_BAYES_SAMPLER_NUTS = 0,
+    WOTAN_BAYES_SAMPLER_METROPOLIS = 1,
+    WOTAN_BAYES_SAMPLER_SLICE = 2,
+    WOTAN_BAYES_SAMPLER_VARIATIONAL = 3,
+    WOTAN_BAYES_SAMPLER_SMC = 4,
+};
+
+typedef int32_t wotan_bayes_scale_prior_kind;
+enum {
+    WOTAN_BAYES_SCALE_PRIOR_KIND_HALF_NORMAL = 0,
+    WOTAN_BAYES_SCALE_PRIOR_KIND_HALF_CAUCHY = 1,
+    WOTAN_BAYES_SCALE_PRIOR_KIND_HALF_T = 2,
+    WOTAN_BAYES_SCALE_PRIOR_KIND_EXPONENTIAL = 3,
+    WOTAN_BAYES_SCALE_PRIOR_KIND_UNIFORM = 4,
+    WOTAN_BAYES_SCALE_PRIOR_KIND_GAMMA = 5,
+    WOTAN_BAYES_SCALE_PRIOR_KIND_INVERSE_GAMMA = 6,
+    WOTAN_BAYES_SCALE_PRIOR_KIND_IMPROPER_UNIFORM = 7,
+    WOTAN_BAYES_SCALE_PRIOR_KIND_JEFFREYS = 8,
+};
+
+typedef struct wotan_bayes_coef_prior {
+    wotan_bayes_coef_prior_kind kind;
+    double loc;
+    double scale;
+    double df;
+    double global_df;
+    double slab_df;
+    double slab_scale;
+} wotan_bayes_coef_prior;
+
+typedef struct wotan_bayes_scale_prior {
+    wotan_bayes_scale_prior_kind kind;
+    double scale;
+    double df; /* Half_T; Gamma: the shape */
+} wotan_bayes_scale_prior;
+
+typedef struct wotan_bayes_draws_summary {
+    int64_t n;
+    double mean; /* sd with divisor n - 1 */
+    double sd; /* sd with divisor n - 1 */
+    double median;
+    double lower; /* equal-tailed interval: quantiles (R's type 7, as numpy) */
+    double upper; /* equal-tailed interval: quantiles (R's type 7, as numpy) */
+    double hdi_lower; /* highest-density interval of the draws */
+    double hdi_upper; /* highest-density interval of the draws */
+    double prob;
+} wotan_bayes_draws_summary;
+
+typedef struct wotan_bayes_chain_summary {
+    wotan_bayes_draws_summary draws; /* mean, sd, median, intervals of all draws together */
+    double mcse_mean;
+    double mcse_sd;
+    double ess_bulk;
+    double ess_tail;
+    double rhat; /* NaN for a single chain */
+} wotan_bayes_chain_summary;
+
+typedef struct wotan_bayes_glm_smooth_index {
+    wotan_bayes_glm_smooth_kind kind;
+    int64_t lin; /* Spline: the linear slope per unit of x; -1 for Gp */
+    int64_t sd; /* σ_s or σ_f */
+    int64_t ls; /* Gp: the length scale ℓ; -1 for Spline */
+    int64_t coef; /* the k coefficients on the basis: Spline b, Gp √S(√λ_j) z_j */
+    int64_t k;
+} wotan_bayes_glm_smooth_index;
+
+typedef struct wotan_bayes_mu_prior {
+    double mean;
+    double sd;
+} wotan_bayes_mu_prior;
+
+typedef struct wotan_bayes_meta_summary {
+    double mean;
+    double sd;
+    double median;
+    double lower;
+    double upper;
+} wotan_bayes_meta_summary;
+
+typedef struct wotan_bayes_sampler_diagnostics_result {
+    int64_t divergences;
+    int64_t max_depth_hits;
+    double min_e_bfmi; /* over the chains; NaN without NUTS energies */
+    int64_t low_e_bfmi; /* chains with E-BFMI below 0.3 */
+    int32_t ok; /* no divergences, no depth hits and no low E-BFMI */
+} wotan_bayes_sampler_diagnostics_result;
+
+/*
+ * The normal-inverse-Wishart distribution of (μ, Σ) for d-vectors:
+ * Σ ~ Inverse_Wishart{nu, psi} and μ | Σ ~ N(mu, Σ / kappa). psi is d x d,
+ * row-major.
+ * Options: zero the struct and set struct_size (or call wotan_bayes_normal_inverse_wishart_init); a zero field is the default.
+ */
+typedef struct wotan_bayes_normal_inverse_wishart {
+    int64_t struct_size;
+    const double *mu;
+    int64_t mu_len;
+    double kappa;
+    double nu;
+    const double *psi;
+    int64_t psi_len;
+} wotan_bayes_normal_inverse_wishart;
+
+/* Sets the options to their defaults (zero) and struct_size. */
+WOTAN_API void wotan_bayes_normal_inverse_wishart_init(wotan_bayes_normal_inverse_wishart *out);
+
+/* Options: zero the struct and set struct_size (or call wotan_bayes_glm_effect_options_init); a zero field is the default. */
+typedef struct wotan_bayes_glm_effect_options {
+    int64_t struct_size;
+    const int64_t *rows; /* the rows to average over (nil = all) */
+    int64_t rows_len;
+    int32_t link; /* on the scale of the linear predictor */
+    int32_t no_groups; /* without the group-level effects */
+    int32_t ratio; /* comparisons: the ratio of the two averages instead of their difference (not with link) */
+    double step; /* slopes: the step h of the central difference (0 = 1e-4 sd of the column) */
+    double prob; /* the summaries' intervals (0 = 0.95) */
+} wotan_bayes_glm_effect_options;
+
+/* Sets the options to their defaults (zero) and struct_size. */
+WOTAN_API void wotan_bayes_glm_effect_options_init(wotan_bayes_glm_effect_options *out);
+
+/*
+ * The prior β | σ² ~ N(mean, σ² precision⁻¹), σ² ~ Inverse_Gamma{alpha,
+ * beta}. mean has k values (nil = zero); precision is k x k, row-major,
+ * symmetric and positive semi-definite (nil = zero). Directions without
+ * precision are flat and carry no σ factor, so with a flat β the posterior
+ * of σ² is Inverse_Gamma{alpha + (n - k)/2, beta + RSS/2}.
+ * Options: zero the struct and set struct_size (or call wotan_bayes_linear_prior_init); a zero field is the default.
+ */
+typedef struct wotan_bayes_linear_prior {
+    int64_t struct_size;
+    const double *mean;
+    int64_t mean_len;
+    const double *precision;
+    int64_t precision_len;
+    double alpha;
+    double beta;
+} wotan_bayes_linear_prior;
+
+/* Sets the options to their defaults (zero) and struct_size. */
+WOTAN_API void wotan_bayes_linear_prior_init(wotan_bayes_linear_prior *out);
+
+/* Options: zero the struct and set struct_size (or call wotan_bayes_loo_mm_options_init); a zero field is the default. */
+typedef struct wotan_bayes_loo_mm_options {
+    int64_t struct_size;
+    int64_t max_iter; /* the most maps kept per observation (0 = 30) */
+    double k_threshold; /* match observations with k̂ above it, and stop at or below it (0 = pareto_k_threshold(S)) */
+    int32_t no_cov; /* skip the third map (the covariance) */
+    int32_t no_split; /* skip the split step: elpd_i from the moved draws alone */
+} wotan_bayes_loo_mm_options;
+
+/* Sets the options to their defaults (zero) and struct_size. */
+WOTAN_API void wotan_bayes_loo_mm_options_init(wotan_bayes_loo_mm_options *out);
+
+/* Options: zero the struct and set struct_size (or call wotan_bayes_powerscale_options_init); a zero field is the default. */
+typedef struct wotan_bayes_powerscale_options {
+    int64_t struct_size;
+    double lower_alpha; /* 0 = 0.99 */
+    double upper_alpha; /* 0 = 1.01 */
+    double threshold; /* the sensitivity that counts as sensitive; 0 = 0.05 */
+} wotan_bayes_powerscale_options;
+
+/* Sets the options to their defaults (zero) and struct_size. */
+WOTAN_API void wotan_bayes_powerscale_options_init(wotan_bayes_powerscale_options *out);
+
+/* Options: zero the struct and set struct_size (or call wotan_bayes_powerscale_mm_options_init); a zero field is the default. */
+typedef struct wotan_bayes_powerscale_mm_options {
+    int64_t struct_size;
+    int64_t max_iter; /* the most maps kept (0 = 10) */
+    int32_t no_cov; /* skip map 3 (the covariance) */
+    double k_threshold; /* match when plain k̂ is above it (0 = pareto_k_threshold(S)) */
+    int32_t stop_at_threshold; /* stop once k̂ is at or below k_threshold (iwmm's rule) instead of while maps lower it */
+} wotan_bayes_powerscale_mm_options;
+
+/* Sets the options to their defaults (zero) and struct_size. */
+WOTAN_API void wotan_bayes_powerscale_mm_options_init(wotan_bayes_powerscale_mm_options *out);
+
+/*
+ * The model as a log density of the unconstrained parameters: μ (unless
+ * no_mean), log σ, then the p and q values z = atanh(r) of the AR and MA
+ * partial autocorrelations. Free with bayes_arma_model_destroy.
+ * A handle: read it with the wotan_bayes_bayes_arma_model_get_... functions, free it with wotan_bayes_bayes_arma_model_free.
+ */
+typedef struct wotan_bayes_bayes_arma_model wotan_bayes_bayes_arma_model;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_bayes_bayes_arma_model_free(wotan_bayes_bayes_arma_model *h);
+
+/* the differenced series */
+WOTAN_API const double *wotan_bayes_bayes_arma_model_get_x(wotan_bayes_bayes_arma_model *h, int64_t *out_len);
+
+/* the original series */
+WOTAN_API const double *wotan_bayes_bayes_arma_model_get_y(wotan_bayes_bayes_arma_model *h, int64_t *out_len);
+
+WOTAN_API int64_t wotan_bayes_bayes_arma_model_get_p(wotan_bayes_bayes_arma_model *h);
+
+WOTAN_API int64_t wotan_bayes_bayes_arma_model_get_q(wotan_bayes_bayes_arma_model *h);
+
+WOTAN_API int64_t wotan_bayes_bayes_arma_model_get_d(wotan_bayes_bayes_arma_model *h);
+
+/* the state dimension max(p, q + 1) */
+WOTAN_API int64_t wotan_bayes_bayes_arma_model_get_r(wotan_bayes_bayes_arma_model *h);
+
+WOTAN_API int64_t wotan_bayes_bayes_arma_model_get_dim(wotan_bayes_bayes_arma_model *h);
+
+WOTAN_API int32_t wotan_bayes_bayes_arma_model_get_no_mean(wotan_bayes_bayes_arma_model *h);
+
+/* resolved */
+WOTAN_API wotan_status wotan_bayes_bayes_arma_model_get_prior_mean(wotan_bayes_bayes_arma_model *h, wotan_bayes_coef_prior *out);
+
+/* resolved */
+WOTAN_API wotan_status wotan_bayes_bayes_arma_model_get_prior_sigma(wotan_bayes_bayes_arma_model *h, wotan_bayes_scale_prior *out);
+
+WOTAN_API double wotan_bayes_bayes_arma_model_get_pacf_shape(wotan_bayes_bayes_arma_model *h);
+
+/*
+ * A fitted ARMA model. draws holds per draw μ (mean_index; -1 with
+ * no_mean), σ (sigma_index), φ_1 .. φ_p (ar_index) and θ_1 .. θ_q
+ * (ma_index). log_lik holds the one-step-ahead predictive log densities
+ * (S x n of the differenced series): their sum is the log likelihood;
+ * they are not leave-one-out terms. Free with bayes_arma_destroy.
+ * A handle: read it with the wotan_bayes_bayes_arma_get_... functions, free it with wotan_bayes_bayes_arma_free.
+ */
+typedef struct wotan_bayes_bayes_arma wotan_bayes_bayes_arma;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_bayes_bayes_arma_free(wotan_bayes_bayes_arma *h);
+
+/* natural parameters per draw */
+WOTAN_API int64_t wotan_bayes_bayes_arma_get_q(wotan_bayes_bayes_arma *h);
+
+WOTAN_API const double *wotan_bayes_bayes_arma_get_draws(wotan_bayes_bayes_arma *h, int64_t *out_len);
+
+/* The number of elements of summary. */
+WOTAN_API int64_t wotan_bayes_bayes_arma_count_summary(wotan_bayes_bayes_arma *h);
+
+WOTAN_API wotan_status wotan_bayes_bayes_arma_get_summary(wotan_bayes_bayes_arma *h, int64_t i, wotan_bayes_chain_summary *out);
+
+WOTAN_API const double *wotan_bayes_bayes_arma_get_log_lik(wotan_bayes_bayes_arma *h, int64_t *out_len);
+
+WOTAN_API int64_t wotan_bayes_bayes_arma_get_mean_index(wotan_bayes_bayes_arma *h);
+
+WOTAN_API int64_t wotan_bayes_bayes_arma_get_sigma_index(wotan_bayes_bayes_arma *h);
+
+WOTAN_API int64_t wotan_bayes_bayes_arma_get_ar_index(wotan_bayes_bayes_arma *h);
+
+WOTAN_API int64_t wotan_bayes_bayes_arma_get_ma_index(wotan_bayes_bayes_arma *h);
+
+/*
+ * The model-averaged posterior. The slices are owned; free with
+ * bma_destroy.
+ * A handle: read it with the wotan_bayes_bma_result_get_... functions, free it with wotan_bayes_bma_result_free.
+ */
+typedef struct wotan_bayes_bma_result wotan_bayes_bma_result;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_bayes_bma_result_free(wotan_bayes_bma_result *h);
+
+WOTAN_API int64_t wotan_bayes_bma_result_get_n(wotan_bayes_bma_result *h);
+
+WOTAN_API int64_t wotan_bayes_bma_result_get_p(wotan_bayes_bma_result *h);
+
+/* P(β_j ≠ 0 | y) */
+WOTAN_API const double *wotan_bayes_bma_result_get_inclusion(wotan_bayes_bma_result *h, int64_t *out_len);
+
+/* E[β_j | y] (zero in the models without j) */
+WOTAN_API const double *wotan_bayes_bma_result_get_mean(wotan_bayes_bma_result *h, int64_t *out_len);
+
+/* sd(β_j | y) */
+WOTAN_API const double *wotan_bayes_bma_result_get_sd(wotan_bayes_bma_result *h, int64_t *out_len);
+
+/* Cov(β | y), p x p */
+WOTAN_API const double *wotan_bayes_bma_result_get_covariance(wotan_bayes_bma_result *h, int64_t *out_len);
+
+/* E and sd of the intercept for the uncentred predictors */
+WOTAN_API double wotan_bayes_bma_result_get_intercept(wotan_bayes_bma_result *h);
+
+WOTAN_API double wotan_bayes_bma_result_get_intercept_sd(wotan_bayes_bma_result *h);
+
+/* E[σ² | y] */
+WOTAN_API double wotan_bayes_bma_result_get_sigma2(wotan_bayes_bma_result *h);
+
+/* the predictors' means, for bma_predict */
+WOTAN_API const double *wotan_bayes_bma_result_get_x_mean(wotan_bayes_bma_result *h, int64_t *out_len);
+
+WOTAN_API double wotan_bayes_bma_result_get_y_mean(wotan_bayes_bma_result *h);
+
+/* models with a Bayes factor computed (2^p when enumerated) */
+WOTAN_API int64_t wotan_bayes_bma_result_get_visited(wotan_bayes_bma_result *h);
+
+WOTAN_API int32_t wotan_bayes_bma_result_get_enumerated(wotan_bayes_bma_result *h);
+
+/*
+ * R_t is the length of the segment that holds y_t, counted up to and
+ * including y_t (R_t = 1: y_t starts a new segment). Free with
+ * bocpd_destroy.
+ * A handle: read it with the wotan_bayes_bocpd_result_get_... functions, free it with wotan_bayes_bocpd_result_free.
+ */
+typedef struct wotan_bayes_bocpd_result wotan_bayes_bocpd_result;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_bayes_bocpd_result_free(wotan_bayes_bocpd_result *h);
+
+WOTAN_API int64_t wotan_bayes_bocpd_result_get_n(wotan_bayes_bocpd_result *h);
+
+/* P(R_t = 1 | y_0..y_t); 1 at t = 0 */
+WOTAN_API const double *wotan_bayes_bocpd_result_get_p_new(wotan_bayes_bocpd_result *h, int64_t *out_len);
+
+/* the most probable R_t given y_0..y_t */
+WOTAN_API const int64_t *wotan_bayes_bocpd_result_get_map_run(wotan_bayes_bocpd_result *h, int64_t *out_len);
+
+/* E[R_t | y_0..y_t] */
+WOTAN_API const double *wotan_bayes_bocpd_result_get_mean_run(wotan_bayes_bocpd_result *h, int64_t *out_len);
+
+/* log p(y_t | y_0..y_{t-1}) */
+WOTAN_API const double *wotan_bayes_bocpd_result_get_log_predictive(wotan_bayes_bocpd_result *h, int64_t *out_len);
+
+/* E[y_{t+1} | y_0..y_t] */
+WOTAN_API const double *wotan_bayes_bocpd_result_get_forecast_mean(wotan_bayes_bocpd_result *h, int64_t *out_len);
+
+/* its sd (+Inf when the Normal predictive has no variance) */
+WOTAN_API const double *wotan_bayes_bocpd_result_get_forecast_sd(wotan_bayes_bocpd_result *h, int64_t *out_len);
+
+/* log p(y_0..y_{n-1}) = Σ log_predictive */
+WOTAN_API double wotan_bayes_bocpd_result_get_log_evidence(wotan_bayes_bocpd_result *h);
+
+/* keep_run_lengths: the rows of bocpd_run_lengths */
+WOTAN_API const double *wotan_bayes_bocpd_result_get_run_lengths(wotan_bayes_bocpd_result *h, int64_t *out_len);
+
+/* n + 1 row offsets into run_lengths */
+WOTAN_API const int64_t *wotan_bayes_bocpd_result_get_offsets(wotan_bayes_bocpd_result *h, int64_t *out_len);
+
+/*
+ * The posterior of the multivariate normal model. params, mean and
+ * predictive own their slices; covariance views params.psi. Free with
+ * mv_normal_posterior_destroy.
+ * A handle: read it with the wotan_bayes_mv_normal_posterior_result_get_... functions, free it with wotan_bayes_mv_normal_posterior_result_free.
+ */
+typedef struct wotan_bayes_mv_normal_posterior_result wotan_bayes_mv_normal_posterior_result;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_bayes_mv_normal_posterior_result_free(wotan_bayes_mv_normal_posterior_result *h);
+
+/*
+ * The model of a series: its data, the state space matrices and the priors.
+ * Built by dlm_model; free with dlm_model_destroy.
+ * A handle: read it with the wotan_bayes_dlm_model_get_... functions, free it with wotan_bayes_dlm_model_free.
+ */
+typedef struct wotan_bayes_dlm_model wotan_bayes_dlm_model;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_bayes_dlm_model_free(wotan_bayes_dlm_model *h);
+
+/* n, NaN = missing */
+WOTAN_API const double *wotan_bayes_dlm_model_get_y(wotan_bayes_dlm_model *h, int64_t *out_len);
+
+/* n x p */
+WOTAN_API const double *wotan_bayes_dlm_model_get_x(wotan_bayes_dlm_model *h, int64_t *out_len);
+
+WOTAN_API int64_t wotan_bayes_dlm_model_get_n(wotan_bayes_dlm_model *h);
+
+WOTAN_API int64_t wotan_bayes_dlm_model_get_p(wotan_bayes_dlm_model *h);
+
+WOTAN_API int64_t wotan_bayes_dlm_model_get_n_obs(wotan_bayes_dlm_model *h);
+
+/* states */
+WOTAN_API int64_t wotan_bayes_dlm_model_get_dim(wotan_bayes_dlm_model *h);
+
+WOTAN_API wotan_bayes_dlm_trend wotan_bayes_dlm_model_get_trend(wotan_bayes_dlm_model *h);
+
+WOTAN_API int64_t wotan_bayes_dlm_model_get_seasonal(wotan_bayes_dlm_model *h);
+
+/* their positions in the state; -1 when absent */
+WOTAN_API int64_t wotan_bayes_dlm_model_get_level_at(wotan_bayes_dlm_model *h);
+
+/* their positions in the state; -1 when absent */
+WOTAN_API int64_t wotan_bayes_dlm_model_get_slope_at(wotan_bayes_dlm_model *h);
+
+/* their positions in the state; -1 when absent */
+WOTAN_API int64_t wotan_bayes_dlm_model_get_seasonal_at(wotan_bayes_dlm_model *h);
+
+/* their positions in the state; -1 when absent */
+WOTAN_API int64_t wotan_bayes_dlm_model_get_beta_at(wotan_bayes_dlm_model *h);
+
+/* the observation row without the regressors */
+WOTAN_API const double *wotan_bayes_dlm_model_get_z(wotan_bayes_dlm_model *h, int64_t *out_len);
+
+/* per parameter: the state its disturbance enters (-1 for Irregular) */
+WOTAN_API const int64_t *wotan_bayes_dlm_model_get_state_of(wotan_bayes_dlm_model *h, int64_t *out_len);
+
+/* The number of elements of priors. */
+WOTAN_API int64_t wotan_bayes_dlm_model_count_priors(wotan_bayes_dlm_model *h);
+
+/* per parameter */
+WOTAN_API wotan_status wotan_bayes_dlm_model_get_priors(wotan_bayes_dlm_model *h, int64_t i, wotan_bayes_scale_prior *out);
+
+WOTAN_API const int64_t *wotan_bayes_dlm_model_get_ti(wotan_bayes_dlm_model *h, int64_t *out_len);
+
+WOTAN_API const int64_t *wotan_bayes_dlm_model_get_tj(wotan_bayes_dlm_model *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_bayes_dlm_model_get_tv(wotan_bayes_dlm_model *h, int64_t *out_len);
+
+/*
+ * The states given y at fixed standard deviations, with the first state's
+ * uncertainty: mean n x dim and cov n x dim x dim, row-major. Free with
+ * dlm_smoothed_destroy.
+ * A handle: read it with the wotan_bayes_dlm_smoothed_get_... functions, free it with wotan_bayes_dlm_smoothed_free.
+ */
+typedef struct wotan_bayes_dlm_smoothed wotan_bayes_dlm_smoothed;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_bayes_dlm_smoothed_free(wotan_bayes_dlm_smoothed *h);
+
+WOTAN_API int64_t wotan_bayes_dlm_smoothed_get_n(wotan_bayes_dlm_smoothed *h);
+
+WOTAN_API int64_t wotan_bayes_dlm_smoothed_get_dim(wotan_bayes_dlm_smoothed *h);
+
+WOTAN_API const double *wotan_bayes_dlm_smoothed_get_mean(wotan_bayes_dlm_smoothed *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_bayes_dlm_smoothed_get_cov(wotan_bayes_dlm_smoothed *h, int64_t *out_len);
+
+/*
+ * The posterior: draws of the standard deviations and of the states. Free
+ * with dlm_destroy.
+ * A handle: read it with the wotan_bayes_dlm_fit_get_... functions, free it with wotan_bayes_dlm_fit_free.
+ */
+typedef struct wotan_bayes_dlm_fit wotan_bayes_dlm_fit;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_bayes_dlm_fit_free(wotan_bayes_dlm_fit *h);
+
+/* S x k: the standard deviations, columns in model.components order */
+WOTAN_API const double *wotan_bayes_dlm_fit_get_sd(wotan_bayes_dlm_fit *h, int64_t *out_len);
+
+/* The number of elements of summary. */
+WOTAN_API int64_t wotan_bayes_dlm_fit_count_summary(wotan_bayes_dlm_fit *h);
+
+/* per standard deviation */
+WOTAN_API wotan_status wotan_bayes_dlm_fit_get_summary(wotan_bayes_dlm_fit *h, int64_t i, wotan_bayes_chain_summary *out);
+
+/* S x n: μ_t per draw; nil without a level */
+WOTAN_API const double *wotan_bayes_dlm_fit_get_level(wotan_bayes_dlm_fit *h, int64_t *out_len);
+
+/* S x n: ν_t; nil without a slope */
+WOTAN_API const double *wotan_bayes_dlm_fit_get_slope(wotan_bayes_dlm_fit *h, int64_t *out_len);
+
+/* S x n: γ_t; nil without a seasonal */
+WOTAN_API const double *wotan_bayes_dlm_fit_get_seasonal(wotan_bayes_dlm_fit *h, int64_t *out_len);
+
+/* S x p: the regression coefficients */
+WOTAN_API const double *wotan_bayes_dlm_fit_get_beta(wotan_bayes_dlm_fit *h, int64_t *out_len);
+
+/* S x dim: the last state α_{n-1}, for dlm_forecast */
+WOTAN_API const double *wotan_bayes_dlm_fit_get_state(wotan_bayes_dlm_fit *h, int64_t *out_len);
+
+/*
+ * The draws and the sampler's statistics, chain by chain. Free with
+ * sample_result_destroy.
+ * A handle: read it with the wotan_bayes_sample_result_get_... functions, free it with wotan_bayes_sample_result_free.
+ */
+typedef struct wotan_bayes_sample_result wotan_bayes_sample_result;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_bayes_sample_result_free(wotan_bayes_sample_result *h);
+
+WOTAN_API int64_t wotan_bayes_sample_result_get_dim(wotan_bayes_sample_result *h);
+
+WOTAN_API int64_t wotan_bayes_sample_result_get_chains(wotan_bayes_sample_result *h);
+
+WOTAN_API int64_t wotan_bayes_sample_result_get_draws(wotan_bayes_sample_result *h);
+
+/* chain c, draw i, coordinate j at [(c * draws + i) * dim + j] */
+WOTAN_API const double *wotan_bayes_sample_result_get_samples(wotan_bayes_sample_result *h, int64_t *out_len);
+
+/* at each draw, [c * draws + i] */
+WOTAN_API const double *wotan_bayes_sample_result_get_log_density(wotan_bayes_sample_result *h, int64_t *out_len);
+
+/* NUTS: mean acceptance probability over the tree; Metropolis: min(1, ratio); Slice: 1 */
+WOTAN_API const double *wotan_bayes_sample_result_get_accept_stat(wotan_bayes_sample_result *h, int64_t *out_len);
+
+/* NUTS: the trajectory's energy error exceeded 1000 */
+WOTAN_API const uint8_t *wotan_bayes_sample_result_get_divergent(wotan_bayes_sample_result *h, int64_t *out_len);
+
+/* NUTS */
+WOTAN_API const int64_t *wotan_bayes_sample_result_get_tree_depth(wotan_bayes_sample_result *h, int64_t *out_len);
+
+/* NUTS: leapfrog steps; Slice: log density evaluations */
+WOTAN_API const int64_t *wotan_bayes_sample_result_get_n_leapfrog(wotan_bayes_sample_result *h, int64_t *out_len);
+
+/* NUTS: the Hamiltonian at the draw */
+WOTAN_API const double *wotan_bayes_sample_result_get_energy(wotan_bayes_sample_result *h, int64_t *out_len);
+
+/* per chain after warmup: NUTS step size, Metropolis proposal scale */
+WOTAN_API const double *wotan_bayes_sample_result_get_step_size(wotan_bayes_sample_result *h, int64_t *out_len);
+
+/* per chain, dim values: NUTS metric, Metropolis proposal variances, Slice widths; with a Dense NUTS metric dim x dim per chain */
+WOTAN_API const double *wotan_bayes_sample_result_get_inv_metric(wotan_bayes_sample_result *h, int64_t *out_len);
+
+/* all chains */
+WOTAN_API int64_t wotan_bayes_sample_result_get_divergences(wotan_bayes_sample_result *h);
+
+WOTAN_API wotan_bayes_sampler wotan_bayes_sample_result_get_sampler(wotan_bayes_sample_result *h);
+
+/* NUTS */
+WOTAN_API wotan_bayes_metric wotan_bayes_sample_result_get_metric(wotan_bayes_sample_result *h);
+
+/* NUTS: the limit on the tree depth */
+WOTAN_API int64_t wotan_bayes_sample_result_get_max_depth(wotan_bayes_sample_result *h);
+
+/*
+ * A fitted Bayesian GLM. draws holds the parameters on their natural
+ * scale, draw by draw:
+ * - the intercept for the uncentred predictors (ordinal: the K-1
+ *   cutpoints instead), then the p slopes from slope_index;
+ * - σ (sigma_index: Gaussian, Student t, lognormal), φ, a or k
+ *   (aux_index: negative binomial, gamma, beta, Weibull), with aux_x at
+ *   the predictors' means and followed by the aux_p slopes of its log
+ *   (aux_slope_index); ν (nu_index:
+ *   Student t), π (zi_index: zero-inflated and hurdle families; with
+ *   predictors of π instead the intercept of logit π for the uncentred
+ *   zi_x, and its zi_p slopes from zi_slope_index);
+ * - horseshoe: the global τ and the slab c (hs_index, hs_index + 1);
+ * - per group-level term (terms): its τ, correlations and effects u_g =
+ *   diag(τ) L z_g, for the uncentred predictors. tau_index and u_index are
+ *   the first term's;
+ * - per smooth term (smooths): Spline its linear slope, σ_s and the
+ *   coefficients b; Gp σ_f, ℓ and the coefficients √S(√λ_j) z_j.
+ * An index is -1 when absent. Free with bayes_glm_destroy.
+ * A handle: read it with the wotan_bayes_bayes_glm_get_... functions, free it with wotan_bayes_bayes_glm_free.
+ */
+typedef struct wotan_bayes_bayes_glm wotan_bayes_bayes_glm;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_bayes_bayes_glm_free(wotan_bayes_bayes_glm *h);
+
+/* natural parameters per draw */
+WOTAN_API int64_t wotan_bayes_bayes_glm_get_q(wotan_bayes_bayes_glm *h);
+
+/* [(c * n_draws + i) * q + j] */
+WOTAN_API const double *wotan_bayes_bayes_glm_get_draws(wotan_bayes_bayes_glm *h, int64_t *out_len);
+
+/* The number of elements of summary. */
+WOTAN_API int64_t wotan_bayes_bayes_glm_count_summary(wotan_bayes_bayes_glm *h);
+
+/* per natural parameter: mean, sd, interval, MCSE, ESS, R-hat */
+WOTAN_API wotan_status wotan_bayes_bayes_glm_get_summary(wotan_bayes_bayes_glm *h, int64_t i, wotan_bayes_chain_summary *out);
+
+/* S x n pointwise log likelihood (given the group effects), for loo and waic */
+WOTAN_API const double *wotan_bayes_bayes_glm_get_log_lik(wotan_bayes_bayes_glm *h, int64_t *out_len);
+
+/* SMC (options.sample.sampler = .SMC): log p(y); NaN otherwise */
+WOTAN_API double wotan_bayes_bayes_glm_get_log_evidence(wotan_bayes_bayes_glm *h);
+
+/* its standard error from the spread of the runs */
+WOTAN_API double wotan_bayes_bayes_glm_get_log_evidence_se(wotan_bayes_bayes_glm *h);
+
+WOTAN_API int64_t wotan_bayes_bayes_glm_get_slope_index(wotan_bayes_bayes_glm *h);
+
+WOTAN_API int64_t wotan_bayes_bayes_glm_get_sigma_index(wotan_bayes_bayes_glm *h);
+
+WOTAN_API int64_t wotan_bayes_bayes_glm_get_aux_index(wotan_bayes_bayes_glm *h);
+
+/* the slopes of the log auxiliary parameter (with aux_x); -1 otherwise */
+WOTAN_API int64_t wotan_bayes_bayes_glm_get_aux_slope_index(wotan_bayes_bayes_glm *h);
+
+WOTAN_API int64_t wotan_bayes_bayes_glm_get_nu_index(wotan_bayes_bayes_glm *h);
+
+WOTAN_API int64_t wotan_bayes_bayes_glm_get_zi_index(wotan_bayes_bayes_glm *h);
+
+WOTAN_API int64_t wotan_bayes_bayes_glm_get_zi_slope_index(wotan_bayes_bayes_glm *h);
+
+WOTAN_API int64_t wotan_bayes_bayes_glm_get_hs_index(wotan_bayes_bayes_glm *h);
+
+/* The number of elements of terms. */
+WOTAN_API int64_t wotan_bayes_bayes_glm_count_terms(wotan_bayes_bayes_glm *h);
+
+/* d standard deviations */
+WOTAN_API int64_t wotan_bayes_bayes_glm_get_terms_tau(wotan_bayes_bayes_glm *h, int64_t i);
+
+/* d(d-1)/2 correlations, (1,0), (2,0), (2,1), ...; -1 for d = 1 */
+WOTAN_API int64_t wotan_bayes_bayes_glm_get_terms_cor(wotan_bayes_bayes_glm *h, int64_t i);
+
+/* G x d effects, group-major: u[g * d + a] */
+WOTAN_API int64_t wotan_bayes_bayes_glm_get_terms_u(wotan_bayes_bayes_glm *h, int64_t i);
+
+WOTAN_API int64_t wotan_bayes_bayes_glm_get_terms_d(wotan_bayes_bayes_glm *h, int64_t i);
+
+WOTAN_API int64_t wotan_bayes_bayes_glm_get_terms_n_groups(wotan_bayes_bayes_glm *h, int64_t i);
+
+WOTAN_API int32_t wotan_bayes_bayes_glm_get_terms_intercept(wotan_bayes_bayes_glm *h, int64_t i);
+
+/* categorical: the category k whose η_k the copy enters (1 .. K-1); 0 otherwise */
+WOTAN_API int64_t wotan_bayes_bayes_glm_get_terms_category(wotan_bayes_bayes_glm *h, int64_t i);
+
+WOTAN_API int64_t wotan_bayes_bayes_glm_get_tau_index(wotan_bayes_bayes_glm *h);
+
+WOTAN_API int64_t wotan_bayes_bayes_glm_get_u_index(wotan_bayes_bayes_glm *h);
+
+/* The number of elements of smooths. */
+WOTAN_API int64_t wotan_bayes_bayes_glm_count_smooths(wotan_bayes_bayes_glm *h);
+
+/* per smooth term */
+WOTAN_API wotan_status wotan_bayes_bayes_glm_get_smooths(wotan_bayes_bayes_glm *h, int64_t i, wotan_bayes_glm_smooth_index *out);
+
+/*
+ * The columns behind a bayes_glm_from_df fit. Free with glm_design_destroy.
+ * A handle: read it with the wotan_bayes_glm_design_get_... functions, free it with wotan_bayes_glm_design_free.
+ */
+typedef struct wotan_bayes_glm_design wotan_bayes_glm_design;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_bayes_glm_design_free(wotan_bayes_glm_design *h);
+
+WOTAN_API int32_t wotan_bayes_glm_design_get_has_zi(wotan_bayes_glm_design *h);
+
+WOTAN_API int32_t wotan_bayes_glm_design_get_has_aux(wotan_bayes_glm_design *h);
+
+/* the DataFrame rows used */
+WOTAN_API const int64_t *wotan_bayes_glm_design_get_rows(wotan_bayes_glm_design *h, int64_t *out_len);
+
+/* The number of elements of response_labels. */
+WOTAN_API int64_t wotan_bayes_glm_design_count_response_labels(wotan_bayes_glm_design *h);
+
+/* a String response: the label of each code */
+WOTAN_API int64_t wotan_bayes_glm_design_get_response_labels(wotan_bayes_glm_design *h, int64_t i, char *out_buf, int64_t buf_len);
+
+/* The number of elements of group_columns. */
+WOTAN_API int64_t wotan_bayes_glm_design_count_group_columns(wotan_bayes_glm_design *h);
+
+/* per term */
+WOTAN_API int64_t wotan_bayes_glm_design_get_group_columns(wotan_bayes_glm_design *h, int64_t i, char *out_buf, int64_t buf_len);
+
+/* The number of elements of smooth_columns. */
+WOTAN_API int64_t wotan_bayes_glm_design_count_smooth_columns(wotan_bayes_glm_design *h);
+
+WOTAN_API int64_t wotan_bayes_glm_design_get_smooth_columns(wotan_bayes_glm_design *h, int64_t i, char *out_buf, int64_t buf_len);
+
+WOTAN_API int64_t wotan_bayes_glm_design_get_trials(wotan_bayes_glm_design *h, char *out_buf, int64_t buf_len);
+
+WOTAN_API int64_t wotan_bayes_glm_design_get_offset(wotan_bayes_glm_design *h, char *out_buf, int64_t buf_len);
+
+/*
+ * The model as a log density of the unconstrained parameters: μ (unless
+ * no_mean), log ω, the c = p + q (+1 with GJR) logits of the components
+ * against the slack, log(ν - 2) (Student t). Free with
+ * bayes_garch_model_destroy.
+ * A handle: read it with the wotan_bayes_bayes_garch_model_get_... functions, free it with wotan_bayes_bayes_garch_model_free.
+ */
+typedef struct wotan_bayes_bayes_garch_model wotan_bayes_bayes_garch_model;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_bayes_bayes_garch_model_free(wotan_bayes_bayes_garch_model *h);
+
+WOTAN_API const double *wotan_bayes_bayes_garch_model_get_y(wotan_bayes_bayes_garch_model *h, int64_t *out_len);
+
+WOTAN_API int64_t wotan_bayes_bayes_garch_model_get_p(wotan_bayes_bayes_garch_model *h);
+
+WOTAN_API int64_t wotan_bayes_bayes_garch_model_get_q(wotan_bayes_bayes_garch_model *h);
+
+WOTAN_API int32_t wotan_bayes_bayes_garch_model_get_gjr(wotan_bayes_bayes_garch_model *h);
+
+WOTAN_API wotan_bayes_garch_dist wotan_bayes_bayes_garch_model_get_dist(wotan_bayes_bayes_garch_model *h);
+
+WOTAN_API int32_t wotan_bayes_bayes_garch_model_get_no_mean(wotan_bayes_bayes_garch_model *h);
+
+WOTAN_API int64_t wotan_bayes_bayes_garch_model_get_dim(wotan_bayes_bayes_garch_model *h);
+
+/* components */
+WOTAN_API int64_t wotan_bayes_bayes_garch_model_get_c(wotan_bayes_bayes_garch_model *h);
+
+WOTAN_API wotan_status wotan_bayes_bayes_garch_model_get_prior_mean(wotan_bayes_bayes_garch_model *h, wotan_bayes_coef_prior *out);
+
+WOTAN_API wotan_status wotan_bayes_bayes_garch_model_get_prior_omega(wotan_bayes_bayes_garch_model *h, wotan_bayes_scale_prior *out);
+
+WOTAN_API wotan_status wotan_bayes_bayes_garch_model_get_prior_df(wotan_bayes_bayes_garch_model *h, wotan_bayes_scale_prior *out);
+
+WOTAN_API double wotan_bayes_bayes_garch_model_get_dirichlet(wotan_bayes_bayes_garch_model *h);
+
+/*
+ * A fitted GARCH model. draws holds per draw μ (mean_index; -1 with
+ * no_mean), ω (omega_index), α_1 .. α_p (alpha_index), β_1 .. β_q
+ * (beta_index), γ (gamma_index; -1 without GJR), ν (nu_index; -1 for
+ * normal errors). log_lik holds the one-step-ahead predictive log
+ * densities, S x n (0 for the first max(p, q) values). Free with
+ * bayes_garch_destroy.
+ * A handle: read it with the wotan_bayes_bayes_garch_get_... functions, free it with wotan_bayes_bayes_garch_free.
+ */
+typedef struct wotan_bayes_bayes_garch wotan_bayes_bayes_garch;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_bayes_bayes_garch_free(wotan_bayes_bayes_garch *h);
+
+/* natural parameters per draw */
+WOTAN_API int64_t wotan_bayes_bayes_garch_get_q(wotan_bayes_bayes_garch *h);
+
+WOTAN_API const double *wotan_bayes_bayes_garch_get_draws(wotan_bayes_bayes_garch *h, int64_t *out_len);
+
+/* The number of elements of summary. */
+WOTAN_API int64_t wotan_bayes_bayes_garch_count_summary(wotan_bayes_bayes_garch *h);
+
+WOTAN_API wotan_status wotan_bayes_bayes_garch_get_summary(wotan_bayes_bayes_garch *h, int64_t i, wotan_bayes_chain_summary *out);
+
+WOTAN_API const double *wotan_bayes_bayes_garch_get_log_lik(wotan_bayes_bayes_garch *h, int64_t *out_len);
+
+WOTAN_API int64_t wotan_bayes_bayes_garch_get_mean_index(wotan_bayes_bayes_garch *h);
+
+WOTAN_API int64_t wotan_bayes_bayes_garch_get_omega_index(wotan_bayes_bayes_garch *h);
+
+WOTAN_API int64_t wotan_bayes_bayes_garch_get_alpha_index(wotan_bayes_bayes_garch *h);
+
+WOTAN_API int64_t wotan_bayes_bayes_garch_get_beta_index(wotan_bayes_bayes_garch *h);
+
+WOTAN_API int64_t wotan_bayes_bayes_garch_get_gamma_index(wotan_bayes_bayes_garch *h);
+
+WOTAN_API int64_t wotan_bayes_bayes_garch_get_nu_index(wotan_bayes_bayes_garch *h);
+
+/*
+ * The model as a log density for sample, laplace, bridge_sampling and loo.
+ * The parameters, all unconstrained, in this order:
+ * - the intercept at the centred predictors (ordinal: the first cutpoint
+ *   and the logs of the K-2 gaps to the next ones; categorical: the K-1
+ *   intercepts of η_1 .. η_{K-1});
+ * - the p slopes (categorical: p slopes per linear predictor, η_1's
+ *   first; horseshoe: the p values z_j, the p values log λ_j, log τ
+ *   and log c²);
+ * - log σ (Gaussian, Student t, Lognormal), log φ (negative binomial and
+ *   its zero-inflated and hurdle forms, beta), log a (gamma) or log k
+ *   (Weibull), at the centred aux_x, followed by its aux_p slopes; then
+ *   log ν (Student t), then logit π (zero-inflated and
+ *   hurdle families; with zi_x, at the centred predictors, followed by the
+ *   zi_p slopes γ);
+ * - per group-level term: log τ (d), the correlations' Cholesky factor
+ *   (d(d-1)/2 values, as Stan) and the standardized effects z (G x d);
+ *   categorical: a copy of every term per linear predictor (terms holds
+ *   them term by term, η_1's copy first);
+ * - per smooth term: Spline its linear slope and log σ_s, Gp log σ_f and
+ *   log ℓ; then its k standardized coefficients z.
+ * Free with bayes_glm_model_destroy.
+ * A handle: read it with the wotan_bayes_bayes_glm_model_get_... functions, free it with wotan_bayes_bayes_glm_model_free.
+ */
+typedef struct wotan_bayes_bayes_glm_model wotan_bayes_bayes_glm_model;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_bayes_bayes_glm_model_free(wotan_bayes_bayes_glm_model *h);
+
+WOTAN_API int64_t wotan_bayes_bayes_glm_model_get_n(wotan_bayes_bayes_glm_model *h);
+
+WOTAN_API int64_t wotan_bayes_bayes_glm_model_get_p(wotan_bayes_bayes_glm_model *h);
+
+WOTAN_API int64_t wotan_bayes_bayes_glm_model_get_dim(wotan_bayes_bayes_glm_model *h);
+
+WOTAN_API wotan_bayes_glm_family wotan_bayes_bayes_glm_model_get_family(wotan_bayes_bayes_glm_model *h);
+
+/* centred, n x p */
+WOTAN_API const double *wotan_bayes_bayes_glm_model_get_x(wotan_bayes_bayes_glm_model *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_bayes_bayes_glm_model_get_x_mean(wotan_bayes_bayes_glm_model *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_bayes_bayes_glm_model_get_y(wotan_bayes_bayes_glm_model *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_bayes_bayes_glm_model_get_trials(wotan_bayes_bayes_glm_model *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_bayes_bayes_glm_model_get_offset(wotan_bayes_bayes_glm_model *h, int64_t *out_len);
+
+/* the first term's groups (nil without terms) */
+WOTAN_API const int64_t *wotan_bayes_bayes_glm_model_get_groups(wotan_bayes_bayes_glm_model *h, int64_t *out_len);
+
+/* the first term's */
+WOTAN_API int64_t wotan_bayes_bayes_glm_model_get_n_groups(wotan_bayes_bayes_glm_model *h);
+
+/* The number of elements of terms. */
+WOTAN_API int64_t wotan_bayes_bayes_glm_model_count_terms(wotan_bayes_bayes_glm_model *h);
+
+WOTAN_API const int64_t *wotan_bayes_bayes_glm_model_get_terms_groups(wotan_bayes_bayes_glm_model *h, int64_t i, int64_t *out_len);
+
+WOTAN_API int64_t wotan_bayes_bayes_glm_model_get_terms_n_groups(wotan_bayes_bayes_glm_model *h, int64_t i);
+
+WOTAN_API int32_t wotan_bayes_bayes_glm_model_get_terms_intercept(wotan_bayes_bayes_glm_model *h, int64_t i);
+
+WOTAN_API const int64_t *wotan_bayes_bayes_glm_model_get_terms_slopes(wotan_bayes_bayes_glm_model *h, int64_t i, int64_t *out_len);
+
+/* coefficients per group */
+WOTAN_API int64_t wotan_bayes_bayes_glm_model_get_terms_d(wotan_bayes_bayes_glm_model *h, int64_t i);
+
+/* its first parameter: d log τ, d(d-1)/2 correlation parameters, G d values z (group-major) */
+WOTAN_API int64_t wotan_bayes_bayes_glm_model_get_terms_first(wotan_bayes_bayes_glm_model *h, int64_t i);
+
+/* categorical: the linear predictor it enters, η_{block+1} (0 otherwise) */
+WOTAN_API int64_t wotan_bayes_bayes_glm_model_get_terms_block(wotan_bayes_bayes_glm_model *h, int64_t i);
+
+/* ordinal and categorical: K */
+WOTAN_API int64_t wotan_bayes_bayes_glm_model_get_categories(wotan_bayes_bayes_glm_model *h);
+
+/* categorical: K-1 linear predictors; 1 otherwise */
+WOTAN_API int64_t wotan_bayes_bayes_glm_model_get_blocks(wotan_bayes_bayes_glm_model *h);
+
+/* resolved: no Default */
+WOTAN_API wotan_status wotan_bayes_bayes_glm_model_get_prior(wotan_bayes_bayes_glm_model *h, wotan_bayes_coef_prior *out);
+
+/* resolved: no Default */
+WOTAN_API wotan_status wotan_bayes_bayes_glm_model_get_prior_intercept(wotan_bayes_bayes_glm_model *h, wotan_bayes_coef_prior *out);
+
+/* per slope, for the default: 2.5 s_y / sd(x_j) */
+WOTAN_API const double *wotan_bayes_bayes_glm_model_get_slope_scale(wotan_bayes_bayes_glm_model *h, int64_t *out_len);
+
+WOTAN_API wotan_status wotan_bayes_bayes_glm_model_get_prior_sigma(wotan_bayes_bayes_glm_model *h, wotan_bayes_scale_prior *out);
+
+WOTAN_API wotan_status wotan_bayes_bayes_glm_model_get_prior_aux(wotan_bayes_bayes_glm_model *h, wotan_bayes_scale_prior *out);
+
+WOTAN_API wotan_status wotan_bayes_bayes_glm_model_get_prior_df(wotan_bayes_bayes_glm_model *h, wotan_bayes_scale_prior *out);
+
+WOTAN_API wotan_status wotan_bayes_bayes_glm_model_get_prior_tau(wotan_bayes_bayes_glm_model *h, wotan_bayes_scale_prior *out);
+
+/* predictors of logit π */
+WOTAN_API int64_t wotan_bayes_bayes_glm_model_get_zi_p(wotan_bayes_bayes_glm_model *h);
+
+/* centred, n x zi_p */
+WOTAN_API const double *wotan_bayes_bayes_glm_model_get_zi_x(wotan_bayes_bayes_glm_model *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_bayes_bayes_glm_model_get_zi_x_mean(wotan_bayes_bayes_glm_model *h, int64_t *out_len);
+
+/* Default: N(0, zi_scale²) */
+WOTAN_API wotan_status wotan_bayes_bayes_glm_model_get_prior_zi_coef(wotan_bayes_bayes_glm_model *h, wotan_bayes_coef_prior *out);
+
+/* per slope of logit π, for the default: 2.5 / sd(z_j) */
+WOTAN_API const double *wotan_bayes_bayes_glm_model_get_zi_scale(wotan_bayes_bayes_glm_model *h, int64_t *out_len);
+
+/* predictors of the log auxiliary parameter */
+WOTAN_API int64_t wotan_bayes_bayes_glm_model_get_aux_p(wotan_bayes_bayes_glm_model *h);
+
+/* centred, n x aux_p */
+WOTAN_API const double *wotan_bayes_bayes_glm_model_get_aux_x(wotan_bayes_bayes_glm_model *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_bayes_bayes_glm_model_get_aux_x_mean(wotan_bayes_bayes_glm_model *h, int64_t *out_len);
+
+/* Default: N(0, aux_scale²) */
+WOTAN_API wotan_status wotan_bayes_bayes_glm_model_get_prior_aux_coef(wotan_bayes_bayes_glm_model *h, wotan_bayes_coef_prior *out);
+
+/* per slope: 2.5 / sd(w_j) */
+WOTAN_API const double *wotan_bayes_bayes_glm_model_get_aux_scale(wotan_bayes_bayes_glm_model *h, int64_t *out_len);
+
+/* with censoring: the upper bounds of Interval rows */
+WOTAN_API const double *wotan_bayes_bayes_glm_model_get_y_upper(wotan_bayes_bayes_glm_model *h, int64_t *out_len);
+
+WOTAN_API double wotan_bayes_bayes_glm_model_get_lkj(wotan_bayes_bayes_glm_model *h);
+
+WOTAN_API wotan_status wotan_bayes_bayes_glm_model_get_prior_smooth_sd(wotan_bayes_bayes_glm_model *h, wotan_bayes_scale_prior *out);
+
+/* 1, or K-1 cutpoints (ordinal) or intercepts (categorical) */
+WOTAN_API int64_t wotan_bayes_bayes_glm_model_get_n_icpt(wotan_bayes_bayes_glm_model *h);
+
+/* the first slope parameter */
+WOTAN_API int64_t wotan_bayes_bayes_glm_model_get_slope_first(wotan_bayes_bayes_glm_model *h);
+
+/* log σ, log φ or log a; -1 for none */
+WOTAN_API int64_t wotan_bayes_bayes_glm_model_get_aux_first(wotan_bayes_bayes_glm_model *h);
+
+/* log ν; -1 for none */
+WOTAN_API int64_t wotan_bayes_bayes_glm_model_get_nu_first(wotan_bayes_bayes_glm_model *h);
+
+/* logit π (at the centred zi_x), then the zi_p slopes; -1 for none */
+WOTAN_API int64_t wotan_bayes_bayes_glm_model_get_zi_first(wotan_bayes_bayes_glm_model *h);
+
+/* the likelihood's constant: log binomial coefficients, -log y!, -n/2 log 2π */
+WOTAN_API double wotan_bayes_bayes_glm_model_get_log_const(wotan_bayes_bayes_glm_model *h);
+
+/*
+ * An effect: its draws and their summary, per output (one, or per category
+ * of a categorical fit)
+ * A handle: read it with the wotan_bayes_glm_effect_get_... functions, free it with wotan_bayes_glm_effect_free.
+ */
+typedef struct wotan_bayes_glm_effect wotan_bayes_glm_effect;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_bayes_glm_effect_free(wotan_bayes_glm_effect *h);
+
+/* 1; categorical: K (response scale) or K-1 (link) */
+WOTAN_API int64_t wotan_bayes_glm_effect_get_outputs(wotan_bayes_glm_effect *h);
+
+/* S x outputs, row-major */
+WOTAN_API const double *wotan_bayes_glm_effect_get_draws(wotan_bayes_glm_effect *h, int64_t *out_len);
+
+/* The number of elements of summary. */
+WOTAN_API int64_t wotan_bayes_glm_effect_count_summary(wotan_bayes_glm_effect *h);
+
+/* per output: mean, sd, median, intervals */
+WOTAN_API wotan_status wotan_bayes_glm_effect_get_summary(wotan_bayes_glm_effect *h, int64_t i, wotan_bayes_draws_summary *out);
+
+/*
+ * A GP model: data, kernel, mean basis, priors. Built by gp_model; free
+ * with gp_model_destroy.
+ * A handle: read it with the wotan_bayes_gp_model_get_... functions, free it with wotan_bayes_gp_model_free.
+ */
+typedef struct wotan_bayes_gp_model wotan_bayes_gp_model;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_bayes_gp_model_free(wotan_bayes_gp_model *h);
+
+/* n x d */
+WOTAN_API const double *wotan_bayes_gp_model_get_x(wotan_bayes_gp_model *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_bayes_gp_model_get_y(wotan_bayes_gp_model *h, int64_t *out_len);
+
+WOTAN_API int64_t wotan_bayes_gp_model_get_n(wotan_bayes_gp_model *h);
+
+WOTAN_API int64_t wotan_bayes_gp_model_get_d(wotan_bayes_gp_model *h);
+
+/* The number of elements of terms. */
+WOTAN_API int64_t wotan_bayes_gp_model_count_terms(wotan_bayes_gp_model *h);
+
+WOTAN_API wotan_bayes_gp_kernel wotan_bayes_gp_model_get_terms_kernel(wotan_bayes_gp_model *h, int64_t i);
+
+/* one length scale per dimension (not Periodic, Linear) */
+WOTAN_API int32_t wotan_bayes_gp_model_get_terms_ard(wotan_bayes_gp_model *h, int64_t i);
+
+/* times a squared exponential with its own length ℓ_d */
+WOTAN_API int32_t wotan_bayes_gp_model_get_terms_decay(wotan_bayes_gp_model *h, int64_t i);
+
+/* Periodic: the period (fixed, > 0) */
+WOTAN_API double wotan_bayes_gp_model_get_terms_period(wotan_bayes_gp_model *h, int64_t i);
+
+WOTAN_API wotan_bayes_gp_mean wotan_bayes_gp_model_get_mean(wotan_bayes_gp_model *h);
+
+/* n x m basis */
+WOTAN_API const double *wotan_bayes_gp_model_get_h(wotan_bayes_gp_model *h, int64_t *out_len);
+
+WOTAN_API int64_t wotan_bayes_gp_model_get_m(wotan_bayes_gp_model *h);
+
+/* hyperparameters */
+WOTAN_API int64_t wotan_bayes_gp_model_get_dim(wotan_bayes_gp_model *h);
+
+WOTAN_API int32_t wotan_bayes_gp_model_get_classification(wotan_bayes_gp_model *h);
+
+/* The number of elements of priors. */
+WOTAN_API int64_t wotan_bayes_gp_model_count_priors(wotan_bayes_gp_model *h);
+
+WOTAN_API wotan_status wotan_bayes_gp_model_get_priors(wotan_bayes_gp_model *h, int64_t i, wotan_bayes_scale_prior *out);
+
+WOTAN_API wotan_bayes_gp_approx wotan_bayes_gp_model_get_approx(wotan_bayes_gp_model *h);
+
+/* VFE, FITC: M x d inducing inputs */
+WOTAN_API const double *wotan_bayes_gp_model_get_inducing(wotan_bayes_gp_model *h, int64_t *out_len);
+
+/* M */
+WOTAN_API int64_t wotan_bayes_gp_model_get_n_inducing(wotan_bayes_gp_model *h);
+
+/* added to the diagonal of K_uu */
+WOTAN_API double wotan_bayes_gp_model_get_jitter(wotan_bayes_gp_model *h);
+
+/* gp_fit_ml moves the inducing inputs */
+WOTAN_API int32_t wotan_bayes_gp_model_get_opt_inducing(wotan_bayes_gp_model *h);
+
+/*
+ * The predictions at the new inputs xs (k x d): the mean and the variance of
+ * f and of a new observation (f plus the noise; classification: the latent
+ * f only). basis_new: the mean basis at xs for .Basis. Free with
+ * gp_prediction_destroy.
+ * A handle: read it with the wotan_bayes_gp_prediction_get_... functions, free it with wotan_bayes_gp_prediction_free.
+ */
+typedef struct wotan_bayes_gp_prediction wotan_bayes_gp_prediction;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_bayes_gp_prediction_free(wotan_bayes_gp_prediction *h);
+
+/* E[f(x*)] (with the mean function) */
+WOTAN_API const double *wotan_bayes_gp_prediction_get_mean(wotan_bayes_gp_prediction *h, int64_t *out_len);
+
+/* Var[f(x*)], β's uncertainty included */
+WOTAN_API const double *wotan_bayes_gp_prediction_get_var_f(wotan_bayes_gp_prediction *h, int64_t *out_len);
+
+/* Var[y*] = var_f + σ² (regression) */
+WOTAN_API const double *wotan_bayes_gp_prediction_get_var_y(wotan_bayes_gp_prediction *h, int64_t *out_len);
+
+/* classification: P(y* = 1) = ∫ σ(f) N(f; mean, var_f) df */
+WOTAN_API const double *wotan_bayes_gp_prediction_get_prob(wotan_bayes_gp_prediction *h, int64_t *out_len);
+
+/* k x k covariance of f (when asked for) */
+WOTAN_API const double *wotan_bayes_gp_prediction_get_cov(wotan_bayes_gp_prediction *h, int64_t *out_len);
+
+/*
+ * The posterior of a GP model's hyperparameters, sampled by NUTS. Free with
+ * gp_destroy.
+ * A handle: read it with the wotan_bayes_gp_fit_get_... functions, free it with wotan_bayes_gp_fit_free.
+ */
+typedef struct wotan_bayes_gp_fit wotan_bayes_gp_fit;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_bayes_gp_fit_free(wotan_bayes_gp_fit *h);
+
+/* S x dim: the hyperparameters (natural scale) */
+WOTAN_API const double *wotan_bayes_gp_fit_get_params(wotan_bayes_gp_fit *h, int64_t *out_len);
+
+/* The number of elements of summary. */
+WOTAN_API int64_t wotan_bayes_gp_fit_count_summary(wotan_bayes_gp_fit *h);
+
+WOTAN_API wotan_status wotan_bayes_gp_fit_get_summary(wotan_bayes_gp_fit *h, int64_t i, wotan_bayes_chain_summary *out);
+
+/*
+ * The posterior of the linear model. mean, precision, factor, scale and
+ * coefficients.scale are owned (coefficients.loc views mean); free with
+ * linear_posterior_destroy. It has the form of the prior:
+ * Linear_Prior{mean, precision, alpha, beta} is the prior for more data.
+ * A handle: read it with the wotan_bayes_linear_posterior_result_get_... functions, free it with wotan_bayes_linear_posterior_result_free.
+ */
+typedef struct wotan_bayes_linear_posterior_result wotan_bayes_linear_posterior_result;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_bayes_linear_posterior_result_free(wotan_bayes_linear_posterior_result *h);
+
+/* coefficients */
+WOTAN_API int64_t wotan_bayes_linear_posterior_result_get_k(wotan_bayes_linear_posterior_result *h);
+
+/* mn = Λn⁻¹ (Λ0 m0 + Xᵀy) */
+WOTAN_API const double *wotan_bayes_linear_posterior_result_get_mean(wotan_bayes_linear_posterior_result *h, int64_t *out_len);
+
+/* Λn = Λ0 + XᵀX, k x k */
+WOTAN_API const double *wotan_bayes_linear_posterior_result_get_precision(wotan_bayes_linear_posterior_result *h, int64_t *out_len);
+
+/* L with Λn = L Lᵀ, lower triangular, k x k (from the QR factorization) */
+WOTAN_API const double *wotan_bayes_linear_posterior_result_get_factor(wotan_bayes_linear_posterior_result *h, int64_t *out_len);
+
+/* Λn⁻¹, k x k */
+WOTAN_API const double *wotan_bayes_linear_posterior_result_get_scale(wotan_bayes_linear_posterior_result *h, int64_t *out_len);
+
+/* αn = α0 + (n - k + rank Λ0)/2 */
+WOTAN_API double wotan_bayes_linear_posterior_result_get_alpha(wotan_bayes_linear_posterior_result *h);
+
+/* βn = β0 + (|y - X mn|² + (mn - m0)ᵀ Λ0 (mn - m0))/2 */
+WOTAN_API double wotan_bayes_linear_posterior_result_get_beta(wotan_bayes_linear_posterior_result *h);
+
+/* A handle: read it with the wotan_bayes_loo_result_get_... functions, free it with wotan_bayes_loo_result_free. */
+typedef struct wotan_bayes_loo_result wotan_bayes_loo_result;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_bayes_loo_result_free(wotan_bayes_loo_result *h);
+
+/* Σ elpd_i */
+WOTAN_API double wotan_bayes_loo_result_get_elpd(wotan_bayes_loo_result *h);
+
+/* sqrt(n var(elpd_i)) */
+WOTAN_API double wotan_bayes_loo_result_get_se(wotan_bayes_loo_result *h);
+
+/* the effective number of parameters: lpd - elpd */
+WOTAN_API double wotan_bayes_loo_result_get_p(wotan_bayes_loo_result *h);
+
+/* -2 elpd (LOOIC or WAIC on the deviance scale) */
+WOTAN_API double wotan_bayes_loo_result_get_ic(wotan_bayes_loo_result *h);
+
+/* elpd_i */
+WOTAN_API const double *wotan_bayes_loo_result_get_pointwise(wotan_bayes_loo_result *h, int64_t *out_len);
+
+/* loo: the Pareto shape per observation (nil for waic) */
+WOTAN_API const double *wotan_bayes_loo_result_get_k_hat(wotan_bayes_loo_result *h, int64_t *out_len);
+
+WOTAN_API int64_t wotan_bayes_loo_result_get_n_obs(wotan_bayes_loo_result *h);
+
+WOTAN_API int64_t wotan_bayes_loo_result_get_n_draws(wotan_bayes_loo_result *h);
+
+/* loo: min(1 - 1/log10(S), 0.7) */
+WOTAN_API double wotan_bayes_loo_result_get_k_threshold(wotan_bayes_loo_result *h);
+
+/* loo: observations with k̂ above the threshold; waic: with a log likelihood variance above 0.4 */
+WOTAN_API int64_t wotan_bayes_loo_result_get_n_flagged(wotan_bayes_loo_result *h);
+
+/* loo_moment_match: the maps kept per observation (0: not moved); nil otherwise */
+WOTAN_API const int64_t *wotan_bayes_loo_result_get_mm_steps(wotan_bayes_loo_result *h, int64_t *out_len);
+
+/*
+ * The posterior of the meta-analysis. y, sigma, theta_mean and theta_sd
+ * are owned; free with bayes_meta_destroy. The procedures bayes_meta_*_pdf,
+ * _cdf and _quantile give the posterior distributions of τ, μ, a new
+ * study's effect θ_new and each study's θ_i.
+ * A handle: read it with the wotan_bayes_bayes_meta_result_get_... functions, free it with wotan_bayes_bayes_meta_result_free.
+ */
+typedef struct wotan_bayes_bayes_meta_result wotan_bayes_bayes_meta_result;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_bayes_bayes_meta_result_free(wotan_bayes_bayes_meta_result *h);
+
+WOTAN_API int64_t wotan_bayes_bayes_meta_result_get_k(wotan_bayes_bayes_meta_result *h);
+
+WOTAN_API const double *wotan_bayes_bayes_meta_result_get_y(wotan_bayes_bayes_meta_result *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_bayes_bayes_meta_result_get_sigma(wotan_bayes_bayes_meta_result *h, int64_t *out_len);
+
+WOTAN_API wotan_status wotan_bayes_bayes_meta_result_get_tau_prior(wotan_bayes_bayes_meta_result *h, wotan_bayes_scale_prior *out);
+
+WOTAN_API wotan_status wotan_bayes_bayes_meta_result_get_mu_prior(wotan_bayes_bayes_meta_result *h, wotan_bayes_mu_prior *out);
+
+/* heterogeneity */
+WOTAN_API wotan_status wotan_bayes_bayes_meta_result_get_tau(wotan_bayes_bayes_meta_result *h, wotan_bayes_meta_summary *out);
+
+/* overall effect */
+WOTAN_API wotan_status wotan_bayes_bayes_meta_result_get_mu(wotan_bayes_bayes_meta_result *h, wotan_bayes_meta_summary *out);
+
+/* the effect θ_new of a new study */
+WOTAN_API wotan_status wotan_bayes_bayes_meta_result_get_prediction(wotan_bayes_bayes_meta_result *h, wotan_bayes_meta_summary *out);
+
+/* E[θ_i | y]: the shrunken study effects */
+WOTAN_API const double *wotan_bayes_bayes_meta_result_get_theta_mean(wotan_bayes_bayes_meta_result *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_bayes_bayes_meta_result_get_theta_sd(wotan_bayes_bayes_meta_result *h, int64_t *out_len);
+
+/* log p(y); NaN unless both priors are proper */
+WOTAN_API double wotan_bayes_bayes_meta_result_get_log_evidence(wotan_bayes_bayes_meta_result *h);
+
+/* log BF of τ > 0 against τ = 0 (homogeneity); NaN for an improper τ prior */
+WOTAN_API double wotan_bayes_bayes_meta_result_get_log_bf_tau(wotan_bayes_bayes_meta_result *h);
+
+/* log BF of μ ≠ 0 against μ = 0 (Savage-Dickey); NaN for a flat μ prior */
+WOTAN_API double wotan_bayes_bayes_meta_result_get_log_bf_mu(wotan_bayes_bayes_meta_result *h);
+
+WOTAN_API int64_t wotan_bayes_bayes_meta_result_get_nb(wotan_bayes_bayes_meta_result *h);
+
+/* the largest log posterior density of u (unnormalized) */
+WOTAN_API double wotan_bayes_bayes_meta_result_get_peak(wotan_bayes_bayes_meta_result *h);
+
+/* log ∫ e^(log posterior - peak) du */
+WOTAN_API double wotan_bayes_bayes_meta_result_get_log_z(wotan_bayes_bayes_meta_result *h);
+
+/*
+ * Draws of a Bayesian Gaussian mixture. Draw s (chain c's draws are
+ * c*draws ..< (c+1)*draws) has the components offsets[s] ..< offsets[s+1]:
+ * weights[j], means[j*p:], covariances[j*p*p:]. A finite mixture has K
+ * components in every draw, in the sampler's labelling (see
+ * mixture_relabel); a Dirichlet process lists its occupied clusters and
+ * gives the rest of the mass to rest_weight, whose density is the prior
+ * predictive (as the expected density of the unused part of the DP).
+ * A handle: read it with the wotan_bayes_mixture_result_get_... functions, free it with wotan_bayes_mixture_result_free.
+ */
+typedef struct wotan_bayes_mixture_result wotan_bayes_mixture_result;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_bayes_mixture_result_free(wotan_bayes_mixture_result *h);
+
+WOTAN_API wotan_bayes_mixture_kind wotan_bayes_mixture_result_get_kind(wotan_bayes_mixture_result *h);
+
+WOTAN_API int64_t wotan_bayes_mixture_result_get_dim(wotan_bayes_mixture_result *h);
+
+WOTAN_API int64_t wotan_bayes_mixture_result_get_n(wotan_bayes_mixture_result *h);
+
+WOTAN_API int64_t wotan_bayes_mixture_result_get_chains(wotan_bayes_mixture_result *h);
+
+WOTAN_API int64_t wotan_bayes_mixture_result_get_draws(wotan_bayes_mixture_result *h);
+
+/* a copy of x (n x p) */
+WOTAN_API const double *wotan_bayes_mixture_result_get_data(wotan_bayes_mixture_result *h, int64_t *out_len);
+
+/* S + 1 */
+WOTAN_API const int64_t *wotan_bayes_mixture_result_get_offsets(wotan_bayes_mixture_result *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_bayes_mixture_result_get_weights(wotan_bayes_mixture_result *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_bayes_mixture_result_get_means(wotan_bayes_mixture_result *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_bayes_mixture_result_get_covariances(wotan_bayes_mixture_result *h, int64_t *out_len);
+
+/* S; 0 for finite mixtures */
+WOTAN_API const double *wotan_bayes_mixture_result_get_rest_weight(wotan_bayes_mixture_result *h, int64_t *out_len);
+
+/* S: components with at least one point */
+WOTAN_API const int64_t *wotan_bayes_mixture_result_get_occupied(wotan_bayes_mixture_result *h, int64_t *out_len);
+
+/* S: the concentration of each draw */
+WOTAN_API const double *wotan_bayes_mixture_result_get_alpha(wotan_bayes_mixture_result *h, int64_t *out_len);
+
+/* S x n: log p(x_i | draw s), for loo / waic */
+WOTAN_API const double *wotan_bayes_mixture_result_get_log_lik(wotan_bayes_mixture_result *h, int64_t *out_len);
+
+/* S: Σ_i log_lik */
+WOTAN_API const double *wotan_bayes_mixture_result_get_log_likelihood(wotan_bayes_mixture_result *h, int64_t *out_len);
+
+/* n x n: P(z_i = z_j), when requested */
+WOTAN_API const double *wotan_bayes_mixture_result_get_co_clustering(wotan_bayes_mixture_result *h, int64_t *out_len);
+
+/*
+ * Density summaries at points: the posterior mean density (the posterior
+ * predictive density) and the central prob interval of the draws' densities.
+ * A handle: read it with the wotan_bayes_mixture_density_result_get_... functions, free it with wotan_bayes_mixture_density_result_free.
+ */
+typedef struct wotan_bayes_mixture_density_result wotan_bayes_mixture_density_result;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_bayes_mixture_density_result_free(wotan_bayes_mixture_density_result *h);
+
+WOTAN_API const double *wotan_bayes_mixture_density_result_get_mean(wotan_bayes_mixture_density_result *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_bayes_mixture_density_result_get_lower(wotan_bayes_mixture_density_result *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_bayes_mixture_density_result_get_upper(wotan_bayes_mixture_density_result *h, int64_t *out_len);
+
+/*
+ * The model as a log density for sample, laplace, bridge_sampling and loo.
+ * The parameters, all unconstrained, in this order:
+ * - per response k: the intercept at the centred predictors and its p_k
+ *   slopes;
+ * - log σ_k (r values);
+ * - the residual correlations' Cholesky factor (r(r-1)/2 values, as Stan;
+ *   none with no_rescor or r = 1);
+ * - log ν (Student t);
+ * - per group-level term: log τ (d), the correlations' Cholesky factor
+ *   (d(d-1)/2) and the standardized effects z (G x d). A term's
+ *   coefficients are ordered by response, the intercept first.
+ * Free with bayes_mvreg_model_destroy.
+ * A handle: read it with the wotan_bayes_bayes_mvreg_model_get_... functions, free it with wotan_bayes_bayes_mvreg_model_free.
+ */
+typedef struct wotan_bayes_bayes_mvreg_model wotan_bayes_bayes_mvreg_model;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_bayes_bayes_mvreg_model_free(wotan_bayes_bayes_mvreg_model *h);
+
+WOTAN_API int64_t wotan_bayes_bayes_mvreg_model_get_n(wotan_bayes_bayes_mvreg_model *h);
+
+WOTAN_API int64_t wotan_bayes_bayes_mvreg_model_get_r(wotan_bayes_bayes_mvreg_model *h);
+
+WOTAN_API int64_t wotan_bayes_bayes_mvreg_model_get_dim(wotan_bayes_bayes_mvreg_model *h);
+
+WOTAN_API wotan_bayes_mvreg_family wotan_bayes_bayes_mvreg_model_get_family(wotan_bayes_bayes_mvreg_model *h);
+
+/* n x r, NaN = missing */
+WOTAN_API const double *wotan_bayes_bayes_mvreg_model_get_y(wotan_bayes_bayes_mvreg_model *h, int64_t *out_len);
+
+/* per response */
+WOTAN_API const int64_t *wotan_bayes_bayes_mvreg_model_get_p(wotan_bayes_bayes_mvreg_model *h, int64_t *out_len);
+
+/* The number of elements of x. */
+WOTAN_API int64_t wotan_bayes_bayes_mvreg_model_count_x(wotan_bayes_bayes_mvreg_model *h);
+
+/* per response: centred, n x p_k */
+WOTAN_API const double *wotan_bayes_bayes_mvreg_model_get_x(wotan_bayes_bayes_mvreg_model *h, int64_t i, int64_t *out_len);
+
+/* The number of elements of x_mean. */
+WOTAN_API int64_t wotan_bayes_bayes_mvreg_model_count_x_mean(wotan_bayes_bayes_mvreg_model *h);
+
+WOTAN_API const double *wotan_bayes_bayes_mvreg_model_get_x_mean(wotan_bayes_bayes_mvreg_model *h, int64_t i, int64_t *out_len);
+
+/* The number of elements of slope_scale. */
+WOTAN_API int64_t wotan_bayes_bayes_mvreg_model_count_slope_scale(wotan_bayes_bayes_mvreg_model *h);
+
+/* per response and slope, for the default: 2.5 s_k / sd(x_kj) */
+WOTAN_API const double *wotan_bayes_bayes_mvreg_model_get_slope_scale(wotan_bayes_bayes_mvreg_model *h, int64_t i, int64_t *out_len);
+
+/* per response, of the observed values */
+WOTAN_API const double *wotan_bayes_bayes_mvreg_model_get_y_mean(wotan_bayes_bayes_mvreg_model *h, int64_t *out_len);
+
+/* per response, of the observed values */
+WOTAN_API const double *wotan_bayes_bayes_mvreg_model_get_y_sd(wotan_bayes_bayes_mvreg_model *h, int64_t *out_len);
+
+/* per response: the intercept's parameter, its slopes after it */
+WOTAN_API const int64_t *wotan_bayes_bayes_mvreg_model_get_coef_first(wotan_bayes_bayes_mvreg_model *h, int64_t *out_len);
+
+WOTAN_API int64_t wotan_bayes_bayes_mvreg_model_get_sigma_first(wotan_bayes_bayes_mvreg_model *h);
+
+/* -1 without residual correlations */
+WOTAN_API int64_t wotan_bayes_bayes_mvreg_model_get_cor_first(wotan_bayes_bayes_mvreg_model *h);
+
+/* -1 for the Gaussian family */
+WOTAN_API int64_t wotan_bayes_bayes_mvreg_model_get_nu_first(wotan_bayes_bayes_mvreg_model *h);
+
+/* The number of elements of terms. */
+WOTAN_API int64_t wotan_bayes_bayes_mvreg_model_count_terms(wotan_bayes_bayes_mvreg_model *h);
+
+WOTAN_API const int64_t *wotan_bayes_bayes_mvreg_model_get_terms_groups(wotan_bayes_bayes_mvreg_model *h, int64_t i, int64_t *out_len);
+
+WOTAN_API int64_t wotan_bayes_bayes_mvreg_model_get_terms_n_groups(wotan_bayes_bayes_mvreg_model *h, int64_t i);
+
+/* coefficients per group */
+WOTAN_API int64_t wotan_bayes_bayes_mvreg_model_get_terms_d(wotan_bayes_bayes_mvreg_model *h, int64_t i);
+
+/* its first parameter: d log τ, d(d-1)/2 correlation parameters, G d values z (group-major) */
+WOTAN_API int64_t wotan_bayes_bayes_mvreg_model_get_terms_first(wotan_bayes_bayes_mvreg_model *h, int64_t i);
+
+/* per coefficient: the response it enters */
+WOTAN_API const int64_t *wotan_bayes_bayes_mvreg_model_get_terms_response(wotan_bayes_bayes_mvreg_model *h, int64_t i, int64_t *out_len);
+
+/* per coefficient: -1 for the intercept, else the predictor column */
+WOTAN_API const int64_t *wotan_bayes_bayes_mvreg_model_get_terms_column(wotan_bayes_bayes_mvreg_model *h, int64_t i, int64_t *out_len);
+
+/* the term of options it comes from (separate terms give one per response) */
+WOTAN_API int64_t wotan_bayes_bayes_mvreg_model_get_terms_user_term(wotan_bayes_bayes_mvreg_model *h, int64_t i);
+
+WOTAN_API int64_t wotan_bayes_bayes_mvreg_model_get_n_user_terms(wotan_bayes_bayes_mvreg_model *h);
+
+/* per row: its pattern of observed responses */
+WOTAN_API const int64_t *wotan_bayes_bayes_mvreg_model_get_pattern(wotan_bayes_bayes_mvreg_model *h, int64_t *out_len);
+
+/* per pattern: its number of rows */
+WOTAN_API const int64_t *wotan_bayes_bayes_mvreg_model_get_pattern_rows(wotan_bayes_bayes_mvreg_model *h, int64_t *out_len);
+
+/* observed values */
+WOTAN_API int64_t wotan_bayes_bayes_mvreg_model_get_n_obs(wotan_bayes_bayes_mvreg_model *h);
+
+/* every slope (Default: N(0, slope_scale²)) */
+WOTAN_API wotan_status wotan_bayes_bayes_mvreg_model_get_prior(wotan_bayes_bayes_mvreg_model *h, wotan_bayes_coef_prior *out);
+
+/* The number of elements of prior_intercept. */
+WOTAN_API int64_t wotan_bayes_bayes_mvreg_model_count_prior_intercept(wotan_bayes_bayes_mvreg_model *h);
+
+/* per response, resolved */
+WOTAN_API wotan_status wotan_bayes_bayes_mvreg_model_get_prior_intercept(
+    wotan_bayes_bayes_mvreg_model *h,
+    int64_t i,
+    wotan_bayes_coef_prior *out);
+
+/* The number of elements of prior_sigma. */
+WOTAN_API int64_t wotan_bayes_bayes_mvreg_model_count_prior_sigma(wotan_bayes_bayes_mvreg_model *h);
+
+/* per response, resolved */
+WOTAN_API wotan_status wotan_bayes_bayes_mvreg_model_get_prior_sigma(
+    wotan_bayes_bayes_mvreg_model *h,
+    int64_t i,
+    wotan_bayes_scale_prior *out);
+
+/* The number of elements of prior_tau. */
+WOTAN_API int64_t wotan_bayes_bayes_mvreg_model_count_prior_tau(wotan_bayes_bayes_mvreg_model *h);
+
+/* per response, resolved */
+WOTAN_API wotan_status wotan_bayes_bayes_mvreg_model_get_prior_tau(
+    wotan_bayes_bayes_mvreg_model *h,
+    int64_t i,
+    wotan_bayes_scale_prior *out);
+
+WOTAN_API wotan_status wotan_bayes_bayes_mvreg_model_get_prior_df(wotan_bayes_bayes_mvreg_model *h, wotan_bayes_scale_prior *out);
+
+WOTAN_API double wotan_bayes_bayes_mvreg_model_get_lkj_rescor(wotan_bayes_bayes_mvreg_model *h);
+
+WOTAN_API double wotan_bayes_bayes_mvreg_model_get_lkj(wotan_bayes_bayes_mvreg_model *h);
+
+/*
+ * A fitted multivariate regression. draws holds the parameters on their
+ * natural scale, draw by draw:
+ * - per response k from coef_index[k]: its intercept for the uncentred
+ *   predictors, then its p_k slopes;
+ * - σ_1 .. σ_r from sigma_index;
+ * - the residual correlations Ω_ab from rescor_index, in the order (1,0),
+ *   (2,0), (2,1), ... (-1 with no_rescor or one response);
+ * - ν (nu_index: Student t);
+ * - per group-level term (terms): its τ, correlations and effects u_g.
+ * An index is -1 when absent. Free with bayes_mvreg_destroy.
+ * A handle: read it with the wotan_bayes_bayes_mvreg_get_... functions, free it with wotan_bayes_bayes_mvreg_free.
+ */
+typedef struct wotan_bayes_bayes_mvreg wotan_bayes_bayes_mvreg;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_bayes_bayes_mvreg_free(wotan_bayes_bayes_mvreg *h);
+
+/* natural parameters per draw */
+WOTAN_API int64_t wotan_bayes_bayes_mvreg_get_q(wotan_bayes_bayes_mvreg *h);
+
+/* [(c * n_draws + i) * q + j] */
+WOTAN_API const double *wotan_bayes_bayes_mvreg_get_draws(wotan_bayes_bayes_mvreg *h, int64_t *out_len);
+
+/* The number of elements of summary. */
+WOTAN_API int64_t wotan_bayes_bayes_mvreg_count_summary(wotan_bayes_bayes_mvreg *h);
+
+/* per natural parameter */
+WOTAN_API wotan_status wotan_bayes_bayes_mvreg_get_summary(wotan_bayes_bayes_mvreg *h, int64_t i, wotan_bayes_chain_summary *out);
+
+/* S x n: every row's log density of its observed responses (given the group effects), for loo and waic */
+WOTAN_API const double *wotan_bayes_bayes_mvreg_get_log_lik(wotan_bayes_bayes_mvreg *h, int64_t *out_len);
+
+WOTAN_API const int64_t *wotan_bayes_bayes_mvreg_get_coef_index(wotan_bayes_bayes_mvreg *h, int64_t *out_len);
+
+WOTAN_API int64_t wotan_bayes_bayes_mvreg_get_sigma_index(wotan_bayes_bayes_mvreg *h);
+
+WOTAN_API int64_t wotan_bayes_bayes_mvreg_get_rescor_index(wotan_bayes_bayes_mvreg *h);
+
+WOTAN_API int64_t wotan_bayes_bayes_mvreg_get_nu_index(wotan_bayes_bayes_mvreg *h);
+
+/* The number of elements of terms. */
+WOTAN_API int64_t wotan_bayes_bayes_mvreg_count_terms(wotan_bayes_bayes_mvreg *h);
+
+/* d standard deviations */
+WOTAN_API int64_t wotan_bayes_bayes_mvreg_get_terms_tau(wotan_bayes_bayes_mvreg *h, int64_t i);
+
+/* d(d-1)/2 correlations, (1,0), (2,0), (2,1), ...; -1 for d = 1 */
+WOTAN_API int64_t wotan_bayes_bayes_mvreg_get_terms_cor(wotan_bayes_bayes_mvreg *h, int64_t i);
+
+/* G x d effects, group-major: u[g * d + a] */
+WOTAN_API int64_t wotan_bayes_bayes_mvreg_get_terms_u(wotan_bayes_bayes_mvreg *h, int64_t i);
+
+WOTAN_API int64_t wotan_bayes_bayes_mvreg_get_terms_d(wotan_bayes_bayes_mvreg *h, int64_t i);
+
+WOTAN_API int64_t wotan_bayes_bayes_mvreg_get_terms_n_groups(wotan_bayes_bayes_mvreg *h, int64_t i);
+
+WOTAN_API int64_t wotan_bayes_bayes_mvreg_get_terms_user_term(wotan_bayes_bayes_mvreg *h, int64_t i);
+
+/*
+ * The columns behind a bayes_mvreg_from_df fit. Free with
+ * mvreg_design_destroy.
+ * A handle: read it with the wotan_bayes_mvreg_design_get_... functions, free it with wotan_bayes_mvreg_design_free.
+ */
+typedef struct wotan_bayes_mvreg_design wotan_bayes_mvreg_design;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_bayes_mvreg_design_free(wotan_bayes_mvreg_design *h);
+
+/* The number of elements of responses. */
+WOTAN_API int64_t wotan_bayes_mvreg_design_count_responses(wotan_bayes_mvreg_design *h);
+
+WOTAN_API int64_t wotan_bayes_mvreg_design_get_responses(wotan_bayes_mvreg_design *h, int64_t i, char *out_buf, int64_t buf_len);
+
+/* the DataFrame rows used */
+WOTAN_API const int64_t *wotan_bayes_mvreg_design_get_rows(wotan_bayes_mvreg_design *h, int64_t *out_len);
+
+/* The number of elements of group_columns. */
+WOTAN_API int64_t wotan_bayes_mvreg_design_count_group_columns(wotan_bayes_mvreg_design *h);
+
+/* per term */
+WOTAN_API int64_t wotan_bayes_mvreg_design_get_group_columns(wotan_bayes_mvreg_design *h, int64_t i, char *out_buf, int64_t buf_len);
+
+/*
+ * Sensitivities per coordinate of the draws; NaN for a component that was
+ * not given or is constant over the draws. k_hat[c] = {lower, upper} are the
+ * Pareto k̂ of the importance weights for the prior (c = 0) and the
+ * likelihood (c = 1); above k_threshold the estimates are unreliable.
+ * A handle: read it with the wotan_bayes_powerscale_sensitivity_result_get_... functions, free it with wotan_bayes_powerscale_sensitivity_result_free.
+ */
+typedef struct wotan_bayes_powerscale_sensitivity_result wotan_bayes_powerscale_sensitivity_result;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_bayes_powerscale_sensitivity_result_free(wotan_bayes_powerscale_sensitivity_result *h);
+
+WOTAN_API int64_t wotan_bayes_powerscale_sensitivity_result_get_dim(wotan_bayes_powerscale_sensitivity_result *h);
+
+WOTAN_API const double *wotan_bayes_powerscale_sensitivity_result_get_prior(wotan_bayes_powerscale_sensitivity_result *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_bayes_powerscale_sensitivity_result_get_likelihood(wotan_bayes_powerscale_sensitivity_result *h, int64_t *out_len);
+
+/* min(1 - 1/log₁₀ S, 0.7) */
+WOTAN_API double wotan_bayes_powerscale_sensitivity_result_get_k_threshold(wotan_bayes_powerscale_sensitivity_result *h);
+
+/*
+ * How the posterior moves as the prior or the likelihood is scaled by each
+ * of alphas (increasing; 1 in the middle, with steps values on each side):
+ * for every component c (0 prior, 1 likelihood), coordinate j and alpha a,
+ * at [c][j * len(alphas) + a], the weighted mean, standard deviation (with
+ * R's cov.wt correction 1 / (1 - Σ w²)), 5%, 50% and 95% quantiles (the
+ * smallest draw whose weighted distribution function reaches p) and the CJS
+ * distance from the base posterior. k_hat[c][a] is the Pareto k̂ of the
+ * weights (-Inf at alpha = 1). The arrays of a component that was not given
+ * or is constant are nil.
+ * A handle: read it with the wotan_bayes_powerscale_sequence_result_get_... functions, free it with wotan_bayes_powerscale_sequence_result_free.
+ */
+typedef struct wotan_bayes_powerscale_sequence_result wotan_bayes_powerscale_sequence_result;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_bayes_powerscale_sequence_result_free(wotan_bayes_powerscale_sequence_result *h);
+
+WOTAN_API int64_t wotan_bayes_powerscale_sequence_result_get_dim(wotan_bayes_powerscale_sequence_result *h);
+
+WOTAN_API const double *wotan_bayes_powerscale_sequence_result_get_alphas(wotan_bayes_powerscale_sequence_result *h, int64_t *out_len);
+
+WOTAN_API double wotan_bayes_powerscale_sequence_result_get_k_threshold(wotan_bayes_powerscale_sequence_result *h);
+
+/*
+ * New data for bayes_glm_predict; nil fields take their defaults.
+ * A handle: read it with the wotan_bayes_glm_new_data_get_... functions, free it with wotan_bayes_glm_new_data_free.
+ */
+typedef struct wotan_bayes_glm_new_data wotan_bayes_glm_new_data;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_bayes_glm_new_data_free(wotan_bayes_glm_new_data *h);
+
+/* the first group-level term's group per row: a group of the fit (0 .. G-1), a new group (≥ G; rows with the same index share it) or -1 (a new group of its own); nil = -1 for every row */
+WOTAN_API const int64_t *wotan_bayes_glm_new_data_get_groups(wotan_bayes_glm_new_data *h, int64_t *out_len);
+
+/* binomial: trials per row (nil = 1) */
+WOTAN_API const double *wotan_bayes_glm_new_data_get_trials(wotan_bayes_glm_new_data *h, int64_t *out_len);
+
+/* added to η (nil = 0) */
+WOTAN_API const double *wotan_bayes_glm_new_data_get_offset(wotan_bayes_glm_new_data *h, int64_t *out_len);
+
+/* zero-inflated and hurdle families with predictors of π: m x zi_p, row-major (needed then) */
+WOTAN_API const double *wotan_bayes_glm_new_data_get_zi_x(wotan_bayes_glm_new_data *h, int64_t *out_len);
+
+/* the covariates of the smooth terms: m x (number of smooth terms), row-major (needed with smooth terms) */
+WOTAN_API const double *wotan_bayes_glm_new_data_get_smooth_x(wotan_bayes_glm_new_data *h, int64_t *out_len);
+
+/* with predictors of the auxiliary parameter: m x aux_p, row-major (needed then) */
+WOTAN_API const double *wotan_bayes_glm_new_data_get_aux_x(wotan_bayes_glm_new_data *h, int64_t *out_len);
+
+/* A handle: read it with the wotan_bayes_param_layout_get_... functions, free it with wotan_bayes_param_layout_free. */
+typedef struct wotan_bayes_param_layout wotan_bayes_param_layout;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_bayes_param_layout_free(wotan_bayes_param_layout *h);
+
+/* unconstrained values: the sampler's dim */
+WOTAN_API int64_t wotan_bayes_param_layout_get_dim(wotan_bayes_param_layout *h);
+
+WOTAN_API int64_t wotan_bayes_param_layout_get_n_values(wotan_bayes_param_layout *h);
+
+/*
+ * The normal N(x + H g, H) at an L-BFGS iterate x with gradient g of the log
+ * density, where H is the inverse Hessian estimate of BFGS updates from
+ * diag(alpha) by the history pairs (s, y) — s a step, y the change of the
+ * gradient of the NEGATIVE log density (sᵀy > 0) — in the compact form of
+ * Byrd, Nocedal and Schnabel: H = A + W M Wᵀ with A = diag(alpha),
+ * W = [A Y, S] and M from the triangle R of SᵀY. With 2 J ≥ dim pairs H is
+ * formed and factored; otherwise the factor A^½ (I + Q (L̄ - I) Qᵀ) uses the
+ * QR factorization A^-½ W = Q R̄ and L̄ = chol(I + R̄ M R̄ᵀ), O(dim J²).
+ * A handle: read it with the wotan_bayes_lbfgs_normal_result_get_... functions, free it with wotan_bayes_lbfgs_normal_result_free.
+ */
+typedef struct wotan_bayes_lbfgs_normal_result wotan_bayes_lbfgs_normal_result;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_bayes_lbfgs_normal_result_free(wotan_bayes_lbfgs_normal_result *h);
+
+WOTAN_API int64_t wotan_bayes_lbfgs_normal_result_get_dim(wotan_bayes_lbfgs_normal_result *h);
+
+WOTAN_API int64_t wotan_bayes_lbfgs_normal_result_get_pairs(wotan_bayes_lbfgs_normal_result *h);
+
+WOTAN_API const double *wotan_bayes_lbfgs_normal_result_get_mean(wotan_bayes_lbfgs_normal_result *h, int64_t *out_len);
+
+/* log of the factor's determinant: ½ log |H| */
+WOTAN_API double wotan_bayes_lbfgs_normal_result_get_log_det(wotan_bayes_lbfgs_normal_result *h);
+
+WOTAN_API int32_t wotan_bayes_lbfgs_normal_result_get_dense(wotan_bayes_lbfgs_normal_result *h);
+
+WOTAN_API const double *wotan_bayes_lbfgs_normal_result_get_alpha(wotan_bayes_lbfgs_normal_result *h, int64_t *out_len);
+
+/* dim x 2J, row-major */
+WOTAN_API const double *wotan_bayes_lbfgs_normal_result_get_w(wotan_bayes_lbfgs_normal_result *h, int64_t *out_len);
+
+/* 2J x 2J */
+WOTAN_API const double *wotan_bayes_lbfgs_normal_result_get_m(wotan_bayes_lbfgs_normal_result *h, int64_t *out_len);
+
+/* dense: the lower Cholesky factor of H; otherwise L̄ (2J x 2J) */
+WOTAN_API const double *wotan_bayes_lbfgs_normal_result_get_chol(wotan_bayes_lbfgs_normal_result *h, int64_t *out_len);
+
+/* otherwise: the Householder QR of A^-½ W (column-major) */
+WOTAN_API const double *wotan_bayes_lbfgs_normal_result_get_qr(wotan_bayes_lbfgs_normal_result *h, int64_t *out_len);
+
+/* otherwise: the Householder QR of A^-½ W (column-major) */
+WOTAN_API const double *wotan_bayes_lbfgs_normal_result_get_qraux(wotan_bayes_lbfgs_normal_result *h, int64_t *out_len);
+
+/*
+ * The exact log likelihood of the model at its unconstrained parameters x
+ *
+ * Wraps bayes.bayes_arma_log_likelihood.
+ */
+WOTAN_API wotan_status wotan_bayes_bayes_arma_log_likelihood(
+    wotan_bayes_bayes_arma_model *m,
+    const double *x,
+    int64_t x_len,
+    double *out_result);
+
+/*
+ * Draws from the posterior predictive distribution of the next h values
+ * of the original series y (undifferenced): S x h, row-major. Per draw,
+ * the filtered state after the last observation is drawn and the model
+ * runs forward with new shocks.
+ *
+ * Wraps bayes.bayes_arma_forecast.
+ */
+WOTAN_API wotan_status wotan_bayes_bayes_arma_forecast(wotan_bayes_bayes_arma *fit, int64_t h, wotan_array_f64 **out_result);
+
+/*
+ * The Bayes factor for a binomial proportion p against the null value p0:
+ * the alternative gives the log odds a logistic prior centred on
+ * logit(p0) with scale r, restricted to p in [lo, hi] (lo = p0 tests for p
+ * > p0). As BayesFactor's proportionBF. False for trials < 1, successes
+ * outside 0 .. trials, p0 outside (0, 1), r ≤ 0 or an empty interval.
+ *
+ * Wraps bayes.proportion_bf. Defaults in Odin: p0 = 0.5, r = 0.5, lo = 0.0, hi = 1.0.
+ */
+WOTAN_API wotan_status wotan_bayes_proportion_bf(
+    int64_t successes,
+    int64_t trials,
+    double p0,
+    double r,
+    double lo,
+    double hi,
+    double *out_log_bf);
+
+/*
+ * The Gunel-Dickey Bayes factor for association in a contingency table of
+ * counts (row-major, `cols` columns, as stats.chi_square_contingency): the
+ * alternative gives the cell probabilities a Dirichlet prior with every
+ * parameter `a` (≥ 1; 1 is uniform), the null makes rows and columns
+ * independent with the margins' implied Dirichlet priors. As
+ * BayesFactor's contingencyTableBF with priorConcentration = a. False for
+ * fewer than 2 rows or columns, counts that are not non-negative integers,
+ * an empty table, a < 1, or a hypergeometric table that is not 2 x 2.
+ *
+ * Wraps bayes.contingency_bf. Defaults in Odin: a = 1.0.
+ */
+WOTAN_API wotan_status wotan_bayes_contingency_bf(
+    const double *table,
+    int64_t table_len,
+    int64_t cols,
+    wotan_bayes_contingency_sampling sampling,
+    double a,
+    double *out_log_bf);
+
+/*
+ * The model-averaged prediction for a new observation with predictors
+ * x_new (p values): its posterior mean and standard deviation, including
+ * the noise σ. The predictive distribution is a mixture of t distributions,
+ * not a t; mean and sd are exact.
+ *
+ * Wraps bayes.bma_predict.
+ */
+WOTAN_API wotan_status wotan_bayes_bma_predict(
+    wotan_bayes_bma_result *r,
+    const double *x_new,
+    int64_t x_new_len,
+    double *out_mean,
+    double *out_sd);
+
+/*
+ * P(R_t = r | y_0..y_t) for r = 1 .. len (a view; nil unless the run lengths
+ * were kept)
+ *
+ * Wraps bayes.bocpd_run_lengths.
+ */
+WOTAN_API wotan_status wotan_bayes_bocpd_run_lengths(wotan_bayes_bocpd_result *r, int64_t t, wotan_array_f64 **out_result);
+
+/*
+ * log Γ(αn) - log Γ(α0) + α0 log β0 - αn log βn + 1/2 log(κ0 / κn)
+ * - n/2 log(2π)
+ *
+ * Wraps bayes.normal_log_evidence.
+ */
+WOTAN_API wotan_status wotan_bayes_normal_log_evidence(
+    double prior_mu,
+    double prior_kappa,
+    double prior_alpha,
+    double prior_beta,
+    const double *x,
+    int64_t x_len,
+    double *out_result);
+
+/*
+ * Rows x[i] of d values. κn = κ0 + n, νn = ν0 + n,
+ * μn = (κ0 μ0 + n x̄) / κn, Ψn = Ψ0 + S + κ0 n / κn (x̄ - μ0)(x̄ - μ0)ᵀ with
+ * S = Σ (x_i - x̄)(x_i - x̄)ᵀ. The prior may be improper: mu and psi nil
+ * mean zero, kappa = 0 and nu = -1 give the reference prior
+ * p(μ, Σ) ∝ |Σ|^(-(d+1)/2), whose marginal of μ is
+ * Mv_T{n - d, x̄, S / (n (n - d))}. ok = false unless νn > d - 1 and Ψn
+ * is positive definite.
+ *
+ * Wraps bayes.mv_normal_posterior. prior NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_bayes_mv_normal_posterior(
+    const wotan_bayes_normal_inverse_wishart *prior,
+    const double * const *x,
+    const int64_t *x_lens,
+    int64_t x_count,
+    wotan_bayes_mv_normal_posterior_result **out_post);
+
+/*
+ * The marginal and predictive distributions of a normal-inverse-Wishart
+ * distribution (kappa > 0, nu > d - 1, psi positive definite). The result
+ * takes over p's slices (do not free them separately) and allocates the
+ * two t scale matrices; ok = false (nothing allocated) when p is invalid.
+ *
+ * Wraps bayes.normal_inverse_wishart_marginals. p NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_bayes_normal_inverse_wishart_marginals(
+    const wotan_bayes_normal_inverse_wishart *p,
+    wotan_bayes_mv_normal_posterior_result **out_post);
+
+/*
+ * -nd/2 log π + log Γ_d(νn/2) - log Γ_d(ν0/2) + ν0/2 log|Ψ0| - νn/2 log|Ψn|
+ * + d/2 log(κ0/κn); NaN unless the prior is proper (kappa > 0,
+ * nu > d - 1, psi positive definite)
+ *
+ * Wraps bayes.mv_normal_log_evidence. prior NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_bayes_mv_normal_log_evidence(
+    const wotan_bayes_normal_inverse_wishart *prior,
+    const double * const *x,
+    const int64_t *x_lens,
+    int64_t x_count,
+    double *out_result);
+
+/*
+ * The posterior probability of direction: max(P(x > 0), P(x < 0)) over the
+ * draws (zeros count for neither), between 0.5 and 1. NaN for no draws.
+ *
+ * Wraps bayes.p_direction.
+ */
+WOTAN_API wotan_status wotan_bayes_p_direction(const double *draws, int64_t draws_len, double *out_result);
+
+/*
+ * The share of the draws inside [lo, hi] among those inside the prob
+ * highest density interval (hdi_draws); prob = 1 uses every draw. ok =
+ * false for no draws, a NaN draw, lo > hi or prob outside (0, 1].
+ *
+ * Wraps bayes.rope. Defaults in Odin: prob = 0.95.
+ */
+WOTAN_API wotan_status wotan_bayes_rope(
+    const double *draws,
+    int64_t draws_len,
+    double lo,
+    double hi,
+    double prob,
+    double *out_share);
+
+/*
+ * Kruschke's decision rule for the ROPE [lo, hi] and the prob HDI, with the
+ * share of rope. ok as for rope.
+ *
+ * Wraps bayes.rope_decision. Defaults in Odin: prob = 0.95.
+ */
+WOTAN_API wotan_status wotan_bayes_rope_decision(
+    const double *draws,
+    int64_t draws_len,
+    double lo,
+    double hi,
+    double prob,
+    wotan_bayes_rope_decision_kind *out_decision,
+    double *out_share);
+
+/*
+ * draws x n Dirichlet(1, ..., 1) weights, row-major: each row sums to 1.
+ * Allocated; delete it. nil for n < 1 or draws < 1.
+ *
+ * Wraps bayes.bayesian_bootstrap_weights.
+ */
+WOTAN_API wotan_status wotan_bayes_bayesian_bootstrap_weights(int64_t n, int64_t draws, wotan_array_f64 **out_result);
+
+/*
+ * Draws of the mean of x under the Bayesian bootstrap: Σ w_i x_i with
+ * Dirichlet(1, ..., 1) weights. Their mean is x̄ and their variance
+ * Σ (x_i - x̄)² / (n (n + 1)). Allocated; delete it. nil for no data or
+ * draws < 1.
+ *
+ * Wraps bayes.bayesian_bootstrap_mean.
+ */
+WOTAN_API wotan_status wotan_bayes_bayesian_bootstrap_mean(
+    const double *x,
+    int64_t x_len,
+    int64_t draws,
+    wotan_array_f64 **out_result);
+
+/*
+ * The summary of draws and the diagnostics, as R's
+ * posterior::summarise_draws and ArviZ's summary; ok = false for invalid
+ * chains (a single chain is valid; its rhat is NaN) or prob outside (0, 1)
+ *
+ * Wraps bayes.summarize_chains. Defaults in Odin: prob = 0.95.
+ */
+WOTAN_API wotan_status wotan_bayes_summarize_chains(
+    const double * const *chains,
+    const int64_t *chains_lens,
+    int64_t chains_count,
+    double prob,
+    wotan_bayes_chain_summary *out_s);
+
+/*
+ * The rank-normalized split R-hat: max(bulk, tail)
+ *
+ * Wraps bayes.rhat.
+ */
+WOTAN_API wotan_status wotan_bayes_rhat(
+    const double * const *chains,
+    const int64_t *chains_lens,
+    int64_t chains_count,
+    double *out_result);
+
+/*
+ * The classical potential scale reduction factor of Gelman and Rubin, on
+ * split chains by default (the R-hat of Gelman et al.'s Bayesian Data
+ * Analysis, 3rd ed.), without rank normalization
+ *
+ * Wraps bayes.rhat_basic. Defaults in Odin: split = 1.
+ */
+WOTAN_API wotan_status wotan_bayes_rhat_basic(
+    const double * const *chains,
+    const int64_t *chains_lens,
+    int64_t chains_count,
+    int32_t split,
+    double *out_result);
+
+/*
+ * The effective sample size of the rank-normalized split chains
+ *
+ * Wraps bayes.ess_bulk.
+ */
+WOTAN_API wotan_status wotan_bayes_ess_bulk(
+    const double * const *chains,
+    const int64_t *chains_lens,
+    int64_t chains_count,
+    double *out_result);
+
+/*
+ * The smaller effective sample size of the prob and 1 - prob quantiles
+ *
+ * Wraps bayes.ess_tail. Defaults in Odin: prob = 0.05.
+ */
+WOTAN_API wotan_status wotan_bayes_ess_tail(
+    const double * const *chains,
+    const int64_t *chains_lens,
+    int64_t chains_count,
+    double prob,
+    double *out_result);
+
+/*
+ * The effective sample size of the prob quantile: of the indicator
+ * x <= q, q the quantile of all draws (R's type 7)
+ *
+ * Wraps bayes.ess_quantile.
+ */
+WOTAN_API wotan_status wotan_bayes_ess_quantile(
+    const double * const *chains,
+    const int64_t *chains_lens,
+    int64_t chains_count,
+    double prob,
+    double *out_result);
+
+/*
+ * The effective sample size of the mean: of the split chains
+ *
+ * Wraps bayes.ess_mean.
+ */
+WOTAN_API wotan_status wotan_bayes_ess_mean(
+    const double * const *chains,
+    const int64_t *chains_lens,
+    int64_t chains_count,
+    double *out_result);
+
+/*
+ * The effective sample size of the standard deviation: the smaller of
+ * ess_mean and the effective sample size of (x - mean)²
+ *
+ * Wraps bayes.ess_sd.
+ */
+WOTAN_API wotan_status wotan_bayes_ess_sd(
+    const double * const *chains,
+    const int64_t *chains_lens,
+    int64_t chains_count,
+    double *out_result);
+
+/*
+ * The Monte Carlo standard error of the mean: sd / sqrt(ess_mean)
+ *
+ * Wraps bayes.mcse_mean.
+ */
+WOTAN_API wotan_status wotan_bayes_mcse_mean(
+    const double * const *chains,
+    const int64_t *chains_lens,
+    int64_t chains_count,
+    double *out_result);
+
+/*
+ * The Monte Carlo standard error of the standard deviation:
+ * sd sqrt(e (1 - 1/E)^(E - 1) - 1), E = ess_sd
+ *
+ * Wraps bayes.mcse_sd.
+ */
+WOTAN_API wotan_status wotan_bayes_mcse_sd(
+    const double * const *chains,
+    const int64_t *chains_lens,
+    int64_t chains_count,
+    double *out_result);
+
+/*
+ * The Monte Carlo standard error of the prob quantile: half the distance
+ * between the sorted draws at the 15.9% and 84.1% points of a
+ * Beta(E prob + 1, E (1 - prob) + 1), E = ess_quantile
+ *
+ * Wraps bayes.mcse_quantile.
+ */
+WOTAN_API wotan_status wotan_bayes_mcse_quantile(
+    const double * const *chains,
+    const int64_t *chains_lens,
+    int64_t chains_count,
+    double prob,
+    double *out_result);
+
+/*
+ * The autocovariances of x at lags 0 .. n-1, Σ (x_i - x̄)(x_{i+k} - x̄) / n
+ * (the biased estimate Geyer recommends), by FFT; nil for fewer than 1
+ * value
+ *
+ * Wraps bayes.autocovariance.
+ */
+WOTAN_API wotan_status wotan_bayes_autocovariance(const double *x, int64_t x_len, wotan_array_f64 **out_result);
+
+/*
+ * The exact diffuse log likelihood log p(y | σ) at the standard deviations sd
+ * (one per m.components, in that order), and its gradient with respect to sd
+ * in grad when grad is not nil. -Inf when the data do not determine the first
+ * state; NaN for invalid sd (σ_ε must be > 0, the others >= 0).
+ *
+ * Wraps bayes.dlm_log_likelihood.
+ */
+WOTAN_API wotan_status wotan_bayes_dlm_log_likelihood(
+    wotan_bayes_dlm_model *m,
+    const double *sd,
+    int64_t sd_len,
+    double *grad,
+    int64_t grad_len,
+    double *out_result);
+
+/*
+ * The smoothed states E[α_t | y, σ] and Var[α_t | y, σ] at the standard
+ * deviations sd (statsmodels' smoothed_state and smoothed_state_cov). ok =
+ * false for invalid sd or when the data do not determine the first state.
+ *
+ * Wraps bayes.dlm_smooth.
+ */
+WOTAN_API wotan_status wotan_bayes_dlm_smooth(
+    wotan_bayes_dlm_model *m,
+    const double *sd,
+    int64_t sd_len,
+    wotan_bayes_dlm_smoothed **out_s);
+
+/*
+ * draws x n x dim states given y at the standard deviations sd, by the
+ * simulation smoother (Durbin and Koopman 2002) with the first state drawn
+ * from its posterior; uses context.random_generator. nil for invalid input.
+ *
+ * Wraps bayes.dlm_simulate_states.
+ */
+WOTAN_API wotan_status wotan_bayes_dlm_simulate_states(
+    wotan_bayes_dlm_model *m,
+    const double *sd,
+    int64_t sd_len,
+    int64_t draws,
+    wotan_array_f64 **out_result);
+
+/*
+ * The forecast of y_n .. y_{n+h-1} at fixed standard deviations sd: the
+ * predictive means and variances (with the irregular), as statsmodels'
+ * get_forecast. x_future holds h x p regressors. ok = false for invalid input.
+ *
+ * Wraps bayes.dlm_predict.
+ */
+WOTAN_API wotan_status wotan_bayes_dlm_predict(
+    wotan_bayes_dlm_model *m,
+    const double *sd,
+    int64_t sd_len,
+    int64_t h,
+    const double *x_future,
+    int64_t x_future_len,
+    wotan_array_f64 **out_mean,
+    wotan_array_f64 **out_variance);
+
+/*
+ * Draws from the posterior predictive distribution of y_n .. y_{n+h-1}: S x h,
+ * one path per posterior draw, from its last state with fresh disturbances
+ * and irregular; x_future holds h x p regressors. Uses
+ * context.random_generator. nil for invalid input.
+ *
+ * Wraps bayes.dlm_forecast.
+ */
+WOTAN_API wotan_status wotan_bayes_dlm_forecast(
+    wotan_bayes_dlm_fit *fit,
+    int64_t h,
+    const double *x_future,
+    int64_t x_future_len,
+    wotan_array_f64 **out_result);
+
+/*
+ * Writes r to path; false (with the reason on stderr) if the file cannot be
+ * written.
+ *
+ * Wraps bayes.sample_result_save.
+ */
+WOTAN_API wotan_status wotan_bayes_sample_result_save(wotan_bayes_sample_result *r, const char *path, int32_t *out_result);
+
+/*
+ * Reads a file of sample_result_save. ok = false (with the reason on stderr)
+ * for a missing, foreign, truncated or inconsistent file.
+ *
+ * Wraps bayes.sample_result_load.
+ */
+WOTAN_API wotan_status wotan_bayes_sample_result_load(const char *path, wotan_bayes_sample_result **out_r);
+
+/*
+ * Writes fit's sampler result and the checks of bayes_glm_load to path;
+ * false (with the reason on stderr) if the file cannot be written.
+ *
+ * Wraps bayes.bayes_glm_save.
+ */
+WOTAN_API wotan_status wotan_bayes_bayes_glm_save(wotan_bayes_bayes_glm *fit, const char *path, int32_t *out_result);
+
+/*
+ * The draws of r in a DataFrame: columns chain and draw (Int, from 0), then
+ * one Float column per coordinate, named by names (nil: x[0], x[1], ...).
+ * The frame owns its column names; free it with core.destroy_dataframe.
+ *
+ * Wraps bayes.draws_frame.
+ */
+WOTAN_API wotan_status wotan_bayes_draws_frame(
+    wotan_bayes_sample_result *r,
+    const char * const *names,
+    int64_t names_len,
+    wotan_core_dataframe **out_result);
+
+/*
+ * The natural draws of fit (Bayes_Glm.draws) in a DataFrame, named by
+ * bayes_glm_param_names (by columns with the design of
+ * bayes_glm_from_df). Free it with core.destroy_dataframe.
+ *
+ * Wraps bayes.bayes_glm_draws_frame. Defaults in Odin: design = nil.
+ */
+WOTAN_API wotan_status wotan_bayes_bayes_glm_draws_frame(
+    wotan_bayes_bayes_glm *fit,
+    wotan_bayes_glm_design *design,
+    wotan_core_dataframe **out_result);
+
+/*
+ * The log likelihood of the model at its unconstrained parameters x
+ *
+ * Wraps bayes.bayes_garch_log_likelihood.
+ */
+WOTAN_API wotan_status wotan_bayes_bayes_garch_log_likelihood(
+    wotan_bayes_bayes_garch_model *m,
+    const double *x,
+    int64_t x_len,
+    double *out_result);
+
+/*
+ * Draws of the conditional standard deviations σ_t of the observed
+ * period: S x n, row-major
+ *
+ * Wraps bayes.bayes_garch_volatility.
+ */
+WOTAN_API wotan_status wotan_bayes_bayes_garch_volatility(wotan_bayes_bayes_garch *fit, wotan_array_f64 **out_result);
+
+/*
+ * Draws from the posterior predictive distribution of the next h values:
+ * the conditional standard deviations σ_{n+1} .. σ_{n+h} and the returns
+ * y_{n+1} .. y_{n+h}, each S x h, row-major. Per draw the recursion runs on
+ * with simulated shocks.
+ *
+ * Wraps bayes.bayes_garch_forecast.
+ */
+WOTAN_API wotan_status wotan_bayes_bayes_garch_forecast(
+    wotan_bayes_bayes_garch *fit,
+    int64_t h,
+    wotan_array_f64 **out_sigma,
+    wotan_array_f64 **out_y);
+
+/*
+ * The log LKJ(eta) density of the Cholesky factor L (d x d, row-major) of
+ * a correlation matrix, with its normalizing constant (Lewandowski,
+ * Kurowicka and Joe 2009), as Stan's lkj_corr_cholesky: the density of the
+ * correlation matrix L Lᵀ, proportional to det(L Lᵀ)^(eta - 1), times the
+ * Jacobian of L → L Lᵀ. With dL (d x d, not nil) its derivatives by the
+ * entries of L (only the diagonal is nonzero).
+ *
+ * Wraps bayes.lkj_cholesky_log_density.
+ */
+WOTAN_API wotan_status wotan_bayes_lkj_cholesky_log_density(
+    const double *L,
+    int64_t L_len,
+    int64_t d,
+    double eta,
+    const double *dL,
+    int64_t dL_len,
+    double *out_result);
+
+/*
+ * The log prior density of the model's top-level parameters at x (the
+ * sampled, unconstrained parameters), as brms's lprior, for power-scaling
+ * (powerscale.odin): the intercept at the centred predictors or the
+ * cutpoints, the slopes (with the horseshoe: its global scale τ and its
+ * slab c²), σ, φ, a, k, ν, π and the slopes of logit π, and the
+ * group-level standard deviations and correlations (LKJ, as the density of
+ * their Cholesky factor). Each is the density of the parameter itself,
+ * without the Jacobian of the transformation to x. Not included, as in
+ * brms: the group-level effects and the horseshoe's local scales, which are
+ * part of the model's hierarchy. Improper flat priors contribute 0.
+ *
+ * Wraps bayes.bayes_glm_log_prior.
+ */
+WOTAN_API wotan_status wotan_bayes_bayes_glm_log_prior(
+    wotan_bayes_bayes_glm_model *m,
+    const double *x,
+    int64_t x_len,
+    double *out_result);
+
+/*
+ * The natural parameters, in the layout of Bayes_Glm.draws, at the model's
+ * internal parameters x (for example the mode from laplace). Allocated;
+ * delete it.
+ *
+ * Wraps bayes.bayes_glm_natural.
+ */
+WOTAN_API wotan_status wotan_bayes_bayes_glm_natural(
+    wotan_bayes_bayes_glm_model *m,
+    const double *x,
+    int64_t x_len,
+    wotan_array_f64 **out_result);
+
+/*
+ * Draws of the mean response at the uncentred predictors x_new (p values):
+ * the probability (binomial; times trials for the expected count), the
+ * rate per unit of exposure (Poisson, negative binomial; offset 0), the
+ * mean (Gaussian, gamma, beta, the survival families; lognormal
+ * e^(η + σ²/2); zero-inflated and hurdle counts including their zeros), the
+ * location (Student t) or the expected category E[y] (ordinal). group is the first group-level term's group
+ * (0 .. G-1) or a new group (-1: its effects drawn from N(0, Σ) with the
+ * context's generator); more_groups gives the groups of the further terms
+ * (nil: new groups); zi_new the uncentred predictors of π (zi_p values,
+ * with zi_x); smooth_new the covariate of every smooth term (one value
+ * each; needed with smooth terms; a Gp term outside its domain gives NaN);
+ * aux_new the uncentred predictors of the auxiliary parameter (aux_p
+ * values, with aux_x; they matter for the lognormal and hurdle negative
+ * binomial means). Allocated; delete it.
+ *
+ * Wraps bayes.bayes_glm_mean. Defaults in Odin: group = -1.
+ */
+WOTAN_API wotan_status wotan_bayes_bayes_glm_mean(
+    wotan_bayes_bayes_glm *fit,
+    const double *x_new,
+    int64_t x_new_len,
+    int64_t group,
+    const int64_t *more_groups,
+    int64_t more_groups_len,
+    const double *zi_new,
+    int64_t zi_new_len,
+    const double *smooth_new,
+    int64_t smooth_new_len,
+    const double *aux_new,
+    int64_t aux_new_len,
+    wotan_array_f64 **out_result);
+
+/*
+ * Draws of the category probabilities of a categorical fit at the
+ * (uncentred) predictors x_new: S x K, row-major. group and more_groups
+ * as in bayes_glm_mean: a fitted group's effects, or -1 for a new group
+ * (its effects drawn from the fitted distribution, one draw per category's
+ * copy of the term).
+ *
+ * Wraps bayes.bayes_glm_probs. Defaults in Odin: group = -1.
+ */
+WOTAN_API wotan_status wotan_bayes_bayes_glm_probs(
+    wotan_bayes_bayes_glm *fit,
+    const double *x_new,
+    int64_t x_new_len,
+    int64_t group,
+    const int64_t *more_groups,
+    int64_t more_groups_len,
+    wotan_array_f64 **out_result);
+
+/*
+ * The average over the rows of the derivative of the prediction by
+ * predictor column (0 .. p-1), by central differences with step
+ * options.step (0: 1e-4 sd of the column). On the link scale, without
+ * varying slopes of the column, this is its coefficient. ok = false for a
+ * column out of range or a step not positive, else as
+ * bayes_glm_avg_prediction.
+ *
+ * Wraps bayes.bayes_glm_avg_slope. options NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_bayes_bayes_glm_avg_slope(
+    wotan_bayes_bayes_glm *fit,
+    int64_t column,
+    const wotan_bayes_glm_effect_options *options,
+    wotan_bayes_glm_effect **out_e);
+
+/*
+ * bayes_glm_avg_prediction with the rows' predictors replaced by the rows of
+ * x: len(rows) x p row-major, for the rows of options.rows (nil: all n rows
+ * of the fit), such as a counterfactual design of stats.model_matrix_new
+ * with a variable set for every row (an interaction then changes with it).
+ * Each row keeps its group-level effects, smooth terms, offset and
+ * predictors of σ and π. ok = false for x of the wrong size or values not
+ * finite, else as bayes_glm_avg_prediction.
+ *
+ * Wraps bayes.bayes_glm_avg_prediction_at. options NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_bayes_bayes_glm_avg_prediction_at(
+    wotan_bayes_bayes_glm *fit,
+    const double *x,
+    int64_t x_len,
+    const wotan_bayes_glm_effect_options *options,
+    wotan_bayes_glm_effect **out_e);
+
+/*
+ * bayes_glm_avg_comparison between two designs: the average with x_to minus
+ * (ratio: over) the average with x_from, each len(rows) x p as in
+ * bayes_glm_avg_prediction_at
+ *
+ * Wraps bayes.bayes_glm_avg_comparison_at. options NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_bayes_bayes_glm_avg_comparison_at(
+    wotan_bayes_bayes_glm *fit,
+    const double *x_from,
+    int64_t x_from_len,
+    const double *x_to,
+    int64_t x_to_len,
+    const wotan_bayes_glm_effect_options *options,
+    wotan_bayes_glm_effect **out_e);
+
+/*
+ * bayes_glm_avg_slope between two designs that differ by a variable's step
+ * h (x_lo at its value - h/2, x_hi at + h/2, e.g. two model_matrix_new with
+ * shifts): (average at x_hi - average at x_lo) / h. ok = false for h not
+ * positive, else as bayes_glm_avg_comparison_at.
+ *
+ * Wraps bayes.bayes_glm_avg_slope_at. options NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_bayes_bayes_glm_avg_slope_at(
+    wotan_bayes_bayes_glm *fit,
+    const double *x_lo,
+    int64_t x_lo_len,
+    const double *x_hi,
+    int64_t x_hi_len,
+    double h,
+    const wotan_bayes_glm_effect_options *options,
+    wotan_bayes_glm_effect **out_e);
+
+/*
+ * Draws of a smooth term's function at the points x_grid: S x len(x_grid),
+ * row-major, for the fit's draws. Spline: the linear part plus the
+ * penalized part (mean 0 over the data rows; straight beyond the range of
+ * x); Gp: f(x), NaN outside the basis's domain. Allocated; delete it.
+ *
+ * Wraps bayes.bayes_glm_smooth.
+ */
+WOTAN_API wotan_status wotan_bayes_bayes_glm_smooth(
+    wotan_bayes_bayes_glm *fit,
+    int64_t term,
+    const double *x_grid,
+    int64_t x_grid_len,
+    wotan_array_f64 **out_result);
+
+/*
+ * The log marginal likelihood log p(y | θ) of a regression model at the log
+ * hyperparameters th (gp_param_names order), with its gradient by th when
+ * grad is not nil. With a mean basis it is the REML likelihood (β
+ * integrated out under a flat prior). For VFE it is Titsias' lower bound,
+ * for FITC the likelihood of the FITC model (gp_sparse.odin); grad_inducing
+ * (M x d) then receives the gradient by the inducing inputs. -Inf when K is
+ * not positive definite; NaN for invalid input (grad_inducing for an exact
+ * model, or of the wrong size).
+ *
+ * Wraps bayes.gp_log_likelihood.
+ */
+WOTAN_API wotan_status wotan_bayes_gp_log_likelihood(
+    wotan_bayes_gp_model *m,
+    const double *th,
+    int64_t th_len,
+    double *grad,
+    int64_t grad_len,
+    const double *grad_inducing,
+    int64_t grad_inducing_len,
+    double *out_result);
+
+/*
+ * The predictive distribution at fixed hyperparameters th (Rasmussen and
+ * Williams 2.25-2.26 and 2.42; for classification 3.21-3.24). full_cov: the
+ * whole covariance of f at the k inputs. ok = false for invalid input.
+ *
+ * Wraps bayes.gp_predict. Defaults in Odin: full_cov = 0.
+ */
+WOTAN_API wotan_status wotan_bayes_gp_predict(
+    wotan_bayes_gp_model *m,
+    const double *th,
+    int64_t th_len,
+    const double *xs,
+    int64_t xs_len,
+    const double *basis_new,
+    int64_t basis_new_len,
+    int32_t full_cov,
+    wotan_bayes_gp_prediction **out_p);
+
+/*
+ * The Laplace approximation of log p(y | θ) of a classification model and
+ * its gradient by the log hyperparameters (sklearn's
+ * GaussianProcessClassifier.log_marginal_likelihood). NaN for invalid input.
+ *
+ * Wraps bayes.gp_classify_log_likelihood.
+ */
+WOTAN_API wotan_status wotan_bayes_gp_classify_log_likelihood(
+    wotan_bayes_gp_model *m,
+    const double *th,
+    int64_t th_len,
+    double *grad,
+    int64_t grad_len,
+    double *out_result);
+
+/*
+ * Type-II maximum likelihood (empirical Bayes): the log hyperparameters
+ * maximizing the (Laplace) marginal likelihood, from init (nil: the priors'
+ * medians, noise at sd(y) / 4); with map = true the posterior mode of the
+ * log hyperparameters (gp_log_density) instead. Returns them in th (temp
+ * unless allocator is given) with the log likelihood at the optimum. A
+ * sparse model built with optimize_inducing moves its inducing inputs
+ * (m.inducing) to the optimum too.
+ *
+ * Wraps bayes.gp_fit_ml. Defaults in Odin: map_ = 0.
+ */
+WOTAN_API wotan_status wotan_bayes_gp_fit_ml(
+    wotan_bayes_gp_model *m,
+    const double *init,
+    int64_t init_len,
+    int32_t map_,
+    wotan_array_f64 **out_th,
+    double *out_loglik);
+
+/*
+ * Draws of f at the new inputs xs (k x d) from the posterior: for each
+ * posterior draw of the hyperparameters, one joint draw of f(xs) given them
+ * (S x k), for classification of P(y* = 1) given them instead. basis_new as
+ * gp_predict. Uses context.random_generator; chains in parallel with their
+ * own generators, so the draws do not depend on the number of threads. nil
+ * for invalid input.
+ *
+ * Wraps bayes.gp_predict_draws.
+ */
+WOTAN_API wotan_status wotan_bayes_gp_predict_draws(
+    wotan_bayes_gp_fit *fit,
+    const double *xs,
+    int64_t xs_len,
+    const double *basis_new,
+    int64_t basis_new_len,
+    wotan_array_f64 **out_result);
+
+/*
+ * The posterior from the n x k design x (row-major) and y (n = len(y)). The
+ * mean and scale come from a QR factorization of x stacked on the prior's
+ * Cholesky factor, so the reference prior is as accurate as least squares.
+ * ok = false (nothing allocated) for sizes that do not match, values that
+ * are not finite, an invalid prior (precision not symmetric positive
+ * semi-definite, alpha or beta not finite, beta < 0), a posterior precision
+ * that is singular (collinear columns not tied down by the prior) or
+ * αn, βn not positive.
+ *
+ * Wraps bayes.linear_posterior. prior NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_bayes_linear_posterior(
+    const double *x,
+    int64_t x_len,
+    const double *y,
+    int64_t y_len,
+    int64_t k,
+    const wotan_bayes_linear_prior *prior,
+    wotan_bayes_linear_posterior_result **out_post);
+
+/*
+ * The log marginal likelihood log p(y) = -n/2 log 2π + 1/2 log |Λ0| - 1/2
+ * log |Λn| + α0 log β0 - αn log βn + log Γ(αn) - log Γ(α0). NaN unless the
+ * prior is proper: precision positive definite, alpha > 0 and beta > 0 (the
+ * evidence of an improper prior is not defined). Bayes factors between
+ * models with different predictors need priors that are comparable across
+ * them; the g-priors of regression_bf and regression_bma handle that.
+ *
+ * Wraps bayes.linear_log_evidence. prior NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_bayes_linear_log_evidence(
+    const double *x,
+    int64_t x_len,
+    const double *y,
+    int64_t y_len,
+    int64_t k,
+    const wotan_bayes_linear_prior *prior,
+    double *out_result);
+
+/*
+ * the threshold of k̂ above which importance sampling is unreliable for S
+ * draws: min(1 - 1/log10(S), 0.7)
+ *
+ * Wraps bayes.pareto_k_threshold.
+ */
+WOTAN_API wotan_status wotan_bayes_pareto_k_threshold(int64_t s, double *out_result);
+
+/*
+ * PSIS leave-one-out cross-validation. r_eff: one relative efficiency per
+ * observation (nil = 1 each; see loo_relative_eff). ok = false for
+ * mismatched sizes, fewer than 2 draws, or a NaN or +Inf log likelihood.
+ *
+ * Wraps bayes.loo.
+ */
+WOTAN_API wotan_status wotan_bayes_loo(
+    const double *log_lik,
+    int64_t log_lik_len,
+    int64_t n_obs,
+    const double *r_eff,
+    int64_t r_eff_len,
+    wotan_bayes_loo_result **out_res);
+
+/*
+ * WAIC: elpd_i = log mean_s p(y_i | θ_s) - var_s log p(y_i | θ_s) (the
+ * variance with divisor S - 1). ok as for loo.
+ *
+ * Wraps bayes.waic.
+ */
+WOTAN_API wotan_status wotan_bayes_waic(
+    const double *log_lik,
+    int64_t log_lik_len,
+    int64_t n_obs,
+    wotan_bayes_loo_result **out_res);
+
+/*
+ * The difference of two models' elpd (a - b) and its standard error
+ * sqrt(n var(elpd_a,i - elpd_b,i)), from their pointwise values; ok = false
+ * unless both cover the same observations
+ *
+ * Wraps bayes.loo_compare.
+ */
+WOTAN_API wotan_status wotan_bayes_loo_compare(
+    wotan_bayes_loo_result *a,
+    wotan_bayes_loo_result *b,
+    double *out_diff,
+    double *out_se);
+
+/*
+ * The relative efficiency of each observation's likelihood draws, for loo:
+ * ess_mean of exp(log p(y_i | θ_s)) over the chains, divided by S. The
+ * draws are chains consecutive blocks of S / chains draws each (as in a
+ * Sample_Result). Delete the result; nil when the sizes do not fit.
+ *
+ * Wraps bayes.loo_relative_eff.
+ */
+WOTAN_API wotan_status wotan_bayes_loo_relative_eff(
+    const double *log_lik,
+    int64_t log_lik_len,
+    int64_t n_obs,
+    int64_t chains,
+    wotan_array_f64 **out_result);
+
+/*
+ * PSIS-LOO of a bayes_glm fit from fit.log_lik, with the relative
+ * efficiencies of its chains (loo_relative_eff). With moment_match,
+ * observations whose k̂ is above the threshold are moment matched
+ * (loo_moment_match with bayes_glm_loo_model). Free with loo_destroy.
+ *
+ * Wraps bayes.bayes_glm_loo. Defaults in Odin: moment_match = 0. mm NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_bayes_bayes_glm_loo(
+    wotan_bayes_bayes_glm *fit,
+    int32_t moment_match,
+    const wotan_bayes_loo_mm_options *mm,
+    wotan_bayes_loo_result **out_res);
+
+/*
+ * The meta-analysis of the estimates y with standard errors sigma. ok =
+ * false for empty or unequal inputs, values not finite, a σ_i ≤ 0, a prior
+ * parameter out of range (scale ≤ 0, df ≤ 0, mu_prior.sd < 0) or an
+ * improper posterior: a flat τ prior needs k ≥ 3 (k ≥ 2 with a normal μ
+ * prior), Jeffreys' k ≥ 2 (k ≥ 1).
+ *
+ * Wraps bayes.bayes_meta. Defaults in Odin: mu_prior = Mu_Prior{}.
+ */
+WOTAN_API wotan_status wotan_bayes_bayes_meta(
+    const double *y,
+    int64_t y_len,
+    const double *sigma,
+    int64_t sigma_len,
+    wotan_bayes_scale_prior_kind tau_prior_kind,
+    double tau_prior_scale,
+    double tau_prior_df,
+    double mu_prior_mean,
+    double mu_prior_sd,
+    wotan_bayes_bayes_meta_result **out_m);
+
+/*
+ * The posterior density of τ
+ *
+ * Wraps bayes.bayes_meta_tau_pdf.
+ */
+WOTAN_API wotan_status wotan_bayes_bayes_meta_tau_pdf(wotan_bayes_bayes_meta_result *m, double x, double *out_result);
+
+/*
+ * P(τ ≤ x | y)
+ *
+ * Wraps bayes.bayes_meta_tau_cdf.
+ */
+WOTAN_API wotan_status wotan_bayes_bayes_meta_tau_cdf(wotan_bayes_bayes_meta_result *m, double x, double *out_result);
+
+/*
+ * The quantile of τ at probability p (0 < p < 1)
+ *
+ * Wraps bayes.bayes_meta_tau_quantile.
+ */
+WOTAN_API wotan_status wotan_bayes_bayes_meta_tau_quantile(wotan_bayes_bayes_meta_result *m, double p, double *out_result);
+
+/*
+ * The posterior density of μ
+ *
+ * Wraps bayes.bayes_meta_mu_pdf.
+ */
+WOTAN_API wotan_status wotan_bayes_bayes_meta_mu_pdf(wotan_bayes_bayes_meta_result *m, double x, double *out_result);
+
+/* Wraps bayes.bayes_meta_mu_cdf. */
+WOTAN_API wotan_status wotan_bayes_bayes_meta_mu_cdf(wotan_bayes_bayes_meta_result *m, double x, double *out_result);
+
+/* Wraps bayes.bayes_meta_mu_quantile. */
+WOTAN_API wotan_status wotan_bayes_bayes_meta_mu_quantile(wotan_bayes_bayes_meta_result *m, double p, double *out_result);
+
+/*
+ * The posterior predictive distribution of a new study's effect θ_new
+ *
+ * Wraps bayes.bayes_meta_predictive_pdf.
+ */
+WOTAN_API wotan_status wotan_bayes_bayes_meta_predictive_pdf(wotan_bayes_bayes_meta_result *m, double x, double *out_result);
+
+/* Wraps bayes.bayes_meta_predictive_cdf. */
+WOTAN_API wotan_status wotan_bayes_bayes_meta_predictive_cdf(wotan_bayes_bayes_meta_result *m, double x, double *out_result);
+
+/* Wraps bayes.bayes_meta_predictive_quantile. */
+WOTAN_API wotan_status wotan_bayes_bayes_meta_predictive_quantile(wotan_bayes_bayes_meta_result *m, double p, double *out_result);
+
+/*
+ * The posterior of study i's effect θ_i, shrunk toward μ
+ *
+ * Wraps bayes.bayes_meta_theta_pdf.
+ */
+WOTAN_API wotan_status wotan_bayes_bayes_meta_theta_pdf(
+    wotan_bayes_bayes_meta_result *m,
+    int64_t i,
+    double x,
+    double *out_result);
+
+/* Wraps bayes.bayes_meta_theta_cdf. */
+WOTAN_API wotan_status wotan_bayes_bayes_meta_theta_cdf(
+    wotan_bayes_bayes_meta_result *m,
+    int64_t i,
+    double x,
+    double *out_result);
+
+/* Wraps bayes.bayes_meta_theta_quantile. */
+WOTAN_API wotan_status wotan_bayes_bayes_meta_theta_quantile(
+    wotan_bayes_bayes_meta_result *m,
+    int64_t i,
+    double p,
+    double *out_result);
+
+/*
+ * The mixture density of every draw at the rows of points (m x dim):
+ * Σ_k w_k N(x | μ_k, Σ_k), plus rest_weight times the prior predictive
+ * density for a Dirichlet process. ok = false for points of the wrong size.
+ *
+ * Wraps bayes.mixture_density. Defaults in Odin: prob = 0.9.
+ */
+WOTAN_API wotan_status wotan_bayes_mixture_density(
+    wotan_bayes_mixture_result *r,
+    const double *points,
+    int64_t points_len,
+    double prob,
+    wotan_bayes_mixture_density_result **out_d);
+
+/*
+ * The mixture density of every draw at the rows of points (m x dim): an
+ * S x m block, draw s at [s*m:]. ok = false for points of the wrong size.
+ *
+ * Wraps bayes.mixture_density_draws.
+ */
+WOTAN_API wotan_status wotan_bayes_mixture_density_draws(
+    wotan_bayes_mixture_result *r,
+    const double *points,
+    int64_t points_len,
+    wotan_array_f64 **out_dens);
+
+/*
+ * Relabels the components of a finite mixture's draws (label switching) by
+ * Stephens' (2000) algorithm: it alternates between the mean classification
+ * probabilities Q_ik over draws and, for every draw, the permutation of its
+ * components that minimizes the Kullback-Leibler divergence of its
+ * classification probabilities p_ik = w_k N(x_i | θ_k) / Σ_j w_j N(x_i | θ_j)
+ * from Q (a linear assignment problem), until no permutation changes. The
+ * draws are permuted in place. Returns the number of passes; ok = false for
+ * a Dirichlet process result.
+ *
+ * Wraps bayes.mixture_relabel. Defaults in Odin: max_iter = 100.
+ */
+WOTAN_API wotan_status wotan_bayes_mixture_relabel(
+    wotan_bayes_mixture_result *r,
+    int64_t max_iter,
+    int64_t *out_iterations);
+
+/*
+ * The posterior mean of every point's classification probabilities
+ * P(z_i = k | x, θ) over the draws of a finite mixture (n x K); meaningful
+ * after mixture_relabel.
+ *
+ * Wraps bayes.mixture_classify.
+ */
+WOTAN_API wotan_status wotan_bayes_mixture_classify(wotan_bayes_mixture_result *r, wotan_array_f64 **out_probs);
+
+/*
+ * Random folds 1 .. k for n observations, as loo's kfold_split_random:
+ * fold sizes differ by at most one. Values 0 .. k-1. Allocated; nil for
+ * k < 2 or k > n.
+ *
+ * Wraps bayes.kfold_split.
+ */
+WOTAN_API wotan_status wotan_bayes_kfold_split(int64_t n, int64_t k, wotan_array_i64 **out_result);
+
+/*
+ * Random folds 0 .. k-1 that keep every group (values 0 .. G-1) together,
+ * with the groups spread evenly over the folds, as loo's
+ * kfold_split_grouped. Allocated; nil for k < 2, more folds than groups or
+ * a negative group.
+ *
+ * Wraps bayes.kfold_split_grouped.
+ */
+WOTAN_API wotan_status wotan_bayes_kfold_split_grouped(
+    const int64_t *groups,
+    int64_t groups_len,
+    int64_t k,
+    wotan_array_i64 **out_result);
+
+/*
+ * The log likelihood alone (every row's density of its observed responses,
+ * given the group-level effects), at the model's parameters x
+ *
+ * Wraps bayes.bayes_mvreg_log_likelihood.
+ */
+WOTAN_API wotan_status wotan_bayes_bayes_mvreg_log_likelihood(
+    wotan_bayes_bayes_mvreg_model *m,
+    const double *x,
+    int64_t x_len,
+    double *out_result);
+
+/*
+ * Draws of the missing responses (the NaN of y) from their distribution
+ * given the row's observed responses and each posterior draw (the
+ * conditional normal, or the conditional multivariate t with ν + m_O
+ * degrees of freedom). cells lists them as row * r + response, in order;
+ * draws is S x len(cells). Rows without a missing value add nothing.
+ *
+ * Wraps bayes.bayes_mvreg_impute.
+ */
+WOTAN_API wotan_status wotan_bayes_bayes_mvreg_impute(
+    wotan_bayes_bayes_mvreg *fit,
+    wotan_array_f64 **out_draws,
+    wotan_array_i64 **out_cells);
+
+/*
+ * The natural draws of fit (Bayes_Mvreg.draws) in a DataFrame with chain
+ * and draw columns, named by bayes_mvreg_param_names. Free it with
+ * core.destroy_dataframe.
+ *
+ * Wraps bayes.bayes_mvreg_draws_frame. Defaults in Odin: design = nil.
+ */
+WOTAN_API wotan_status wotan_bayes_bayes_mvreg_draws_frame(
+    wotan_bayes_bayes_mvreg *fit,
+    wotan_bayes_mvreg_design *design,
+    wotan_core_dataframe **out_result);
+
+/*
+ * The cumulative Jensen-Shannon distance between the draws x with equal
+ * weights and the same draws with weights (≥ 0, any sum), in [0, 1], as
+ * priorsense's cjs_dist(x, x, NULL, weights) and ArviZ's _cjs_dist: the
+ * larger of the distances of x and of -x (the measure is not symmetric in
+ * the direction of the axis). 0 for weights proportional to equal ones or
+ * constant x; NaN for slices of different lengths, fewer than 2 draws or
+ * invalid weights.
+ *
+ * Wraps bayes.cjs_distance.
+ */
+WOTAN_API wotan_status wotan_bayes_cjs_distance(
+    const double *x,
+    int64_t x_len,
+    const double *weights,
+    int64_t weights_len,
+    double *out_result);
+
+/*
+ * The normalized importance weights (Σ = 1) that power-scale a component by
+ * alpha: Pareto-smoothed exp((alpha - 1) log_component), with the Pareto k̂
+ * of the smoothing. log_component holds the log prior or the log likelihood
+ * at each draw. ok = false for fewer than 2 draws, alpha ≤ 0 or non-finite
+ * values. Delete the weights.
+ *
+ * Wraps bayes.powerscale_weights.
+ */
+WOTAN_API wotan_status wotan_bayes_powerscale_weights(
+    const double *log_component,
+    int64_t log_component_len,
+    double alpha,
+    wotan_array_f64 **out_weights,
+    double *out_k_hat);
+
+/*
+ * Prior and likelihood sensitivity of every coordinate of the draws (S x dim,
+ * row-major: Sample_Result.samples or Bayes_Glm.draws), given the log prior
+ * at each draw (S values) and the log likelihood (S values, or S x n
+ * pointwise values summed per draw). Either may be nil to skip it. The log
+ * prior is the density of the parameters as the model states it, without
+ * Jacobians of transformations (bayes_glm_log_prior for bayes_glm). ok =
+ * false for no draws, sizes that do not fit, non-finite values or alphas
+ * that do not satisfy 0 < lower < 1 < upper.
+ *
+ * Wraps bayes.powerscale_sensitivity. options NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_bayes_powerscale_sensitivity(
+    const double *draws,
+    int64_t draws_len,
+    int64_t dim,
+    const double *log_prior,
+    int64_t log_prior_len,
+    const double *log_lik,
+    int64_t log_lik_len,
+    const wotan_bayes_powerscale_options *options,
+    wotan_bayes_powerscale_sensitivity_result **out_res);
+
+/*
+ * The power-scaled posteriors for alphas from lower_alpha (0 < lower < 1;
+ * 0 = 0.8, priorsense's default) to 1 / lower_alpha, as priorsense's
+ * powerscale_sequence: steps (0 = 4) values equally spaced from lower_alpha
+ * towards 1, 1 itself, and their reciprocals. Inputs as for
+ * powerscale_sensitivity. ok = false for invalid input. Free with
+ * powerscale_sequence_destroy.
+ *
+ * Wraps bayes.powerscale_sequence. Defaults in Odin: lower_alpha = 0.0, steps = 0.
+ */
+WOTAN_API wotan_status wotan_bayes_powerscale_sequence(
+    const double *draws,
+    int64_t draws_len,
+    int64_t dim,
+    const double *log_prior,
+    int64_t log_prior_len,
+    const double *log_lik,
+    int64_t log_lik_len,
+    double lower_alpha,
+    int64_t steps,
+    wotan_bayes_powerscale_sequence_result **out_res);
+
+/*
+ * The log prior of every draw of a bayes_glm fit (bayes_glm_log_prior at
+ * each sampled draw), for powerscale_sensitivity with fit.draws, fit.q and
+ * fit.log_lik. Delete it.
+ *
+ * Wraps bayes.bayes_glm_log_priors.
+ */
+WOTAN_API wotan_status wotan_bayes_bayes_glm_log_priors(wotan_bayes_bayes_glm *fit, wotan_array_f64 **out_result);
+
+/*
+ * powerscale_sensitivity of every natural parameter of a bayes_glm fit (in
+ * the order of fit.summary). With moment_match, weightings whose k̂ is above
+ * the threshold are moment matched (powerscale_sensitivity_model with
+ * bayes_glm_powerscale_model); the model's functions then run in parallel
+ * over the draws.
+ *
+ * Wraps bayes.bayes_glm_powerscale. Defaults in Odin: moment_match = 0. options NULL = defaults; mm NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_bayes_bayes_glm_powerscale(
+    wotan_bayes_bayes_glm *fit,
+    const wotan_bayes_powerscale_options *options,
+    int32_t moment_match,
+    const wotan_bayes_powerscale_mm_options *mm,
+    wotan_bayes_powerscale_sensitivity_result **out_res);
+
+/*
+ * The cumulative Jensen-Shannon distance between the draws x with equal
+ * weights and the draws y with weights y_weights (≥ 0, any sum; nil =
+ * equal), as priorsense's cjs_dist(x, y, NULL, y_weights): the empirical
+ * distribution functions on the merged grid of x and y, the larger of the
+ * distances of the draws and of their negatives. cjs_distance(x, w) is
+ * cjs_distance_between(x, x, w). NaN for fewer than 2 draws on either side,
+ * weights of the wrong length, invalid weights or non-finite draws.
+ *
+ * Wraps bayes.cjs_distance_between.
+ */
+WOTAN_API wotan_status wotan_bayes_cjs_distance_between(
+    const double *x,
+    int64_t x_len,
+    const double *y,
+    int64_t y_len,
+    const double *y_weights,
+    int64_t y_weights_len,
+    double *out_result);
+
+/*
+ * Draws from the posterior predictive distribution at the m x p row-major
+ * predictors x_new: one new observation per row and posterior draw, S x m,
+ * row-major. ok = false for sizes that do not match (zi_x is needed for a
+ * model with predictors of π, aux_x for one with predictors of the
+ * auxiliary parameter, smooth_x for one with smooth terms), values
+ * not finite, trials below 1 or a Gp smooth term's covariate outside its
+ * domain. Allocated; delete y_rep.
+ *
+ * Wraps bayes.bayes_glm_predict. Defaults in Odin: new_ = Glm_New_Data{}.
+ */
+WOTAN_API wotan_status wotan_bayes_bayes_glm_predict(
+    wotan_bayes_bayes_glm *fit,
+    const double *x_new,
+    int64_t x_new_len,
+    wotan_bayes_glm_new_data *new_,
+    wotan_array_f64 **out_y_rep);
+
+/*
+ * Replicated data sets at the observed predictors, groups, trials and
+ * offsets: S x n, row-major, for ppc_stat and loo_pit. Allocated; delete
+ * it.
+ *
+ * Wraps bayes.bayes_glm_replicate.
+ */
+WOTAN_API wotan_status wotan_bayes_bayes_glm_replicate(wotan_bayes_bayes_glm *fit, wotan_array_f64 **out_result);
+
+/*
+ * The leave-one-out probability integral transform: for every observation,
+ * P(y_rep_i ≤ y_i) under its leave-one-out predictive distribution, from
+ * the replicated data y_rep and the pointwise log likelihood log_lik (both
+ * S x n, the same draws) with PSIS weights, as ArviZ's loo_pit. For
+ * discrete data (discrete = true) the transform is randomized, P(y_rep_i <
+ * y_i) + U P(y_rep_i = y_i) with U uniform on (0, 1), so that it is
+ * uniform for a calibrated model. r_eff as in loo. ok = false for sizes
+ * that do not match or a NaN or +Inf log likelihood. Allocated; delete it.
+ *
+ * Wraps bayes.loo_pit. Defaults in Odin: discrete = 0.
+ */
+WOTAN_API wotan_status wotan_bayes_loo_pit(
+    const double *y,
+    int64_t y_len,
+    const double *y_rep,
+    int64_t y_rep_len,
+    const double *log_lik,
+    int64_t log_lik_len,
+    const double *r_eff,
+    int64_t r_eff_len,
+    int32_t discrete,
+    wotan_array_f64 **out_pit);
+
+/*
+ * E-BFMI per chain from the energies of a NUTS result (nil otherwise, or
+ * with fewer than 3 draws per chain). Allocated; delete it.
+ *
+ * Wraps bayes.e_bfmi.
+ */
+WOTAN_API wotan_status wotan_bayes_e_bfmi(wotan_bayes_sample_result *r, wotan_array_f64 **out_result);
+
+/*
+ * The warnings of a NUTS result (for other samplers only the divergences,
+ * which are 0, and ok)
+ *
+ * Wraps bayes.sampler_diagnostics.
+ */
+WOTAN_API wotan_status wotan_bayes_sampler_diagnostics(
+    wotan_bayes_sample_result *r,
+    wotan_bayes_sampler_diagnostics_result *out_result);
+
+/*
+ * The summary of draws; ok = false for fewer than 2 draws, a NaN, or prob
+ * outside (0, 1) or too large for the number of draws.
+ *
+ * Wraps bayes.summarize_draws. Defaults in Odin: prob = 0.95.
+ */
+WOTAN_API wotan_status wotan_bayes_summarize_draws(
+    const double *draws,
+    int64_t draws_len,
+    double prob,
+    wotan_bayes_draws_summary *out_s);
+
+/*
+ * The highest-density interval of draws, as ArviZ's hdi: of the intervals
+ * between sorted draws x[i] and x[i + floor(prob n)], the narrowest (the
+ * first of equal ones). ok = false for no draws, a NaN, prob outside
+ * (0, 1), or floor(prob n) = n.
+ *
+ * Wraps bayes.hdi_draws. Defaults in Odin: prob = 0.95.
+ */
+WOTAN_API wotan_status wotan_bayes_hdi_draws(
+    const double *draws,
+    int64_t draws_len,
+    double prob,
+    double *out_lower,
+    double *out_upper);
+
+/*
+ * The index of the first value of the parameter named name, or -1
+ *
+ * Wraps bayes.param_value_index.
+ */
+WOTAN_API wotan_status wotan_bayes_param_value_index(wotan_bayes_param_layout *l, const char *name, int64_t *out_result);
+
+/*
+ * The constrained values (layout.n_values) at the sampler's x
+ * (layout.dim), and the log Jacobian to add to the log density
+ *
+ * Wraps bayes.params_constrain.
+ */
+WOTAN_API wotan_status wotan_bayes_params_constrain(
+    wotan_bayes_param_layout *l,
+    const double *x,
+    int64_t x_len,
+    const double *values,
+    int64_t values_len,
+    double *out_log_jacobian);
+
+/*
+ * The draws of the constrained values: a Sample_Result with dim =
+ * layout.n_values and the chains and draws of r (only samples is set; free
+ * it with sample_result_destroy), ready for sample_summary
+ *
+ * Wraps bayes.params_draws.
+ */
+WOTAN_API wotan_status wotan_bayes_params_draws(
+    wotan_bayes_param_layout *l,
+    wotan_bayes_sample_result *r,
+    wotan_bayes_sample_result **out_result);
+
+/*
+ * The approximation at x with log-density gradient grad, from J pairs
+ * s, y (pair i at [i*dim:(i+1)*dim], oldest first) and the diagonal alpha.
+ * ok = false when H is not positive definite or a slice has the wrong
+ * length.
+ *
+ * Wraps bayes.lbfgs_normal.
+ */
+WOTAN_API wotan_status wotan_bayes_lbfgs_normal(
+    const double *x,
+    int64_t x_len,
+    double *grad,
+    int64_t grad_len,
+    const double *s,
+    int64_t s_len,
+    const double *y,
+    int64_t y_len,
+    const double *alpha,
+    int64_t alpha_len,
+    wotan_bayes_lbfgs_normal_result **out_a);
+
+/*
+ * A draw out = mean + F u from standard normal u (len dim), with F Fᵀ = H;
+ * returns the log density of the approximation at out.
+ *
+ * Wraps bayes.lbfgs_normal_draw.
+ */
+WOTAN_API wotan_status wotan_bayes_lbfgs_normal_draw(
+    wotan_bayes_lbfgs_normal_result *a,
+    const double *u,
+    int64_t u_len,
+    double *out,
+    int64_t out_len,
+    double *out_log_q);
+
+/*
+ * Gilbert and Lemaréchal's (1989) update of the diagonal inverse Hessian
+ * estimate alpha by a step s with gradient change y (of the negative log
+ * density), as Pathfinder: alpha_j ← yᵀs / (yᵀAy / alpha_j + y_j² -
+ * yᵀAy (s_j / alpha_j)² / sᵀA⁻¹s). Only when the pair passes the curvature
+ * test yᵀs > 0, yᵀy / yᵀs ≤ 1e12 (returns whether it did); alpha is kept
+ * if an updated entry would not be positive.
+ *
+ * Wraps bayes.lbfgs_diagonal_update.
+ */
+WOTAN_API wotan_status wotan_bayes_lbfgs_diagonal_update(
+    const double *alpha,
+    int64_t alpha_len,
+    const double *s,
+    int64_t s_len,
+    const double *y,
+    int64_t y_len,
+    int32_t *out_result);
 
 /* ---- finance (generated from the package's procedures) ---- */
 
@@ -15360,6 +18249,80 @@ WOTAN_API wotan_status wotan_stats_zero_count_predict(
     int64_t zero_offset_len,
     wotan_array_f64 **out_mean,
     wotan_array_f64 **out_zero_prob);
+
+/* ---- bayes ---- */
+
+/*
+ * The log density (up to a constant) at x[0 .. dim-1]. With has_gradient
+ * set, write the gradient into grad when grad is not NULL; grad is NULL when
+ * only the value is needed. It is called from several threads at once (one
+ * per chain) unless serial is set.
+ */
+typedef double (*wotan_bayes_log_density)(const double *x, double *grad, int64_t dim, void *user);
+
+typedef struct wotan_bayes_sample_options {
+    int64_t struct_size;
+    wotan_bayes_sampler sampler; /* NUTS (default), Metropolis, Slice, Variational */
+    int32_t chains; /* 0 = 4 */
+    int32_t warmup; /* 0 = 1000, -1 = none */
+    int32_t draws; /* 0 = 1000 */
+    int32_t has_gradient; /* the log density fills grad; otherwise central differences */
+    int32_t serial; /* run the chains one after another on the calling thread */
+    uint64_t seed; /* 0 = a random seed */
+    double init_radius; /* random starts uniform in (-r, r); 0 = 2 */
+    const double *init; /* NULL, or the start of every chain (dim values) */
+} wotan_bayes_sample_options;
+
+/* Sets the options to their defaults (zero) and struct_size. */
+WOTAN_API void wotan_bayes_sample_options_init(wotan_bayes_sample_options *out);
+
+/*
+ * Draws from the distribution with log density f over dim coordinates; user
+ * is passed to f. options NULL = defaults. Free the result with
+ * wotan_bayes_sample_result_free.
+ */
+WOTAN_API wotan_status wotan_bayes_sample(
+    wotan_bayes_log_density f,
+    void *user,
+    int64_t dim,
+    const wotan_bayes_sample_options *options,
+    wotan_bayes_sample_result **out);
+
+/* The summary and diagnostics of coordinate j over all chains; prob 0 = 0.95. */
+WOTAN_API wotan_status wotan_bayes_sample_summary(
+    wotan_bayes_sample_result *h,
+    int64_t j,
+    double prob,
+    wotan_bayes_chain_summary *out);
+
+typedef struct wotan_bayes_glm_options {
+    int64_t struct_size;
+    int32_t chains; /* 0 = 4 */
+    int32_t warmup; /* 0 = 1000, -1 = none */
+    int32_t draws; /* 0 = 1000 */
+    int32_t serial; /* run the chains one after another on the calling thread */
+    uint64_t seed; /* 0 = a random seed */
+    const double *trials; /* binomial: n trials per row, or NULL (y in {0, 1}) */
+    const double *offset; /* n values added to the linear predictor, or NULL */
+    const int64_t *groups; /* n group indices 0 .. G-1 for a varying intercept, or NULL */
+} wotan_bayes_glm_options;
+
+/* Sets the options to their defaults (zero) and struct_size. */
+WOTAN_API void wotan_bayes_glm_options_init(wotan_bayes_glm_options *out);
+
+/*
+ * A Bayesian GLM sampled by NUTS with wotan's default priors. x: n x p
+ * predictors, row-major, without an intercept column; y: n values. options
+ * NULL = defaults. Free the fit with wotan_bayes_bayes_glm_free.
+ */
+WOTAN_API wotan_status wotan_bayes_glm(
+    const double *x,
+    const double *y,
+    int64_t n,
+    int64_t p,
+    wotan_bayes_glm_family family,
+    const wotan_bayes_glm_options *options,
+    wotan_bayes_bayes_glm **out);
 
 /* ---- importer ---- */
 

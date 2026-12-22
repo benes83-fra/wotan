@@ -51,12 +51,17 @@ Ty :: struct {
 	m:    int, // [N][M]: the columns
 }
 
+// names C or C++ reserve, given a trailing _
 C_KEYWORDS := []string {
 	"auto", "char", "const", "default", "do", "double", "extern", "float", "goto",
 	"int", "long", "register", "restrict", "short", "signed", "sizeof", "static",
 	"switch", "typedef", "union", "unsigned", "void", "volatile", "while", "case",
 	"break", "continue", "else", "enum", "for", "if", "return", "struct", "inline",
 	"true", "false", "bool",
+	// C++, for the header compiled as C++
+	"new", "delete", "class", "this", "template", "typename", "namespace", "using",
+	"public", "private", "protected", "virtual", "friend", "operator", "explicit",
+	"mutable", "try", "catch", "throw", "export", "and", "or", "not", "xor",
 }
 
 _cname :: proc(name: string) -> string {

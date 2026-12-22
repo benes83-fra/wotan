@@ -31,7 +31,7 @@ Wrapped_Package :: struct {
 	name:   string, // the directory under wotan/
 	prefix: string, // of the C names: wotan_<prefix>_...
 }
-PACKAGES := []Wrapped_Package{{"stats", "stats"}, {"finance", "finance"}, {"analytics", "analytics"}}
+PACKAGES := []Wrapped_Package{{"stats", "stats"}, {"finance", "finance"}, {"analytics", "analytics"}, {"bayes", "bayes"}}
 
 // Procedures left out although their signature has a C form
 EXCLUDE := []string{}
@@ -81,6 +81,11 @@ PRECHECKS := []Precheck {
 	{"finance.mc_compute_lookback_max", "_path_bad(len(a_S_paths), path, n_steps)", "path is not a row of S_paths (rows of n_steps + 1 prices)"},
 	{"finance.mc_compute_lookback_min", "_path_bad(len(a_S_paths), path, n_steps)", "path is not a row of S_paths (rows of n_steps + 1 prices)"},
 	{"analytics.ewm_cov_matrix", "!_numeric_columns(df, a_cols) || !(alpha > 0 && alpha <= 1)", "cols must name Int or Float columns of df, 0 < alpha <= 1"},
+	{"bayes.draws_frame", "len(a_names) != 0 && len(a_names) != r.value.dim", "names needs one name per coordinate"},
+	{"bayes.lkj_cholesky_log_density", "_square_bad(len(a_L), d) || (len(a_dL) != 0 && _square_bad(len(a_dL), d))", "L (and dL) need d x d values"},
+	{"bayes.bayes_glm_mean", "_glm_new_bad(&fit.value, len(a_x_new), len(a_zi_new), len(a_smooth_new), len(a_aux_new))", "not for categorical fits; x_new, zi_new, smooth_new and aux_new need one value per predictor (or smooth term)"},
+	{"bayes.bayes_glm_probs", "fit.value.model.family != .Categorical || len(a_x_new) != fit.value.model.p", "needs a categorical fit and one value of x_new per predictor"},
+	{"bayes.bayes_glm_smooth", "term < 0 || term >= i64(len(fit.value.smooths))", "no such smooth term"},
 }
 
 Report :: struct {
@@ -481,7 +486,17 @@ _header :: proc(dir: string, overrides: map[string]string) -> (header: string, o
 	p := parser.default_parser({.Optional_Semicolons})
 	if !parser.parse_package(pkg, &p) {return "", false}
 	h: Header_State
+	// C needs a type declared before its use: the library (capi.odin), the
+	// DataFrame (core.odin) the generated files use, the generated files, then
+	// the other hand-written files, which may use generated types
 	files := _sorted_files(pkg, "capi.odin")
+	slice.stable_sort_by(files[1:], proc(a, b: ^ast.File) -> bool {
+		rank :: proc(f: ^ast.File) -> int {
+			base := filepath.base(f.fullpath)
+			return 0 if base == "core.odin" else 1 if strings.has_prefix(base, "gen_") else 2
+		}
+		return rank(a) < rank(b)
+	})
 	// the types, first pass
 	for f in files {
 		for d in f.decls {
@@ -551,6 +566,12 @@ _header :: proc(dir: string, overrides: map[string]string) -> (header: string, o
 		section := strings.trim_suffix(strings.trim_prefix(base, "gen_"), ".odin")
 		if base == "capi.odin" {section = "library"}
 		generated := strings.has_prefix(base, "gen_")
+		public := false // a file of private helpers gets no section
+		for d in f.decls {
+			vd, vok := d.derived_stmt.(^ast.Value_Decl)
+			if vok && len(vd.names) == 1 && !_is_private(vd, _name_of(vd.names[0])) {public = true}
+		}
+		if !public {continue}
 		fmt.sbprintf(&b, "\n/* ---- %s%s ---- */\n", section, " (generated from the package's procedures)" if generated else "")
 		for d in f.decls {
 			vd, vok := d.derived_stmt.(^ast.Value_Decl)

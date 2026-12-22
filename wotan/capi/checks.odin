@@ -4,6 +4,7 @@ package capi
 // would panic, assert or index out of bounds on bad input (see PRECHECKS in
 // tools/capi_gen). Each returns true when the input must be rejected.
 
+import bay "../bayes"
 import fin "../finance"
 
 // does every name in cols name an Int or Float column of h?
@@ -68,4 +69,18 @@ _lv_bad :: proc "contextless" (lv: fin.LocalVolSurface) -> bool {
 @(private)
 _path_bad :: proc "contextless" (n: int, path, n_steps: i64) -> bool {
 	return path < 0 || n_steps < 0 || (path + 1) * (n_steps + 1) > i64(n)
+}
+
+// fewer than d x d values, or d < 0 (no overflow for any d)
+@(private)
+_square_bad :: proc(n: int, d: i64) -> bool {
+	return d < 0 || (d > 0 && i64(n) / d < d)
+}
+
+// new data for bayes_glm_mean: not categorical, and one value per predictor
+// of the mean, of π, of the auxiliary parameter and per smooth term
+@(private)
+_glm_new_bad :: proc(f: ^bay.Bayes_Glm, n_x, n_zi, n_smooth, n_aux: int) -> bool {
+	m := &f.model
+	return m.family == .Categorical || n_x != m.p || n_zi != m.zi_p || n_aux != m.aux_p || n_smooth != len(f.smooths)
 }

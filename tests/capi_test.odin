@@ -145,7 +145,7 @@ capi_test :: proc(allocator: mem.Allocator) {
 		)
 		g: c.Finance_Greeks
 		sb := c.wotan_finance_compute_greeks(100, 95, 0.5, 0.03, 0.25, c.Finance_OptionType(2), 0, &g)
-		fit: ^c.Bayes_Glm_Fit
+		fit: ^c.Bayes_Bayes_Glm
 		y := []f64{0, 1}
 		sf := c.wotan_bayes_glm(&y[0], &y[0], 2, 1, c.Bayes_Glm_Family(99), nil, &fit)
 		expect(&passed, &total, sb == .Invalid_Argument && sf == .Invalid_Argument && fit == nil, "option type and family out of range")
@@ -172,7 +172,7 @@ capi_test :: proc(allocator: mem.Allocator) {
 		o.seed = 42
 		o.draws = 300
 		o.warmup = 300
-		fit: ^c.Bayes_Glm_Fit
+		fit: ^c.Bayes_Bayes_Glm
 		s := c.wotan_bayes_glm(&temp[0], &fail[0], 23, 1, .Binomial, &o, &fit)
 		state := rand.create(42)
 		ref: by.Bayes_Glm
@@ -188,21 +188,33 @@ capi_test :: proc(allocator: mem.Allocator) {
 		same := s == .Ok && ok
 		S, q, si: i64
 		if same {
-			c.wotan_bayes_glm_dims(fit, &S, &q, &si)
-			d := c.wotan_bayes_glm_draws(fit)
-			same = int(S * q) == len(ref.draws) && int(si) == ref.slope_index
+			n: i64
+			d := c.wotan_bayes_bayes_glm_get_draws(fit, &n)
+			q = c.wotan_bayes_bayes_glm_get_q(fit)
+			si = c.wotan_bayes_bayes_glm_get_slope_index(fit)
+			S = n / max(q, 1)
+			same = int(n) == len(ref.draws) && int(q) == ref.q && int(si) == ref.slope_index
 			for i in 0 ..< len(ref.draws) {if !same {break}; same = d[i] == ref.draws[i]}
-			p31: [1200]f64
 			x31 := 31.0
-			same &&= c.wotan_bayes_glm_mean(fit, &x31, 1, -1, &p31[0], 1200) == .Ok
+			arr: ^c.Array_F64
+			same &&= c.wotan_bayes_bayes_glm_mean(fit, &x31, 1, -1, nil, 0, nil, 0, nil, 0, nil, 0, &arr) == .Ok
 			want := by.bayes_glm_mean(ref, []f64{31})
 			defer delete(want)
-			for v, i in want {same &&= p31[i] == v}
+			m: i64
+			p31 := c.wotan_array_f64_data(arr, &m)
+			same &&= int(m) == len(want)
+			for v, i in want {if !same {break}; same = p31[i] == v}
+			c.wotan_array_f64_free(arr)
 			sm: c.Bayes_Chain_Summary
-			same &&= c.wotan_bayes_glm_summary(fit, si, &sm) == .Ok && sm.mean == ref.summary[si].draws.mean && sm.rhat == ref.summary[si].rhat
+			same &&= c.wotan_bayes_bayes_glm_get_summary(fit, si, &sm) == .Ok && sm.draws.mean == ref.summary[si].draws.mean && sm.rhat == ref.summary[si].rhat
+			// the asserts of bayes_glm_mean and bayes_glm_probs are input checks here
+			two := [2]f64{31, 40}
+			bad: ^c.Array_F64
+			same &&= c.wotan_bayes_bayes_glm_mean(fit, &two[0], 2, -1, nil, 0, nil, 0, nil, 0, nil, 0, &bad) == .Invalid_Argument && bad == nil
+			same &&= c.wotan_bayes_bayes_glm_probs(fit, &x31, 1, -1, nil, 0, &bad) == .Invalid_Argument && strings.contains(last_error(), "categorical")
 		}
-		c.wotan_bayes_glm_free(fit)
-		expect(&passed, &total, same, fmt.tprintf("bayes_glm (Challenger), seed 42: the %d draws, P(failure at 31 °F) and summaries of the direct call", S * q))
+		c.wotan_bayes_bayes_glm_free(fit)
+		expect(&passed, &total, same, fmt.tprintf("bayes_glm (Challenger), seed 42: the %d draws, P(failure at 31 °F) and summaries of the direct call; two predictors or probs refused", S * q))
 	}
 	{
 		logp_c :: proc "c" (x: [^]f64, grad: [^]f64, dim: i64, user: rawptr) -> f64 {
@@ -235,20 +247,23 @@ capi_test :: proc(allocator: mem.Allocator) {
 		defer by.sample_result_destroy(&ref)
 		same := s == .Ok && ok
 		if same {
-			ch, nd, dim: i64
-			c.wotan_bayes_sample_dims(h, &ch, &nd, &dim)
-			d := c.wotan_bayes_sample_draws(h)
-			same = int(ch * nd * dim) == len(ref.samples)
-			for v, i in ref.samples {same &&= d[i] == v}
+			n: i64
+			d := c.wotan_bayes_sample_result_get_samples(h, &n)
+			ch, nd, dim := c.wotan_bayes_sample_result_get_chains(h), c.wotan_bayes_sample_result_get_draws(h), c.wotan_bayes_sample_result_get_dim(h)
+			same = int(ch * nd * dim) == len(ref.samples) && int(n) == len(ref.samples)
+			for v, i in ref.samples {if !same {break}; same = d[i] == v}
+			sm: c.Bayes_Chain_Summary
+			rs, rok := by.summarize_chains(by.sample_chains(ref, 1, context.temp_allocator))
+			same &&= rok && c.wotan_bayes_sample_summary(h, 1, 0, &sm) == .Ok && sm.draws.mean == rs.draws.mean && sm.ess_bulk == rs.ess_bulk
 		}
-		c.wotan_bayes_sample_free(h)
-		expect(&passed, &total, same, "sample of a \"c\" log density, seed 7: the draws of by.sample on the same density")
+		c.wotan_bayes_sample_result_free(h)
+		expect(&passed, &total, same, "sample of a \"c\" log density, seed 7: the draws and a summary of by.sample on the same density")
 
 		old := c.Bayes_Sample_Options{struct_size = 8} // a caller that knows only struct_size
 		s2 := c.wotan_bayes_sample(logp_c, &rho, 2, &old, &h)
 		ch, nd: i64
-		if s2 == .Ok {c.wotan_bayes_sample_dims(h, &ch, &nd, nil)}
-		c.wotan_bayes_sample_free(h)
+		if s2 == .Ok {ch, nd = c.wotan_bayes_sample_result_get_chains(h), c.wotan_bayes_sample_result_get_draws(h)}
+		c.wotan_bayes_sample_result_free(h)
 		bad := c.Bayes_Sample_Options{}
 		s3 := c.wotan_bayes_sample(logp_c, &rho, 2, &bad, &h)
 		expect(&passed, &total, s2 == .Ok && ch == 4 && nd == 1000 && s3 == .Invalid_Argument && h == nil, "options of an older caller (struct_size 8) get the defaults (4 chains x 1000 draws); struct_size 0 is refused")
