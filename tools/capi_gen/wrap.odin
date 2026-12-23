@@ -1264,7 +1264,12 @@ _write_wrapper :: proc(b: ^strings.Builder, s: ^Wrap_State, pd: Proc_Decl, sig: 
 		case .Matrix:
 			fmt.sbprintf(b, "a_%s", n)
 		case .Matrix_Ptr:
-			fmt.sbprintf(b, "&a_%s", n)
+			// NULL keeps an Odin default of nil (not an empty matrix)
+			if strings.trim_space(prm.default) == "nil" {
+				fmt.sbprintf(b, "nil if %s == nil else &a_%s", n, n)
+			} else {
+				fmt.sbprintf(b, "&a_%s", n)
+			}
 		case .Callback:
 			fmt.sbprintf(b, "_%s_tramp", strings.to_lower(_mirror(s, prm.ty.name)))
 		case .User_Data:

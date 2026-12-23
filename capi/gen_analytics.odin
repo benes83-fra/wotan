@@ -258,6 +258,82 @@ _analytics_arimafitresult_in :: proc(p: ^Analytics_ArimaFitResult) -> (o: w_anal
 	return o, ""
 }
 
+// A handle: read it with the wotan_analytics_arimaxfitresult_get_... functions, free it with wotan_analytics_arimaxfitresult_free.
+Analytics_ArimaxFitResult :: struct {
+	value: w_analytics.ArimaxFitResult,
+}
+
+// Frees the handle (NULL is ignored).
+@(export, link_name = "wotan_analytics_arimaxfitresult_free")
+wotan_analytics_arimaxfitresult_free :: proc "c" (h: ^Analytics_ArimaxFitResult) {
+	if h == nil {return}
+	context = runtime.default_context()
+	w_analytics.arimax_free(&h.value)
+	free(h)
+}
+
+@(export, link_name = "wotan_analytics_arimaxfitresult_get_phi")
+wotan_analytics_arimaxfitresult_get_phi :: proc "c" (h: ^Analytics_ArimaxFitResult, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.phi))}
+	return ([^]f64)(raw_data(h.value.phi))
+}
+
+@(export, link_name = "wotan_analytics_arimaxfitresult_get_theta")
+wotan_analytics_arimaxfitresult_get_theta :: proc "c" (h: ^Analytics_ArimaxFitResult, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.theta))}
+	return ([^]f64)(raw_data(h.value.theta))
+}
+
+// regression coefficients (one per column of X)
+@(export, link_name = "wotan_analytics_arimaxfitresult_get_beta")
+wotan_analytics_arimaxfitresult_get_beta :: proc "c" (h: ^Analytics_ArimaxFitResult, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.beta))}
+	return ([^]f64)(raw_data(h.value.beta))
+}
+
+@(export, link_name = "wotan_analytics_arimaxfitresult_get_sigma2")
+wotan_analytics_arimaxfitresult_get_sigma2 :: proc "c" (h: ^Analytics_ArimaxFitResult, ) -> f64 {
+	if h == nil {return 0}
+	return h.value.sigma2
+}
+
+@(export, link_name = "wotan_analytics_arimaxfitresult_get_loglik")
+wotan_analytics_arimaxfitresult_get_loglik :: proc "c" (h: ^Analytics_ArimaxFitResult, ) -> f64 {
+	if h == nil {return 0}
+	return h.value.loglik
+}
+
+// k = p + q + len(beta) + 1
+@(export, link_name = "wotan_analytics_arimaxfitresult_get_aic")
+wotan_analytics_arimaxfitresult_get_aic :: proc "c" (h: ^Analytics_ArimaxFitResult, ) -> f64 {
+	if h == nil {return 0}
+	return h.value.aic
+}
+
+@(export, link_name = "wotan_analytics_arimaxfitresult_get_bic")
+wotan_analytics_arimaxfitresult_get_bic :: proc "c" (h: ^Analytics_ArimaxFitResult, ) -> f64 {
+	if h == nil {return 0}
+	return h.value.bic
+}
+
+@(export, link_name = "wotan_analytics_arimaxfitresult_get_converged")
+wotan_analytics_arimaxfitresult_get_converged :: proc "c" (h: ^Analytics_ArimaxFitResult, ) -> i32 {
+	if h == nil {return 0}
+	return 1 if h.value.converged else 0
+}
+
 // A handle: read it with the wotan_analytics_englegrangerresult_get_... functions, free it with wotan_analytics_englegrangerresult_free.
 Analytics_EngleGrangerResult :: struct {
 	value: w_analytics.EngleGrangerResult,
@@ -643,6 +719,87 @@ wotan_analytics_varresult_get_hqic :: proc "c" (h: ^Analytics_VARResult, ) -> f6
 wotan_analytics_varresult_get_fpe :: proc "c" (h: ^Analytics_VARResult, ) -> f64 {
 	if h == nil {return 0}
 	return h.value.fpe
+}
+
+// Lag order chosen by each information criterion over p = 0 … max_lags, every
+// model fitted on the same sample (the last n - max_lags rows), as statsmodels
+// VAR.select_order. aic / bic / hqic / fpe[p] hold the criterion values.
+// A handle: read it with the wotan_analytics_varlagselection_get_... functions, free it with wotan_analytics_varlagselection_free.
+Analytics_VARLagSelection :: struct {
+	value: w_analytics.VARLagSelection,
+}
+
+// Frees the handle (NULL is ignored).
+@(export, link_name = "wotan_analytics_varlagselection_free")
+wotan_analytics_varlagselection_free :: proc "c" (h: ^Analytics_VARLagSelection) {
+	if h == nil {return}
+	context = runtime.default_context()
+	w_analytics.var_lag_selection_free(&h.value)
+	free(h)
+}
+
+@(export, link_name = "wotan_analytics_varlagselection_get_aic_lag")
+wotan_analytics_varlagselection_get_aic_lag :: proc "c" (h: ^Analytics_VARLagSelection, ) -> i64 {
+	if h == nil {return 0}
+	return i64(h.value.aic_lag)
+}
+
+@(export, link_name = "wotan_analytics_varlagselection_get_bic_lag")
+wotan_analytics_varlagselection_get_bic_lag :: proc "c" (h: ^Analytics_VARLagSelection, ) -> i64 {
+	if h == nil {return 0}
+	return i64(h.value.bic_lag)
+}
+
+@(export, link_name = "wotan_analytics_varlagselection_get_hqic_lag")
+wotan_analytics_varlagselection_get_hqic_lag :: proc "c" (h: ^Analytics_VARLagSelection, ) -> i64 {
+	if h == nil {return 0}
+	return i64(h.value.hqic_lag)
+}
+
+@(export, link_name = "wotan_analytics_varlagselection_get_fpe_lag")
+wotan_analytics_varlagselection_get_fpe_lag :: proc "c" (h: ^Analytics_VARLagSelection, ) -> i64 {
+	if h == nil {return 0}
+	return i64(h.value.fpe_lag)
+}
+
+@(export, link_name = "wotan_analytics_varlagselection_get_aic")
+wotan_analytics_varlagselection_get_aic :: proc "c" (h: ^Analytics_VARLagSelection, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.aic))}
+	return ([^]f64)(raw_data(h.value.aic))
+}
+
+@(export, link_name = "wotan_analytics_varlagselection_get_bic")
+wotan_analytics_varlagselection_get_bic :: proc "c" (h: ^Analytics_VARLagSelection, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.bic))}
+	return ([^]f64)(raw_data(h.value.bic))
+}
+
+@(export, link_name = "wotan_analytics_varlagselection_get_hqic")
+wotan_analytics_varlagselection_get_hqic :: proc "c" (h: ^Analytics_VARLagSelection, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.hqic))}
+	return ([^]f64)(raw_data(h.value.hqic))
+}
+
+@(export, link_name = "wotan_analytics_varlagselection_get_fpe")
+wotan_analytics_varlagselection_get_fpe :: proc "c" (h: ^Analytics_VARLagSelection, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.fpe))}
+	return ([^]f64)(raw_data(h.value.fpe))
 }
 
 // If you don't already have this in your core:
@@ -1407,6 +1564,74 @@ wotan_analytics_seasonal_inverse_difference :: proc "c" (
 	if !a_history_ok {return _fail(.Invalid_Argument, "wotan_analytics_seasonal_inverse_difference: history is NULL or its length is negative")}
 	res_result := w_analytics.seasonal_inverse_difference(diff = a_diff, history = a_history, D = int(D), s = int(s))
 	out_result^ = new_clone(Array_F64{res_result})
+	return .Ok
+}
+
+// Wraps analytics.arimax_fit. X: X_rows x X_cols values, row-major.
+@(export, link_name = "wotan_analytics_arimax_fit")
+wotan_analytics_arimax_fit :: proc "c" (
+	y: [^]f64,
+	y_len: i64,
+	X: [^]f64,
+	X_rows: i64,
+	X_cols: i64,
+	p: i64,
+	d: i64,
+	q: i64,
+	out_result: ^^Analytics_ArimaxFitResult,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_analytics_arimax_fit: out_result is NULL")}
+	out_result^ = nil
+	a_y, a_y_ok := _slice(y, y_len)
+	if !a_y_ok {return _fail(.Invalid_Argument, "wotan_analytics_arimax_fit: y is NULL or its length is negative")}
+	a_X, a_X_ok := _matrix(X, X_rows, X_cols)
+	if !a_X_ok {return _fail(.Invalid_Argument, "wotan_analytics_arimax_fit: X is NULL or its dimensions are negative")}
+	if _arimax_bad(a_y, a_X, p, d, q) {return _fail(.Invalid_Argument, "wotan_analytics_arimax_fit: X needs one row per observation and at least one column, p, d, q >= 0, more than p + q + columns + 2 observations after differencing, and no column of X constant after differencing")}
+	res_result := w_analytics.arimax_fit(y = a_y, X = &a_X, p = int(p), d = int(d), q = int(q))
+	out_result^ = new_clone(Analytics_ArimaxFitResult{res_result})
+	return .Ok
+}
+
+// Exact log-likelihood of y - Xβ ~ ARIMA(φ, d, θ, σ²) at given β (no estimation)
+//
+// Wraps analytics.arimax_loglik. X: X_rows x X_cols values, row-major.
+@(export, link_name = "wotan_analytics_arimax_loglik")
+wotan_analytics_arimax_loglik :: proc "c" (
+	y: [^]f64,
+	y_len: i64,
+	X: [^]f64,
+	X_rows: i64,
+	X_cols: i64,
+	phi: [^]f64,
+	phi_len: i64,
+	theta: [^]f64,
+	theta_len: i64,
+	beta: [^]f64,
+	beta_len: i64,
+	d: i64,
+	sigma2: f64,
+	out_result: ^f64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_analytics_arimax_loglik: out_result is NULL")}
+	a_y, a_y_ok := _slice(y, y_len)
+	if !a_y_ok {return _fail(.Invalid_Argument, "wotan_analytics_arimax_loglik: y is NULL or its length is negative")}
+	a_X, a_X_ok := _matrix(X, X_rows, X_cols)
+	if !a_X_ok {return _fail(.Invalid_Argument, "wotan_analytics_arimax_loglik: X is NULL or its dimensions are negative")}
+	a_phi, a_phi_ok := _slice(phi, phi_len)
+	if !a_phi_ok {return _fail(.Invalid_Argument, "wotan_analytics_arimax_loglik: phi is NULL or its length is negative")}
+	a_theta, a_theta_ok := _slice(theta, theta_len)
+	if !a_theta_ok {return _fail(.Invalid_Argument, "wotan_analytics_arimax_loglik: theta is NULL or its length is negative")}
+	a_beta, a_beta_ok := _slice(beta, beta_len)
+	if !a_beta_ok {return _fail(.Invalid_Argument, "wotan_analytics_arimax_loglik: beta is NULL or its length is negative")}
+	if _arimax_bad(a_y, a_X, i64(len(a_phi)), d, i64(len(a_theta))) || len(a_beta) != a_X.cols {return _fail(.Invalid_Argument, "wotan_analytics_arimax_loglik: X needs one row per observation and at least one column, one beta per column, d >= 0, enough observations after differencing and no column of X constant after differencing")}
+	res_result := w_analytics.arimax_loglik(y = a_y, X = &a_X, phi = a_phi, theta = a_theta, beta = a_beta, d = int(d), sigma2 = sigma2)
+	out_result^ = res_result
 	return .Ok
 }
 
@@ -2414,6 +2639,96 @@ wotan_analytics_arch_lm_test :: proc "c" (
 	return .Ok
 }
 
+// Breusch-Pagan test for heteroskedasticity (statsmodels het_breuschpagan):
+// regress e² on exog_het (which must contain a constant column).
+//   robust = true (default, Koenker's studentised version): LM = n R²
+//   robust = false (original): LM = ESS / 2 of e² / mean(e²) on exog_het
+// LM ~ χ²(k - 1). H0: homoskedastic errors.
+//
+// Wraps analytics.breusch_pagan_test. Defaults in Odin: robust = 1. exog_het: exog_het_rows x exog_het_cols values, row-major.
+@(export, link_name = "wotan_analytics_breusch_pagan_test")
+wotan_analytics_breusch_pagan_test :: proc "c" (
+	resid: [^]f64,
+	resid_len: i64,
+	exog_het: [^]f64,
+	exog_het_rows: i64,
+	exog_het_cols: i64,
+	robust: i32,
+	out_result: ^Analytics_LMTestResult,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_analytics_breusch_pagan_test: out_result is NULL")}
+	a_resid, a_resid_ok := _slice(resid, resid_len)
+	if !a_resid_ok {return _fail(.Invalid_Argument, "wotan_analytics_breusch_pagan_test: resid is NULL or its length is negative")}
+	a_exog_het, a_exog_het_ok := _matrix(exog_het, exog_het_rows, exog_het_cols)
+	if !a_exog_het_ok {return _fail(.Invalid_Argument, "wotan_analytics_breusch_pagan_test: exog_het is NULL or its dimensions are negative")}
+	if exog_het_rows != i64(len(a_resid)) || len(a_resid) < 1 {return _fail(.Invalid_Argument, "wotan_analytics_breusch_pagan_test: exog_het needs one row per residual")}
+	res_result := w_analytics.breusch_pagan_test(resid = a_resid, exog_het = &a_exog_het, robust = robust != 0)
+	out_result^ = _analytics_lmtestresult(res_result)
+	return .Ok
+}
+
+// White's test for heteroskedasticity (statsmodels het_white): regress e² on all
+// products x_i x_j (i ≤ j) of the columns of exog (which must contain a constant,
+// so the levels and squares are included); LM = n R² ~ χ²(rank - 1).
+//
+// Wraps analytics.white_test. exog: exog_rows x exog_cols values, row-major.
+@(export, link_name = "wotan_analytics_white_test")
+wotan_analytics_white_test :: proc "c" (
+	resid: [^]f64,
+	resid_len: i64,
+	exog: [^]f64,
+	exog_rows: i64,
+	exog_cols: i64,
+	out_result: ^Analytics_LMTestResult,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_analytics_white_test: out_result is NULL")}
+	a_resid, a_resid_ok := _slice(resid, resid_len)
+	if !a_resid_ok {return _fail(.Invalid_Argument, "wotan_analytics_white_test: resid is NULL or its length is negative")}
+	a_exog, a_exog_ok := _matrix(exog, exog_rows, exog_cols)
+	if !a_exog_ok {return _fail(.Invalid_Argument, "wotan_analytics_white_test: exog is NULL or its dimensions are negative")}
+	if exog_rows != i64(len(a_resid)) || exog_cols < 2 {return _fail(.Invalid_Argument, "wotan_analytics_white_test: exog needs one row per residual, a constant and at least one regressor")}
+	res_result := w_analytics.white_test(resid = a_resid, exog = &a_exog)
+	out_result^ = _analytics_lmtestresult(res_result)
+	return .Ok
+}
+
+// Breusch-Godfrey test for serial correlation up to order q (statsmodels
+// acorr_breusch_godfrey): regress e_t on the original regressors exog (may be
+// nil), a constant and e_{t-1} … e_{t-q} (pre-sample residuals set to 0);
+// LM = n R² ~ χ²(q), F = classical F test of the q lag coefficients.
+// nlags < 0: min(10, n / 5). Valid with lagged dependent variables, unlike DW.
+//
+// Wraps analytics.breusch_godfrey_test. Defaults in Odin: nlags = -1. exog: exog_rows x exog_cols values, row-major.
+@(export, link_name = "wotan_analytics_breusch_godfrey_test")
+wotan_analytics_breusch_godfrey_test :: proc "c" (
+	resid: [^]f64,
+	resid_len: i64,
+	exog: [^]f64,
+	exog_rows: i64,
+	exog_cols: i64,
+	nlags: i64,
+	out_result: ^Analytics_LMTestResult,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_analytics_breusch_godfrey_test: out_result is NULL")}
+	a_resid, a_resid_ok := _slice(resid, resid_len)
+	if !a_resid_ok {return _fail(.Invalid_Argument, "wotan_analytics_breusch_godfrey_test: resid is NULL or its length is negative")}
+	a_exog, a_exog_ok := _matrix(exog, exog_rows, exog_cols)
+	if !a_exog_ok {return _fail(.Invalid_Argument, "wotan_analytics_breusch_godfrey_test: exog is NULL or its dimensions are negative")}
+	if _bg_bad(len(a_resid), exog_rows, exog_cols, nlags) {return _fail(.Invalid_Argument, "wotan_analytics_breusch_godfrey_test: exog needs one row per residual, at least one lag, and more residuals than columns + 1 + lags")}
+	res_result := w_analytics.breusch_godfrey_test(resid = a_resid, exog = &a_exog, nlags = int(nlags))
+	out_result^ = _analytics_lmtestresult(res_result)
+	return .Ok
+}
+
 // ln(p[t + 1] / p[t]) per series; empty when T < 2. The caller owns the result.
 //
 // Wraps analytics.log_returns. Defaults in Odin: n_series = 1.
@@ -2925,6 +3240,52 @@ wotan_analytics_df_residuals :: proc "c" (
 	if a_fit_msg != "" {return _fail_in(.Invalid_Argument, "wotan_analytics_df_residuals", a_fit_msg)}
 	res_result := w_analytics.df_residuals(y = a_y, fit = a_fit, p = int(p), d = int(d), q = int(q))
 	out_result^ = new_clone(Core_Dataframe{res_result})
+	return .Ok
+}
+
+// Fit a VAR(p) with intercept on all rows of Y (the first p rows are only lags).
+//
+// Wraps analytics.var_fit. Y: Y_rows x Y_cols values, row-major.
+@(export, link_name = "wotan_analytics_var_fit")
+wotan_analytics_var_fit :: proc "c" (
+	Y: [^]f64,
+	Y_rows: i64,
+	Y_cols: i64,
+	p: i64,
+	out_result: ^^Analytics_VARResult,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_analytics_var_fit: out_result is NULL")}
+	out_result^ = nil
+	a_Y, a_Y_ok := _matrix(Y, Y_rows, Y_cols)
+	if !a_Y_ok {return _fail(.Invalid_Argument, "wotan_analytics_var_fit: Y is NULL or its dimensions are negative")}
+	if _var_bad(Y_rows, Y_cols, p, p) {return _fail(.Invalid_Argument, "wotan_analytics_var_fit: need at least one column, p >= 0 and more than 1 + columns * p rows after the first p")}
+	res_result := w_analytics.var_fit(Y = &a_Y, p = int(p))
+	out_result^ = new_clone(Analytics_VARResult{res_result})
+	return .Ok
+}
+
+// Wraps analytics.var_select_order. Y: Y_rows x Y_cols values, row-major.
+@(export, link_name = "wotan_analytics_var_select_order")
+wotan_analytics_var_select_order :: proc "c" (
+	Y: [^]f64,
+	Y_rows: i64,
+	Y_cols: i64,
+	max_lags: i64,
+	out_result: ^^Analytics_VARLagSelection,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_analytics_var_select_order: out_result is NULL")}
+	out_result^ = nil
+	a_Y, a_Y_ok := _matrix(Y, Y_rows, Y_cols)
+	if !a_Y_ok {return _fail(.Invalid_Argument, "wotan_analytics_var_select_order: Y is NULL or its dimensions are negative")}
+	if _var_bad(Y_rows, Y_cols, max_lags, max_lags) {return _fail(.Invalid_Argument, "wotan_analytics_var_select_order: need at least one column, max_lags >= 0 and more than 1 + columns * max_lags rows after the first max_lags")}
+	res_result := w_analytics.var_select_order(Y = &a_Y, max_lags = int(max_lags))
+	out_result^ = new_clone(Analytics_VARLagSelection{res_result})
 	return .Ok
 }
 

@@ -853,6 +853,30 @@ wotan_finance_portfolio_get_next_order_id :: proc "c" (h: ^Finance_Portfolio, ) 
 	return i64(h.value.next_order_id)
 }
 
+// A handle: read it with the wotan_finance_blacklittermanresult_get_... functions, free it with wotan_finance_blacklittermanresult_free.
+Finance_BlackLittermanResult :: struct {
+	value: w_finance.BlackLittermanResult,
+}
+
+// Frees the handle (NULL is ignored).
+@(export, link_name = "wotan_finance_blacklittermanresult_free")
+wotan_finance_blacklittermanresult_free :: proc "c" (h: ^Finance_BlackLittermanResult) {
+	if h == nil {return}
+	context = runtime.default_context()
+	w_finance.black_litterman_result_free(&h.value)
+	free(h)
+}
+
+@(export, link_name = "wotan_finance_blacklittermanresult_get_posterior_returns")
+wotan_finance_blacklittermanresult_get_posterior_returns :: proc "c" (h: ^Finance_BlackLittermanResult, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.posterior_returns))}
+	return ([^]f64)(raw_data(h.value.posterior_returns))
+}
+
 // A handle: read it with the wotan_finance_localvolsurface_get_... functions, free it with wotan_finance_localvolsurface_free.
 Finance_LocalVolSurface :: struct {
 	value: w_finance.LocalVolSurface,
@@ -1600,6 +1624,34 @@ wotan_finance_lsm_american_vanilla_reduced :: proc "c" (
 	return .Ok
 }
 
+// Euler decomposition of portfolio volatility; MCTR and CTR are 0 when the
+// portfolio variance is 0
+//
+// Wraps finance.risk_decomposition. cov: cov_rows x cov_cols values, row-major.
+@(export, link_name = "wotan_finance_risk_decomposition")
+wotan_finance_risk_decomposition :: proc "c" (
+	weights: [^]f64,
+	weights_len: i64,
+	cov: [^]f64,
+	cov_rows: i64,
+	cov_cols: i64,
+	out_result: ^^Finance_RiskDecomp,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_risk_decomposition: out_result is NULL")}
+	out_result^ = nil
+	a_weights, a_weights_ok := _slice(weights, weights_len)
+	if !a_weights_ok {return _fail(.Invalid_Argument, "wotan_finance_risk_decomposition: weights is NULL or its length is negative")}
+	a_cov, a_cov_ok := _matrix(cov, cov_rows, cov_cols)
+	if !a_cov_ok {return _fail(.Invalid_Argument, "wotan_finance_risk_decomposition: cov is NULL or its dimensions are negative")}
+	if _tri_bad(cov_rows, cov_cols, i64(len(a_weights))) {return _fail(.Invalid_Argument, "wotan_finance_risk_decomposition: cov must be n x n for the n weights")}
+	res_result := w_finance.risk_decomposition(weights = a_weights, cov = &a_cov)
+	out_result^ = new_clone(Finance_RiskDecomp{res_result})
+	return .Ok
+}
+
 // Wraps finance.rolling_corr_matrix.
 @(export, link_name = "wotan_finance_rolling_corr_matrix")
 wotan_finance_rolling_corr_matrix :: proc "c" (
@@ -1797,6 +1849,82 @@ wotan_finance_bl_implied_returns :: proc "c" (
 	a_market_weights, a_market_weights_ok := _slice(market_weights, market_weights_len)
 	if !a_market_weights_ok {return _fail(.Invalid_Argument, "wotan_finance_bl_implied_returns: market_weights is NULL or its length is negative")}
 	res_result := w_finance.bl_implied_returns(cov = &a_cov, market_weights = a_market_weights, risk_aversion = risk_aversion)
+	out_result^ = new_clone(Array_F64{res_result})
+	return .Ok
+}
+
+// Posterior returns and covariance. `omega` (k × k) takes precedence, then
+// `confidences` (Idzorek), else He-Litterman's default.
+//
+// Wraps finance.black_litterman. Defaults in Odin: tau = 0.05, omega = nil. cov: cov_rows x cov_cols values, row-major; P: P_rows x P_cols values, row-major; omega: omega_rows x omega_cols values, row-major.
+@(export, link_name = "wotan_finance_black_litterman")
+wotan_finance_black_litterman :: proc "c" (
+	cov: [^]f64,
+	cov_rows: i64,
+	cov_cols: i64,
+	prior: [^]f64,
+	prior_len: i64,
+	P: [^]f64,
+	P_rows: i64,
+	P_cols: i64,
+	Q: [^]f64,
+	Q_len: i64,
+	tau: f64,
+	omega: [^]f64,
+	omega_rows: i64,
+	omega_cols: i64,
+	confidences: [^]f64,
+	confidences_len: i64,
+	out_result: ^^Finance_BlackLittermanResult,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_black_litterman: out_result is NULL")}
+	out_result^ = nil
+	a_cov, a_cov_ok := _matrix(cov, cov_rows, cov_cols)
+	if !a_cov_ok {return _fail(.Invalid_Argument, "wotan_finance_black_litterman: cov is NULL or its dimensions are negative")}
+	a_prior, a_prior_ok := _slice(prior, prior_len)
+	if !a_prior_ok {return _fail(.Invalid_Argument, "wotan_finance_black_litterman: prior is NULL or its length is negative")}
+	a_P, a_P_ok := _matrix(P, P_rows, P_cols)
+	if !a_P_ok {return _fail(.Invalid_Argument, "wotan_finance_black_litterman: P is NULL or its dimensions are negative")}
+	a_Q, a_Q_ok := _slice(Q, Q_len)
+	if !a_Q_ok {return _fail(.Invalid_Argument, "wotan_finance_black_litterman: Q is NULL or its length is negative")}
+	a_omega, a_omega_ok := _matrix(omega, omega_rows, omega_cols)
+	if !a_omega_ok {return _fail(.Invalid_Argument, "wotan_finance_black_litterman: omega is NULL or its dimensions are negative")}
+	a_confidences, a_confidences_ok := _slice(confidences, confidences_len)
+	if !a_confidences_ok {return _fail(.Invalid_Argument, "wotan_finance_black_litterman: confidences is NULL or its length is negative")}
+	if _bl_bad(a_cov, a_P, a_prior, a_Q, tau, a_omega, omega != nil, a_confidences) {return _fail(.Invalid_Argument, "wotan_finance_black_litterman: need cov n x n, P k x n (k >= 1), n prior values, k Q values, omega k x k and k confidences where given, and P tau cov P^T + omega positive definite")}
+	res_result := w_finance.black_litterman(cov = &a_cov, prior = a_prior, P = &a_P, Q = a_Q, tau = tau, omega = nil if omega == nil else &a_omega, confidences = a_confidences)
+	out_result^ = new_clone(Finance_BlackLittermanResult{res_result})
+	return .Ok
+}
+
+// Unconstrained mean-variance weights w = (δ Σ)⁻¹ μ (not normalized; with the
+// posterior these are He-Litterman's (w_mkt + Pᵀ Λ)/(1 + τ))
+//
+// Wraps finance.bl_optimal_weights. cov: cov_rows x cov_cols values, row-major.
+@(export, link_name = "wotan_finance_bl_optimal_weights")
+wotan_finance_bl_optimal_weights :: proc "c" (
+	cov: [^]f64,
+	cov_rows: i64,
+	cov_cols: i64,
+	mu: [^]f64,
+	mu_len: i64,
+	risk_aversion: f64,
+	out_result: ^^Array_F64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_bl_optimal_weights: out_result is NULL")}
+	out_result^ = nil
+	a_cov, a_cov_ok := _matrix(cov, cov_rows, cov_cols)
+	if !a_cov_ok {return _fail(.Invalid_Argument, "wotan_finance_bl_optimal_weights: cov is NULL or its dimensions are negative")}
+	a_mu, a_mu_ok := _slice(mu, mu_len)
+	if !a_mu_ok {return _fail(.Invalid_Argument, "wotan_finance_bl_optimal_weights: mu is NULL or its length is negative")}
+	if _tri_bad(cov_rows, cov_cols, i64(len(a_mu))) || _spd_bad(a_cov) {return _fail(.Invalid_Argument, "wotan_finance_bl_optimal_weights: cov must be n x n for the n values of mu, and positive definite")}
+	res_result := w_finance.bl_optimal_weights(cov = &a_cov, mu = a_mu, risk_aversion = risk_aversion)
 	out_result^ = new_clone(Array_F64{res_result})
 	return .Ok
 }
@@ -2548,6 +2676,122 @@ wotan_finance_project_constraints :: proc "c" (
 	return .Ok
 }
 
+// Compute portfolio variance: w' Σ w
+//
+// Wraps finance.portfolio_variance. cov: cov_rows x cov_cols values, row-major.
+@(export, link_name = "wotan_finance_portfolio_variance")
+wotan_finance_portfolio_variance :: proc "c" (
+	weights: [^]f64,
+	weights_len: i64,
+	cov: [^]f64,
+	cov_rows: i64,
+	cov_cols: i64,
+	out_result: ^f64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_portfolio_variance: out_result is NULL")}
+	a_weights, a_weights_ok := _slice(weights, weights_len)
+	if !a_weights_ok {return _fail(.Invalid_Argument, "wotan_finance_portfolio_variance: weights is NULL or its length is negative")}
+	a_cov, a_cov_ok := _matrix(cov, cov_rows, cov_cols)
+	if !a_cov_ok {return _fail(.Invalid_Argument, "wotan_finance_portfolio_variance: cov is NULL or its dimensions are negative")}
+	if _tri_bad(cov_rows, cov_cols, i64(len(a_weights))) {return _fail(.Invalid_Argument, "wotan_finance_portfolio_variance: cov must be n x n for the n weights")}
+	res_result := w_finance.portfolio_variance(weights = a_weights, cov = &a_cov)
+	out_result^ = res_result
+	return .Ok
+}
+
+// Compute portfolio variance gradient: 2 Σ w
+//
+// Wraps finance.portfolio_variance_gradient. cov: cov_rows x cov_cols values, row-major.
+@(export, link_name = "wotan_finance_portfolio_variance_gradient")
+wotan_finance_portfolio_variance_gradient :: proc "c" (
+	weights: [^]f64,
+	weights_len: i64,
+	cov: [^]f64,
+	cov_rows: i64,
+	cov_cols: i64,
+	out_result: ^^Array_F64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_portfolio_variance_gradient: out_result is NULL")}
+	out_result^ = nil
+	a_weights, a_weights_ok := _slice(weights, weights_len)
+	if !a_weights_ok {return _fail(.Invalid_Argument, "wotan_finance_portfolio_variance_gradient: weights is NULL or its length is negative")}
+	a_cov, a_cov_ok := _matrix(cov, cov_rows, cov_cols)
+	if !a_cov_ok {return _fail(.Invalid_Argument, "wotan_finance_portfolio_variance_gradient: cov is NULL or its dimensions are negative")}
+	if _tri_bad(cov_rows, cov_cols, i64(len(a_weights))) {return _fail(.Invalid_Argument, "wotan_finance_portfolio_variance_gradient: cov must be n x n for the n weights")}
+	res_result := w_finance.portfolio_variance_gradient(weights = a_weights, cov = &a_cov)
+	out_result^ = new_clone(Array_F64{res_result})
+	return .Ok
+}
+
+// Negative Sharpe ratio -(μᵀw - rf) / σ(w); 1e10 for a zero-volatility portfolio
+//
+// Wraps finance.negative_sharpe. cov: cov_rows x cov_cols values, row-major.
+@(export, link_name = "wotan_finance_negative_sharpe")
+wotan_finance_negative_sharpe :: proc "c" (
+	weights: [^]f64,
+	weights_len: i64,
+	returns: [^]f64,
+	returns_len: i64,
+	cov: [^]f64,
+	cov_rows: i64,
+	cov_cols: i64,
+	rf: f64,
+	out_result: ^f64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_negative_sharpe: out_result is NULL")}
+	a_weights, a_weights_ok := _slice(weights, weights_len)
+	if !a_weights_ok {return _fail(.Invalid_Argument, "wotan_finance_negative_sharpe: weights is NULL or its length is negative")}
+	a_returns, a_returns_ok := _slice(returns, returns_len)
+	if !a_returns_ok {return _fail(.Invalid_Argument, "wotan_finance_negative_sharpe: returns is NULL or its length is negative")}
+	a_cov, a_cov_ok := _matrix(cov, cov_rows, cov_cols)
+	if !a_cov_ok {return _fail(.Invalid_Argument, "wotan_finance_negative_sharpe: cov is NULL or its dimensions are negative")}
+	if _tri_bad(cov_rows, cov_cols, i64(len(a_weights))) || len(a_returns) != len(a_weights) {return _fail(.Invalid_Argument, "wotan_finance_negative_sharpe: cov must be n x n for the n weights, and returns as long as weights")}
+	res_result := w_finance.negative_sharpe(weights = a_weights, returns = a_returns, cov = &a_cov, rf = rf)
+	out_result^ = res_result
+	return .Ok
+}
+
+// Gradient of the negative Sharpe ratio: -(μ σ - (μᵀw - rf) Σw / σ) / σ²
+//
+// Wraps finance.negative_sharpe_gradient. cov: cov_rows x cov_cols values, row-major.
+@(export, link_name = "wotan_finance_negative_sharpe_gradient")
+wotan_finance_negative_sharpe_gradient :: proc "c" (
+	weights: [^]f64,
+	weights_len: i64,
+	returns: [^]f64,
+	returns_len: i64,
+	cov: [^]f64,
+	cov_rows: i64,
+	cov_cols: i64,
+	rf: f64,
+	out_result: ^^Array_F64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_negative_sharpe_gradient: out_result is NULL")}
+	out_result^ = nil
+	a_weights, a_weights_ok := _slice(weights, weights_len)
+	if !a_weights_ok {return _fail(.Invalid_Argument, "wotan_finance_negative_sharpe_gradient: weights is NULL or its length is negative")}
+	a_returns, a_returns_ok := _slice(returns, returns_len)
+	if !a_returns_ok {return _fail(.Invalid_Argument, "wotan_finance_negative_sharpe_gradient: returns is NULL or its length is negative")}
+	a_cov, a_cov_ok := _matrix(cov, cov_rows, cov_cols)
+	if !a_cov_ok {return _fail(.Invalid_Argument, "wotan_finance_negative_sharpe_gradient: cov is NULL or its dimensions are negative")}
+	if _tri_bad(cov_rows, cov_cols, i64(len(a_weights))) || len(a_returns) != len(a_weights) {return _fail(.Invalid_Argument, "wotan_finance_negative_sharpe_gradient: cov must be n x n for the n weights, and returns as long as weights")}
+	res_result := w_finance.negative_sharpe_gradient(weights = a_weights, returns = a_returns, cov = &a_cov, rf = rf)
+	out_result^ = new_clone(Array_F64{res_result})
+	return .Ok
+}
+
 // Constrained minimum variance portfolio: min wᵀΣw over the feasible set
 //
 // Wraps finance.constrained_min_variance_portfolio. Defaults in Odin: max_iter = 10_000, tol = 1e-12. cov: cov_rows x cov_cols values, row-major; constraints NULL = defaults.
@@ -2571,6 +2815,109 @@ wotan_finance_constrained_min_variance_portfolio :: proc "c" (
 	a_constraints, a_constraints_msg := _finance_portfolioconstraints_in(constraints)
 	if a_constraints_msg != "" {return _fail_in(.Invalid_Argument, "wotan_finance_constrained_min_variance_portfolio", a_constraints_msg)}
 	res_result := w_finance.constrained_min_variance_portfolio(cov = &a_cov, constraints = a_constraints, max_iter = int(max_iter), tol = tol)
+	out_result^ = new_clone(Array_F64{res_result})
+	return .Ok
+}
+
+// Constrained maximum Sharpe ratio portfolio: max (μᵀw - rf)/σ(w) over the
+// feasible set. Global when some feasible portfolio beats rf
+//
+// Wraps finance.constrained_max_sharpe_portfolio. Defaults in Odin: max_iter = 10_000, tol = 1e-12. cov: cov_rows x cov_cols values, row-major; constraints NULL = defaults.
+@(export, link_name = "wotan_finance_constrained_max_sharpe_portfolio")
+wotan_finance_constrained_max_sharpe_portfolio :: proc "c" (
+	returns: [^]f64,
+	returns_len: i64,
+	cov: [^]f64,
+	cov_rows: i64,
+	cov_cols: i64,
+	rf: f64,
+	constraints: ^Finance_PortfolioConstraints,
+	max_iter: i64,
+	tol: f64,
+	out_result: ^^Array_F64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_constrained_max_sharpe_portfolio: out_result is NULL")}
+	out_result^ = nil
+	a_returns, a_returns_ok := _slice(returns, returns_len)
+	if !a_returns_ok {return _fail(.Invalid_Argument, "wotan_finance_constrained_max_sharpe_portfolio: returns is NULL or its length is negative")}
+	a_cov, a_cov_ok := _matrix(cov, cov_rows, cov_cols)
+	if !a_cov_ok {return _fail(.Invalid_Argument, "wotan_finance_constrained_max_sharpe_portfolio: cov is NULL or its dimensions are negative")}
+	a_constraints, a_constraints_msg := _finance_portfolioconstraints_in(constraints)
+	if a_constraints_msg != "" {return _fail_in(.Invalid_Argument, "wotan_finance_constrained_max_sharpe_portfolio", a_constraints_msg)}
+	if _tri_bad(cov_rows, cov_cols, i64(len(a_returns))) {return _fail(.Invalid_Argument, "wotan_finance_constrained_max_sharpe_portfolio: cov must be n x n for the n returns")}
+	res_result := w_finance.constrained_max_sharpe_portfolio(returns = a_returns, cov = &a_cov, rf = rf, constraints = a_constraints, max_iter = int(max_iter), tol = tol)
+	out_result^ = new_clone(Array_F64{res_result})
+	return .Ok
+}
+
+// Constrained mean-variance portfolio: min wᵀΣw over the feasible set with
+// μᵀw = target_return exactly (the target is part of the projection). The
+// target must be attainable under the constraints
+//
+// Wraps finance.constrained_mean_variance_portfolio. Defaults in Odin: max_iter = 10_000, tol = 1e-12. cov: cov_rows x cov_cols values, row-major; constraints NULL = defaults.
+@(export, link_name = "wotan_finance_constrained_mean_variance_portfolio")
+wotan_finance_constrained_mean_variance_portfolio :: proc "c" (
+	returns: [^]f64,
+	returns_len: i64,
+	cov: [^]f64,
+	cov_rows: i64,
+	cov_cols: i64,
+	target_return: f64,
+	constraints: ^Finance_PortfolioConstraints,
+	max_iter: i64,
+	tol: f64,
+	out_result: ^^Array_F64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_constrained_mean_variance_portfolio: out_result is NULL")}
+	out_result^ = nil
+	a_returns, a_returns_ok := _slice(returns, returns_len)
+	if !a_returns_ok {return _fail(.Invalid_Argument, "wotan_finance_constrained_mean_variance_portfolio: returns is NULL or its length is negative")}
+	a_cov, a_cov_ok := _matrix(cov, cov_rows, cov_cols)
+	if !a_cov_ok {return _fail(.Invalid_Argument, "wotan_finance_constrained_mean_variance_portfolio: cov is NULL or its dimensions are negative")}
+	a_constraints, a_constraints_msg := _finance_portfolioconstraints_in(constraints)
+	if a_constraints_msg != "" {return _fail_in(.Invalid_Argument, "wotan_finance_constrained_mean_variance_portfolio", a_constraints_msg)}
+	if _tri_bad(cov_rows, cov_cols, i64(len(a_returns))) {return _fail(.Invalid_Argument, "wotan_finance_constrained_mean_variance_portfolio: cov must be n x n for the n returns")}
+	res_result := w_finance.constrained_mean_variance_portfolio(returns = a_returns, cov = &a_cov, target_return = target_return, constraints = a_constraints, max_iter = int(max_iter), tol = tol)
+	out_result^ = new_clone(Array_F64{res_result})
+	return .Ok
+}
+
+// Constrained mean-variance utility portfolio: max μᵀw - (γ/2) wᵀΣw over the
+// feasible set (unconstrained: risk_aversion_portfolio)
+//
+// Wraps finance.constrained_risk_aversion_portfolio. Defaults in Odin: max_iter = 10_000, tol = 1e-12. cov: cov_rows x cov_cols values, row-major; constraints NULL = defaults.
+@(export, link_name = "wotan_finance_constrained_risk_aversion_portfolio")
+wotan_finance_constrained_risk_aversion_portfolio :: proc "c" (
+	returns: [^]f64,
+	returns_len: i64,
+	cov: [^]f64,
+	cov_rows: i64,
+	cov_cols: i64,
+	gamma: f64,
+	constraints: ^Finance_PortfolioConstraints,
+	max_iter: i64,
+	tol: f64,
+	out_result: ^^Array_F64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_constrained_risk_aversion_portfolio: out_result is NULL")}
+	out_result^ = nil
+	a_returns, a_returns_ok := _slice(returns, returns_len)
+	if !a_returns_ok {return _fail(.Invalid_Argument, "wotan_finance_constrained_risk_aversion_portfolio: returns is NULL or its length is negative")}
+	a_cov, a_cov_ok := _matrix(cov, cov_rows, cov_cols)
+	if !a_cov_ok {return _fail(.Invalid_Argument, "wotan_finance_constrained_risk_aversion_portfolio: cov is NULL or its dimensions are negative")}
+	a_constraints, a_constraints_msg := _finance_portfolioconstraints_in(constraints)
+	if a_constraints_msg != "" {return _fail_in(.Invalid_Argument, "wotan_finance_constrained_risk_aversion_portfolio", a_constraints_msg)}
+	if _tri_bad(cov_rows, cov_cols, i64(len(a_returns))) {return _fail(.Invalid_Argument, "wotan_finance_constrained_risk_aversion_portfolio: cov must be n x n for the n returns")}
+	res_result := w_finance.constrained_risk_aversion_portfolio(returns = a_returns, cov = &a_cov, gamma = gamma, constraints = a_constraints, max_iter = int(max_iter), tol = tol)
 	out_result^ = new_clone(Array_F64{res_result})
 	return .Ok
 }
@@ -3325,6 +3672,30 @@ wotan_finance_monte_carlo_barrier_call_bs :: proc "c" (
 	return .Ok
 }
 
+// Cholesky factor of the fBm covariance at the given times (t ≥ 0). Build it once
+// and call fbm_path_from_cholesky per path: the factorisation is O(n³), a path O(n²)
+//
+// Wraps finance.fbm_cholesky.
+@(export, link_name = "wotan_finance_fbm_cholesky")
+wotan_finance_fbm_cholesky :: proc "c" (
+	times: [^]f64,
+	times_len: i64,
+	H: f64,
+	out_result: ^^Matrix_F64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_fbm_cholesky: out_result is NULL")}
+	out_result^ = nil
+	a_times, a_times_ok := _slice(times, times_len)
+	if !a_times_ok {return _fail(.Invalid_Argument, "wotan_finance_fbm_cholesky: times is NULL or its length is negative")}
+	if !(H > 0 && H < 1) {return _fail(.Invalid_Argument, "wotan_finance_fbm_cholesky: H must be in (0, 1)")}
+	res_result := w_finance.fbm_cholesky(times = a_times, H = H)
+	out_result^ = new_clone(Matrix_F64{res_result})
+	return .Ok
+}
+
 // One fBm path from a factor built by fbm_cholesky (B^H = 0 exactly where t = 0)
 //
 // Wraps finance.fbm_path_from_cholesky. L: L_rows x L_cols values, row-major.
@@ -3412,6 +3783,30 @@ wotan_finance_fbm_european_call_price :: proc "c" (
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_fbm_european_call_price: out_result is NULL")}
 	res_result := w_finance.fbm_european_call_price(S = S, K = K, T = T, r = r, sigma = sigma, H = H, n_paths = int(n_paths))
 	out_result^ = res_result
+	return .Ok
+}
+
+// Joint covariance of the rBergomi Gaussian drivers on t_i = i T/n:
+//   variables 0 .. n-1:    ΔW_i = W_{t_{i+1}} - W_{t_i}
+//   variables n .. 2n-2:   Ṽ_{t_j}, j = 1 .. n-1   (Ṽ_0 = 0; Ṽ_{t_n} is never used)
+// with Cov(Ṽ_u, Ṽ_v) = 2H ∫₀ᵘ (u-s)^{H-½} (v-s)^{H-½} ds (u ≤ v), so Var(Ṽ_t) = t^{2H}
+//
+// Wraps finance.rbergomi_covariance.
+@(export, link_name = "wotan_finance_rbergomi_covariance")
+wotan_finance_rbergomi_covariance :: proc "c" (
+	n_steps: i64,
+	T: f64,
+	H: f64,
+	out_result: ^^Matrix_F64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_rbergomi_covariance: out_result is NULL")}
+	out_result^ = nil
+	if !(H > 0 && H < 1) || n_steps < 1 {return _fail(.Invalid_Argument, "wotan_finance_rbergomi_covariance: need 0 < H < 1 and n_steps >= 1")}
+	res_result := w_finance.rbergomi_covariance(n_steps = int(n_steps), T = T, H = H)
+	out_result^ = new_clone(Matrix_F64{res_result})
 	return .Ok
 }
 
@@ -4474,6 +4869,32 @@ wotan_finance_portfolio_return :: proc "c" (
 	return .Ok
 }
 
+// Calculate portfolio volatility: sqrt(w^T * Sigma * w)
+//
+// Wraps finance.portfolio_volatility. cov_matrix: cov_matrix_rows x cov_matrix_cols values, row-major.
+@(export, link_name = "wotan_finance_portfolio_volatility")
+wotan_finance_portfolio_volatility :: proc "c" (
+	weights: [^]f64,
+	weights_len: i64,
+	cov_matrix: [^]f64,
+	cov_matrix_rows: i64,
+	cov_matrix_cols: i64,
+	out_result: ^f64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_portfolio_volatility: out_result is NULL")}
+	a_weights, a_weights_ok := _slice(weights, weights_len)
+	if !a_weights_ok {return _fail(.Invalid_Argument, "wotan_finance_portfolio_volatility: weights is NULL or its length is negative")}
+	a_cov_matrix, a_cov_matrix_ok := _matrix(cov_matrix, cov_matrix_rows, cov_matrix_cols)
+	if !a_cov_matrix_ok {return _fail(.Invalid_Argument, "wotan_finance_portfolio_volatility: cov_matrix is NULL or its dimensions are negative")}
+	if _tri_bad(cov_matrix_rows, cov_matrix_cols, i64(len(a_weights))) {return _fail(.Invalid_Argument, "wotan_finance_portfolio_volatility: cov_matrix must be n x n for the n weights")}
+	res_result := w_finance.portfolio_volatility(weights = a_weights, cov_matrix = &a_cov_matrix)
+	out_result^ = res_result
+	return .Ok
+}
+
 // Calculate Sharpe ratio: (return - risk_free) / volatility
 //
 // Wraps finance.sharpe_ratio.
@@ -4490,6 +4911,118 @@ wotan_finance_sharpe_ratio :: proc "c" (
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_sharpe_ratio: out_result is NULL")}
 	res_result := w_finance.sharpe_ratio(expected_return = expected_return, volatility = volatility, risk_free_rate = risk_free_rate)
 	out_result^ = res_result
+	return .Ok
+}
+
+// Solve: min w^T * Sigma * w  subject to: sum(w) = 1
+// Solution: w = Sigma^{-1} * 1 / (1^T * Sigma^{-1} * 1)
+// Panics if the covariance is not positive definite
+//
+// Wraps finance.min_variance_portfolio. cov_matrix: cov_matrix_rows x cov_matrix_cols values, row-major.
+@(export, link_name = "wotan_finance_min_variance_portfolio")
+wotan_finance_min_variance_portfolio :: proc "c" (
+	cov_matrix: [^]f64,
+	cov_matrix_rows: i64,
+	cov_matrix_cols: i64,
+	out_result: ^^Array_F64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_min_variance_portfolio: out_result is NULL")}
+	out_result^ = nil
+	a_cov_matrix, a_cov_matrix_ok := _matrix(cov_matrix, cov_matrix_rows, cov_matrix_cols)
+	if !a_cov_matrix_ok {return _fail(.Invalid_Argument, "wotan_finance_min_variance_portfolio: cov_matrix is NULL or its dimensions are negative")}
+	if _spd_bad(a_cov_matrix) {return _fail(.Invalid_Argument, "wotan_finance_min_variance_portfolio: cov_matrix must be square and positive definite")}
+	res_result := w_finance.min_variance_portfolio(cov_matrix = &a_cov_matrix)
+	out_result^ = new_clone(Array_F64{res_result})
+	return .Ok
+}
+
+// Solve: max (w^T * mu - rf) / sqrt(w^T * Sigma * w)  subject to: sum(w) = 1
+// Solution: w = Sigma^{-1} (mu - rf 1) / (1^T Sigma^{-1} (mu - rf 1)).
+// That is the maximum only when the minimum-variance portfolio earns more than
+// rf (the denominator is then positive). Otherwise the formula gives the
+// portfolio with the LOWEST Sharpe ratio and no finite maximum exists, so the
+// weights are NaN
+//
+// Wraps finance.max_sharpe_portfolio. Defaults in Odin: risk_free_rate = 0.0. cov_matrix: cov_matrix_rows x cov_matrix_cols values, row-major.
+@(export, link_name = "wotan_finance_max_sharpe_portfolio")
+wotan_finance_max_sharpe_portfolio :: proc "c" (
+	expected_returns: [^]f64,
+	expected_returns_len: i64,
+	cov_matrix: [^]f64,
+	cov_matrix_rows: i64,
+	cov_matrix_cols: i64,
+	risk_free_rate: f64,
+	out_result: ^^Array_F64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_max_sharpe_portfolio: out_result is NULL")}
+	out_result^ = nil
+	a_expected_returns, a_expected_returns_ok := _slice(expected_returns, expected_returns_len)
+	if !a_expected_returns_ok {return _fail(.Invalid_Argument, "wotan_finance_max_sharpe_portfolio: expected_returns is NULL or its length is negative")}
+	a_cov_matrix, a_cov_matrix_ok := _matrix(cov_matrix, cov_matrix_rows, cov_matrix_cols)
+	if !a_cov_matrix_ok {return _fail(.Invalid_Argument, "wotan_finance_max_sharpe_portfolio: cov_matrix is NULL or its dimensions are negative")}
+	if _tri_bad(cov_matrix_rows, cov_matrix_cols, i64(len(a_expected_returns))) || _spd_bad(a_cov_matrix) {return _fail(.Invalid_Argument, "wotan_finance_max_sharpe_portfolio: cov_matrix must be n x n for the n expected returns, and positive definite")}
+	res_result := w_finance.max_sharpe_portfolio(expected_returns = a_expected_returns, cov_matrix = &a_cov_matrix, risk_free_rate = risk_free_rate)
+	out_result^ = new_clone(Array_F64{res_result})
+	return .Ok
+}
+
+// Solve: max wᵀμ - (γ/2) wᵀΣw  subject to: sum(w) = 1 (short sales allowed)
+// Solution (Das, Markowitz, Scheid & Statman 2010, eq. 3):
+//   w = (1/γ) Σ⁻¹ [μ - ((1ᵀΣ⁻¹μ - γ) / 1ᵀΣ⁻¹1) 1]
+// γ → ∞ gives the minimum variance portfolio
+//
+// Wraps finance.risk_aversion_portfolio. cov_matrix: cov_matrix_rows x cov_matrix_cols values, row-major.
+@(export, link_name = "wotan_finance_risk_aversion_portfolio")
+wotan_finance_risk_aversion_portfolio :: proc "c" (
+	expected_returns: [^]f64,
+	expected_returns_len: i64,
+	cov_matrix: [^]f64,
+	cov_matrix_rows: i64,
+	cov_matrix_cols: i64,
+	gamma: f64,
+	out_result: ^^Array_F64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_risk_aversion_portfolio: out_result is NULL")}
+	out_result^ = nil
+	a_expected_returns, a_expected_returns_ok := _slice(expected_returns, expected_returns_len)
+	if !a_expected_returns_ok {return _fail(.Invalid_Argument, "wotan_finance_risk_aversion_portfolio: expected_returns is NULL or its length is negative")}
+	a_cov_matrix, a_cov_matrix_ok := _matrix(cov_matrix, cov_matrix_rows, cov_matrix_cols)
+	if !a_cov_matrix_ok {return _fail(.Invalid_Argument, "wotan_finance_risk_aversion_portfolio: cov_matrix is NULL or its dimensions are negative")}
+	if !(gamma > 0) || _tri_bad(cov_matrix_rows, cov_matrix_cols, i64(len(a_expected_returns))) || _spd_bad(a_cov_matrix) {return _fail(.Invalid_Argument, "wotan_finance_risk_aversion_portfolio: need gamma > 0 and cov_matrix n x n for the n expected returns, and positive definite")}
+	res_result := w_finance.risk_aversion_portfolio(expected_returns = a_expected_returns, cov_matrix = &a_cov_matrix, gamma = gamma)
+	out_result^ = new_clone(Array_F64{res_result})
+	return .Ok
+}
+
+// Sample covariance matrix (n - 1) of returns data: rows = time periods, cols = assets
+//
+// Wraps finance.covariance_matrix. returns_data: returns_data_rows x returns_data_cols values, row-major.
+@(export, link_name = "wotan_finance_covariance_matrix")
+wotan_finance_covariance_matrix :: proc "c" (
+	returns_data: [^]f64,
+	returns_data_rows: i64,
+	returns_data_cols: i64,
+	out_result: ^^Matrix_F64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_covariance_matrix: out_result is NULL")}
+	out_result^ = nil
+	a_returns_data, a_returns_data_ok := _matrix(returns_data, returns_data_rows, returns_data_cols)
+	if !a_returns_data_ok {return _fail(.Invalid_Argument, "wotan_finance_covariance_matrix: returns_data is NULL or its dimensions are negative")}
+	if returns_data_rows < 2 {return _fail(.Invalid_Argument, "wotan_finance_covariance_matrix: need at least 2 rows (observations)")}
+	res_result := w_finance.covariance_matrix(returns_data = &a_returns_data)
+	out_result^ = new_clone(Matrix_F64{res_result})
 	return .Ok
 }
 
@@ -5596,6 +6129,33 @@ wotan_finance_ewma_covariance :: proc "c" (
 	return .Ok
 }
 
+// Compute portfolio returns from asset returns
+//
+// Wraps finance.portfolio_returns. returns_data: returns_data_rows x returns_data_cols values, row-major.
+@(export, link_name = "wotan_finance_portfolio_returns")
+wotan_finance_portfolio_returns :: proc "c" (
+	weights: [^]f64,
+	weights_len: i64,
+	returns_data: [^]f64,
+	returns_data_rows: i64,
+	returns_data_cols: i64,
+	out_result: ^^Array_F64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_portfolio_returns: out_result is NULL")}
+	out_result^ = nil
+	a_weights, a_weights_ok := _slice(weights, weights_len)
+	if !a_weights_ok {return _fail(.Invalid_Argument, "wotan_finance_portfolio_returns: weights is NULL or its length is negative")}
+	a_returns_data, a_returns_data_ok := _matrix(returns_data, returns_data_rows, returns_data_cols)
+	if !a_returns_data_ok {return _fail(.Invalid_Argument, "wotan_finance_portfolio_returns: returns_data is NULL or its dimensions are negative")}
+	if returns_data_cols != i64(len(a_weights)) {return _fail(.Invalid_Argument, "wotan_finance_portfolio_returns: returns_data needs one column per weight")}
+	res_result := w_finance.portfolio_returns(weights = a_weights, returns_data = &a_returns_data)
+	out_result^ = new_clone(Array_F64{res_result})
+	return .Ok
+}
+
 // Historical CVaR as a positive loss: the Acerbi-Tasche mean of the worst
 // (1 - confidence)·n returns, the boundary return weighted by the fractional part
 // (same estimator as conditional_var / expected_shortfall)
@@ -5640,6 +6200,38 @@ wotan_finance_portfolio_cvar_evt :: proc "c" (
 	return .Ok
 }
 
+// Gradient of the historical CVaR (positive loss) with respect to the weights:
+// minus the Acerbi-Tasche tail average of each asset's returns over the worst
+// portfolio scenarios. CVaR is homogeneous of degree 1, so w_i · grad_i are the
+// Euler (component) CVaR contributions and sum to the CVaR. Exact where the
+// ordering of the scenarios has no ties
+//
+// Wraps finance.cvar_gradient. returns_data: returns_data_rows x returns_data_cols values, row-major.
+@(export, link_name = "wotan_finance_cvar_gradient")
+wotan_finance_cvar_gradient :: proc "c" (
+	weights: [^]f64,
+	weights_len: i64,
+	returns_data: [^]f64,
+	returns_data_rows: i64,
+	returns_data_cols: i64,
+	confidence: f64,
+	out_result: ^^Array_F64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_cvar_gradient: out_result is NULL")}
+	out_result^ = nil
+	a_weights, a_weights_ok := _slice(weights, weights_len)
+	if !a_weights_ok {return _fail(.Invalid_Argument, "wotan_finance_cvar_gradient: weights is NULL or its length is negative")}
+	a_returns_data, a_returns_data_ok := _matrix(returns_data, returns_data_rows, returns_data_cols)
+	if !a_returns_data_ok {return _fail(.Invalid_Argument, "wotan_finance_cvar_gradient: returns_data is NULL or its dimensions are negative")}
+	if returns_data_cols != i64(len(a_weights)) {return _fail(.Invalid_Argument, "wotan_finance_cvar_gradient: returns_data needs one column per weight")}
+	res_result := w_finance.cvar_gradient(weights = a_weights, returns_data = &a_returns_data, confidence = confidence)
+	out_result^ = new_clone(Array_F64{res_result})
+	return .Ok
+}
+
 // Weight of each scenario in the historical CVaR (Acerbi-Tasche): the worst
 // (1 - confidence)·n returns weigh 1 / ((1 - confidence)·n) each, the boundary
 // return the fractional rest, all others 0, so the weights sum to 1 and
@@ -5662,6 +6254,70 @@ wotan_finance_cvar_scenario_weights :: proc "c" (
 	a_returns, a_returns_ok := _slice(returns, returns_len)
 	if !a_returns_ok {return _fail(.Invalid_Argument, "wotan_finance_cvar_scenario_weights: returns is NULL or its length is negative")}
 	res_result := w_finance.cvar_scenario_weights(returns = a_returns, confidence = confidence)
+	out_result^ = new_clone(Array_F64{res_result})
+	return .Ok
+}
+
+// Minimum historical CVaR portfolio under the given constraints.
+//
+// Rockafellar & Uryasev: CVaR(w) = min_ζ ζ + E[(L(w) - ζ)^+] / α with losses
+// L_t = -r_tᵀw and α = 1 - confidence, a convex problem in (w, ζ). The kink is
+// smoothed with μ·softplus(·/μ) (error ≤ μ·ln 2 / α) and minimised by accelerated
+// projected gradient (FISTA with backtracking and restarts) onto the exact
+// constraint projection, for a decreasing sequence of μ down to 1e-9 of the
+// return scale. tol is the stopping tolerance on the weights per stage
+//
+// Wraps finance.min_cvar_portfolio. Defaults in Odin: confidence = 0.95, max_iter = 5000, tol = 1e-10. returns_data: returns_data_rows x returns_data_cols values, row-major; constraints NULL = defaults.
+@(export, link_name = "wotan_finance_min_cvar_portfolio")
+wotan_finance_min_cvar_portfolio :: proc "c" (
+	returns_data: [^]f64,
+	returns_data_rows: i64,
+	returns_data_cols: i64,
+	constraints: ^Finance_PortfolioConstraints,
+	confidence: f64,
+	max_iter: i64,
+	tol: f64,
+	out_result: ^^Array_F64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_min_cvar_portfolio: out_result is NULL")}
+	out_result^ = nil
+	a_returns_data, a_returns_data_ok := _matrix(returns_data, returns_data_rows, returns_data_cols)
+	if !a_returns_data_ok {return _fail(.Invalid_Argument, "wotan_finance_min_cvar_portfolio: returns_data is NULL or its dimensions are negative")}
+	a_constraints, a_constraints_msg := _finance_portfolioconstraints_in(constraints)
+	if a_constraints_msg != "" {return _fail_in(.Invalid_Argument, "wotan_finance_min_cvar_portfolio", a_constraints_msg)}
+	if !(confidence > 0 && confidence < 1) {return _fail(.Invalid_Argument, "wotan_finance_min_cvar_portfolio: confidence must be in (0, 1)")}
+	res_result := w_finance.min_cvar_portfolio(returns_data = &a_returns_data, constraints = a_constraints, confidence = confidence, max_iter = int(max_iter), tol = tol)
+	out_result^ = new_clone(Array_F64{res_result})
+	return .Ok
+}
+
+// Risk contributions w_i (Σw)_i / sqrt(w'Σw); they sum to the portfolio volatility
+// (all 0 when the portfolio variance is 0)
+//
+// Wraps finance.risk_contributions. cov_matrix: cov_matrix_rows x cov_matrix_cols values, row-major.
+@(export, link_name = "wotan_finance_risk_contributions")
+wotan_finance_risk_contributions :: proc "c" (
+	weights: [^]f64,
+	weights_len: i64,
+	cov_matrix: [^]f64,
+	cov_matrix_rows: i64,
+	cov_matrix_cols: i64,
+	out_result: ^^Array_F64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_risk_contributions: out_result is NULL")}
+	out_result^ = nil
+	a_weights, a_weights_ok := _slice(weights, weights_len)
+	if !a_weights_ok {return _fail(.Invalid_Argument, "wotan_finance_risk_contributions: weights is NULL or its length is negative")}
+	a_cov_matrix, a_cov_matrix_ok := _matrix(cov_matrix, cov_matrix_rows, cov_matrix_cols)
+	if !a_cov_matrix_ok {return _fail(.Invalid_Argument, "wotan_finance_risk_contributions: cov_matrix is NULL or its dimensions are negative")}
+	if _tri_bad(cov_matrix_rows, cov_matrix_cols, i64(len(a_weights))) {return _fail(.Invalid_Argument, "wotan_finance_risk_contributions: cov_matrix must be n x n for the n weights")}
+	res_result := w_finance.risk_contributions(weights = a_weights, cov_matrix = &a_cov_matrix)
 	out_result^ = new_clone(Array_F64{res_result})
 	return .Ok
 }

@@ -5,6 +5,7 @@ package capi
 // tools/capi_gen). Each returns true when the input must be rejected.
 
 import "core:slice"
+import ana "../wotan/analytics"
 import bay "../wotan/bayes"
 import fin "../wotan/finance"
 import la "../wotan/linalg"
@@ -131,7 +132,8 @@ _sq_bad :: proc "contextless" (rows, cols: i64) -> bool {
 	return rows < 1 || rows != cols
 }
 
-// a triangular solve: a non-empty square matrix and a right-hand side of its size
+// a non-empty square matrix and a vector of its size (a triangular solve, a
+// covariance with portfolio weights)
 @(private)
 _tri_bad :: proc "contextless" (rows, cols, n: i64) -> bool {
 	return _sq_bad(rows, cols) || n != rows
@@ -153,4 +155,83 @@ _spd_bad :: proc(m: la.Matrix(f64)) -> bool {
 	c := m
 	c.data = slice.clone(m.data, context.temp_allocator)
 	return !la.cholesky_try(&c)
+}
+
+// ARIMAX: X with one row per observation and at least one column, orders >= 0,
+// more differenced observations than p + q + columns + 2, and no column of X
+// zero after differencing (the library's own differencing polynomial)
+@(private)
+_arimax_bad :: proc(y: []f64, X: la.Matrix(f64), p, d, q: i64) -> bool {
+	n, k := len(y), X.cols
+	if X.rows != n || k < 1 || p < 0 || d < 0 || q < 0 || d >= i64(n) {return true}
+	if i64(n) - d <= p + q + i64(k) + 2 {return true}
+	c := ana._arima_diff_poly(int(d), 0, 0, context.temp_allocator)
+	m := len(c) - 1
+	for j in 0 ..< k {
+		zero := true
+		for t in m ..< n {
+			s := 0.0
+			for i in 0 ..= m {s += c[i] * X.data[(t - i) * k + j]}
+			if s != 0 {zero = false; break}
+		}
+		if zero {return true}
+	}
+	return false
+}
+
+// Black-Litterman: cov n x n, P k x n with k >= 1, prior n, Q k, omega k x k
+// when given, k confidences when given, and P τΣ Pᵀ + Ω positive definite (built
+// as the procedure builds it, then a Cholesky factorization)
+@(private)
+_bl_bad :: proc(cov, P: la.Matrix(f64), prior, Q: []f64, tau: f64, omega: la.Matrix(f64), has_omega: bool, conf: []f64) -> bool {
+	n, k := cov.rows, P.rows
+	if n < 1 || k < 1 || cov.cols != n || P.cols != n || len(prior) != n || len(Q) != k {return true}
+	if has_omega && (omega.rows != k || omega.cols != k) {return true}
+	if !has_omega && conf != nil && len(conf) != k {return true}
+	B := make([]f64, k * n, context.temp_allocator)
+	for v in 0 ..< k {
+		for j in 0 ..< n {
+			s := 0.0
+			for i in 0 ..< n {s += P.data[v * n + i] * cov.data[i * n + j]}
+			B[v * n + j] = tau * s
+		}
+	}
+	om := make([]f64, k * k, context.temp_allocator)
+	if has_omega {
+		copy(om, omega.data)
+	} else {
+		for v in 0 ..< k {
+			pSp := 0.0
+			for j in 0 ..< n {pSp += B[v * n + j] * P.data[v * n + j]}
+			om[v * k + v] = pSp
+			if conf != nil {
+				c := conf[v]
+				om[v * k + v] = pSp * (1.0 / c - 1.0) if c > 0 else 1e6
+			}
+		}
+	}
+	A := la.Matrix(f64){rows = k, cols = k, data = make([]f64, k * k, context.temp_allocator), allocator = context.temp_allocator}
+	for a in 0 ..< k {
+		for b in 0 ..< k {
+			s := 0.0
+			for j in 0 ..< n {s += B[a * n + j] * P.data[b * n + j]}
+			A.data[a * k + b] = s + om[a * k + b]
+		}
+	}
+	return !la.cholesky_try(&A)
+}
+
+// Breusch-Godfrey: exog with one row per residual, at least one lag (nlags < 0:
+// min(10, n / 5)), and more residuals than columns + 1 + lags
+@(private)
+_bg_bad :: proc "contextless" (n: int, exog_rows, exog_cols, nlags: i64) -> bool {
+	q := nlags if nlags >= 0 else i64(min(10, n / 5))
+	return q < 1 || exog_rows != i64(n) || i64(n) <= exog_cols + 1 + q
+}
+
+// VAR(p) with k variables: k >= 1, p >= 0 and more than 1 + k p observations
+// after the presample rows (p for var_fit, max_lags for var_select_order)
+@(private)
+_var_bad :: proc "contextless" (rows, cols, p, presample: i64) -> bool {
+	return cols < 1 || p < 0 || p > rows || rows - presample <= 1 + cols * p
 }

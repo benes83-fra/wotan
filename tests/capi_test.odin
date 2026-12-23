@@ -539,5 +539,56 @@ capi_test :: proc(allocator: mem.Allocator) {
 		expect(&passed, &total, inv_ok && eig_ok && solve_ok && lu_ok && bad_ok, "linalg on a 3 x 3 SPD matrix: matrix_inverse (A A^-1 = I), eigh (numpy's eigenvalues), solve_spd_cholesky and lu_factor in place give the direct calls' bits; a 2 x 3 inverse and a non-SPD spd_inverse are refused")
 	}
 
+	// 10. finance on matrices: a covariance in, weights out; an omitted (NULL)
+	// matrix keeps the Odin default nil
+	{
+		S := [9]f64{4, 1, 2, 1, 3, 0, 2, 0, 5}
+		wS := la.Matrix(f64){rows = 3, cols = 3, data = S[:]}
+		same :: proc(h: ^c.Array_F64, w: []f64) -> bool {
+			n: i64
+			p := c.wotan_array_f64_data(h, &n)
+			if int(n) != len(w) {return false}
+			for v, i in w {if p[i] != v {return false}}
+			return true
+		}
+		mv: ^c.Array_F64
+		sm := c.wotan_finance_min_variance_portfolio(&S[0], 3, 3, &mv)
+		wmv := fin.min_variance_portfolio(&wS)
+		mv_ok := sm == .Ok && same(mv, wmv)
+		// numpy: x = solve(S, 1), x / sum(x) = (1/6, 13/24, 7/24)
+		ref := [3]f64{1.0 / 6, 13.0 / 24, 7.0 / 24}
+		for v, i in wmv {mv_ok &&= abs(v - ref[i]) < 1e-15}
+		c.wotan_array_f64_free(mv)
+		delete(wmv)
+
+		// one relative view: asset 1 beats asset 2 by 2 %; omega NULL = the
+		// default P tau S P^T (an empty omega would be a certain view)
+		prior := [3]f64{0.05, 0.06, 0.07}
+		P := [3]f64{1, -1, 0}
+		Q := [1]f64{0.02}
+		wP := la.Matrix(f64){rows = 1, cols = 3, data = P[:]}
+		bl: ^c.Finance_BlackLittermanResult
+		sb := c.wotan_finance_black_litterman(&S[0], 3, 3, &prior[0], 3, &P[0], 1, 3, &Q[0], 1, 0.05, nil, 0, 0, nil, 0, &bl)
+		wbl := fin.black_litterman(&wS, prior[:], &wP, Q[:], 0.05)
+		nb: i64
+		pb: [^]f64
+		if sb == .Ok {pb = c.wotan_finance_blacklittermanresult_get_posterior_returns(bl, &nb)}
+		bl_ok := sb == .Ok && nb == 3
+		for i in 0 ..< 3 {bl_ok &&= pb[i] == wbl.posterior_returns[i]}
+		c.wotan_finance_blacklittermanresult_free(bl)
+		fin.black_litterman_result_free(&wbl)
+
+		// refused: a covariance that is not positive definite, weights of the wrong length
+		I := [4]f64{1, 2, 2, 1}
+		mu := [2]f64{0.05, 0.06}
+		w2 := [2]f64{0.5, 0.5}
+		bad: ^c.Array_F64
+		s1 := c.wotan_finance_max_sharpe_portfolio(&mu[0], 2, &I[0], 2, 2, 0, &bad)
+		m1 := strings.clone(last_error(), context.temp_allocator)
+		s2 := c.wotan_finance_risk_contributions(&w2[0], 2, &S[0], 3, 3, &bad)
+		bad_ok := s1 == .Invalid_Argument && strings.contains(m1, "positive definite") && s2 == .Invalid_Argument && strings.contains(last_error(), "n x n") && bad == nil
+		expect(&passed, &total, mv_ok && bl_ok && bad_ok, "finance on a 3 x 3 covariance: min_variance_portfolio (numpy's weights) and black_litterman with omega NULL give the direct calls' bits; a covariance that is not positive definite and weights of the wrong length are refused")
+	}
+
 	fmt.printf("capi: %d/%d passed\n", passed, total)
 }

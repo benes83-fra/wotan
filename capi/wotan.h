@@ -391,6 +391,30 @@ typedef struct wotan_analytics_arimafitresult {
 /* Sets the options to their defaults (zero) and struct_size. */
 WOTAN_API void wotan_analytics_arimafitresult_init(wotan_analytics_arimafitresult *out);
 
+/* A handle: read it with the wotan_analytics_arimaxfitresult_get_... functions, free it with wotan_analytics_arimaxfitresult_free. */
+typedef struct wotan_analytics_arimaxfitresult wotan_analytics_arimaxfitresult;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_analytics_arimaxfitresult_free(wotan_analytics_arimaxfitresult *h);
+
+WOTAN_API const double *wotan_analytics_arimaxfitresult_get_phi(wotan_analytics_arimaxfitresult *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_analytics_arimaxfitresult_get_theta(wotan_analytics_arimaxfitresult *h, int64_t *out_len);
+
+/* regression coefficients (one per column of X) */
+WOTAN_API const double *wotan_analytics_arimaxfitresult_get_beta(wotan_analytics_arimaxfitresult *h, int64_t *out_len);
+
+WOTAN_API double wotan_analytics_arimaxfitresult_get_sigma2(wotan_analytics_arimaxfitresult *h);
+
+WOTAN_API double wotan_analytics_arimaxfitresult_get_loglik(wotan_analytics_arimaxfitresult *h);
+
+/* k = p + q + len(beta) + 1 */
+WOTAN_API double wotan_analytics_arimaxfitresult_get_aic(wotan_analytics_arimaxfitresult *h);
+
+WOTAN_API double wotan_analytics_arimaxfitresult_get_bic(wotan_analytics_arimaxfitresult *h);
+
+WOTAN_API int32_t wotan_analytics_arimaxfitresult_get_converged(wotan_analytics_arimaxfitresult *h);
+
 /* A handle: read it with the wotan_analytics_englegrangerresult_get_... functions, free it with wotan_analytics_englegrangerresult_free. */
 typedef struct wotan_analytics_englegrangerresult wotan_analytics_englegrangerresult;
 
@@ -525,6 +549,33 @@ WOTAN_API double wotan_analytics_varresult_get_hqic(wotan_analytics_varresult *h
 
 /* statsmodels info_criteria */
 WOTAN_API double wotan_analytics_varresult_get_fpe(wotan_analytics_varresult *h);
+
+/*
+ * Lag order chosen by each information criterion over p = 0 … max_lags, every
+ * model fitted on the same sample (the last n - max_lags rows), as statsmodels
+ * VAR.select_order. aic / bic / hqic / fpe[p] hold the criterion values.
+ * A handle: read it with the wotan_analytics_varlagselection_get_... functions, free it with wotan_analytics_varlagselection_free.
+ */
+typedef struct wotan_analytics_varlagselection wotan_analytics_varlagselection;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_analytics_varlagselection_free(wotan_analytics_varlagselection *h);
+
+WOTAN_API int64_t wotan_analytics_varlagselection_get_aic_lag(wotan_analytics_varlagselection *h);
+
+WOTAN_API int64_t wotan_analytics_varlagselection_get_bic_lag(wotan_analytics_varlagselection *h);
+
+WOTAN_API int64_t wotan_analytics_varlagselection_get_hqic_lag(wotan_analytics_varlagselection *h);
+
+WOTAN_API int64_t wotan_analytics_varlagselection_get_fpe_lag(wotan_analytics_varlagselection *h);
+
+WOTAN_API const double *wotan_analytics_varlagselection_get_aic(wotan_analytics_varlagselection *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_analytics_varlagselection_get_bic(wotan_analytics_varlagselection *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_analytics_varlagselection_get_hqic(wotan_analytics_varlagselection *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_analytics_varlagselection_get_fpe(wotan_analytics_varlagselection *h, int64_t *out_len);
 
 /*
  * If you don't already have this in your core:
@@ -877,6 +928,39 @@ WOTAN_API wotan_status wotan_analytics_seasonal_inverse_difference(
     int64_t D,
     int64_t s,
     wotan_array_f64 **out_result);
+
+/* Wraps analytics.arimax_fit. X: X_rows x X_cols values, row-major. */
+WOTAN_API wotan_status wotan_analytics_arimax_fit(
+    const double *y,
+    int64_t y_len,
+    const double *X,
+    int64_t X_rows,
+    int64_t X_cols,
+    int64_t p,
+    int64_t d,
+    int64_t q,
+    wotan_analytics_arimaxfitresult **out_result);
+
+/*
+ * Exact log-likelihood of y - Xβ ~ ARIMA(φ, d, θ, σ²) at given β (no estimation)
+ *
+ * Wraps analytics.arimax_loglik. X: X_rows x X_cols values, row-major.
+ */
+WOTAN_API wotan_status wotan_analytics_arimax_loglik(
+    const double *y,
+    int64_t y_len,
+    const double *X,
+    int64_t X_rows,
+    int64_t X_cols,
+    const double *phi,
+    int64_t phi_len,
+    const double *theta,
+    int64_t theta_len,
+    const double *beta,
+    int64_t beta_len,
+    int64_t d,
+    double sigma2,
+    double *out_result);
 
 /* Wraps analytics.acf. */
 WOTAN_API wotan_status wotan_analytics_acf(
@@ -1348,6 +1432,57 @@ WOTAN_API wotan_status wotan_analytics_arch_lm_test(
     wotan_analytics_lmtestresult *out_result);
 
 /*
+ * Breusch-Pagan test for heteroskedasticity (statsmodels het_breuschpagan):
+ * regress e² on exog_het (which must contain a constant column).
+ *   robust = true (default, Koenker's studentised version): LM = n R²
+ *   robust = false (original): LM = ESS / 2 of e² / mean(e²) on exog_het
+ * LM ~ χ²(k - 1). H0: homoskedastic errors.
+ *
+ * Wraps analytics.breusch_pagan_test. Defaults in Odin: robust = 1. exog_het: exog_het_rows x exog_het_cols values, row-major.
+ */
+WOTAN_API wotan_status wotan_analytics_breusch_pagan_test(
+    const double *resid,
+    int64_t resid_len,
+    const double *exog_het,
+    int64_t exog_het_rows,
+    int64_t exog_het_cols,
+    int32_t robust,
+    wotan_analytics_lmtestresult *out_result);
+
+/*
+ * White's test for heteroskedasticity (statsmodels het_white): regress e² on all
+ * products x_i x_j (i ≤ j) of the columns of exog (which must contain a constant,
+ * so the levels and squares are included); LM = n R² ~ χ²(rank - 1).
+ *
+ * Wraps analytics.white_test. exog: exog_rows x exog_cols values, row-major.
+ */
+WOTAN_API wotan_status wotan_analytics_white_test(
+    const double *resid,
+    int64_t resid_len,
+    const double *exog,
+    int64_t exog_rows,
+    int64_t exog_cols,
+    wotan_analytics_lmtestresult *out_result);
+
+/*
+ * Breusch-Godfrey test for serial correlation up to order q (statsmodels
+ * acorr_breusch_godfrey): regress e_t on the original regressors exog (may be
+ * nil), a constant and e_{t-1} … e_{t-q} (pre-sample residuals set to 0);
+ * LM = n R² ~ χ²(q), F = classical F test of the q lag coefficients.
+ * nlags < 0: min(10, n / 5). Valid with lagged dependent variables, unlike DW.
+ *
+ * Wraps analytics.breusch_godfrey_test. Defaults in Odin: nlags = -1. exog: exog_rows x exog_cols values, row-major.
+ */
+WOTAN_API wotan_status wotan_analytics_breusch_godfrey_test(
+    const double *resid,
+    int64_t resid_len,
+    const double *exog,
+    int64_t exog_rows,
+    int64_t exog_cols,
+    int64_t nlags,
+    wotan_analytics_lmtestresult *out_result);
+
+/*
  * ln(p[t + 1] / p[t]) per series; empty when T < 2. The caller owns the result.
  *
  * Wraps analytics.log_returns. Defaults in Odin: n_series = 1.
@@ -1579,6 +1714,26 @@ WOTAN_API wotan_status wotan_analytics_df_residuals(
     int64_t d,
     int64_t q,
     wotan_core_dataframe **out_result);
+
+/*
+ * Fit a VAR(p) with intercept on all rows of Y (the first p rows are only lags).
+ *
+ * Wraps analytics.var_fit. Y: Y_rows x Y_cols values, row-major.
+ */
+WOTAN_API wotan_status wotan_analytics_var_fit(
+    const double *Y,
+    int64_t Y_rows,
+    int64_t Y_cols,
+    int64_t p,
+    wotan_analytics_varresult **out_result);
+
+/* Wraps analytics.var_select_order. Y: Y_rows x Y_cols values, row-major. */
+WOTAN_API wotan_status wotan_analytics_var_select_order(
+    const double *Y,
+    int64_t Y_rows,
+    int64_t Y_cols,
+    int64_t max_lags,
+    wotan_analytics_varlagselection **out_result);
 
 /*
  * h-step point forecasts (steps × k) from the end of the fitted sample
@@ -5941,6 +6096,14 @@ WOTAN_API int64_t wotan_finance_portfolio_get_current_bar(wotan_finance_portfoli
 /* ids start at 1 */
 WOTAN_API int64_t wotan_finance_portfolio_get_next_order_id(wotan_finance_portfolio *h);
 
+/* A handle: read it with the wotan_finance_blacklittermanresult_get_... functions, free it with wotan_finance_blacklittermanresult_free. */
+typedef struct wotan_finance_blacklittermanresult wotan_finance_blacklittermanresult;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_finance_blacklittermanresult_free(wotan_finance_blacklittermanresult *h);
+
+WOTAN_API const double *wotan_finance_blacklittermanresult_get_posterior_returns(wotan_finance_blacklittermanresult *h, int64_t *out_len);
+
 /* A handle: read it with the wotan_finance_localvolsurface_get_... functions, free it with wotan_finance_localvolsurface_free. */
 typedef struct wotan_finance_localvolsurface wotan_finance_localvolsurface;
 
@@ -6330,6 +6493,20 @@ WOTAN_API wotan_status wotan_finance_lsm_american_vanilla_reduced(
     double q,
     wotan_finance_vr_lsm_result *out_result);
 
+/*
+ * Euler decomposition of portfolio volatility; MCTR and CTR are 0 when the
+ * portfolio variance is 0
+ *
+ * Wraps finance.risk_decomposition. cov: cov_rows x cov_cols values, row-major.
+ */
+WOTAN_API wotan_status wotan_finance_risk_decomposition(
+    const double *weights,
+    int64_t weights_len,
+    const double *cov,
+    int64_t cov_rows,
+    int64_t cov_cols,
+    wotan_finance_riskdecomp **out_result);
+
 /* Wraps finance.rolling_corr_matrix. */
 WOTAN_API wotan_status wotan_finance_rolling_corr_matrix(
     wotan_core_dataframe *df,
@@ -6421,6 +6598,46 @@ WOTAN_API wotan_status wotan_finance_bl_implied_returns(
     int64_t cov_cols,
     const double *market_weights,
     int64_t market_weights_len,
+    double risk_aversion,
+    wotan_array_f64 **out_result);
+
+/*
+ * Posterior returns and covariance. `omega` (k × k) takes precedence, then
+ * `confidences` (Idzorek), else He-Litterman's default.
+ *
+ * Wraps finance.black_litterman. Defaults in Odin: tau = 0.05, omega = nil. cov: cov_rows x cov_cols values, row-major; P: P_rows x P_cols values, row-major; omega: omega_rows x omega_cols values, row-major.
+ */
+WOTAN_API wotan_status wotan_finance_black_litterman(
+    const double *cov,
+    int64_t cov_rows,
+    int64_t cov_cols,
+    const double *prior,
+    int64_t prior_len,
+    const double *P,
+    int64_t P_rows,
+    int64_t P_cols,
+    const double *Q,
+    int64_t Q_len,
+    double tau,
+    const double *omega,
+    int64_t omega_rows,
+    int64_t omega_cols,
+    const double *confidences,
+    int64_t confidences_len,
+    wotan_finance_blacklittermanresult **out_result);
+
+/*
+ * Unconstrained mean-variance weights w = (δ Σ)⁻¹ μ (not normalized; with the
+ * posterior these are He-Litterman's (w_mkt + Pᵀ Λ)/(1 + τ))
+ *
+ * Wraps finance.bl_optimal_weights. cov: cov_rows x cov_cols values, row-major.
+ */
+WOTAN_API wotan_status wotan_finance_bl_optimal_weights(
+    const double *cov,
+    int64_t cov_rows,
+    int64_t cov_cols,
+    const double *mu,
+    int64_t mu_len,
     double risk_aversion,
     wotan_array_f64 **out_result);
 
@@ -6877,6 +7094,64 @@ WOTAN_API wotan_status wotan_finance_project_constraints(
     wotan_array_f64 **out_result);
 
 /*
+ * Compute portfolio variance: w' Σ w
+ *
+ * Wraps finance.portfolio_variance. cov: cov_rows x cov_cols values, row-major.
+ */
+WOTAN_API wotan_status wotan_finance_portfolio_variance(
+    const double *weights,
+    int64_t weights_len,
+    const double *cov,
+    int64_t cov_rows,
+    int64_t cov_cols,
+    double *out_result);
+
+/*
+ * Compute portfolio variance gradient: 2 Σ w
+ *
+ * Wraps finance.portfolio_variance_gradient. cov: cov_rows x cov_cols values, row-major.
+ */
+WOTAN_API wotan_status wotan_finance_portfolio_variance_gradient(
+    const double *weights,
+    int64_t weights_len,
+    const double *cov,
+    int64_t cov_rows,
+    int64_t cov_cols,
+    wotan_array_f64 **out_result);
+
+/*
+ * Negative Sharpe ratio -(μᵀw - rf) / σ(w); 1e10 for a zero-volatility portfolio
+ *
+ * Wraps finance.negative_sharpe. cov: cov_rows x cov_cols values, row-major.
+ */
+WOTAN_API wotan_status wotan_finance_negative_sharpe(
+    const double *weights,
+    int64_t weights_len,
+    const double *returns,
+    int64_t returns_len,
+    const double *cov,
+    int64_t cov_rows,
+    int64_t cov_cols,
+    double rf,
+    double *out_result);
+
+/*
+ * Gradient of the negative Sharpe ratio: -(μ σ - (μᵀw - rf) Σw / σ) / σ²
+ *
+ * Wraps finance.negative_sharpe_gradient. cov: cov_rows x cov_cols values, row-major.
+ */
+WOTAN_API wotan_status wotan_finance_negative_sharpe_gradient(
+    const double *weights,
+    int64_t weights_len,
+    const double *returns,
+    int64_t returns_len,
+    const double *cov,
+    int64_t cov_rows,
+    int64_t cov_cols,
+    double rf,
+    wotan_array_f64 **out_result);
+
+/*
  * Constrained minimum variance portfolio: min wᵀΣw over the feasible set
  *
  * Wraps finance.constrained_min_variance_portfolio. Defaults in Odin: max_iter = 10_000, tol = 1e-12. cov: cov_rows x cov_cols values, row-major; constraints NULL = defaults.
@@ -6885,6 +7160,61 @@ WOTAN_API wotan_status wotan_finance_constrained_min_variance_portfolio(
     const double *cov,
     int64_t cov_rows,
     int64_t cov_cols,
+    const wotan_finance_portfolioconstraints *constraints,
+    int64_t max_iter,
+    double tol,
+    wotan_array_f64 **out_result);
+
+/*
+ * Constrained maximum Sharpe ratio portfolio: max (μᵀw - rf)/σ(w) over the
+ * feasible set. Global when some feasible portfolio beats rf
+ *
+ * Wraps finance.constrained_max_sharpe_portfolio. Defaults in Odin: max_iter = 10_000, tol = 1e-12. cov: cov_rows x cov_cols values, row-major; constraints NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_finance_constrained_max_sharpe_portfolio(
+    const double *returns,
+    int64_t returns_len,
+    const double *cov,
+    int64_t cov_rows,
+    int64_t cov_cols,
+    double rf,
+    const wotan_finance_portfolioconstraints *constraints,
+    int64_t max_iter,
+    double tol,
+    wotan_array_f64 **out_result);
+
+/*
+ * Constrained mean-variance portfolio: min wᵀΣw over the feasible set with
+ * μᵀw = target_return exactly (the target is part of the projection). The
+ * target must be attainable under the constraints
+ *
+ * Wraps finance.constrained_mean_variance_portfolio. Defaults in Odin: max_iter = 10_000, tol = 1e-12. cov: cov_rows x cov_cols values, row-major; constraints NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_finance_constrained_mean_variance_portfolio(
+    const double *returns,
+    int64_t returns_len,
+    const double *cov,
+    int64_t cov_rows,
+    int64_t cov_cols,
+    double target_return,
+    const wotan_finance_portfolioconstraints *constraints,
+    int64_t max_iter,
+    double tol,
+    wotan_array_f64 **out_result);
+
+/*
+ * Constrained mean-variance utility portfolio: max μᵀw - (γ/2) wᵀΣw over the
+ * feasible set (unconstrained: risk_aversion_portfolio)
+ *
+ * Wraps finance.constrained_risk_aversion_portfolio. Defaults in Odin: max_iter = 10_000, tol = 1e-12. cov: cov_rows x cov_cols values, row-major; constraints NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_finance_constrained_risk_aversion_portfolio(
+    const double *returns,
+    int64_t returns_len,
+    const double *cov,
+    int64_t cov_rows,
+    int64_t cov_cols,
+    double gamma,
     const wotan_finance_portfolioconstraints *constraints,
     int64_t max_iter,
     double tol,
@@ -7290,6 +7620,18 @@ WOTAN_API wotan_status wotan_finance_monte_carlo_barrier_call_bs(
     double *out_vega);
 
 /*
+ * Cholesky factor of the fBm covariance at the given times (t ≥ 0). Build it once
+ * and call fbm_path_from_cholesky per path: the factorisation is O(n³), a path O(n²)
+ *
+ * Wraps finance.fbm_cholesky.
+ */
+WOTAN_API wotan_status wotan_finance_fbm_cholesky(
+    const double *times,
+    int64_t times_len,
+    double H,
+    wotan_matrix_f64 **out_result);
+
+/*
  * One fBm path from a factor built by fbm_cholesky (B^H = 0 exactly where t = 0)
  *
  * Wraps finance.fbm_path_from_cholesky. L: L_rows x L_cols values, row-major.
@@ -7337,6 +7679,16 @@ WOTAN_API wotan_status wotan_finance_fbm_european_call_price(
     double H,
     int64_t n_paths,
     double *out_result);
+
+/*
+ * Joint covariance of the rBergomi Gaussian drivers on t_i = i T/n:
+ *   variables 0 .. n-1:    ΔW_i = W_{t_{i+1}} - W_{t_i}
+ *   variables n .. 2n-2:   Ṽ_{t_j}, j = 1 .. n-1   (Ṽ_0 = 0; Ṽ_{t_n} is never used)
+ * with Cov(Ṽ_u, Ṽ_v) = 2H ∫₀ᵘ (u-s)^{H-½} (v-s)^{H-½} ds (u ≤ v), so Var(Ṽ_t) = t^{2H}
+ *
+ * Wraps finance.rbergomi_covariance.
+ */
+WOTAN_API wotan_status wotan_finance_rbergomi_covariance(int64_t n_steps, double T, double H, wotan_matrix_f64 **out_result);
 
 /*
  * Price a European call under rBergomi by Monte Carlo
@@ -7948,6 +8300,19 @@ WOTAN_API wotan_status wotan_finance_portfolio_return(
     double *out_result);
 
 /*
+ * Calculate portfolio volatility: sqrt(w^T * Sigma * w)
+ *
+ * Wraps finance.portfolio_volatility. cov_matrix: cov_matrix_rows x cov_matrix_cols values, row-major.
+ */
+WOTAN_API wotan_status wotan_finance_portfolio_volatility(
+    const double *weights,
+    int64_t weights_len,
+    const double *cov_matrix,
+    int64_t cov_matrix_rows,
+    int64_t cov_matrix_cols,
+    double *out_result);
+
+/*
  * Calculate Sharpe ratio: (return - risk_free) / volatility
  *
  * Wraps finance.sharpe_ratio.
@@ -7957,6 +8322,66 @@ WOTAN_API wotan_status wotan_finance_sharpe_ratio(
     double volatility,
     double risk_free_rate,
     double *out_result);
+
+/*
+ * Solve: min w^T * Sigma * w  subject to: sum(w) = 1
+ * Solution: w = Sigma^{-1} * 1 / (1^T * Sigma^{-1} * 1)
+ * Panics if the covariance is not positive definite
+ *
+ * Wraps finance.min_variance_portfolio. cov_matrix: cov_matrix_rows x cov_matrix_cols values, row-major.
+ */
+WOTAN_API wotan_status wotan_finance_min_variance_portfolio(
+    const double *cov_matrix,
+    int64_t cov_matrix_rows,
+    int64_t cov_matrix_cols,
+    wotan_array_f64 **out_result);
+
+/*
+ * Solve: max (w^T * mu - rf) / sqrt(w^T * Sigma * w)  subject to: sum(w) = 1
+ * Solution: w = Sigma^{-1} (mu - rf 1) / (1^T Sigma^{-1} (mu - rf 1)).
+ * That is the maximum only when the minimum-variance portfolio earns more than
+ * rf (the denominator is then positive). Otherwise the formula gives the
+ * portfolio with the LOWEST Sharpe ratio and no finite maximum exists, so the
+ * weights are NaN
+ *
+ * Wraps finance.max_sharpe_portfolio. Defaults in Odin: risk_free_rate = 0.0. cov_matrix: cov_matrix_rows x cov_matrix_cols values, row-major.
+ */
+WOTAN_API wotan_status wotan_finance_max_sharpe_portfolio(
+    const double *expected_returns,
+    int64_t expected_returns_len,
+    const double *cov_matrix,
+    int64_t cov_matrix_rows,
+    int64_t cov_matrix_cols,
+    double risk_free_rate,
+    wotan_array_f64 **out_result);
+
+/*
+ * Solve: max wᵀμ - (γ/2) wᵀΣw  subject to: sum(w) = 1 (short sales allowed)
+ * Solution (Das, Markowitz, Scheid & Statman 2010, eq. 3):
+ *   w = (1/γ) Σ⁻¹ [μ - ((1ᵀΣ⁻¹μ - γ) / 1ᵀΣ⁻¹1) 1]
+ * γ → ∞ gives the minimum variance portfolio
+ *
+ * Wraps finance.risk_aversion_portfolio. cov_matrix: cov_matrix_rows x cov_matrix_cols values, row-major.
+ */
+WOTAN_API wotan_status wotan_finance_risk_aversion_portfolio(
+    const double *expected_returns,
+    int64_t expected_returns_len,
+    const double *cov_matrix,
+    int64_t cov_matrix_rows,
+    int64_t cov_matrix_cols,
+    double gamma,
+    wotan_array_f64 **out_result);
+
+/*
+ * Sample covariance matrix (n - 1) of returns data: rows = time periods, cols = assets
+ *
+ * Wraps finance.covariance_matrix. returns_data: returns_data_rows x returns_data_cols values, row-major.
+ */
+WOTAN_API wotan_status wotan_finance_covariance_matrix(
+    const double *returns_data,
+    int64_t returns_data_rows,
+    int64_t returns_data_cols,
+    wotan_matrix_f64 **out_result);
 
 /*
  * Arithmetic mean return of each asset (column)
@@ -8464,6 +8889,19 @@ WOTAN_API wotan_status wotan_finance_ewma_covariance(
     wotan_matrix_f64 **out_result);
 
 /*
+ * Compute portfolio returns from asset returns
+ *
+ * Wraps finance.portfolio_returns. returns_data: returns_data_rows x returns_data_cols values, row-major.
+ */
+WOTAN_API wotan_status wotan_finance_portfolio_returns(
+    const double *weights,
+    int64_t weights_len,
+    const double *returns_data,
+    int64_t returns_data_rows,
+    int64_t returns_data_cols,
+    wotan_array_f64 **out_result);
+
+/*
  * Historical CVaR as a positive loss: the Acerbi-Tasche mean of the worst
  * (1 - confidence)·n returns, the boundary return weighted by the fractional part
  * (same estimator as conditional_var / expected_shortfall)
@@ -8488,6 +8926,24 @@ WOTAN_API wotan_status wotan_finance_portfolio_cvar_evt(
     double *out_result);
 
 /*
+ * Gradient of the historical CVaR (positive loss) with respect to the weights:
+ * minus the Acerbi-Tasche tail average of each asset's returns over the worst
+ * portfolio scenarios. CVaR is homogeneous of degree 1, so w_i · grad_i are the
+ * Euler (component) CVaR contributions and sum to the CVaR. Exact where the
+ * ordering of the scenarios has no ties
+ *
+ * Wraps finance.cvar_gradient. returns_data: returns_data_rows x returns_data_cols values, row-major.
+ */
+WOTAN_API wotan_status wotan_finance_cvar_gradient(
+    const double *weights,
+    int64_t weights_len,
+    const double *returns_data,
+    int64_t returns_data_rows,
+    int64_t returns_data_cols,
+    double confidence,
+    wotan_array_f64 **out_result);
+
+/*
  * Weight of each scenario in the historical CVaR (Acerbi-Tasche): the worst
  * (1 - confidence)·n returns weigh 1 / ((1 - confidence)·n) each, the boundary
  * return the fractional rest, all others 0, so the weights sum to 1 and
@@ -8500,6 +8956,42 @@ WOTAN_API wotan_status wotan_finance_cvar_scenario_weights(
     const double *returns,
     int64_t returns_len,
     double confidence,
+    wotan_array_f64 **out_result);
+
+/*
+ * Minimum historical CVaR portfolio under the given constraints.
+ *
+ * Rockafellar & Uryasev: CVaR(w) = min_ζ ζ + E[(L(w) - ζ)^+] / α with losses
+ * L_t = -r_tᵀw and α = 1 - confidence, a convex problem in (w, ζ). The kink is
+ * smoothed with μ·softplus(·/μ) (error ≤ μ·ln 2 / α) and minimised by accelerated
+ * projected gradient (FISTA with backtracking and restarts) onto the exact
+ * constraint projection, for a decreasing sequence of μ down to 1e-9 of the
+ * return scale. tol is the stopping tolerance on the weights per stage
+ *
+ * Wraps finance.min_cvar_portfolio. Defaults in Odin: confidence = 0.95, max_iter = 5000, tol = 1e-10. returns_data: returns_data_rows x returns_data_cols values, row-major; constraints NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_finance_min_cvar_portfolio(
+    const double *returns_data,
+    int64_t returns_data_rows,
+    int64_t returns_data_cols,
+    const wotan_finance_portfolioconstraints *constraints,
+    double confidence,
+    int64_t max_iter,
+    double tol,
+    wotan_array_f64 **out_result);
+
+/*
+ * Risk contributions w_i (Σw)_i / sqrt(w'Σw); they sum to the portfolio volatility
+ * (all 0 when the portfolio variance is 0)
+ *
+ * Wraps finance.risk_contributions. cov_matrix: cov_matrix_rows x cov_matrix_cols values, row-major.
+ */
+WOTAN_API wotan_status wotan_finance_risk_contributions(
+    const double *weights,
+    int64_t weights_len,
+    const double *cov_matrix,
+    int64_t cov_matrix_rows,
+    int64_t cov_matrix_cols,
     wotan_array_f64 **out_result);
 
 /*
