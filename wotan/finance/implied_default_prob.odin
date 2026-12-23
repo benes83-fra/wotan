@@ -22,6 +22,12 @@ DefaultProbResult :: struct {
 	expected_loss:   f64, // PV of E[(K_default - S_T)^+], the put at K_default (Merton's expected loss to the debt)
 }
 
+// Frees the strike grid and density of implied_default_probability
+default_prob_free :: proc(r: ^DefaultProbResult, allocator := context.allocator) {
+	delete(r.rnd_strikes, allocator)
+	delete(r.rnd_values, allocator)
+}
+
 // Lagrange quadratic through (x[i], y[i]), i = j-1, j, j+1: value and slope at t
 @(private = "file")
 _quad_interp :: proc(x, y: []f64, j: int, t: f64) -> (value, slope: f64) {

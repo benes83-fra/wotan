@@ -43,6 +43,13 @@ SarimaForecastResult :: struct {
 	upper: []f64,
 }
 
+// Frees a forecast of sarima_forecast
+sarima_forecast_free :: proc(f: ^SarimaForecastResult, allocator := context.allocator) {
+	delete(f.mean, allocator)
+	delete(f.lower, allocator)
+	delete(f.upper, allocator)
+}
+
 // Forecast h steps ahead on the original scale of y: exactly h values with (1 - alpha)
 // Gaussian prediction intervals, as statsmodels' SARIMAX get_forecast(h).conf_int(alpha).
 // The integration (1 - L)^d (1 - L^s)^D is carried in the forecast state, so the
@@ -142,6 +149,14 @@ SarimaAutoResult :: struct {
 	P, D, Q: int,
 	s:       int,
 	fit:     SarimaFitResult,
+}
+
+// Frees the coefficients of the chosen fit
+sarima_auto_free :: proc(r: ^SarimaAutoResult, allocator := context.allocator) {
+	delete(r.fit.phi, allocator)
+	delete(r.fit.theta, allocator)
+	delete(r.fit.Phi, allocator)
+	delete(r.fit.Theta, allocator)
 }
 
 // Grid search over (p, q, P, Q) by AIC/BIC with d (ADF + KPSS) and D (stationarity
@@ -317,6 +332,14 @@ SarimaFitResult :: struct {
 	bic:        f64,
 	converged:  bool,
 }
+
+// Frees the coefficients of a fit (allocator: the one given to sarima_fit)
+sarima_free :: proc(fit: ^SarimaFitResult, allocator := context.allocator) {
+	delete(fit.phi, allocator)
+	delete(fit.theta, allocator)
+	delete(fit.Phi, allocator)
+	delete(fit.Theta, allocator)
+}
 // Exact-Gaussian MLE of SARIMA(p,d,q)(P,D,Q)_s with stationary / invertible
 // polynomials (statsmodels SARIMAX / ARIMA with trend = 'n'). AIC/BIC count sigma2 and
 // use n = len(y) - d - D*s.
@@ -450,6 +473,12 @@ SarimaDiagResult :: struct {
 	p_lb:      f64,
 	JB:        f64,
 	p_jb:      f64,
+}
+
+// Frees the ACF and PACF of sarima_residual_diagnostics
+sarima_diag_free :: proc(r: ^SarimaDiagResult, allocator := context.allocator) {
+	delete(r.acf_vals, allocator)
+	delete(r.pacf_vals, allocator)
 }
 
 sarima_residual_diagnostics :: proc(

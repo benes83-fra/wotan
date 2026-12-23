@@ -556,14 +556,14 @@ _need :: proc(s: ^Wrap_State, ty: Ty) {
 		append(&s.handles, ty.name)
 		for f in s.info.structs[ty.name].fields.list {
 			fty := _ty(s.info, f.type)
-			if fty.kind in ACCESSOR_KINDS {_need(s, fty)}
+			if fty.kind in ACCESSOR_KINDS || fty.kind == .Handle {_need(s, fty)}
 		}
 	}
 }
 
 ACCESSOR_KINDS :: bit_set[Kind]{
 	.F64, .Int, .Bool, .Enum, .String, .Slice_F64, .Slice_Int, .Slice_Bool, .Slice_String,
-	.Slice_Slice_F64, .Fixed_F64, .Fixed_Int, .Struct, .Slice_Struct, .Slice_Row,
+	.Slice_Slice_F64, .Fixed_F64, .Fixed_Int, .Struct, .Slice_Struct, .Slice_Row, .Matrix,
 }
 // the fields of the elements of a Slice_Row with accessors
 ROW_KINDS :: bit_set[Kind]{.F64, .Int, .Bool, .Enum, .String, .Slice_F64, .Slice_Int, .Slice_Bool, .Fixed_F64, .Fixed_Int, .Struct}
@@ -883,13 +883,28 @@ _write_handle :: proc(b: ^strings.Builder, s: ^Wrap_State, name: string, r: ^Rep
 	fmt.sbprintf(b, "// A handle: read it with the %s_get_... functions, free it with %s_free.\n", cbase, cbase)
 	fmt.sbprintf(b, "%s :: struct {{\n\tvalue: %s.%s,\n}}\n\n", mirror, s.alias, name)
 	fmt.sbprintf(b, "// Frees the handle (NULL is ignored).\n@(export, link_name = \"%s_free\")\n%s_free :: proc \"c\" (h: ^%s) {{\n", cbase, cbase, mirror)
-	fmt.sbprintf(b, "\tif h == nil {{return}}\n\tcontext = runtime.default_context()\n\t%s.%s(&h.value)\n\tfree(h)\n}}\n\n", s.alias, d.name)
+	fmt.sbprintf(b, "\tif h == nil {{return}}\n\tcontext = runtime.default_context()\n\t%s.%s(%sh.value)\n\tfree(h)\n}}\n\n", s.alias, d.name, "" if s.info.destroy_by_value[name] else "&")
 	for f in st.fields.list {
 		ty := _ty(s.info, f.type)
 		comment := _comment_lines(f.comment)
 		for fn in f.names {
 			fname := _name_of(fn)
 			if strings.has_prefix(fname, "_") {continue}
+			if ty.kind == .Handle {
+				// a nested handle (the fit of an auto-ARIMA): borrowed, valid while h
+				// lives; its own accessors read it
+				if !_owned(body, fname) {
+					append(&s.no_accessor, fmt.aprintf("%s.%s (not freed by %s)", name, fname, d.name))
+					continue
+				}
+				em := _mirror(s, ty.name)
+				fn_name := fmt.aprintf("%s_get_%s", cbase, fname)
+				_write_comment(b, comment)
+				fmt.sbprintf(b, "// Borrowed: valid while h lives; do not free it.\n")
+				fmt.sbprintf(b, "@(export, link_name = \"%s\")\n%s :: proc \"c\" (h: ^%s) -> ^%s {{\n\tif h == nil {{return nil}}\n\treturn (^%s)(&h.value.%s)\n}}\n\n", fn_name, fn_name, mirror, em, em, fname)
+				s.accessors += 1
+				continue
+			}
 			if ty.kind not_in ACCESSOR_KINDS {
 				append(&s.no_accessor, fmt.aprintf("%s.%s", name, fname))
 				continue
@@ -922,7 +937,7 @@ _write_handle :: proc(b: ^strings.Builder, s: ^Wrap_State, name: string, r: ^Rep
 }
 
 // the kinds whose memory a handle must own for an accessor to hand it out
-OWNED_KINDS :: bit_set[Kind]{.String, .Slice_F64, .Slice_Int, .Slice_Bool, .Slice_String, .Slice_Slice_F64, .Slice_Struct, .Slice_Row}
+OWNED_KINDS :: bit_set[Kind]{.String, .Slice_F64, .Slice_Int, .Slice_Bool, .Slice_String, .Slice_Slice_F64, .Slice_Struct, .Slice_Row, .Matrix}
 
 // one accessor of a handle: v reads the value from h (and the index i when
 // rows, the slice it indexes, is given)
@@ -968,6 +983,10 @@ _write_accessor :: proc(b: ^strings.Builder, s: ^Wrap_State, mirror, fn_name: st
 		}
 		fmt.sbprintf(b, "out_len: ^i64) -> [^]%s {{\n\tif %s {{\n\t\tif out_len != nil {{out_len^ = 0}}\n\t\treturn nil\n\t}}\n", elem, bad)
 		fmt.sbprintf(b, "\tif out_len != nil {{out_len^ = i64(%s)}}\n\treturn %s\n}}\n\n", length, ptr)
+	case .Matrix:
+		// row-major values, owned by the handle
+		fmt.sbprintf(b, "out_rows: ^i64, out_cols: ^i64) -> [^]f64 {{\n\tif %s {{\n\t\tif out_rows != nil {{out_rows^ = 0}}\n\t\tif out_cols != nil {{out_cols^ = 0}}\n\t\treturn nil\n\t}}\n", bad)
+		fmt.sbprintf(b, "\tif out_rows != nil {{out_rows^ = i64(%s.rows)}}\n\tif out_cols != nil {{out_cols^ = i64(%s.cols)}}\n\treturn raw_data(%s.data)\n}}\n\n", v, v, v)
 	case .Slice_String:
 		fmt.sbprintf(b, "i: i64, out_buf: [^]byte, buf_len: i64) -> i64 {{\n")
 		fmt.sbprintf(b, "\tif h == nil || i < 0 || i >= i64(len(%s)) {{return -1}}\n\treturn _copy_string(%s[i], out_buf, buf_len)\n}}\n\n", v, v)

@@ -518,19 +518,12 @@ The fit solves for the best initial states at each set of smoothing parameters a
 ```odin
 y := Y
 fit := ts.arima_fit(y, 1, 0, 1) // ARIMA(p = 1, d = 0, q = 1)
-defer {
-    delete(fit.phi)
-    delete(fit.theta)
-}
+defer ts.arima_free(&fit)
 fmt.printf("phi %.4f  theta %.4f  sigma2 %.4f\n", fit.phi[0], fit.theta[0], fit.sigma2)
 fmt.printf("loglik %.4f  aic %.4f  bic %.4f  converged %v\n", fit.loglik, fit.aic, fit.bic, fit.converged)
 
 fc := ts.arima_forecast(y, fit, 1, 0, 1, h = 4, alpha = 0.05)
-defer {
-    delete(fc.mean)
-    delete(fc.lower)
-    delete(fc.upper)
-}
+defer ts.arima_forecast_free(&fc)
 for i in 0 ..< len(fc.mean) {
     fmt.printf("h=%d  %7.4f  [%7.4f, %7.4f]\n", i + 1, fc.mean[i], fc.lower[i], fc.upper[i])
 }
@@ -598,10 +591,7 @@ The result is an `ArimaAutoResult` with the chosen order and its fit; free the f
 ```odin
 y := Y
 best := ts.arima_auto_with_tests(y, max_p = 2, max_q = 2, criterion = "aic")
-defer {
-    delete(best.fit.phi)
-    delete(best.fit.theta)
-}
+defer ts.arima_auto_free(&best)
 fmt.printf("ARIMA(%d,%d,%d)  aic %.4f  theta %.4f\n", best.p, best.d, best.q, best.fit.aic, best.fit.theta)
 ```
 
@@ -637,27 +627,15 @@ for t in 0 ..< n {
 
 // SARIMA(0,1,1)(0,1,1)_4, the "airline" model
 fit := ts.sarima_fit(y, 0, 1, 1, 0, 1, 1, 4)
-defer {
-    delete(fit.phi)
-    delete(fit.theta)
-    delete(fit.Phi)
-    delete(fit.Theta)
-}
+defer ts.sarima_free(&fit)
 fmt.printf("theta %.4f  Theta %.4f  sigma2 %.4f  aic %.3f\n", fit.theta[0], fit.Theta[0], fit.sigma2, fit.aic)
 
 fc := ts.sarima_forecast(y, fit.phi, fit.theta, fit.Phi, fit.Theta, 1, 1, 4, h = 4, sigma2 = fit.sigma2)
-defer {
-    delete(fc.mean)
-    delete(fc.lower)
-    delete(fc.upper)
-}
+defer ts.sarima_forecast_free(&fc)
 for i in 0 ..< 4 {fmt.printf("h=%d  %.3f  [%.3f, %.3f]\n", i + 1, fc.mean[i], fc.lower[i], fc.upper[i])}
 
 diag := ts.sarima_residual_diagnostics(y, fit.phi, fit.theta, fit.Phi, fit.Theta, 1, 1, 4, fit.sigma2, 8)
-defer {
-    delete(diag.acf_vals)
-    delete(diag.pacf_vals)
-}
+defer ts.sarima_diag_free(&diag)
 fmt.printf("Ljung-Box p %.3f  Jarque-Bera p %.3f\n", diag.p_lb, diag.p_jb)
 ```
 
@@ -700,11 +678,7 @@ for i in 0 ..< 3 {
     Xf.data[i * 2 + 1] = math.sin(f64(n + i) / 5)
 }
 fc := ts.arimax_forecast(y, &X, fit, 0, &Xf)
-defer {
-    delete(fc.mean)
-    delete(fc.lower)
-    delete(fc.upper)
-}
+defer ts.arima_forecast_free(&fc)
 fmt.printf("%.4f\n", fc.mean)
 ```
 
@@ -835,11 +809,7 @@ for t in 0 ..< n {
     r[t] = rand.float64_normal(0, sd)
 }
 res := ts.rs_garch_fit(r)
-defer {
-    for row in res.filtered_probs {delete(row)}
-    delete(res.filtered_probs)
-    delete(res.most_likely_path)
-}
+defer ts.rs_garch_free(&res)
 p := res.params
 fmt.printf("p11 %.3f  p22 %.3f  loglik %.2f\n", p.p_11, p.p_22, res.log_likelihood)
 fmt.println("regime at t = 50, 150, 250, 350:", res.most_likely_path[50], res.most_likely_path[150], res.most_likely_path[250], res.most_likely_path[350])

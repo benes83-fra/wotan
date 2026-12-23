@@ -491,7 +491,7 @@ for i in 0 ..< n {
 	calls[i] = fin.compute_greeks(100, K, 1, 0.03, vol, .Call).price
 }
 res := fin.implied_default_probability(strikes, calls, 0.03, 1, 50, spot = 100)
-defer {delete(res.rnd_strikes); delete(res.rnd_values)}
+defer fin.default_prob_free(&res)
 flat := fin.compute_greeks(100, 50, 1, 0.03, 0.30, .Put)
 fmt.printf("P(S_T < 50) %.4f, expected loss %.4f (flat 30%% vol: put %.4f)\n", res.pd_risk_neutral, res.expected_loss, flat.price)
 for i := 0; i < n; i += 10 {fmt.printf("density at %.0f: %.5f\n", res.rnd_strikes[i], res.rnd_values[i])}

@@ -405,6 +405,12 @@ ArimaFitResult :: struct {
 	converged: bool,
 }
 
+// Frees the coefficients of a fit (allocator: the one given to arima_fit)
+arima_free :: proc(fit: ^ArimaFitResult, allocator := context.allocator) {
+	delete(fit.phi, allocator)
+	delete(fit.theta, allocator)
+}
+
 // Multi-start Nelder-Mead on a negative log-likelihood, then restarts from the best
 // point until it stops improving. Parameter groups (in params order) have sizes
 // counts[g] and are MA blocks if is_ma[g]; each start gives the constrained first-lag
@@ -550,6 +556,13 @@ ArimaForecastResult :: struct {
 	mean:  []f64,
 	lower: []f64,
 	upper: []f64,
+}
+
+// Frees a forecast of arima_forecast or arimax_forecast
+arima_forecast_free :: proc(f: ^ArimaForecastResult, allocator := context.allocator) {
+	delete(f.mean, allocator)
+	delete(f.lower, allocator)
+	delete(f.upper, allocator)
 }
 
 // NaN-filled forecast arrays, returned when the series is too short to forecast.
@@ -892,6 +905,12 @@ simulate_arima_pdq :: proc(
 ArimaAutoResult :: struct {
 	p, d, q: int,
 	fit:     ArimaFitResult,
+}
+
+// Frees the coefficients of the chosen fit
+arima_auto_free :: proc(r: ^ArimaAutoResult, allocator := context.allocator) {
+	delete(r.fit.phi, allocator)
+	delete(r.fit.theta, allocator)
 }
 
 // Frees the coefficient slices of a fit (used for the fits an order search discards)

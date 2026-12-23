@@ -359,6 +359,13 @@ CDS_Curve :: struct {
 	reference_date: w.Date, // dated curves: tenors are ACT/365F years from this date
 }
 
+// Frees the tenors and hazards of a curve from bootstrap_cds_curve (or one
+// built with allocated arrays)
+cds_curve_free :: proc(c: ^CDS_Curve, allocator := context.allocator) {
+	delete(c.tenors, allocator)
+	delete(c.hazards, allocator)
+}
+
 CDS_Price_Result :: struct {
 	upfront_pct:    f64, // Upfront to the protection buyer per unit notional (0.01 = 1%)
 	rpv01:          f64, // PV of 1bp running (incl. accrual on default) on the notional: annuity × 1e-4 × notional

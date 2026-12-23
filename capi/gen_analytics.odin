@@ -97,6 +97,13 @@ Analytics_VARCausalityKind :: enum i32 {
 }
 #assert(len(Analytics_VARCausalityKind) == len(w_analytics.VARCausalityKind))
 
+Analytics_VolatilityModel_Type :: enum i32 {
+	Rolling,
+	EWMA,
+	GARCH,
+}
+#assert(len(Analytics_VolatilityModel_Type) == len(w_analytics.VolatilityModel_Type))
+
 Analytics_GARCH_Forecast_Result :: struct {
 	variance_forecast: f64,
 	std_forecast: f64,
@@ -165,6 +172,30 @@ _analytics_lmtestresult :: proc "contextless" (v: w_analytics.LMTestResult) -> (
 	return
 }
 
+Analytics_RS_GARCH_Params :: struct {
+	omega_1: f64,
+	alpha_1: f64,
+	beta_1: f64,
+	omega_2: f64,
+	alpha_2: f64,
+	beta_2: f64,
+	p_11: f64,
+	p_22: f64,
+}
+
+@(private)
+_analytics_rs_garch_params :: proc "contextless" (v: w_analytics.RS_GARCH_Params) -> (r: Analytics_RS_GARCH_Params) {
+	r.omega_1 = v.omega_1
+	r.alpha_1 = v.alpha_1
+	r.beta_1 = v.beta_1
+	r.omega_2 = v.omega_2
+	r.alpha_2 = v.alpha_2
+	r.beta_2 = v.beta_2
+	r.p_11 = v.p_11
+	r.p_22 = v.p_22
+	return
+}
+
 Analytics_VARCausalityResult :: struct {
 	statistic: f64,
 	p_value: f64,
@@ -218,44 +249,151 @@ _analytics_holtwintersparams_in :: proc(p: ^Analytics_HoltWintersParams) -> (o: 
 	return o, ""
 }
 
-// Options: zero the struct and set struct_size (or call wotan_analytics_arimafitresult_init); a zero field is the default.
+// A handle: read it with the wotan_analytics_arimafitresult_get_... functions, free it with wotan_analytics_arimafitresult_free.
 Analytics_ArimaFitResult :: struct {
-	struct_size: i64,
-	phi: [^]f64,
-	phi_len: i64,
-	theta: [^]f64,
-	theta_len: i64,
-	sigma2: f64,
-	loglik: f64,
-	aic: f64,
-	bic: f64,
-	converged: i32,
+	value: w_analytics.ArimaFitResult,
 }
 
-// Sets the options to their defaults (zero) and struct_size.
-@(export, link_name = "wotan_analytics_arimafitresult_init")
-wotan_analytics_arimafitresult_init :: proc "c" (out: ^Analytics_ArimaFitResult) {
-	if out == nil {return}
-	out^ = {}
-	out.struct_size = size_of(Analytics_ArimaFitResult)
+// Frees the handle (NULL is ignored).
+@(export, link_name = "wotan_analytics_arimafitresult_free")
+wotan_analytics_arimafitresult_free :: proc "c" (h: ^Analytics_ArimaFitResult) {
+	if h == nil {return}
+	context = runtime.default_context()
+	w_analytics.arima_free(&h.value)
+	free(h)
 }
 
-@(private)
-_analytics_arimafitresult_in :: proc(p: ^Analytics_ArimaFitResult) -> (o: w_analytics.ArimaFitResult, msg: string) {
-	m, ok := _read_options(p, Analytics_ArimaFitResult)
-	if !ok {return {}, "struct_size of the options is not set"}
-	phi_s, phi_ok := _slice(m.phi, m.phi_len)
-	if !phi_ok {return {}, "options.phi is NULL or its length is negative"}
-	o.phi = phi_s
-	theta_s, theta_ok := _slice(m.theta, m.theta_len)
-	if !theta_ok {return {}, "options.theta is NULL or its length is negative"}
-	o.theta = theta_s
-	o.sigma2 = m.sigma2
-	o.loglik = m.loglik
-	o.aic = m.aic
-	o.bic = m.bic
-	o.converged = m.converged != 0
-	return o, ""
+@(export, link_name = "wotan_analytics_arimafitresult_get_phi")
+wotan_analytics_arimafitresult_get_phi :: proc "c" (h: ^Analytics_ArimaFitResult, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.phi))}
+	return ([^]f64)(raw_data(h.value.phi))
+}
+
+@(export, link_name = "wotan_analytics_arimafitresult_get_theta")
+wotan_analytics_arimafitresult_get_theta :: proc "c" (h: ^Analytics_ArimaFitResult, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.theta))}
+	return ([^]f64)(raw_data(h.value.theta))
+}
+
+@(export, link_name = "wotan_analytics_arimafitresult_get_sigma2")
+wotan_analytics_arimafitresult_get_sigma2 :: proc "c" (h: ^Analytics_ArimaFitResult, ) -> f64 {
+	if h == nil {return 0}
+	return h.value.sigma2
+}
+
+@(export, link_name = "wotan_analytics_arimafitresult_get_loglik")
+wotan_analytics_arimafitresult_get_loglik :: proc "c" (h: ^Analytics_ArimaFitResult, ) -> f64 {
+	if h == nil {return 0}
+	return h.value.loglik
+}
+
+@(export, link_name = "wotan_analytics_arimafitresult_get_aic")
+wotan_analytics_arimafitresult_get_aic :: proc "c" (h: ^Analytics_ArimaFitResult, ) -> f64 {
+	if h == nil {return 0}
+	return h.value.aic
+}
+
+@(export, link_name = "wotan_analytics_arimafitresult_get_bic")
+wotan_analytics_arimafitresult_get_bic :: proc "c" (h: ^Analytics_ArimaFitResult, ) -> f64 {
+	if h == nil {return 0}
+	return h.value.bic
+}
+
+@(export, link_name = "wotan_analytics_arimafitresult_get_converged")
+wotan_analytics_arimafitresult_get_converged :: proc "c" (h: ^Analytics_ArimaFitResult, ) -> i32 {
+	if h == nil {return 0}
+	return 1 if h.value.converged else 0
+}
+
+// A handle: read it with the wotan_analytics_arimaforecastresult_get_... functions, free it with wotan_analytics_arimaforecastresult_free.
+Analytics_ArimaForecastResult :: struct {
+	value: w_analytics.ArimaForecastResult,
+}
+
+// Frees the handle (NULL is ignored).
+@(export, link_name = "wotan_analytics_arimaforecastresult_free")
+wotan_analytics_arimaforecastresult_free :: proc "c" (h: ^Analytics_ArimaForecastResult) {
+	if h == nil {return}
+	context = runtime.default_context()
+	w_analytics.arima_forecast_free(&h.value)
+	free(h)
+}
+
+@(export, link_name = "wotan_analytics_arimaforecastresult_get_mean")
+wotan_analytics_arimaforecastresult_get_mean :: proc "c" (h: ^Analytics_ArimaForecastResult, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.mean))}
+	return ([^]f64)(raw_data(h.value.mean))
+}
+
+@(export, link_name = "wotan_analytics_arimaforecastresult_get_lower")
+wotan_analytics_arimaforecastresult_get_lower :: proc "c" (h: ^Analytics_ArimaForecastResult, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.lower))}
+	return ([^]f64)(raw_data(h.value.lower))
+}
+
+@(export, link_name = "wotan_analytics_arimaforecastresult_get_upper")
+wotan_analytics_arimaforecastresult_get_upper :: proc "c" (h: ^Analytics_ArimaForecastResult, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.upper))}
+	return ([^]f64)(raw_data(h.value.upper))
+}
+
+// A handle: read it with the wotan_analytics_arimaautoresult_get_... functions, free it with wotan_analytics_arimaautoresult_free.
+Analytics_ArimaAutoResult :: struct {
+	value: w_analytics.ArimaAutoResult,
+}
+
+// Frees the handle (NULL is ignored).
+@(export, link_name = "wotan_analytics_arimaautoresult_free")
+wotan_analytics_arimaautoresult_free :: proc "c" (h: ^Analytics_ArimaAutoResult) {
+	if h == nil {return}
+	context = runtime.default_context()
+	w_analytics.arima_auto_free(&h.value)
+	free(h)
+}
+
+@(export, link_name = "wotan_analytics_arimaautoresult_get_p")
+wotan_analytics_arimaautoresult_get_p :: proc "c" (h: ^Analytics_ArimaAutoResult, ) -> i64 {
+	if h == nil {return 0}
+	return i64(h.value.p)
+}
+
+@(export, link_name = "wotan_analytics_arimaautoresult_get_d")
+wotan_analytics_arimaautoresult_get_d :: proc "c" (h: ^Analytics_ArimaAutoResult, ) -> i64 {
+	if h == nil {return 0}
+	return i64(h.value.d)
+}
+
+@(export, link_name = "wotan_analytics_arimaautoresult_get_q")
+wotan_analytics_arimaautoresult_get_q :: proc "c" (h: ^Analytics_ArimaAutoResult, ) -> i64 {
+	if h == nil {return 0}
+	return i64(h.value.q)
+}
+
+// Borrowed: valid while h lives; do not free it.
+@(export, link_name = "wotan_analytics_arimaautoresult_get_fit")
+wotan_analytics_arimaautoresult_get_fit :: proc "c" (h: ^Analytics_ArimaAutoResult) -> ^Analytics_ArimaFitResult {
+	if h == nil {return nil}
+	return (^Analytics_ArimaFitResult)(&h.value.fit)
 }
 
 // A handle: read it with the wotan_analytics_arimaxfitresult_get_... functions, free it with wotan_analytics_arimaxfitresult_free.
@@ -633,6 +771,381 @@ wotan_analytics_holtwintersresult_get_bic :: proc "c" (h: ^Analytics_HoltWinters
 	return h.value.bic
 }
 
+// eigenvalues: descending covariance eigenvalues (ddof = 1, = sklearn explained_variance_)
+// eigenvectors: one row per component (= sklearn components_); sign convention: the
+//   largest-|.| loading of each component is positive (sklearn >= 1.5
+//   svd_flip(u_based_decision=False); sklearn 1.2 fixes signs from the scores instead)
+// mean: column means of the fitted data (nil when built from a covariance only);
+//   pca_transform subtracts it and pca_inverse_transform adds it back
+// A handle: read it with the wotan_analytics_pcaresult_get_... functions, free it with wotan_analytics_pcaresult_free.
+Analytics_PCAResult :: struct {
+	value: w_analytics.PCAResult,
+}
+
+// Frees the handle (NULL is ignored).
+@(export, link_name = "wotan_analytics_pcaresult_free")
+wotan_analytics_pcaresult_free :: proc "c" (h: ^Analytics_PCAResult) {
+	if h == nil {return}
+	context = runtime.default_context()
+	w_analytics.destroy_pca_result(h.value)
+	free(h)
+}
+
+@(export, link_name = "wotan_analytics_pcaresult_get_eigenvalues")
+wotan_analytics_pcaresult_get_eigenvalues :: proc "c" (h: ^Analytics_PCAResult, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.eigenvalues))}
+	return ([^]f64)(raw_data(h.value.eigenvalues))
+}
+
+// The number of elements of eigenvectors.
+@(export, link_name = "wotan_analytics_pcaresult_count_eigenvectors")
+wotan_analytics_pcaresult_count_eigenvectors :: proc "c" (h: ^Analytics_PCAResult) -> i64 {
+	if h == nil {return 0}
+	return i64(len(h.value.eigenvectors))
+}
+
+@(export, link_name = "wotan_analytics_pcaresult_get_eigenvectors")
+wotan_analytics_pcaresult_get_eigenvectors :: proc "c" (h: ^Analytics_PCAResult, i: i64, out_len: ^i64) -> [^]f64 {
+	if h == nil || i < 0 || i >= i64(len(h.value.eigenvectors)) {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.eigenvectors[i]))}
+	return raw_data(h.value.eigenvectors[i])
+}
+
+@(export, link_name = "wotan_analytics_pcaresult_get_mean")
+wotan_analytics_pcaresult_get_mean :: proc "c" (h: ^Analytics_PCAResult, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.mean))}
+	return ([^]f64)(raw_data(h.value.mean))
+}
+
+// A handle: read it with the wotan_analytics_rs_garch_result_get_... functions, free it with wotan_analytics_rs_garch_result_free.
+Analytics_RS_GARCH_Result :: struct {
+	value: w_analytics.RS_GARCH_Result,
+}
+
+// Frees the handle (NULL is ignored).
+@(export, link_name = "wotan_analytics_rs_garch_result_free")
+wotan_analytics_rs_garch_result_free :: proc "c" (h: ^Analytics_RS_GARCH_Result) {
+	if h == nil {return}
+	context = runtime.default_context()
+	w_analytics.rs_garch_free(&h.value)
+	free(h)
+}
+
+@(export, link_name = "wotan_analytics_rs_garch_result_get_params")
+wotan_analytics_rs_garch_result_get_params :: proc "c" (h: ^Analytics_RS_GARCH_Result, out: ^Analytics_RS_GARCH_Params) -> Status {
+	context = runtime.default_context()
+	if h == nil || out == nil {return _fail(.Invalid_Argument, "wotan_analytics_rs_garch_result_get_params: invalid handle, index or output")}
+	out^ = _analytics_rs_garch_params(h.value.params)
+	return .Ok
+}
+
+// The number of elements of filtered_probs.
+@(export, link_name = "wotan_analytics_rs_garch_result_count_filtered_probs")
+wotan_analytics_rs_garch_result_count_filtered_probs :: proc "c" (h: ^Analytics_RS_GARCH_Result) -> i64 {
+	if h == nil {return 0}
+	return i64(len(h.value.filtered_probs))
+}
+
+// [time][regime] Probability of being in regime j at time t
+@(export, link_name = "wotan_analytics_rs_garch_result_get_filtered_probs")
+wotan_analytics_rs_garch_result_get_filtered_probs :: proc "c" (h: ^Analytics_RS_GARCH_Result, i: i64, out_len: ^i64) -> [^]f64 {
+	if h == nil || i < 0 || i >= i64(len(h.value.filtered_probs)) {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.filtered_probs[i]))}
+	return raw_data(h.value.filtered_probs[i])
+}
+
+@(export, link_name = "wotan_analytics_rs_garch_result_get_log_likelihood")
+wotan_analytics_rs_garch_result_get_log_likelihood :: proc "c" (h: ^Analytics_RS_GARCH_Result, ) -> f64 {
+	if h == nil {return 0}
+	return h.value.log_likelihood
+}
+
+@(export, link_name = "wotan_analytics_rs_garch_result_get_converged")
+wotan_analytics_rs_garch_result_get_converged :: proc "c" (h: ^Analytics_RS_GARCH_Result, ) -> i32 {
+	if h == nil {return 0}
+	return 1 if h.value.converged else 0
+}
+
+// Viterbi path: 0 or 1 for each time step
+@(export, link_name = "wotan_analytics_rs_garch_result_get_most_likely_path")
+wotan_analytics_rs_garch_result_get_most_likely_path :: proc "c" (h: ^Analytics_RS_GARCH_Result, out_len: ^i64) -> [^]i64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.most_likely_path))}
+	return ([^]i64)(raw_data(h.value.most_likely_path))
+}
+
+// A handle: read it with the wotan_analytics_sarimaforecastresult_get_... functions, free it with wotan_analytics_sarimaforecastresult_free.
+Analytics_SarimaForecastResult :: struct {
+	value: w_analytics.SarimaForecastResult,
+}
+
+// Frees the handle (NULL is ignored).
+@(export, link_name = "wotan_analytics_sarimaforecastresult_free")
+wotan_analytics_sarimaforecastresult_free :: proc "c" (h: ^Analytics_SarimaForecastResult) {
+	if h == nil {return}
+	context = runtime.default_context()
+	w_analytics.sarima_forecast_free(&h.value)
+	free(h)
+}
+
+@(export, link_name = "wotan_analytics_sarimaforecastresult_get_mean")
+wotan_analytics_sarimaforecastresult_get_mean :: proc "c" (h: ^Analytics_SarimaForecastResult, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.mean))}
+	return ([^]f64)(raw_data(h.value.mean))
+}
+
+@(export, link_name = "wotan_analytics_sarimaforecastresult_get_lower")
+wotan_analytics_sarimaforecastresult_get_lower :: proc "c" (h: ^Analytics_SarimaForecastResult, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.lower))}
+	return ([^]f64)(raw_data(h.value.lower))
+}
+
+@(export, link_name = "wotan_analytics_sarimaforecastresult_get_upper")
+wotan_analytics_sarimaforecastresult_get_upper :: proc "c" (h: ^Analytics_SarimaForecastResult, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.upper))}
+	return ([^]f64)(raw_data(h.value.upper))
+}
+
+// A handle: read it with the wotan_analytics_sarimaautoresult_get_... functions, free it with wotan_analytics_sarimaautoresult_free.
+Analytics_SarimaAutoResult :: struct {
+	value: w_analytics.SarimaAutoResult,
+}
+
+// Frees the handle (NULL is ignored).
+@(export, link_name = "wotan_analytics_sarimaautoresult_free")
+wotan_analytics_sarimaautoresult_free :: proc "c" (h: ^Analytics_SarimaAutoResult) {
+	if h == nil {return}
+	context = runtime.default_context()
+	w_analytics.sarima_auto_free(&h.value)
+	free(h)
+}
+
+@(export, link_name = "wotan_analytics_sarimaautoresult_get_p")
+wotan_analytics_sarimaautoresult_get_p :: proc "c" (h: ^Analytics_SarimaAutoResult, ) -> i64 {
+	if h == nil {return 0}
+	return i64(h.value.p)
+}
+
+@(export, link_name = "wotan_analytics_sarimaautoresult_get_d")
+wotan_analytics_sarimaautoresult_get_d :: proc "c" (h: ^Analytics_SarimaAutoResult, ) -> i64 {
+	if h == nil {return 0}
+	return i64(h.value.d)
+}
+
+@(export, link_name = "wotan_analytics_sarimaautoresult_get_q")
+wotan_analytics_sarimaautoresult_get_q :: proc "c" (h: ^Analytics_SarimaAutoResult, ) -> i64 {
+	if h == nil {return 0}
+	return i64(h.value.q)
+}
+
+@(export, link_name = "wotan_analytics_sarimaautoresult_get_P")
+wotan_analytics_sarimaautoresult_get_P :: proc "c" (h: ^Analytics_SarimaAutoResult, ) -> i64 {
+	if h == nil {return 0}
+	return i64(h.value.P)
+}
+
+@(export, link_name = "wotan_analytics_sarimaautoresult_get_D")
+wotan_analytics_sarimaautoresult_get_D :: proc "c" (h: ^Analytics_SarimaAutoResult, ) -> i64 {
+	if h == nil {return 0}
+	return i64(h.value.D)
+}
+
+@(export, link_name = "wotan_analytics_sarimaautoresult_get_Q")
+wotan_analytics_sarimaautoresult_get_Q :: proc "c" (h: ^Analytics_SarimaAutoResult, ) -> i64 {
+	if h == nil {return 0}
+	return i64(h.value.Q)
+}
+
+@(export, link_name = "wotan_analytics_sarimaautoresult_get_s")
+wotan_analytics_sarimaautoresult_get_s :: proc "c" (h: ^Analytics_SarimaAutoResult, ) -> i64 {
+	if h == nil {return 0}
+	return i64(h.value.s)
+}
+
+// Borrowed: valid while h lives; do not free it.
+@(export, link_name = "wotan_analytics_sarimaautoresult_get_fit")
+wotan_analytics_sarimaautoresult_get_fit :: proc "c" (h: ^Analytics_SarimaAutoResult) -> ^Analytics_SarimaFitResult {
+	if h == nil {return nil}
+	return (^Analytics_SarimaFitResult)(&h.value.fit)
+}
+
+// A handle: read it with the wotan_analytics_sarimafitresult_get_... functions, free it with wotan_analytics_sarimafitresult_free.
+Analytics_SarimaFitResult :: struct {
+	value: w_analytics.SarimaFitResult,
+}
+
+// Frees the handle (NULL is ignored).
+@(export, link_name = "wotan_analytics_sarimafitresult_free")
+wotan_analytics_sarimafitresult_free :: proc "c" (h: ^Analytics_SarimaFitResult) {
+	if h == nil {return}
+	context = runtime.default_context()
+	w_analytics.sarima_free(&h.value)
+	free(h)
+}
+
+@(export, link_name = "wotan_analytics_sarimafitresult_get_phi")
+wotan_analytics_sarimafitresult_get_phi :: proc "c" (h: ^Analytics_SarimaFitResult, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.phi))}
+	return ([^]f64)(raw_data(h.value.phi))
+}
+
+@(export, link_name = "wotan_analytics_sarimafitresult_get_theta")
+wotan_analytics_sarimafitresult_get_theta :: proc "c" (h: ^Analytics_SarimaFitResult, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.theta))}
+	return ([^]f64)(raw_data(h.value.theta))
+}
+
+@(export, link_name = "wotan_analytics_sarimafitresult_get_Phi")
+wotan_analytics_sarimafitresult_get_Phi :: proc "c" (h: ^Analytics_SarimaFitResult, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.Phi))}
+	return ([^]f64)(raw_data(h.value.Phi))
+}
+
+@(export, link_name = "wotan_analytics_sarimafitresult_get_Theta")
+wotan_analytics_sarimafitresult_get_Theta :: proc "c" (h: ^Analytics_SarimaFitResult, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.Theta))}
+	return ([^]f64)(raw_data(h.value.Theta))
+}
+
+@(export, link_name = "wotan_analytics_sarimafitresult_get_sigma2")
+wotan_analytics_sarimafitresult_get_sigma2 :: proc "c" (h: ^Analytics_SarimaFitResult, ) -> f64 {
+	if h == nil {return 0}
+	return h.value.sigma2
+}
+
+@(export, link_name = "wotan_analytics_sarimafitresult_get_loglik")
+wotan_analytics_sarimafitresult_get_loglik :: proc "c" (h: ^Analytics_SarimaFitResult, ) -> f64 {
+	if h == nil {return 0}
+	return h.value.loglik
+}
+
+@(export, link_name = "wotan_analytics_sarimafitresult_get_aic")
+wotan_analytics_sarimafitresult_get_aic :: proc "c" (h: ^Analytics_SarimaFitResult, ) -> f64 {
+	if h == nil {return 0}
+	return h.value.aic
+}
+
+@(export, link_name = "wotan_analytics_sarimafitresult_get_bic")
+wotan_analytics_sarimafitresult_get_bic :: proc "c" (h: ^Analytics_SarimaFitResult, ) -> f64 {
+	if h == nil {return 0}
+	return h.value.bic
+}
+
+@(export, link_name = "wotan_analytics_sarimafitresult_get_converged")
+wotan_analytics_sarimafitresult_get_converged :: proc "c" (h: ^Analytics_SarimaFitResult, ) -> i32 {
+	if h == nil {return 0}
+	return 1 if h.value.converged else 0
+}
+
+// A handle: read it with the wotan_analytics_sarimadiagresult_get_... functions, free it with wotan_analytics_sarimadiagresult_free.
+Analytics_SarimaDiagResult :: struct {
+	value: w_analytics.SarimaDiagResult,
+}
+
+// Frees the handle (NULL is ignored).
+@(export, link_name = "wotan_analytics_sarimadiagresult_free")
+wotan_analytics_sarimadiagresult_free :: proc "c" (h: ^Analytics_SarimaDiagResult) {
+	if h == nil {return}
+	context = runtime.default_context()
+	w_analytics.sarima_diag_free(&h.value)
+	free(h)
+}
+
+@(export, link_name = "wotan_analytics_sarimadiagresult_get_acf_vals")
+wotan_analytics_sarimadiagresult_get_acf_vals :: proc "c" (h: ^Analytics_SarimaDiagResult, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.acf_vals))}
+	return ([^]f64)(raw_data(h.value.acf_vals))
+}
+
+@(export, link_name = "wotan_analytics_sarimadiagresult_get_pacf_vals")
+wotan_analytics_sarimadiagresult_get_pacf_vals :: proc "c" (h: ^Analytics_SarimaDiagResult, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.pacf_vals))}
+	return ([^]f64)(raw_data(h.value.pacf_vals))
+}
+
+@(export, link_name = "wotan_analytics_sarimadiagresult_get_Q")
+wotan_analytics_sarimadiagresult_get_Q :: proc "c" (h: ^Analytics_SarimaDiagResult, ) -> f64 {
+	if h == nil {return 0}
+	return h.value.Q
+}
+
+@(export, link_name = "wotan_analytics_sarimadiagresult_get_df")
+wotan_analytics_sarimadiagresult_get_df :: proc "c" (h: ^Analytics_SarimaDiagResult, ) -> i64 {
+	if h == nil {return 0}
+	return i64(h.value.df)
+}
+
+@(export, link_name = "wotan_analytics_sarimadiagresult_get_p_lb")
+wotan_analytics_sarimadiagresult_get_p_lb :: proc "c" (h: ^Analytics_SarimaDiagResult, ) -> f64 {
+	if h == nil {return 0}
+	return h.value.p_lb
+}
+
+@(export, link_name = "wotan_analytics_sarimadiagresult_get_JB")
+wotan_analytics_sarimadiagresult_get_JB :: proc "c" (h: ^Analytics_SarimaDiagResult, ) -> f64 {
+	if h == nil {return 0}
+	return h.value.JB
+}
+
+@(export, link_name = "wotan_analytics_sarimadiagresult_get_p_jb")
+wotan_analytics_sarimadiagresult_get_p_jb :: proc "c" (h: ^Analytics_SarimaDiagResult, ) -> f64 {
+	if h == nil {return 0}
+	return h.value.p_jb
+}
+
 // A handle: read it with the wotan_analytics_varresult_get_... functions, free it with wotan_analytics_varresult_free.
 Analytics_VARResult :: struct {
 	value: w_analytics.VARResult,
@@ -684,6 +1197,97 @@ wotan_analytics_varresult_get_intercept :: proc "c" (h: ^Analytics_VARResult, ou
 	}
 	if out_len != nil {out_len^ = i64(len(h.value.intercept))}
 	return ([^]f64)(raw_data(h.value.intercept))
+}
+
+// (1 + k·p) × k, statsmodels layout: rows const, lag-1 vars, lag-2 vars, …; column = equation
+@(export, link_name = "wotan_analytics_varresult_get_params")
+wotan_analytics_varresult_get_params :: proc "c" (h: ^Analytics_VARResult, out_rows: ^i64, out_cols: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_rows != nil {out_rows^ = 0}
+		if out_cols != nil {out_cols^ = 0}
+		return nil
+	}
+	if out_rows != nil {out_rows^ = i64(h.value.params.rows)}
+	if out_cols != nil {out_cols^ = i64(h.value.params.cols)}
+	return raw_data(h.value.params.data)
+}
+
+// standard errors of params, sqrt((ZᵀZ)⁻¹_rr · Σ_u,cc)
+@(export, link_name = "wotan_analytics_varresult_get_stderr")
+wotan_analytics_varresult_get_stderr :: proc "c" (h: ^Analytics_VARResult, out_rows: ^i64, out_cols: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_rows != nil {out_rows^ = 0}
+		if out_cols != nil {out_cols^ = 0}
+		return nil
+	}
+	if out_rows != nil {out_rows^ = i64(h.value.stderr.rows)}
+	if out_cols != nil {out_cols^ = i64(h.value.stderr.cols)}
+	return raw_data(h.value.stderr.data)
+}
+
+// residual covariance, divided by df_resid
+@(export, link_name = "wotan_analytics_varresult_get_sigma_u")
+wotan_analytics_varresult_get_sigma_u :: proc "c" (h: ^Analytics_VARResult, out_rows: ^i64, out_cols: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_rows != nil {out_rows^ = 0}
+		if out_cols != nil {out_cols^ = 0}
+		return nil
+	}
+	if out_rows != nil {out_rows^ = i64(h.value.sigma_u.rows)}
+	if out_cols != nil {out_cols^ = i64(h.value.sigma_u.cols)}
+	return raw_data(h.value.sigma_u.data)
+}
+
+// residual covariance, divided by nobs
+@(export, link_name = "wotan_analytics_varresult_get_sigma_u_mle")
+wotan_analytics_varresult_get_sigma_u_mle :: proc "c" (h: ^Analytics_VARResult, out_rows: ^i64, out_cols: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_rows != nil {out_rows^ = 0}
+		if out_cols != nil {out_cols^ = 0}
+		return nil
+	}
+	if out_rows != nil {out_rows^ = i64(h.value.sigma_u_mle.rows)}
+	if out_cols != nil {out_cols^ = i64(h.value.sigma_u_mle.cols)}
+	return raw_data(h.value.sigma_u_mle.data)
+}
+
+// nobs × k
+@(export, link_name = "wotan_analytics_varresult_get_resid")
+wotan_analytics_varresult_get_resid :: proc "c" (h: ^Analytics_VARResult, out_rows: ^i64, out_cols: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_rows != nil {out_rows^ = 0}
+		if out_cols != nil {out_cols^ = 0}
+		return nil
+	}
+	if out_rows != nil {out_rows^ = i64(h.value.resid.rows)}
+	if out_cols != nil {out_cols^ = i64(h.value.resid.cols)}
+	return raw_data(h.value.resid.data)
+}
+
+// (1 + k·p)²
+@(export, link_name = "wotan_analytics_varresult_get_ZtZ_inv")
+wotan_analytics_varresult_get_ZtZ_inv :: proc "c" (h: ^Analytics_VARResult, out_rows: ^i64, out_cols: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_rows != nil {out_rows^ = 0}
+		if out_cols != nil {out_cols^ = 0}
+		return nil
+	}
+	if out_rows != nil {out_rows^ = i64(h.value.ZtZ_inv.rows)}
+	if out_cols != nil {out_cols^ = i64(h.value.ZtZ_inv.cols)}
+	return raw_data(h.value.ZtZ_inv.data)
+}
+
+// last p observations (p × k), the start of var_forecast
+@(export, link_name = "wotan_analytics_varresult_get_y_last")
+wotan_analytics_varresult_get_y_last :: proc "c" (h: ^Analytics_VARResult, out_rows: ^i64, out_cols: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_rows != nil {out_rows^ = 0}
+		if out_cols != nil {out_cols^ = 0}
+		return nil
+	}
+	if out_rows != nil {out_rows^ = i64(h.value.y_last.rows)}
+	if out_cols != nil {out_cols^ = i64(h.value.y_last.cols)}
+	return raw_data(h.value.y_last.data)
 }
 
 // Gaussian log-likelihood at Σ_u,mle
@@ -800,6 +1404,55 @@ wotan_analytics_varlagselection_get_fpe :: proc "c" (h: ^Analytics_VARLagSelecti
 	}
 	if out_len != nil {out_len^ = i64(len(h.value.fpe))}
 	return ([^]f64)(raw_data(h.value.fpe))
+}
+
+// A handle: read it with the wotan_analytics_volatilitymodel_get_... functions, free it with wotan_analytics_volatilitymodel_free.
+Analytics_VolatilityModel :: struct {
+	value: w_analytics.VolatilityModel,
+}
+
+// Frees the handle (NULL is ignored).
+@(export, link_name = "wotan_analytics_volatilitymodel_free")
+wotan_analytics_volatilitymodel_free :: proc "c" (h: ^Analytics_VolatilityModel) {
+	if h == nil {return}
+	context = runtime.default_context()
+	w_analytics.destroy_garch_volatility(&h.value)
+	free(h)
+}
+
+@(export, link_name = "wotan_analytics_volatilitymodel_get_model_type")
+wotan_analytics_volatilitymodel_get_model_type :: proc "c" (h: ^Analytics_VolatilityModel, ) -> Analytics_VolatilityModel_Type {
+	if h == nil {return {}}
+	return Analytics_VolatilityModel_Type(h.value.model_type)
+}
+
+@(export, link_name = "wotan_analytics_volatilitymodel_get_window")
+wotan_analytics_volatilitymodel_get_window :: proc "c" (h: ^Analytics_VolatilityModel, ) -> i64 {
+	if h == nil {return 0}
+	return i64(h.value.window)
+}
+
+@(export, link_name = "wotan_analytics_volatilitymodel_get_alpha")
+wotan_analytics_volatilitymodel_get_alpha :: proc "c" (h: ^Analytics_VolatilityModel, ) -> f64 {
+	if h == nil {return 0}
+	return h.value.alpha
+}
+
+// Borrowed: valid while h lives; do not free it.
+@(export, link_name = "wotan_analytics_volatilitymodel_get_garch_result")
+wotan_analytics_volatilitymodel_get_garch_result :: proc "c" (h: ^Analytics_VolatilityModel) -> ^Analytics_GARCH_Result {
+	if h == nil {return nil}
+	return (^Analytics_GARCH_Result)(&h.value.garch_result)
+}
+
+@(export, link_name = "wotan_analytics_volatilitymodel_get_conditional_var")
+wotan_analytics_volatilitymodel_get_conditional_var :: proc "c" (h: ^Analytics_VolatilityModel, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.conditional_var))}
+	return ([^]f64)(raw_data(h.value.conditional_var))
 }
 
 // If you don't already have this in your core:
@@ -1207,6 +1860,58 @@ wotan_analytics_arima_unconstrain_params :: proc "c" (
 	return .Ok
 }
 
+// Wraps analytics.arima_fit.
+@(export, link_name = "wotan_analytics_arima_fit")
+wotan_analytics_arima_fit :: proc "c" (
+	y: [^]f64,
+	y_len: i64,
+	p: i64,
+	d: i64,
+	q: i64,
+	out_result: ^^Analytics_ArimaFitResult,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_analytics_arima_fit: out_result is NULL")}
+	out_result^ = nil
+	a_y, a_y_ok := _slice(y, y_len)
+	if !a_y_ok {return _fail(.Invalid_Argument, "wotan_analytics_arima_fit: y is NULL or its length is negative")}
+	res_result := w_analytics.arima_fit(y = a_y, p = int(p), d = int(d), q = int(q))
+	out_result^ = new_clone(Analytics_ArimaFitResult{res_result})
+	return .Ok
+}
+
+// Forecast h steps ahead on the original scale of y: exactly h values (none for
+// h <= 0) with (1 - alpha) Gaussian prediction intervals, as statsmodels'
+// get_forecast(h).conf_int(alpha). p and q are implied by fit.phi / fit.theta.
+//
+// Wraps analytics.arima_forecast.
+@(export, link_name = "wotan_analytics_arima_forecast")
+wotan_analytics_arima_forecast :: proc "c" (
+	y: [^]f64,
+	y_len: i64,
+	fit: ^Analytics_ArimaFitResult,
+	p: i64,
+	d: i64,
+	q: i64,
+	h: i64,
+	alpha: f64,
+	out_result: ^^Analytics_ArimaForecastResult,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_analytics_arima_forecast: out_result is NULL")}
+	out_result^ = nil
+	a_y, a_y_ok := _slice(y, y_len)
+	if !a_y_ok {return _fail(.Invalid_Argument, "wotan_analytics_arima_forecast: y is NULL or its length is negative")}
+	if fit == nil {return _fail(.Invalid_Argument, "wotan_analytics_arima_forecast: fit is NULL")}
+	res_result := w_analytics.arima_forecast(y = a_y, fit = fit.value, p = int(p), d = int(d), q = int(q), h = int(h), alpha = alpha)
+	out_result^ = new_clone(Analytics_ArimaForecastResult{res_result})
+	return .Ok
+}
+
 // Wraps analytics.arma11_state_space.
 @(export, link_name = "wotan_analytics_arma11_state_space")
 wotan_analytics_arma11_state_space :: proc "c" (
@@ -1358,6 +2063,34 @@ wotan_analytics_simulate_arima_pdq :: proc "c" (
 	return .Ok
 }
 
+// Order selection by AIC/BIC over p <= max_p, q <= max_q. AIC/BIC are only comparable
+// between models of the same differenced series (a d = 1 likelihood is a density of
+// n - 1 differences, a d = 0 one of n levels), so d is fixed first by the ADF + KPSS
+// rule of auto_arima_d_from_tests (capped at max_d), as pmdarima / R auto.arima do.
+//
+// Wraps analytics.arima_auto.
+@(export, link_name = "wotan_analytics_arima_auto")
+wotan_analytics_arima_auto :: proc "c" (
+	y: [^]f64,
+	y_len: i64,
+	max_p: i64,
+	max_d: i64,
+	max_q: i64,
+	criterion: cstring,
+	out_result: ^^Analytics_ArimaAutoResult,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_analytics_arima_auto: out_result is NULL")}
+	out_result^ = nil
+	a_y, a_y_ok := _slice(y, y_len)
+	if !a_y_ok {return _fail(.Invalid_Argument, "wotan_analytics_arima_auto: y is NULL or its length is negative")}
+	res_result := w_analytics.arima_auto(y = a_y, max_p = int(max_p), max_d = int(max_d), max_q = int(max_q), criterion = string(criterion))
+	out_result^ = new_clone(Analytics_ArimaAutoResult{res_result})
+	return .Ok
+}
+
 // Wraps analytics.auto_arima_d_from_tests.
 @(export, link_name = "wotan_analytics_auto_arima_d_from_tests")
 wotan_analytics_auto_arima_d_from_tests :: proc "c" (
@@ -1373,6 +2106,28 @@ wotan_analytics_auto_arima_d_from_tests :: proc "c" (
 	if !a_y_ok {return _fail(.Invalid_Argument, "wotan_analytics_auto_arima_d_from_tests: y is NULL or its length is negative")}
 	res_result := w_analytics.auto_arima_d_from_tests(y = a_y)
 	out_result^ = i64(res_result)
+	return .Ok
+}
+
+// Wraps analytics.arima_auto_with_tests. Defaults in Odin: criterion = "aic".
+@(export, link_name = "wotan_analytics_arima_auto_with_tests")
+wotan_analytics_arima_auto_with_tests :: proc "c" (
+	y: [^]f64,
+	y_len: i64,
+	max_p: i64,
+	max_q: i64,
+	criterion: cstring,
+	out_result: ^^Analytics_ArimaAutoResult,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_analytics_arima_auto_with_tests: out_result is NULL")}
+	out_result^ = nil
+	a_y, a_y_ok := _slice(y, y_len)
+	if !a_y_ok {return _fail(.Invalid_Argument, "wotan_analytics_arima_auto_with_tests: y is NULL or its length is negative")}
+	res_result := w_analytics.arima_auto_with_tests(y = a_y, max_p = int(max_p), max_q = int(max_q), criterion = string(criterion))
+	out_result^ = new_clone(Analytics_ArimaAutoResult{res_result})
 	return .Ok
 }
 
@@ -1592,6 +2347,43 @@ wotan_analytics_arimax_fit :: proc "c" (
 	if _arimax_bad(a_y, a_X, p, d, q) {return _fail(.Invalid_Argument, "wotan_analytics_arimax_fit: X needs one row per observation and at least one column, p, d, q >= 0, more than p + q + columns + 2 observations after differencing, and no column of X constant after differencing")}
 	res_result := w_analytics.arimax_fit(y = a_y, X = &a_X, p = int(p), d = int(d), q = int(q))
 	out_result^ = new_clone(Analytics_ArimaxFitResult{res_result})
+	return .Ok
+}
+
+// h-step forecasts on the original scale given the future regressors X_future
+// (h × k): x_{T+j}ᵀ β + the ARIMA forecast of u = y - Xβ, with (1 - alpha)
+// intervals (parameter uncertainty in β not included, as statsmodels).
+//
+// Wraps analytics.arimax_forecast. Defaults in Odin: alpha = 0.05. X: X_rows x X_cols values, row-major; X_future: X_future_rows x X_future_cols values, row-major.
+@(export, link_name = "wotan_analytics_arimax_forecast")
+wotan_analytics_arimax_forecast :: proc "c" (
+	y: [^]f64,
+	y_len: i64,
+	X: [^]f64,
+	X_rows: i64,
+	X_cols: i64,
+	fit: ^Analytics_ArimaxFitResult,
+	d: i64,
+	X_future: [^]f64,
+	X_future_rows: i64,
+	X_future_cols: i64,
+	alpha: f64,
+	out_result: ^^Analytics_ArimaForecastResult,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_analytics_arimax_forecast: out_result is NULL")}
+	out_result^ = nil
+	a_y, a_y_ok := _slice(y, y_len)
+	if !a_y_ok {return _fail(.Invalid_Argument, "wotan_analytics_arimax_forecast: y is NULL or its length is negative")}
+	a_X, a_X_ok := _matrix(X, X_rows, X_cols)
+	if !a_X_ok {return _fail(.Invalid_Argument, "wotan_analytics_arimax_forecast: X is NULL or its dimensions are negative")}
+	if fit == nil {return _fail(.Invalid_Argument, "wotan_analytics_arimax_forecast: fit is NULL")}
+	a_X_future, a_X_future_ok := _matrix(X_future, X_future_rows, X_future_cols)
+	if !a_X_future_ok {return _fail(.Invalid_Argument, "wotan_analytics_arimax_forecast: X_future is NULL or its dimensions are negative")}
+	res_result := w_analytics.arimax_forecast(y = a_y, X = &a_X, fit = fit.value, d = int(d), X_future = &a_X_future, alpha = alpha)
+	out_result^ = new_clone(Analytics_ArimaForecastResult{res_result})
 	return .Ok
 }
 
@@ -1873,7 +2665,7 @@ wotan_analytics_garch_fit :: proc "c" (
 	a_residuals, a_residuals_ok := _slice(residuals, residuals_len)
 	if !a_residuals_ok {return _fail(.Invalid_Argument, "wotan_analytics_garch_fit: residuals is NULL or its length is negative")}
 	if model_type < min(Analytics_GARCH_Model_Type) || model_type > max(Analytics_GARCH_Model_Type) {return _fail(.Invalid_Argument, "wotan_analytics_garch_fit: model_type is not a valid analytics_garch_model_type")}
-	if p + q < 1 {return _fail(.Invalid_Argument, "wotan_analytics_garch_fit: needs p + q >= 1")}
+	if p < 0 || q < 0 || p + q < 1 {return _fail(.Invalid_Argument, "wotan_analytics_garch_fit: needs p, q >= 0 and p + q >= 1")}
 	res_result := w_analytics.garch_fit(residuals = a_residuals, model_type = w_analytics.GARCH_Model_Type(model_type), p = int(p), q = int(q), max_iter = int(max_iter), tolerance = tolerance, verbose = verbose != 0)
 	out_result^ = new_clone(Analytics_GARCH_Result{res_result})
 	return .Ok
@@ -2530,6 +3322,27 @@ wotan_analytics_chi2_sf :: proc "c" (
 	return .Ok
 }
 
+// Wraps analytics.pca_dataframe.
+@(export, link_name = "wotan_analytics_pca_dataframe")
+wotan_analytics_pca_dataframe :: proc "c" (
+	df: ^Core_Dataframe,
+	cols: [^]cstring,
+	cols_len: i64,
+	out_result: ^^Analytics_PCAResult,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_analytics_pca_dataframe: out_result is NULL")}
+	out_result^ = nil
+	if df == nil {return _fail(.Invalid_Argument, "wotan_analytics_pca_dataframe: df is NULL")}
+	a_cols, a_cols_ok := _strings(cols, cols_len)
+	if !a_cols_ok {return _fail(.Invalid_Argument, "wotan_analytics_pca_dataframe: cols is NULL or its length is negative")}
+	res_result := w_analytics.pca_dataframe(df = &df.df, cols = a_cols, allocator = context.allocator)
+	out_result^ = new_clone(Analytics_PCAResult{res_result})
+	return .Ok
+}
+
 // Wraps analytics.argsort_descending.
 @(export, link_name = "wotan_analytics_argsort_descending")
 wotan_analytics_argsort_descending :: proc "c" (
@@ -2549,6 +3362,23 @@ wotan_analytics_argsort_descending :: proc "c" (
 	return .Ok
 }
 
+// Wraps analytics.pca_explained_variance_ratio.
+@(export, link_name = "wotan_analytics_pca_explained_variance_ratio")
+wotan_analytics_pca_explained_variance_ratio :: proc "c" (
+	pca: ^Analytics_PCAResult,
+	out_result: ^^Array_F64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_analytics_pca_explained_variance_ratio: out_result is NULL")}
+	out_result^ = nil
+	if pca == nil {return _fail(.Invalid_Argument, "wotan_analytics_pca_explained_variance_ratio: pca is NULL")}
+	res_result := w_analytics.pca_explained_variance_ratio(pca = pca.value)
+	out_result^ = new_clone(Array_F64{res_result})
+	return .Ok
+}
+
 // Wraps analytics.index_of_string.
 @(export, link_name = "wotan_analytics_index_of_string")
 wotan_analytics_index_of_string :: proc "c" (
@@ -2565,6 +3395,26 @@ wotan_analytics_index_of_string :: proc "c" (
 	if !a_list_ok {return _fail(.Invalid_Argument, "wotan_analytics_index_of_string: list is NULL or its length is negative")}
 	res_result := w_analytics.index_of_string(list = a_list, s = string(s))
 	out_result^ = i64(res_result)
+	return .Ok
+}
+
+// Wraps analytics.pca_from_cov.
+@(export, link_name = "wotan_analytics_pca_from_cov")
+wotan_analytics_pca_from_cov :: proc "c" (
+	cov: [^][^]f64,
+	cov_lens: [^]i64,
+	cov_count: i64,
+	out_result: ^^Analytics_PCAResult,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_analytics_pca_from_cov: out_result is NULL")}
+	out_result^ = nil
+	a_cov, a_cov_ok := _slices(cov, cov_lens, cov_count)
+	if !a_cov_ok {return _fail(.Invalid_Argument, "wotan_analytics_pca_from_cov: cov, cov_lens or cov_count is not valid")}
+	res_result := w_analytics.pca_from_cov(cov = a_cov)
+	out_result^ = new_clone(Analytics_PCAResult{res_result})
 	return .Ok
 }
 
@@ -2873,6 +3723,52 @@ wotan_analytics_ewm_cov_matrix :: proc "c" (
 	return .Ok
 }
 
+// ewm_pca at the last row only
+//
+// Wraps analytics.ewm_pca_last.
+@(export, link_name = "wotan_analytics_ewm_pca_last")
+wotan_analytics_ewm_pca_last :: proc "c" (
+	df: ^Core_Dataframe,
+	cols: [^]cstring,
+	cols_len: i64,
+	alpha: f64,
+	min_periods: i64,
+	bias: i32,
+	adjust: i32,
+	out_result: ^^Analytics_PCAResult,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_analytics_ewm_pca_last: out_result is NULL")}
+	out_result^ = nil
+	if df == nil {return _fail(.Invalid_Argument, "wotan_analytics_ewm_pca_last: df is NULL")}
+	a_cols, a_cols_ok := _strings(cols, cols_len)
+	if !a_cols_ok {return _fail(.Invalid_Argument, "wotan_analytics_ewm_pca_last: cols is NULL or its length is negative")}
+	res_result := w_analytics.ewm_pca_last(df = &df.df, cols = a_cols, alpha = alpha, min_periods = int(min_periods), bias = bias != 0, adjust = adjust != 0)
+	out_result^ = new_clone(Analytics_PCAResult{res_result})
+	return .Ok
+}
+
+// Wraps analytics.rs_garch_fit.
+@(export, link_name = "wotan_analytics_rs_garch_fit")
+wotan_analytics_rs_garch_fit :: proc "c" (
+	returns: [^]f64,
+	returns_len: i64,
+	out_result: ^^Analytics_RS_GARCH_Result,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_analytics_rs_garch_fit: out_result is NULL")}
+	out_result^ = nil
+	a_returns, a_returns_ok := _slice(returns, returns_len)
+	if !a_returns_ok {return _fail(.Invalid_Argument, "wotan_analytics_rs_garch_fit: returns is NULL or its length is negative")}
+	res_result := w_analytics.rs_garch_fit(returns = a_returns)
+	out_result^ = new_clone(Analytics_RS_GARCH_Result{res_result})
+	return .Ok
+}
+
 // Wraps analytics.sarima_difference.
 @(export, link_name = "wotan_analytics_sarima_difference")
 wotan_analytics_sarima_difference :: proc "c" (
@@ -2925,6 +3821,52 @@ wotan_analytics_sarima_inverse_difference :: proc "c" (
 	return .Ok
 }
 
+// Forecast h steps ahead on the original scale of y: exactly h values with (1 - alpha)
+// Gaussian prediction intervals, as statsmodels' SARIMAX get_forecast(h).conf_int(alpha).
+// The integration (1 - L)^d (1 - L^s)^D is carried in the forecast state, so the
+// interval width accumulates the psi-weights of the integrated process.
+//
+// Wraps analytics.sarima_forecast. Defaults in Odin: alpha = 0.05.
+@(export, link_name = "wotan_analytics_sarima_forecast")
+wotan_analytics_sarima_forecast :: proc "c" (
+	y: [^]f64,
+	y_len: i64,
+	phi: [^]f64,
+	phi_len: i64,
+	theta: [^]f64,
+	theta_len: i64,
+	Phi: [^]f64,
+	Phi_len: i64,
+	Theta: [^]f64,
+	Theta_len: i64,
+	d: i64,
+	D: i64,
+	s: i64,
+	h: i64,
+	sigma2: f64,
+	alpha: f64,
+	out_result: ^^Analytics_SarimaForecastResult,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_analytics_sarima_forecast: out_result is NULL")}
+	out_result^ = nil
+	a_y, a_y_ok := _slice(y, y_len)
+	if !a_y_ok {return _fail(.Invalid_Argument, "wotan_analytics_sarima_forecast: y is NULL or its length is negative")}
+	a_phi, a_phi_ok := _slice(phi, phi_len)
+	if !a_phi_ok {return _fail(.Invalid_Argument, "wotan_analytics_sarima_forecast: phi is NULL or its length is negative")}
+	a_theta, a_theta_ok := _slice(theta, theta_len)
+	if !a_theta_ok {return _fail(.Invalid_Argument, "wotan_analytics_sarima_forecast: theta is NULL or its length is negative")}
+	a_Phi, a_Phi_ok := _slice(Phi, Phi_len)
+	if !a_Phi_ok {return _fail(.Invalid_Argument, "wotan_analytics_sarima_forecast: Phi is NULL or its length is negative")}
+	a_Theta, a_Theta_ok := _slice(Theta, Theta_len)
+	if !a_Theta_ok {return _fail(.Invalid_Argument, "wotan_analytics_sarima_forecast: Theta is NULL or its length is negative")}
+	res_result := w_analytics.sarima_forecast(y = a_y, phi = a_phi, theta = a_theta, Phi = a_Phi, Theta = a_Theta, d = int(d), D = int(D), s = int(s), h = int(h), sigma2 = sigma2, alpha = alpha)
+	out_result^ = new_clone(Analytics_SarimaForecastResult{res_result})
+	return .Ok
+}
+
 // Wraps analytics.simulate_sarima_pdqPDQ.
 @(export, link_name = "wotan_analytics_simulate_sarima_pdqPDQ")
 wotan_analytics_simulate_sarima_pdqPDQ :: proc "c" (
@@ -2958,6 +3900,67 @@ wotan_analytics_simulate_sarima_pdqPDQ :: proc "c" (
 	if !a_Theta_ok {return _fail(.Invalid_Argument, "wotan_analytics_simulate_sarima_pdqPDQ: Theta is NULL or its length is negative")}
 	res_result := w_analytics.simulate_sarima_pdqPDQ(phi = a_phi, d = int(d), theta = a_theta, Phi = a_Phi, D = int(D), Theta = a_Theta, s = int(s), sigma2 = sigma2, T = int(T), allocator = context.allocator)
 	out_result^ = new_clone(Array_F64{res_result})
+	return .Ok
+}
+
+// Grid search over (p, q, P, Q) by AIC/BIC with d (ADF + KPSS) and D (stationarity
+// test on the seasonal difference) chosen first: information criteria are only
+// comparable between models fitted to the same differenced series.
+//
+// Wraps analytics.sarima_auto_with_tests. Defaults in Odin: criterion = "aic".
+@(export, link_name = "wotan_analytics_sarima_auto_with_tests")
+wotan_analytics_sarima_auto_with_tests :: proc "c" (
+	y: [^]f64,
+	y_len: i64,
+	max_p: i64,
+	max_d: i64,
+	max_q: i64,
+	max_P: i64,
+	max_D: i64,
+	max_Q: i64,
+	s: i64,
+	criterion: cstring,
+	out_result: ^^Analytics_SarimaAutoResult,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_analytics_sarima_auto_with_tests: out_result is NULL")}
+	out_result^ = nil
+	a_y, a_y_ok := _slice(y, y_len)
+	if !a_y_ok {return _fail(.Invalid_Argument, "wotan_analytics_sarima_auto_with_tests: y is NULL or its length is negative")}
+	res_result := w_analytics.sarima_auto_with_tests(y = a_y, max_p = int(max_p), max_d = int(max_d), max_q = int(max_q), max_P = int(max_P), max_D = int(max_D), max_Q = int(max_Q), s = int(s), criterion = string(criterion))
+	out_result^ = new_clone(Analytics_SarimaAutoResult{res_result})
+	return .Ok
+}
+
+// Exact-Gaussian MLE of SARIMA(p,d,q)(P,D,Q)_s with stationary / invertible
+// polynomials (statsmodels SARIMAX / ARIMA with trend = 'n'). AIC/BIC count sigma2 and
+// use n = len(y) - d - D*s.
+//
+// Wraps analytics.sarima_fit.
+@(export, link_name = "wotan_analytics_sarima_fit")
+wotan_analytics_sarima_fit :: proc "c" (
+	y: [^]f64,
+	y_len: i64,
+	p: i64,
+	d: i64,
+	q: i64,
+	P: i64,
+	D: i64,
+	Q: i64,
+	s: i64,
+	out_result: ^^Analytics_SarimaFitResult,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_analytics_sarima_fit: out_result is NULL")}
+	out_result^ = nil
+	a_y, a_y_ok := _slice(y, y_len)
+	if !a_y_ok {return _fail(.Invalid_Argument, "wotan_analytics_sarima_fit: y is NULL or its length is negative")}
+	res_result := w_analytics.sarima_fit(y = a_y, p = int(p), d = int(d), q = int(q), P = int(P), D = int(D), Q = int(Q), s = int(s))
+	out_result^ = new_clone(Analytics_SarimaFitResult{res_result})
 	return .Ok
 }
 
@@ -3002,6 +4005,46 @@ wotan_analytics_sarima_innovations :: proc "c" (
 	if !a_Theta_ok {return _fail(.Invalid_Argument, "wotan_analytics_sarima_innovations: Theta is NULL or its length is negative")}
 	res_result := w_analytics.sarima_innovations(y = a_y, phi = a_phi, theta = a_theta, Phi = a_Phi, Theta = a_Theta, d = int(d), D = int(D), s = int(s), sigma2 = sigma2)
 	out_result^ = new_clone(Array_F64{res_result})
+	return .Ok
+}
+
+// Wraps analytics.sarima_residual_diagnostics.
+@(export, link_name = "wotan_analytics_sarima_residual_diagnostics")
+wotan_analytics_sarima_residual_diagnostics :: proc "c" (
+	y: [^]f64,
+	y_len: i64,
+	phi: [^]f64,
+	phi_len: i64,
+	theta: [^]f64,
+	theta_len: i64,
+	Phi: [^]f64,
+	Phi_len: i64,
+	Theta: [^]f64,
+	Theta_len: i64,
+	d: i64,
+	D: i64,
+	s: i64,
+	sigma2: f64,
+	max_lag: i64,
+	out_result: ^^Analytics_SarimaDiagResult,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_analytics_sarima_residual_diagnostics: out_result is NULL")}
+	out_result^ = nil
+	a_y, a_y_ok := _slice(y, y_len)
+	if !a_y_ok {return _fail(.Invalid_Argument, "wotan_analytics_sarima_residual_diagnostics: y is NULL or its length is negative")}
+	a_phi, a_phi_ok := _slice(phi, phi_len)
+	if !a_phi_ok {return _fail(.Invalid_Argument, "wotan_analytics_sarima_residual_diagnostics: phi is NULL or its length is negative")}
+	a_theta, a_theta_ok := _slice(theta, theta_len)
+	if !a_theta_ok {return _fail(.Invalid_Argument, "wotan_analytics_sarima_residual_diagnostics: theta is NULL or its length is negative")}
+	a_Phi, a_Phi_ok := _slice(Phi, Phi_len)
+	if !a_Phi_ok {return _fail(.Invalid_Argument, "wotan_analytics_sarima_residual_diagnostics: Phi is NULL or its length is negative")}
+	a_Theta, a_Theta_ok := _slice(Theta, Theta_len)
+	if !a_Theta_ok {return _fail(.Invalid_Argument, "wotan_analytics_sarima_residual_diagnostics: Theta is NULL or its length is negative")}
+	res_result := w_analytics.sarima_residual_diagnostics(y = a_y, phi = a_phi, theta = a_theta, Phi = a_Phi, Theta = a_Theta, d = int(d), D = int(D), s = int(s), sigma2 = sigma2, max_lag = int(max_lag))
+	out_result^ = new_clone(Analytics_SarimaDiagResult{res_result})
 	return .Ok
 }
 
@@ -3218,7 +4261,7 @@ wotan_analytics_df_residual_pacf :: proc "c" (
 	return .Ok
 }
 
-// Wraps analytics.df_residuals. fit NULL = defaults.
+// Wraps analytics.df_residuals.
 @(export, link_name = "wotan_analytics_df_residuals")
 wotan_analytics_df_residuals :: proc "c" (
 	y: [^]f64,
@@ -3236,9 +4279,8 @@ wotan_analytics_df_residuals :: proc "c" (
 	out_result^ = nil
 	a_y, a_y_ok := _slice(y, y_len)
 	if !a_y_ok {return _fail(.Invalid_Argument, "wotan_analytics_df_residuals: y is NULL or its length is negative")}
-	a_fit, a_fit_msg := _analytics_arimafitresult_in(fit)
-	if a_fit_msg != "" {return _fail_in(.Invalid_Argument, "wotan_analytics_df_residuals", a_fit_msg)}
-	res_result := w_analytics.df_residuals(y = a_y, fit = a_fit, p = int(p), d = int(d), q = int(q))
+	if fit == nil {return _fail(.Invalid_Argument, "wotan_analytics_df_residuals: fit is NULL")}
+	res_result := w_analytics.df_residuals(y = a_y, fit = fit.value, p = int(p), d = int(d), q = int(q))
 	out_result^ = new_clone(Core_Dataframe{res_result})
 	return .Ok
 }
@@ -3385,6 +4427,77 @@ wotan_analytics_var_test_causality :: proc "c" (
 	if kind < min(Analytics_VARCausalityKind) || kind > max(Analytics_VARCausalityKind) {return _fail(.Invalid_Argument, "wotan_analytics_var_test_causality: kind is not a valid analytics_varcausalitykind")}
 	res_result := w_analytics.var_test_causality(res = &res.value, caused = transmute([]int)a_caused, causing = transmute([]int)a_causing, kind = w_analytics.VARCausalityKind(kind))
 	out_result^ = _analytics_varcausalityresult(res_result)
+	return .Ok
+}
+
+// Create rolling variance model (variance of the last `window` values, as computed
+// by the rolling "var" aggregator; no annualisation). Warm-up rows are NaN
+//
+// Wraps analytics.create_rolling_volatility.
+@(export, link_name = "wotan_analytics_create_rolling_volatility")
+wotan_analytics_create_rolling_volatility :: proc "c" (
+	df: ^Core_Dataframe,
+	column: cstring,
+	window: i64,
+	out_result: ^^Analytics_VolatilityModel,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_analytics_create_rolling_volatility: out_result is NULL")}
+	out_result^ = nil
+	if df == nil {return _fail(.Invalid_Argument, "wotan_analytics_create_rolling_volatility: df is NULL")}
+	res_result := w_analytics.create_rolling_volatility(df = &df.df, column = string(column), window = int(window))
+	out_result^ = new_clone(Analytics_VolatilityModel{res_result})
+	return .Ok
+}
+
+// Create EWMA variance model. `alpha` is the pandas smoothing weight on the newest
+// observation (RiskMetrics λ = 1 - alpha); the variance matches
+// pandas ewm(alpha=alpha, adjust=False, min_periods=min_periods).var(bias=False),
+// i.e. it is taken around the EW mean, not the zero-mean RiskMetrics σ²
+//
+// Wraps analytics.create_ewma_volatility.
+@(export, link_name = "wotan_analytics_create_ewma_volatility")
+wotan_analytics_create_ewma_volatility :: proc "c" (
+	df: ^Core_Dataframe,
+	column: cstring,
+	alpha: f64,
+	min_periods: i64,
+	out_result: ^^Analytics_VolatilityModel,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_analytics_create_ewma_volatility: out_result is NULL")}
+	out_result^ = nil
+	if df == nil {return _fail(.Invalid_Argument, "wotan_analytics_create_ewma_volatility: df is NULL")}
+	res_result := w_analytics.create_ewma_volatility(df = &df.df, column = string(column), alpha = alpha, min_periods = int(min_periods))
+	out_result^ = new_clone(Analytics_VolatilityModel{res_result})
+	return .Ok
+}
+
+// Create GARCH model - returns by value
+//
+// Wraps analytics.create_garch_volatility. Defaults in Odin: p = 1, q = 1.
+@(export, link_name = "wotan_analytics_create_garch_volatility")
+wotan_analytics_create_garch_volatility :: proc "c" (
+	series: [^]f64,
+	series_len: i64,
+	p: i64,
+	q: i64,
+	out_result: ^^Analytics_VolatilityModel,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_analytics_create_garch_volatility: out_result is NULL")}
+	out_result^ = nil
+	a_series, a_series_ok := _slice(series, series_len)
+	if !a_series_ok {return _fail(.Invalid_Argument, "wotan_analytics_create_garch_volatility: series is NULL or its length is negative")}
+	if p < 0 || q < 0 || p + q < 1 {return _fail(.Invalid_Argument, "wotan_analytics_create_garch_volatility: needs p, q >= 0 and p + q >= 1")}
+	res_result := w_analytics.create_garch_volatility(series = a_series, p = int(p), q = int(q))
+	out_result^ = new_clone(Analytics_VolatilityModel{res_result})
 	return .Ok
 }
 

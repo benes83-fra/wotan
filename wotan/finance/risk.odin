@@ -121,6 +121,12 @@ GARCH_EVT_Result :: struct {
 	backtest_start: int,
 }
 
+// Frees the VaR series of garch_evt_fit
+garch_evt_free :: proc(r: ^GARCH_EVT_Result, allocator := context.allocator) {
+	delete(r.var_95_series, allocator)
+	delete(r.var_99_series, allocator)
+}
+
 // GPD (Generalized Pareto Distribution) with shape ξ and scale β, y ≥ 0
 // (0 ≤ y ≤ -β/ξ for ξ < 0):
 //   f(y) = (1/β)(1 + ξy/β)^(-1/ξ-1),  F(y) = 1 - (1 + ξy/β)^(-1/ξ),

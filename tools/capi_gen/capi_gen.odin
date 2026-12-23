@@ -48,6 +48,8 @@ EXCLUDE := []string {
 	// panics on collinear series (S_kk not positive definite), which only the
 	// test itself finds
 	"analytics.johansen_test",
+	// panics on a file without a Date column; try_load_market_data reports it
+	"finance.load_market_data",
 }
 
 // Slice parameters a wrapped procedure writes (package.procedure.parameter).
@@ -112,7 +114,8 @@ PRECHECKS := []Precheck {
 	{"analytics.engle_granger", "_eg_bad(a_y0, a_y1, trend)", "y1 needs at least one series, each as long as y0, and y0 more values than the regressors plus 2"},
 	{"analytics.seasonal_decompose", "_decompose_bad(a_x, period, model == .Multiplicative)", "needs period >= 2 and two full periods of finite values (positive for the multiplicative model)"},
 	{"analytics.stl_decompose", "_stl_bad(len(a_x), params_period, params_seasonal, params_trend, params_low_pass)", "needs period >= 2, two full periods, and odd windows >= 3 where given"},
-	{"analytics.garch_fit", "p + q < 1", "needs p + q >= 1"},
+	{"analytics.garch_fit", "p < 0 || q < 0 || p + q < 1", "needs p, q >= 0 and p + q >= 1"},
+	{"analytics.create_garch_volatility", "p < 0 || q < 0 || p + q < 1", "needs p, q >= 0 and p + q >= 1"},
 	{"analytics.holt_winters_filter", "_hw_bad(a_y, spec_trend, spec_damped, spec_seasonal, spec_period)", "needs two full seasons (at least 4 values), period >= 2 for a season, a trend to damp, positive values for multiplicative seasonality"},
 	{"analytics.holt_winters_fit", "_hw_bad(a_y, spec_trend, spec_damped, spec_seasonal, spec_period)", "needs two full seasons (at least 4 values), period >= 2 for a season, a trend to damp, positive values for multiplicative seasonality"},
 	{"finance.build_lv_surface_from_heston", "num_strikes < 3 || num_expiries < 3 || !(0 < strike_lo && strike_lo < strike_hi) || !(2 * max_expiry / f64(num_expiries) > 1.0 / 365)", "needs at least 3 strikes and 3 expiries, 0 < strike_lo < strike_hi, and max_expiry > num_expiries / 730"},
@@ -243,6 +246,7 @@ Package_Info :: struct {
 	struct_docs: map[string]^ast.Comment_Group,
 	procs:       [dynamic]Proc_Decl,
 	destroy:     map[string]Proc_Decl, // struct name -> its public destroy procedure
+	destroy_by_value: map[string]bool, // the destroy procedure takes the struct itself, not a pointer
 	consts:      map[string]Const_Info, // numeric constants, for default values
 	callbacks:   map[string]Callback_Info, // procedure types
 	files:       [dynamic]^ast.File,
@@ -431,20 +435,27 @@ _collect :: proc(pkg: ^ast.Package) -> Package_Info {
 			}
 		}
 	}
-	// a destroy procedure: named ..._destroy (or ..._free when the struct has
-	// no _destroy), a pointer to a struct of the package first, every other
-	// parameter with a default
-	for suffix in ([]string{"_destroy", "_free"}) do for pd in info.procs {
-		if !strings.has_suffix(pd.name, suffix) {continue}
+	// a destroy procedure: named ..._destroy or destroy_... (else ..._free or
+	// free_...), a struct of the package (or a pointer to one) first, every
+	// other parameter with a default
+	for affix in ([]string{"_destroy", "destroy_", "_free", "free_"}) do for pd in info.procs {
+		if affix[0] == '_' ? !strings.has_suffix(pd.name, affix) : !strings.has_prefix(pd.name, affix) {continue}
 		pt := pd.lit.type
 		if pt.params == nil || len(pt.params.list) == 0 || len(pt.params.list[0].names) != 1 {continue}
-		ptr, pok := pt.params.list[0].type.derived_expr.(^ast.Pointer_Type)
-		if !pok {continue}
-		tn := _name_of(ptr.elem)
+		by_value := false
+		tn: string
+		if ptr, pok := pt.params.list[0].type.derived_expr.(^ast.Pointer_Type); pok {
+			tn = _name_of(ptr.elem)
+		} else {
+			tn, by_value = _name_of(pt.params.list[0].type), true
+		}
 		if tn not_in info.structs || tn in info.destroy {continue}
 		rest_default := true
 		for f in pt.params.list[1:] {if f.default_value == nil {rest_default = false}}
-		if rest_default && (pt.results == nil || len(pt.results.list) == 0) {info.destroy[tn] = pd}
+		if rest_default && (pt.results == nil || len(pt.results.list) == 0) {
+			info.destroy[tn] = pd
+			if by_value {info.destroy_by_value[tn] = true}
+		}
 	}
 	return info
 }
@@ -636,6 +647,11 @@ _result_type :: proc(h: ^Header_State, pt: ^ast.Proc_Type, where_: string) -> (s
 	}
 	ct, ok := _c_type(h, pt.results.list[0].type, false)
 	if !ok {fmt.eprintfln("capi_gen: %s: the result has no C type", where_)}
+	// a handle (a borrowed nested one): "struct" declares the type, which may
+	// come later in the header
+	if ptr, pok := pt.results.list[0].type.derived_expr.(^ast.Pointer_Type); ok && pok && h.types[_name_of(ptr.elem)] == .Opaque {
+		ct = fmt.aprintf("struct %s", ct)
+	}
 	return ct, ok
 }
 

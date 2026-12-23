@@ -189,7 +189,7 @@ fmt.printf("  long-run vol %.6f current vol %.6f VaR95 %.6f VaR99 %.6f CVaR95 %.
 fmt.printf("  backtest 95%% from day %d: %d breaches of %d (expected %.1f), Kupiec %.4f p %.4f pass %v\n", g.backtest_start, g.backtest_95.n_breaches, g.backtest_95.n_obs, g.backtest_95.expected_breaches, g.backtest_95.kupiec_stat, g.backtest_95.kupiec_pvalue, g.backtest_95.passes_test)
 fmt.printf("  backtest 99%%: %d breaches (expected %.1f), p %.4f\n", g.backtest_99.n_breaches, g.backtest_99.expected_breaches, g.backtest_99.kupiec_pvalue)
 ge := fin.garch_evt_fit(r, 0.90)
-defer {delete(ge.var_95_series); delete(ge.var_99_series)}
+defer fin.garch_evt_free(&ge)
 fmt.printf("GARCH-EVT: xi %.6f q95 %.6f q99 %.6f es99 %.6f, 99%% breaches from day %d: %d (expected %.1f)\n", ge.evt_xi, ge.q_95, ge.q_99, ge.es_q_99, ge.backtest_start, ge.backtest_99.n_breaches, ge.backtest_99.expected_breaches)
 
 // rolling historical VaR / ES (250 days) and the ES backtest

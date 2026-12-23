@@ -227,6 +227,7 @@ _interpolate_zero_rate :: proc(curve: ^YieldCurve, t: f64) -> f64 {
 	tenors, z := curve.tenors, curve.zero_rates
 	n := len(tenors)
 	if n == 0 {return 0.0}
+	if t != t {return t} // NaN: no segment
 	if t <= tenors[0] {return z[0]}
 	k := n - 2 // segment [tenors[k], tenors[k+1]] containing t (the last one beyond)
 	for i in 0 ..< n - 1 {

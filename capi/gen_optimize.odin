@@ -348,6 +348,30 @@ wotan_optimize_optimizeradam_get_v :: proc "c" (h: ^Optimize_OptimizerAdam, out_
 	return ([^]f64)(raw_data(h.value.v))
 }
 
+@(export, link_name = "wotan_optimize_optimizeradam_get_m_mat")
+wotan_optimize_optimizeradam_get_m_mat :: proc "c" (h: ^Optimize_OptimizerAdam, out_rows: ^i64, out_cols: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_rows != nil {out_rows^ = 0}
+		if out_cols != nil {out_cols^ = 0}
+		return nil
+	}
+	if out_rows != nil {out_rows^ = i64(h.value.m_mat.rows)}
+	if out_cols != nil {out_cols^ = i64(h.value.m_mat.cols)}
+	return raw_data(h.value.m_mat.data)
+}
+
+@(export, link_name = "wotan_optimize_optimizeradam_get_v_mat")
+wotan_optimize_optimizeradam_get_v_mat :: proc "c" (h: ^Optimize_OptimizerAdam, out_rows: ^i64, out_cols: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_rows != nil {out_rows^ = 0}
+		if out_cols != nil {out_cols^ = 0}
+		return nil
+	}
+	if out_rows != nil {out_rows^ = i64(h.value.v_mat.rows)}
+	if out_cols != nil {out_cols^ = i64(h.value.v_mat.cols)}
+	return raw_data(h.value.v_mat.data)
+}
+
 // A handle: read it with the wotan_optimize_calibration_result_get_... functions, free it with wotan_optimize_calibration_result_free.
 Optimize_Calibration_Result :: struct {
 	value: w_optimize.Calibration_Result,
@@ -594,6 +618,90 @@ wotan_optimize_optimizer_get_config :: proc "c" (h: ^Optimize_Optimizer, out: ^O
 	return .Ok
 }
 
+// Borrowed: valid while h lives; do not free it.
+@(export, link_name = "wotan_optimize_optimizer_get_sgd")
+wotan_optimize_optimizer_get_sgd :: proc "c" (h: ^Optimize_Optimizer) -> ^Optimize_OptimizerSGD {
+	if h == nil {return nil}
+	return (^Optimize_OptimizerSGD)(&h.value.sgd)
+}
+
+// Borrowed: valid while h lives; do not free it.
+@(export, link_name = "wotan_optimize_optimizer_get_adam")
+wotan_optimize_optimizer_get_adam :: proc "c" (h: ^Optimize_Optimizer) -> ^Optimize_OptimizerAdam {
+	if h == nil {return nil}
+	return (^Optimize_OptimizerAdam)(&h.value.adam)
+}
+
+// Borrowed: valid while h lives; do not free it.
+@(export, link_name = "wotan_optimize_optimizer_get_rmsprop")
+wotan_optimize_optimizer_get_rmsprop :: proc "c" (h: ^Optimize_Optimizer) -> ^Optimize_OptimizerRMSProp {
+	if h == nil {return nil}
+	return (^Optimize_OptimizerRMSProp)(&h.value.rmsprop)
+}
+
+// Borrowed: valid while h lives; do not free it.
+@(export, link_name = "wotan_optimize_optimizer_get_lbfgs")
+wotan_optimize_optimizer_get_lbfgs :: proc "c" (h: ^Optimize_Optimizer) -> ^Optimize_OptimizerLBFGS {
+	if h == nil {return nil}
+	return (^Optimize_OptimizerLBFGS)(&h.value.lbfgs)
+}
+
+// A handle: read it with the wotan_optimize_optimizersgd_get_... functions, free it with wotan_optimize_optimizersgd_free.
+Optimize_OptimizerSGD :: struct {
+	value: w_optimize.OptimizerSGD,
+}
+
+// Frees the handle (NULL is ignored).
+@(export, link_name = "wotan_optimize_optimizersgd_free")
+wotan_optimize_optimizersgd_free :: proc "c" (h: ^Optimize_OptimizerSGD) {
+	if h == nil {return}
+	context = runtime.default_context()
+	w_optimize.optimizer_sgd_free(&h.value)
+	free(h)
+}
+
+@(export, link_name = "wotan_optimize_optimizersgd_get_learning_rate")
+wotan_optimize_optimizersgd_get_learning_rate :: proc "c" (h: ^Optimize_OptimizerSGD, ) -> f64 {
+	if h == nil {return 0}
+	return h.value.learning_rate
+}
+
+@(export, link_name = "wotan_optimize_optimizersgd_get_momentum")
+wotan_optimize_optimizersgd_get_momentum :: proc "c" (h: ^Optimize_OptimizerSGD, ) -> f64 {
+	if h == nil {return 0}
+	return h.value.momentum
+}
+
+@(export, link_name = "wotan_optimize_optimizersgd_get_weight_decay")
+wotan_optimize_optimizersgd_get_weight_decay :: proc "c" (h: ^Optimize_OptimizerSGD, ) -> f64 {
+	if h == nil {return 0}
+	return h.value.weight_decay
+}
+
+// Momentum buffer (for slice API)
+@(export, link_name = "wotan_optimize_optimizersgd_get_velocity")
+wotan_optimize_optimizersgd_get_velocity :: proc "c" (h: ^Optimize_OptimizerSGD, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.velocity))}
+	return ([^]f64)(raw_data(h.value.velocity))
+}
+
+// Momentum buffer (for matrix API)
+@(export, link_name = "wotan_optimize_optimizersgd_get_velocity_mat")
+wotan_optimize_optimizersgd_get_velocity_mat :: proc "c" (h: ^Optimize_OptimizerSGD, out_rows: ^i64, out_cols: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_rows != nil {out_rows^ = 0}
+		if out_cols != nil {out_cols^ = 0}
+		return nil
+	}
+	if out_rows != nil {out_rows^ = i64(h.value.velocity_mat.rows)}
+	if out_cols != nil {out_cols^ = i64(h.value.velocity_mat.cols)}
+	return raw_data(h.value.velocity_mat.data)
+}
+
 // A handle: read it with the wotan_optimize_optimizerrmsprop_get_... functions, free it with wotan_optimize_optimizerrmsprop_free.
 Optimize_OptimizerRMSProp :: struct {
 	value: w_optimize.OptimizerRMSProp,
@@ -643,47 +751,17 @@ wotan_optimize_optimizerrmsprop_get_cache :: proc "c" (h: ^Optimize_OptimizerRMS
 	return ([^]f64)(raw_data(h.value.cache))
 }
 
-// A handle: read it with the wotan_optimize_optimizersgd_get_... functions, free it with wotan_optimize_optimizersgd_free.
-Optimize_OptimizerSGD :: struct {
-	value: w_optimize.OptimizerSGD,
-}
-
-// Frees the handle (NULL is ignored).
-@(export, link_name = "wotan_optimize_optimizersgd_free")
-wotan_optimize_optimizersgd_free :: proc "c" (h: ^Optimize_OptimizerSGD) {
-	if h == nil {return}
-	context = runtime.default_context()
-	w_optimize.optimizer_sgd_free(&h.value)
-	free(h)
-}
-
-@(export, link_name = "wotan_optimize_optimizersgd_get_learning_rate")
-wotan_optimize_optimizersgd_get_learning_rate :: proc "c" (h: ^Optimize_OptimizerSGD, ) -> f64 {
-	if h == nil {return 0}
-	return h.value.learning_rate
-}
-
-@(export, link_name = "wotan_optimize_optimizersgd_get_momentum")
-wotan_optimize_optimizersgd_get_momentum :: proc "c" (h: ^Optimize_OptimizerSGD, ) -> f64 {
-	if h == nil {return 0}
-	return h.value.momentum
-}
-
-@(export, link_name = "wotan_optimize_optimizersgd_get_weight_decay")
-wotan_optimize_optimizersgd_get_weight_decay :: proc "c" (h: ^Optimize_OptimizerSGD, ) -> f64 {
-	if h == nil {return 0}
-	return h.value.weight_decay
-}
-
-// Momentum buffer (for slice API)
-@(export, link_name = "wotan_optimize_optimizersgd_get_velocity")
-wotan_optimize_optimizersgd_get_velocity :: proc "c" (h: ^Optimize_OptimizerSGD, out_len: ^i64) -> [^]f64 {
+// Matrix buffer
+@(export, link_name = "wotan_optimize_optimizerrmsprop_get_cache_mat")
+wotan_optimize_optimizerrmsprop_get_cache_mat :: proc "c" (h: ^Optimize_OptimizerRMSProp, out_rows: ^i64, out_cols: ^i64) -> [^]f64 {
 	if h == nil {
-		if out_len != nil {out_len^ = 0}
+		if out_rows != nil {out_rows^ = 0}
+		if out_cols != nil {out_cols^ = 0}
 		return nil
 	}
-	if out_len != nil {out_len^ = i64(len(h.value.velocity))}
-	return ([^]f64)(raw_data(h.value.velocity))
+	if out_rows != nil {out_rows^ = i64(h.value.cache_mat.rows)}
+	if out_cols != nil {out_cols^ = i64(h.value.cache_mat.cols)}
+	return raw_data(h.value.cache_mat.data)
 }
 
 // Objective at x (the line search of optimizer_lbfgs_step)

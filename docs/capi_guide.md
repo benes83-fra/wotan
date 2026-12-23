@@ -2,10 +2,10 @@
 
 `capi` turns Wotan into a shared library with a C interface, `wotan.dll` (`wotan.so`, `wotan.dylib`), described by one header, [`capi/wotan.h`](../capi/wotan.h). Every language that can call C can use it: C and C++ directly, Python through `ctypes` (or cffi), Rust through `extern "C"`, Java through the Foreign Function & Memory API, and others such as C#, Go, Julia and R in the same way.
 
-The header declares 2891 functions:
+The header declares 3161 functions:
 
 - **The `stats` package, generated from its source:** 654 procedures, which is all of `stats` except about a hundred (section 12 says which). They cover distributions, hypothesis tests, ANOVA, GLMs, survival analysis, mixed models, multivariate methods, smoothing, meta-analysis, power analysis and more. A fitted model is a *handle*, read through generated functions and freed with its `_free`; there are 65 kinds, from `wotan_stats_glm_result` to `wotan_stats_cox_result`.
-- **The `finance` and `analytics` packages, generated the same way:** 213 procedures of `finance` (option pricing and Greeks, implied volatility, Heston, local and rough volatility, Monte Carlo paths, bonds, variance swaps, Value at Risk, factor models, portfolio measures, mean-variance, constrained, minimum-CVaR and Black-Litterman portfolios) and 89 of `analytics` (returns, stationarity, unit-root and cointegration tests, the HP filter, seasonal and STL decompositions, Holt-Winters, GARCH, Kalman filtering, ARIMA simulation and ARIMAX fits, VAR fits, regression diagnostics, rolling covariance matrices of a DataFrame). Section 12 says what is left out.
+- **The `finance` and `analytics` packages, generated the same way:** 261 procedures of `finance` (option pricing and Greeks, implied volatility, Heston, local and rough volatility, Monte Carlo paths, bonds, variance swaps, Value at Risk, factor models, portfolio measures, mean-variance, constrained, minimum-CVaR and Black-Litterman portfolios, yield, CDS and inflation curves, copula fits, dated bonds, swaps and CDS, Sobol sequences) and 106 of `analytics` (returns, stationarity, unit-root and cointegration tests, the HP filter, seasonal and STL decompositions, Holt-Winters, GARCH, Kalman filtering, ARIMA, SARIMA and ARIMAX fits and forecasts, regime-switching GARCH, PCA, VAR fits, regression diagnostics, rolling covariance matrices of a DataFrame). Section 12 says what is left out.
 - **The `bayes` package, generated the same way:** 125 procedures: model fits (Bayesian GARCH and ARMA, Gaussian processes, dynamic linear models, multivariate regression, meta-analysis), Laplace approximations, variational inference and bridge sampling of a log density you write, posterior diagnostics (R-hat, ESS, MCSE, HDI), PSIS-LOO and WAIC, Bayesian meta-analysis, Bayes factors (t-tests, correlations, proportions, contingency tables), Bayesian linear regression, the Kalman machinery of dynamic linear models, Gaussian-process prediction, power-scaling sensitivity, and the predictions, LOO and saved files of a fitted GLM.
 - **The `linalg` package, generated the same way:** 61 procedures: matrix inverses, LU, QR and Cholesky factorizations and solves, symmetric and general eigenvalues, the SVD and pseudo-inverse, condition numbers, covariance and correlation matrices, products and Kronecker products. A matrix goes in as a row-major array with its numbers of rows and columns, and comes back as a `wotan_matrix_f64`.
 - **The `optimize` package, generated the same way:** 35 procedures: L-BFGS, Nelder-Mead, Newton's method, least squares and calibration of a function you write, scalar root finding and minimisation, the assignment problem, the stateful optimizers (SGD, Adam, RMSProp, L-BFGS) as handles, and learning-rate schedules.
@@ -233,6 +233,8 @@ The predictors of `glm` are columns, one array per predictor. The interface gene
 | a text, `name: string` | `int64_t ..._get_name(h, buf, buf_len)`: copied into your buffer |
 | a list of texts, `names: []string` | `..._count_names(h)` and `..._get_names(h, i, buf, buf_len)` |
 | an array of number structs, `pairs: []Tukey_Pair` | `..._count_pairs(h)` and `..._get_pairs(h, i, &pair)` |
+| a matrix, `posterior_cov: linalg.Matrix(f64)` | `const double *..._get_posterior_cov(h, &rows, &cols)`: row-major, borrowed until the handle is freed |
+| a struct that is itself a handle, `fit: ArimaFitResult` | `wotan_analytics_arimafitresult *..._get_fit(h)`: a borrowed handle, read with its own functions; valid until the outer handle is freed, never freed by you |
 | an array of rows with texts or arrays, `terms: []Anova_Term` | `..._count_terms(h)`, then one function per field of a row with the row index: `..._get_terms_name(h, i, buf, buf_len)`, `..._get_terms_p_value(h, i)` |
 
 An index out of range returns 0, NULL or −1 (for texts), or `WOTAN_STATUS_INVALID_ARGUMENT` (for structs). A few fields have no function: the allocator a result keeps, data a model keeps for its own refits, and texts the handle does not own. `odin run tools/capi_gen/cmd -- -list` lists them.
@@ -633,65 +635,56 @@ odin run tools/capi_gen/cmd
 ```
 
 ```
-analytics: 89 procedures wrapped, 54 functions reading handles
-bayes: 125 procedures wrapped, 402 functions reading handles
-finance: 213 procedures wrapped, 25 functions reading handles
+analytics: 106 procedures wrapped, 117 functions reading handles
+bayes: 125 procedures wrapped, 415 functions reading handles
+finance: 261 procedures wrapped, 118 functions reading handles
 linalg: 61 procedures wrapped, 6 functions reading handles
-optimize: 35 procedures wrapped, 42 functions reading handles
-stats: 654 procedures wrapped, 949 functions reading handles
+optimize: 35 procedures wrapped, 50 functions reading handles
+stats: 654 procedures wrapped, 951 functions reading handles
 left out:
-   132  destroy procedure (the handle's _free)
-     6  excluded
+   160  destroy procedure (the handle's _free)
+     7  excluded
     26  generic
      2  map
     56  no results
      3  other
-   142  pointer to a type without a handle
+    93  pointer to a type without a handle
      7  procedure
     22  rawptr without a callback
     18  result: other
-    31  result: slice of another type
-    36  result: struct holding other types
-     1  result: struct or enum with other fields (CDS_Curve)
+     1  result: pointer to a type without a handle
+    33  result: slice of another type
+    11  result: struct holding other types
+     6  result: struct or enum with other fields (CalibrationResult)
      1  result: struct or enum with other fields (FactorModelCovariance)
      1  result: struct or enum with other fields (Loo_Model)
-     2  result: struct or enum with other fields (MarketData)
      2  result: struct or enum with other fields (Normal_Posterior)
-     3  result: struct or enum with other fields (PCAResult)
      1  result: struct or enum with other fields (Powerscale_Model)
-     1  result: struct or enum with other fields (RS_GARCH_Result)
      1  result: struct or enum with other fields (RollingWindow)
      1  result: struct or enum with other fields (Smc_Model)
-     3  result: struct or enum with other fields (VolatilityModel)
-     1  result: struct or enum with other fields (YieldCurve)
      1  result: struct or enum with other fields (complex128)
      8  result: struct or enum with other fields (string)
      1  result: struct or enum with other fields (u64)
      4  result: type of another package (Aggregator)
     10  result: type of another package (Column)
-     1  result: type of another package (Date)
+     3  result: type of another package (Date)
      1  result: type of another package (Mv_Normal)
      3  result: type of another package (Scaled_T)
-    25  slice of another type
-     2  struct or enum with other fields (CDS_Curve)
+    26  slice of another type
      8  struct or enum with other fields (Calendar)
      1  struct or enum with other fields (CharacteristicFunction)
      1  struct or enum with other fields (ConvertibleBond)
      2  struct or enum with other fields (Cp_Model)
      8  struct or enum with other fields (DatedBond)
-     2  struct or enum with other fields (DatedCDS)
-     2  struct or enum with other fields (DatedSwap)
      6  struct or enum with other fields (InflationLinkedBond)
      1  struct or enum with other fields (Kfold_Fit)
      1  struct or enum with other fields (Loo_Model)
-     4  struct or enum with other fields (PCAResult)
      3  struct or enum with other fields (Period)
      1  struct or enum with other fields (PortfolioStrategyFn)
      3  struct or enum with other fields (Powerscale_Model)
     10  struct or enum with other fields (Rate_Curve)
     36  struct or enum with other fields (RollingWindow)
      1  struct or enum with other fields (Sbc_Model)
-     1  struct or enum with other fields (Schedule)
      1  struct or enum with other fields (Smc_Model)
      3  struct or enum with other fields (Statistic_Proc)
      1  struct or enum with other fields (StrategyFn)
@@ -699,12 +692,12 @@ left out:
      3  struct or enum with other fields (ZELLNER_SIOW)
      3  struct or enum with other fields (ZeroCouponInflationSwap)
      7  struct or enum with other fields (complex128)
-     2  struct or enum with other fields (u64)
+     3  struct or enum with other fields (u64)
      1  struct parameter with arrays
     22  struct with other fields
      5  type of another package (Beta)
      1  type of another package (Chi_Squared)
-    12  type of another package (Date)
+    14  type of another package (Date)
      2  type of another package (Dirichlet)
      4  type of another package (GARCH_Model_Type)
      8  type of another package (Gamma)
@@ -743,18 +736,18 @@ left out:
 | a callback parameter with the default `nil`, a procedure-typed field of an options struct | left out (`nil` in Odin) |
 | a last result `ok: bool` | the status |
 
-**Handles.** A struct of the package becomes a handle when the package has a destroy procedure for it: a public procedure named `..._destroy` (or `..._free`, when the struct has no `_destroy`) whose first parameter is a pointer to the struct and whose other parameters have defaults. The generator gives the handle a `_free` that calls it. A field gets an accessor only when its type has one (the table in section 4). Texts and arrays also need the destroy procedure's body to mention the field, so a handle never hands out memory it does not own. A procedure without results is wrapped when it takes a handle, since it changes the handle, as `glm_set_robust_cov` does.
+**Handles.** A struct of the package becomes a handle when the package has a destroy procedure for it: a public procedure named `..._destroy` or `destroy_...` (or, when there is none, `..._free` or `free_...`) whose first parameter is the struct or a pointer to it and whose other parameters have defaults. The generator gives the handle a `_free` that calls it. A field gets an accessor only when its type has one (the table in section 4). Texts, arrays, matrices and nested handles also need the destroy procedure's body to mention the field, so a handle never hands out memory it does not own. A result struct that holds arrays but has no destroy procedure in the library gets none in C either: the generator cannot tell which arrays the struct owns (`PortfolioMetrics.weights` is the caller's), so such a struct needs a free procedure in its package first. A procedure without results is wrapped when it takes a handle, since it changes the handle, as `glm_set_robust_cov` does.
 
 **The tables in the generator.**
 
 | Table | Purpose |
 |---|---|
 | `PACKAGES` | the packages to wrap, with the prefix of their C names |
-| `EXCLUDE` | procedures to leave out although their signature has a C form, as `package.procedure`: `bayes.sample`, which is hand-written; `linalg` kernels that factor in place into packed layouts; procedures that panic on input no cheap check can find (`analytics.johansen_test` on collinear series) |
+| `EXCLUDE` | procedures to leave out although their signature has a C form, as `package.procedure`: `bayes.sample`, which is hand-written; `linalg` kernels that factor in place into packed layouts; procedures that panic on input no cheap check can find (`analytics.johansen_test` on collinear series, `finance.load_market_data` on a file without dates, which `try_load_market_data` reports) |
 | `PRECHECKS` | checks a wrapper makes before calling a procedure that would panic, assert or index out of bounds on some input: an Odin condition over the wrapper's parameters (`len(a_x) < 3` for `analytics.hp_filter`) and a message. True rejects the call with `WOTAN_STATUS_INVALID_ARGUMENT`. Longer conditions are private helpers in `capi/checks.odin`. An entry naming a procedure that is not wrapped is an error |
 | `OUTPUT_PARAMS` | slice parameters a procedure writes although their name does not start with `out` (`stats.chi_square_contingency.expected`, the start `x` that `optimize.lbfgs_minimize` overwrites); they become `out_<name>` in C, which makes them non-const in the header |
 
-**Adding a package.** A wrapper hands its arguments to the Odin procedure unchanged. If that procedure asserts or indexes out of bounds on bad input, the process of the caller ends, and a Python user loses their session. Before adding a package to `PACKAGES`, find the procedures that can panic on bad input: search the package and the packages it calls for `panic` and `assert`, then run the sweep of section 11, which also finds failed bounds checks. Give each such procedure an entry in `PRECHECKS` (or leave it out with `EXCLUDE`). `stats` has 1; `linalg` has 29, mostly for matrices that are not square or do not fit the vector (and `spd_inverse`, which first tries a Cholesky factorization of a copy); `finance` and `analytics` have 67, for example for a Kalman filter whose matrices do not fit `N`, a Monte Carlo path index outside the array, a seasonal decomposition of less than two periods, DataFrame columns that are missing or not numeric, a covariance that does not fit the weights, or too few observations for a VAR or ARIMAX fit. Where a procedure panics on a matrix that is not positive definite, the check runs the same Cholesky factorization on a copy first (the mean-variance portfolios; `black_litterman` builds P τΣ Pᵀ + Ω as the procedure does), which doubles that part of the work; `optimize` has 3, for learning-rate schedules that end before their warmup; `bayes` has 5, for example new data for a fitted GLM with the wrong number of predictors. A condition can read a handle's Odin value (`fit.value.model.p`). The generator assumes that slice parameters are only read, apart from those named `out...` and those in `OUTPUT_PARAMS`. Check new packages for procedures that write into their inputs.
+**Adding a package.** A wrapper hands its arguments to the Odin procedure unchanged. If that procedure asserts or indexes out of bounds on bad input, the process of the caller ends, and a Python user loses their session. Before adding a package to `PACKAGES`, find the procedures that can panic on bad input: search the package and the packages it calls for `panic` and `assert`, then run the sweep of section 11, which also finds failed bounds checks. Give each such procedure an entry in `PRECHECKS` (or leave it out with `EXCLUDE`). `stats` has 1; `linalg` has 29, mostly for matrices that are not square or do not fit the vector (and `spd_inverse`, which first tries a Cholesky factorization of a copy); `finance` and `analytics` have 68, for example for a Kalman filter whose matrices do not fit `N`, a Monte Carlo path index outside the array, a seasonal decomposition of less than two periods, DataFrame columns that are missing or not numeric, a covariance that does not fit the weights, or too few observations for a VAR or ARIMAX fit. Where a procedure panics on a matrix that is not positive definite, the check runs the same Cholesky factorization on a copy first (the mean-variance portfolios; `black_litterman` builds P τΣ Pᵀ + Ω as the procedure does), which doubles that part of the work; `optimize` has 3, for learning-rate schedules that end before their warmup; `bayes` has 5, for example new data for a fitted GLM with the wrong number of predictors. A condition can read a handle's Odin value (`fit.value.model.p`). The generator assumes that slice parameters are only read, apart from those named `out...` and those in `OUTPUT_PARAMS`. Check new packages for procedures that write into their inputs.
 
 **Hand-written functions.** Write them in a file of `capi` named after the package (`bayes.odin`, `core.odin`, `importer.odin`); input checks for generated wrappers go in `checks.odin`. Write by hand only what the generator cannot express, such as a curated options struct or a check the generated wrapper lacks, and reuse the generated types: `wotan_bayes_sample` takes the generated callback type `Bayes_Log_Density` and calls it through the generated trampoline, and returns the generated handle `Bayes_Sample_Result`, whose fields and `_free` are generated. The header puts `capi.odin` first, then `core.odin`, the generated files and the other hand-written files, so a hand-written file may use generated types. Follow the rules the header generator relies on:
 
@@ -772,13 +765,13 @@ The generator fails with a message when two declarations would get the same C na
 
 - **The interface changes no bit.** Five programs ran the same computations: native Odin calling Wotan directly, and C (gcc), Python (`ctypes`), Rust (`rustc`) and Java 21 through the DLL. They printed the raw bits of every result: the t-test, the draws, summaries and posterior means of a seeded Bayesian GLM, and NUTS draws of a log density written in each language. All five printed the same bits. The callbacks of the other languages ran on Wotan's worker threads.
 - **The values are right.** The t-test matches scipy's `ttest_ind(equal_var = False)` within 7e-16. The Bayesian GLM's posterior means and standard deviations on the Challenger data are within 0.84 Monte Carlo standard errors of the exact posterior (from quadrature), with R-hat below 1.001.
-- **Invalid input does not crash.** A sweep called each of the 2891 functions in its own process, four times. The arguments were:
+- **Invalid input does not crash.** A sweep called each of the 3161 functions in its own process, four times. The arguments were:
   1. empty arrays and zeros;
   2. one element of 1.0;
   3. three NaNs;
   4. varied values in arrays of unequal length (the first 5 long, the others 3), with a DataFrame holding a numeric column `x` wherever a DataFrame is taken, a fitted binomial GLM wherever a `wotan_bayes_bayes_glm` is taken, and a NUTS sample wherever a `wotan_bayes_sample_result` is taken.
 
-  Options were at their defaults and other handles NULL. Callbacks were NULL in the first case; in the others a stub computed Σ (x_i − 0.3)² (negated for log densities) and its gradient. Before the checks of `PRECHECKS` were added, 58 functions of `finance` and `analytics`, 29 of `linalg`, 5 of `bayes`, 3 of `optimize` and 1 of `stats` crashed on some of these inputs (one, `min_cvar_portfolio` at a confidence of 1, looped forever). With them, none of the 11564 calls crashes or hangs: each returns a status, NaN or an empty result. The sweep catches crashes: a deliberate write through a NULL pointer showed up as one. Functions that take a handle other than a DataFrame, a GLM fit or a sample were only called with NULL.
+  Options were at their defaults and other handles NULL. Callbacks were NULL in the first case; in the others a stub computed Σ (x_i − 0.3)² (negated for log densities) and its gradient. Before the checks of `PRECHECKS` were added, 60 functions of `finance` and `analytics`, 29 of `linalg`, 5 of `bayes`, 3 of `optimize` and 1 of `stats` crashed on some of these inputs (one, `min_cvar_portfolio` at a confidence of 1, looped forever). With them, none of the 12644 calls crashes or hangs: each returns a status, NaN or an empty result. The sweep catches crashes: a deliberate write through a NULL pointer showed up as one. Functions that take a handle other than a DataFrame, a GLM fit or a sample were only called with NULL.
 - **Threads.** Eight host threads fitting the same seeded GLM at once got the same bits as one thread. Each thread got its own error message.
 - **Memory.** 300 fits in a row with create and free left the process memory unchanged. The tests run under a tracking allocator and leak nothing.
 - **The tests.** `capi_test` and `capi_handles_test` (see the [test catalog](test_catalog.md)) run in the test suite. They check that the generated files are current, and compare generated and hand-written functions with the Odin procedures they wrap, bit for bit:
@@ -791,6 +784,7 @@ The generator fails with a message when two declarations would get the same C na
   - a Bayesian GLM and a NUTS sample read through the generated `bayes` handles and their summaries, seeded with `wotan_set_seed`;
   - a dynamic linear model whose options hold the sampler's options, and the path an error in a nested field names;
   - `linalg` on a 3 x 3 matrix: the inverse, `eigh` (also against numpy), a Cholesky solve and `lu_factor` writing the caller's arrays; a non-square inverse and a matrix that is not positive definite are refused;
+  - model results as handles: an ARIMA fit and its forecast, the fit inside an auto-ARIMA result (a borrowed handle), and a bootstrapped CDS curve passed back to `get_survival_prob`;
   - `finance` on a 3 x 3 covariance: the minimum-variance weights (also against numpy) and a Black-Litterman posterior with omega NULL, which keeps Odin's default; a covariance that is not positive definite and weights of the wrong length are refused;
   - C callbacks: L-BFGS and Nelder-Mead on Rosenbrock's function, a root, and least squares of a curve with user data (also checked against scipy), `out_ok = 0`, and a NULL callback;
   - every error path and the versioning of options structs.
@@ -798,13 +792,13 @@ The generator fails with a message when two declarations would get the same C na
 ## 12. Limits
 
 - **Platforms.** Built and tested on Windows x64 only. Linux and macOS builds should need only the output name, but have not been tried.
-- **Coverage.** All of `stats` but about 100 procedures, 213 of `finance`'s 435, 89 of `analytics`'s 206, 125 of `bayes`'s 298, 61 of `linalg`'s 112 and 35 of `optimize`'s 50; `-- -list` names the rest. In `stats`, those left out are mostly:
+- **Coverage.** All of `stats` but about 100 procedures, 261 of `finance`'s 435, 106 of `analytics`'s 206, 125 of `bayes`'s 298, 61 of `linalg`'s 112 and 35 of `optimize`'s 50; `-- -list` names the rest. In `stats`, those left out are mostly:
   - the generic distribution fits (`fit_gamma` and its kind, which return `Fit_Result(D)`);
   - procedures whose callback takes other types (`bootstrap` and `permutation_test`, whose statistic takes `[][]f64`) or that take `rawptr` without a callback;
   - procedures whose options or results hold other structs (`loess`, `factanal`, the `*_summary` tables);
   - procedures that return arrays of texts or of arrays (`bs_basis`, `meta_predict`).
 
-  In `finance` and `analytics`, most of those left out take or return a struct that has no `_destroy` procedure and holds arrays or other structs: models and their results (`Portfolio`, `ArimaFitResult`), calibration results, curves. They need handles, which the generator makes only for structs with a destroy procedure. Others use dates, maps, `complex128` or callbacks of other types (`constrained_minimize`).
+  In `finance` and `analytics`, most of those left out take a struct with dates or other structs as a value (`Calendar`, `DatedBond`, `Rate_Curve`, the `RollingWindow` of a DataFrame), use `complex128`, a backtest strategy callback, tensors or plots, or return a struct without a free procedure (`PortfolioMetrics`, `InterestRateSwap`).
 
   In `bayes`, those left out are mostly:
   - fits that take a model as a struct of callbacks (`smc`, `sbc`, `kfold`, `loo_moment_match`) and `laplace_normal`, which returns a `stats` distribution;

@@ -474,7 +474,7 @@ fmt.printf("  at 120bp: %.6f\n", fin.price_cds(10e6, 0.012, 5, p, 0.25))
 tenors := []f64{1, 3, 5, 7, 10}
 spreads := []f64{0.0060, 0.0085, 0.0110, 0.0125, 0.0135}
 curve := fin.bootstrap_cds_curve(tenors, spreads, 0.4, 0.03, 0.25)
-defer {delete(curve.tenors); delete(curve.hazards)}
+defer fin.cds_curve_free(&curve)
 fmt.printf("hazards %.10f\n", curve.hazards)
 fmt.printf("survival 1Y %.10f 5Y %.10f 12Y %.10f\n", fin.get_survival_prob(1, curve), fin.get_survival_prob(5, curve), fin.get_survival_prob(12, curve))
 for T, i in tenors {
@@ -534,7 +534,7 @@ disc := fin.bootstrap_yield_curve_dated(today, quotes, conv, interpolation = .Fl
 defer fin.free_yield_curve(&disc)
 cds_tenors := []fin.Period{{1, .Years}, {3, .Years}, {5, .Years}, {7, .Years}, {10, .Years}}
 hz := fin.bootstrap_cds_curve_dated(cds_tenors, spreads, 0.4, &disc)
-defer {delete(hz.tenors); delete(hz.hazards)}
+defer fin.cds_curve_free(&hz)
 fmt.printf("dated hazards %.10f\n", hz.hazards)
 cds := fin.make_standard_cds(today, {5, .Years}, 0.01, 10e6)
 defer fin.free_dated_cds(&cds)
@@ -549,11 +549,11 @@ fmt.printf("quoted 110bp -> upfront %.10f -> spread %.12f\n", up, back)
 traded := fin.make_standard_cds(today, {5, .Years}, 0.01, 10e6, upfront = up)
 defer fin.free_dated_cds(&traded)
 flat := fin.bootstrap_cds_curve_dated([]fin.Period{{5, .Years}}, []f64{0.0110}, 0.4, &disc)
-defer {delete(flat.tenors); delete(flat.hazards)}
+defer fin.cds_curve_free(&flat)
 fmt.printf("with the upfront on the flat curve: npv %.6f\n", fin.price_dated_cds(traded, &flat, &disc).npv)
 // a 3-name index, one name with a wider curve
 wide := fin.bootstrap_cds_curve_dated(cds_tenors, []f64{0.02, 0.03, 0.04, 0.045, 0.05}, 0.4, &disc)
-defer {delete(wide.tenors); delete(wide.hazards)}
+defer fin.cds_curve_free(&wide)
 idx := fin.make_standard_cds(today, {5, .Years}, 0.01, 30e6)
 defer fin.free_dated_cds(&idx)
 ir := fin.price_cds_index_intrinsic(idx, []^fin.CDS_Curve{&hz, &hz, &wide}, []f64{1.0 / 3, 1.0 / 3, 1.0 / 3}, &disc)
@@ -697,7 +697,7 @@ fits := [5]fin.CopulaResult {
 }
 for &f in fits {
 	fmt.printf("%-9v params %.6f  loglik %.4f  AIC %.4f  BIC %.4f\n", f.copula_type, f.parameters, f.log_likelihood, f.aic, f.bic)
-	delete(f.parameters)
+	fin.copula_result_free(&f)
 }
 fmt.printf("Gaussian copula density at (0.9, 0.9), rho 0.6: %.10f\n", fin.gaussian_copula_pdf(0.9, 0.9, 0.6))
 fmt.printf("t copula log density at (0.9, 0.9), rho 0.6, nu 4: %.10f\n", fin.student_t_copula_log_pdf(0.9, 0.9, 0.6, 4))

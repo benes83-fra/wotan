@@ -35,6 +35,14 @@ RS_GARCH_Result :: struct {
 	most_likely_path: []int, // Viterbi path: 0 or 1 for each time step
 }
 
+// Frees the regime probabilities and the Viterbi path (allocator: the one
+// given to rs_garch_fit)
+rs_garch_free :: proc(fit: ^RS_GARCH_Result, allocator := context.allocator) {
+	for row in fit.filtered_probs {delete(row, allocator)}
+	delete(fit.filtered_probs, allocator)
+	delete(fit.most_likely_path, allocator)
+}
+
 // ============================================================================
 // Hamilton Filter (The Core Math)
 // ============================================================================

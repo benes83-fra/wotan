@@ -31,6 +31,11 @@ CopulaResult :: struct {
 	n_obs:          int,
 }
 
+// Frees the parameters of a copula fit
+copula_result_free :: proc(r: ^CopulaResult, allocator := context.allocator) {
+	delete(r.parameters, allocator)
+}
+
 // Parameter ranges searched by the fits
 @(private = "file")
 T_COPULA_NU_MIN :: f64(1.0)

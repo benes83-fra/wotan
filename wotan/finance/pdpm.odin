@@ -57,6 +57,12 @@ PayoffDistribution :: struct {
 	max_payoff:    f64,
 }
 
+// Frees the payoffs and probabilities of analyze_payoff_distribution
+payoff_distribution_free :: proc(d: ^PayoffDistribution, allocator := context.allocator) {
+	delete(d.payoffs, allocator)
+	delete(d.probabilities, allocator)
+}
+
 // On a uniform grid of states: q(s) = E[M | R = s] f(s), the state-price
 // density (∫ q ds = E[M]), and f(s), the physical density of the states.
 // Free with free_state_price_density.

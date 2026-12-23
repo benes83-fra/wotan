@@ -9,6 +9,7 @@ import la "../wotan/linalg"
 import opt "../wotan/optimize"
 import st "../wotan/stats"
 import "core:fmt"
+import "core:math"
 import "core:math/rand"
 import "core:mem"
 import "core:mem/virtual"
@@ -588,6 +589,56 @@ capi_test :: proc(allocator: mem.Allocator) {
 		s2 := c.wotan_finance_risk_contributions(&w2[0], 2, &S[0], 3, 3, &bad)
 		bad_ok := s1 == .Invalid_Argument && strings.contains(m1, "positive definite") && s2 == .Invalid_Argument && strings.contains(last_error(), "n x n") && bad == nil
 		expect(&passed, &total, mv_ok && bl_ok && bad_ok, "finance on a 3 x 3 covariance: min_variance_portfolio (numpy's weights) and black_litterman with omega NULL give the direct calls' bits; a covariance that is not positive definite and weights of the wrong length are refused")
+	}
+
+	// 11. model results as handles: an ARIMA fit, its forecast, the fit inside
+	// an auto-ARIMA result (borrowed), and a CDS curve passed back in
+	{
+		y := make([]f64, 200, context.temp_allocator)
+		for t in 1 ..< len(y) {y[t] = 0.6 * y[t - 1] + 0.5 * math.sin(f64(t) * 1.7) + math.sin(f64(t) * 0.37)}
+		vals :: proc(p: [^]f64, n: i64, w: []f64) -> bool {
+			if int(n) != len(w) {return false}
+			for v, i in w {if p[i] != v {return false}}
+			return true
+		}
+		n: i64
+		fit: ^c.Analytics_ArimaFitResult
+		sf := c.wotan_analytics_arima_fit(&y[0], 200, 1, 0, 1, &fit)
+		wfit := an.arima_fit(y, 1, 0, 1)
+		ok := sf == .Ok && c.wotan_analytics_arimafitresult_get_sigma2(fit) == wfit.sigma2
+		ok &&= vals(c.wotan_analytics_arimafitresult_get_phi(fit, &n), n, wfit.phi)
+		ok &&= vals(c.wotan_analytics_arimafitresult_get_theta(fit, &n), n, wfit.theta)
+		fc: ^c.Analytics_ArimaForecastResult
+		sc := c.wotan_analytics_arima_forecast(&y[0], 200, fit, 1, 0, 1, 5, 0.05, &fc)
+		wfc := an.arima_forecast(y, wfit, 1, 0, 1, 5, 0.05)
+		ok &&= sc == .Ok && vals(c.wotan_analytics_arimaforecastresult_get_mean(fc, &n), n, wfc.mean)
+		ok &&= vals(c.wotan_analytics_arimaforecastresult_get_upper(fc, &n), n, wfc.upper)
+		c.wotan_analytics_arimaforecastresult_free(fc)
+		c.wotan_analytics_arimafitresult_free(fit)
+		an.arima_forecast_free(&wfc)
+		an.arima_free(&wfit)
+
+		auto: ^c.Analytics_ArimaAutoResult
+		sa := c.wotan_analytics_arima_auto(&y[0], 200, 2, 1, 2, "aic", &auto)
+		wauto := an.arima_auto(y, 2, 1, 2, "aic")
+		inner := c.wotan_analytics_arimaautoresult_get_fit(auto)
+		ok &&= sa == .Ok && c.wotan_analytics_arimaautoresult_get_p(auto) == i64(wauto.p) && c.wotan_analytics_arimaautoresult_get_q(auto) == i64(wauto.q)
+		ok &&= vals(c.wotan_analytics_arimafitresult_get_phi(inner, &n), n, wauto.fit.phi) && c.wotan_analytics_arimafitresult_get_aic(inner) == wauto.fit.aic
+		c.wotan_analytics_arimaautoresult_free(auto) // frees the borrowed fit too
+		an.arima_auto_free(&wauto)
+
+		tenors := [3]f64{1, 3, 5}
+		spreads := [3]f64{0.01, 0.012, 0.014}
+		curve: ^c.Finance_CDS_Curve
+		sb := c.wotan_finance_bootstrap_cds_curve(&tenors[0], 3, &spreads[0], 3, 0.4, 0.03, 0.25, &curve)
+		wcurve := fin.bootstrap_cds_curve(tenors[:], spreads[:], 0.4, 0.03, 0.25)
+		surv: f64
+		ss := c.wotan_finance_get_survival_prob(4, curve, &surv)
+		ok &&= sb == .Ok && ss == .Ok && surv == fin.get_survival_prob(4, wcurve)
+		ok &&= vals(c.wotan_finance_cds_curve_get_hazards(curve, &n), n, wcurve.hazards)
+		c.wotan_finance_cds_curve_free(curve)
+		fin.cds_curve_free(&wcurve)
+		expect(&passed, &total, ok, "model results as handles: arima_fit and arima_forecast, the fit inside arima_auto (borrowed through _get_fit), and a bootstrapped CDS curve passed to get_survival_prob give the direct calls' bits")
 	}
 
 	fmt.printf("capi: %d/%d passed\n", passed, total)

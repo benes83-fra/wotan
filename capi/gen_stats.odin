@@ -8763,6 +8763,14 @@ wotan_stats_step_result_free :: proc "c" (h: ^Stats_Step_Result) {
 	free(h)
 }
 
+// the selected model
+// Borrowed: valid while h lives; do not free it.
+@(export, link_name = "wotan_stats_step_result_get_fit")
+wotan_stats_step_result_get_fit :: proc "c" (h: ^Stats_Step_Result) -> ^Stats_Glm_Result {
+	if h == nil {return nil}
+	return (^Stats_Glm_Result)(&h.value.fit)
+}
+
 // The number of elements of path.
 @(export, link_name = "wotan_stats_step_result_count_path")
 wotan_stats_step_result_count_path :: proc "c" (h: ^Stats_Step_Result) -> i64 {
@@ -10719,6 +10727,93 @@ wotan_stats_spectrum_get_method :: proc "c" (h: ^Stats_Spectrum, ) -> Stats_Spec
 	return Stats_Spectrum_Method(h.value.method)
 }
 
+// spec_ar: the autoregression
+// Borrowed: valid while h lives; do not free it.
+@(export, link_name = "wotan_stats_spectrum_get_ar")
+wotan_stats_spectrum_get_ar :: proc "c" (h: ^Stats_Spectrum) -> ^Stats_Ar_Result {
+	if h == nil {return nil}
+	return (^Stats_Ar_Result)(&h.value.ar)
+}
+
+// A handle: read it with the wotan_stats_ar_result_get_... functions, free it with wotan_stats_ar_result_free.
+Stats_Ar_Result :: struct {
+	value: w_stats.Ar_Result,
+}
+
+// Frees the handle (NULL is ignored).
+@(export, link_name = "wotan_stats_ar_result_free")
+wotan_stats_ar_result_free :: proc "c" (h: ^Stats_Ar_Result) {
+	if h == nil {return}
+	context = runtime.default_context()
+	w_stats.ar_destroy(&h.value)
+	free(h)
+}
+
+@(export, link_name = "wotan_stats_ar_result_get_order")
+wotan_stats_ar_result_get_order :: proc "c" (h: ^Stats_Ar_Result, ) -> i64 {
+	if h == nil {return 0}
+	return i64(h.value.order)
+}
+
+// φ_1 .. φ_p of x_t - μ = Σ φ_j (x_{t-j} - μ) + e_t
+@(export, link_name = "wotan_stats_ar_result_get_coef")
+wotan_stats_ar_result_get_coef :: proc "c" (h: ^Stats_Ar_Result, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.coef))}
+	return ([^]f64)(raw_data(h.value.coef))
+}
+
+// innovations variance, times n / (n - (p + 1)) as R
+@(export, link_name = "wotan_stats_ar_result_get_var_pred")
+wotan_stats_ar_result_get_var_pred :: proc "c" (h: ^Stats_Ar_Result, ) -> f64 {
+	if h == nil {return 0}
+	return h.value.var_pred
+}
+
+// the mean removed (0 without demean)
+@(export, link_name = "wotan_stats_ar_result_get_x_mean")
+wotan_stats_ar_result_get_x_mean :: proc "c" (h: ^Stats_Ar_Result, ) -> f64 {
+	if h == nil {return 0}
+	return h.value.x_mean
+}
+
+// AIC of orders 0 .. order_max, minus their minimum
+@(export, link_name = "wotan_stats_ar_result_get_aic")
+wotan_stats_ar_result_get_aic :: proc "c" (h: ^Stats_Ar_Result, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.aic))}
+	return ([^]f64)(raw_data(h.value.aic))
+}
+
+// lags 1 .. order_max
+@(export, link_name = "wotan_stats_ar_result_get_partial_acf")
+wotan_stats_ar_result_get_partial_acf :: proc "c" (h: ^Stats_Ar_Result, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.partial_acf))}
+	return ([^]f64)(raw_data(h.value.partial_acf))
+}
+
+@(export, link_name = "wotan_stats_ar_result_get_order_max")
+wotan_stats_ar_result_get_order_max :: proc "c" (h: ^Stats_Ar_Result, ) -> i64 {
+	if h == nil {return 0}
+	return i64(h.value.order_max)
+}
+
+@(export, link_name = "wotan_stats_ar_result_get_n")
+wotan_stats_ar_result_get_n :: proc "c" (h: ^Stats_Ar_Result, ) -> i64 {
+	if h == nil {return 0}
+	return i64(h.value.n)
+}
+
 // A handle: read it with the wotan_stats_cross_spectrum_result_get_... functions, free it with wotan_stats_cross_spectrum_result_free.
 Stats_Cross_Spectrum_Result :: struct {
 	value: w_stats.Cross_Spectrum,
@@ -10807,85 +10902,6 @@ wotan_stats_cross_spectrum_result_get_n_used :: proc "c" (h: ^Stats_Cross_Spectr
 wotan_stats_cross_spectrum_result_get_n_orig :: proc "c" (h: ^Stats_Cross_Spectrum_Result, ) -> i64 {
 	if h == nil {return 0}
 	return i64(h.value.n_orig)
-}
-
-// A handle: read it with the wotan_stats_ar_result_get_... functions, free it with wotan_stats_ar_result_free.
-Stats_Ar_Result :: struct {
-	value: w_stats.Ar_Result,
-}
-
-// Frees the handle (NULL is ignored).
-@(export, link_name = "wotan_stats_ar_result_free")
-wotan_stats_ar_result_free :: proc "c" (h: ^Stats_Ar_Result) {
-	if h == nil {return}
-	context = runtime.default_context()
-	w_stats.ar_destroy(&h.value)
-	free(h)
-}
-
-@(export, link_name = "wotan_stats_ar_result_get_order")
-wotan_stats_ar_result_get_order :: proc "c" (h: ^Stats_Ar_Result, ) -> i64 {
-	if h == nil {return 0}
-	return i64(h.value.order)
-}
-
-// φ_1 .. φ_p of x_t - μ = Σ φ_j (x_{t-j} - μ) + e_t
-@(export, link_name = "wotan_stats_ar_result_get_coef")
-wotan_stats_ar_result_get_coef :: proc "c" (h: ^Stats_Ar_Result, out_len: ^i64) -> [^]f64 {
-	if h == nil {
-		if out_len != nil {out_len^ = 0}
-		return nil
-	}
-	if out_len != nil {out_len^ = i64(len(h.value.coef))}
-	return ([^]f64)(raw_data(h.value.coef))
-}
-
-// innovations variance, times n / (n - (p + 1)) as R
-@(export, link_name = "wotan_stats_ar_result_get_var_pred")
-wotan_stats_ar_result_get_var_pred :: proc "c" (h: ^Stats_Ar_Result, ) -> f64 {
-	if h == nil {return 0}
-	return h.value.var_pred
-}
-
-// the mean removed (0 without demean)
-@(export, link_name = "wotan_stats_ar_result_get_x_mean")
-wotan_stats_ar_result_get_x_mean :: proc "c" (h: ^Stats_Ar_Result, ) -> f64 {
-	if h == nil {return 0}
-	return h.value.x_mean
-}
-
-// AIC of orders 0 .. order_max, minus their minimum
-@(export, link_name = "wotan_stats_ar_result_get_aic")
-wotan_stats_ar_result_get_aic :: proc "c" (h: ^Stats_Ar_Result, out_len: ^i64) -> [^]f64 {
-	if h == nil {
-		if out_len != nil {out_len^ = 0}
-		return nil
-	}
-	if out_len != nil {out_len^ = i64(len(h.value.aic))}
-	return ([^]f64)(raw_data(h.value.aic))
-}
-
-// lags 1 .. order_max
-@(export, link_name = "wotan_stats_ar_result_get_partial_acf")
-wotan_stats_ar_result_get_partial_acf :: proc "c" (h: ^Stats_Ar_Result, out_len: ^i64) -> [^]f64 {
-	if h == nil {
-		if out_len != nil {out_len^ = 0}
-		return nil
-	}
-	if out_len != nil {out_len^ = i64(len(h.value.partial_acf))}
-	return ([^]f64)(raw_data(h.value.partial_acf))
-}
-
-@(export, link_name = "wotan_stats_ar_result_get_order_max")
-wotan_stats_ar_result_get_order_max :: proc "c" (h: ^Stats_Ar_Result, ) -> i64 {
-	if h == nil {return 0}
-	return i64(h.value.order_max)
-}
-
-@(export, link_name = "wotan_stats_ar_result_get_n")
-wotan_stats_ar_result_get_n :: proc "c" (h: ^Stats_Ar_Result, ) -> i64 {
-	if h == nil {return 0}
-	return i64(h.value.n)
 }
 
 // The Kaplan-Meier estimate, one row per distinct time (event or censoring)

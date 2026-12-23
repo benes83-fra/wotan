@@ -321,6 +321,13 @@ enum {
     WOTAN_ANALYTICS_VARCAUSALITYKIND_WALD = 1,
 };
 
+typedef int32_t wotan_analytics_volatilitymodel_type;
+enum {
+    WOTAN_ANALYTICS_VOLATILITYMODEL_TYPE_ROLLING = 0,
+    WOTAN_ANALYTICS_VOLATILITYMODEL_TYPE_EWMA = 1,
+    WOTAN_ANALYTICS_VOLATILITYMODEL_TYPE_GARCH = 2,
+};
+
 typedef struct wotan_analytics_garch_forecast_result {
     double variance_forecast;
     double std_forecast;
@@ -351,6 +358,17 @@ typedef struct wotan_analytics_lmtestresult {
     double df; /* degrees of freedom of the LM statistic */
 } wotan_analytics_lmtestresult;
 
+typedef struct wotan_analytics_rs_garch_params {
+    double omega_1;
+    double alpha_1;
+    double beta_1;
+    double omega_2;
+    double alpha_2;
+    double beta_2;
+    double p_11;
+    double p_22;
+} wotan_analytics_rs_garch_params;
+
 typedef struct wotan_analytics_varcausalityresult {
     double statistic;
     double p_value;
@@ -374,22 +392,52 @@ typedef struct wotan_analytics_holtwintersparams {
 /* Sets the options to their defaults (zero) and struct_size. */
 WOTAN_API void wotan_analytics_holtwintersparams_init(wotan_analytics_holtwintersparams *out);
 
-/* Options: zero the struct and set struct_size (or call wotan_analytics_arimafitresult_init); a zero field is the default. */
-typedef struct wotan_analytics_arimafitresult {
-    int64_t struct_size;
-    const double *phi;
-    int64_t phi_len;
-    const double *theta;
-    int64_t theta_len;
-    double sigma2;
-    double loglik;
-    double aic;
-    double bic;
-    int32_t converged;
-} wotan_analytics_arimafitresult;
+/* A handle: read it with the wotan_analytics_arimafitresult_get_... functions, free it with wotan_analytics_arimafitresult_free. */
+typedef struct wotan_analytics_arimafitresult wotan_analytics_arimafitresult;
 
-/* Sets the options to their defaults (zero) and struct_size. */
-WOTAN_API void wotan_analytics_arimafitresult_init(wotan_analytics_arimafitresult *out);
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_analytics_arimafitresult_free(wotan_analytics_arimafitresult *h);
+
+WOTAN_API const double *wotan_analytics_arimafitresult_get_phi(wotan_analytics_arimafitresult *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_analytics_arimafitresult_get_theta(wotan_analytics_arimafitresult *h, int64_t *out_len);
+
+WOTAN_API double wotan_analytics_arimafitresult_get_sigma2(wotan_analytics_arimafitresult *h);
+
+WOTAN_API double wotan_analytics_arimafitresult_get_loglik(wotan_analytics_arimafitresult *h);
+
+WOTAN_API double wotan_analytics_arimafitresult_get_aic(wotan_analytics_arimafitresult *h);
+
+WOTAN_API double wotan_analytics_arimafitresult_get_bic(wotan_analytics_arimafitresult *h);
+
+WOTAN_API int32_t wotan_analytics_arimafitresult_get_converged(wotan_analytics_arimafitresult *h);
+
+/* A handle: read it with the wotan_analytics_arimaforecastresult_get_... functions, free it with wotan_analytics_arimaforecastresult_free. */
+typedef struct wotan_analytics_arimaforecastresult wotan_analytics_arimaforecastresult;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_analytics_arimaforecastresult_free(wotan_analytics_arimaforecastresult *h);
+
+WOTAN_API const double *wotan_analytics_arimaforecastresult_get_mean(wotan_analytics_arimaforecastresult *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_analytics_arimaforecastresult_get_lower(wotan_analytics_arimaforecastresult *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_analytics_arimaforecastresult_get_upper(wotan_analytics_arimaforecastresult *h, int64_t *out_len);
+
+/* A handle: read it with the wotan_analytics_arimaautoresult_get_... functions, free it with wotan_analytics_arimaautoresult_free. */
+typedef struct wotan_analytics_arimaautoresult wotan_analytics_arimaautoresult;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_analytics_arimaautoresult_free(wotan_analytics_arimaautoresult *h);
+
+WOTAN_API int64_t wotan_analytics_arimaautoresult_get_p(wotan_analytics_arimaautoresult *h);
+
+WOTAN_API int64_t wotan_analytics_arimaautoresult_get_d(wotan_analytics_arimaautoresult *h);
+
+WOTAN_API int64_t wotan_analytics_arimaautoresult_get_q(wotan_analytics_arimaautoresult *h);
+
+/* Borrowed: valid while h lives; do not free it. */
+WOTAN_API struct wotan_analytics_arimafitresult *wotan_analytics_arimaautoresult_get_fit(wotan_analytics_arimaautoresult *h);
 
 /* A handle: read it with the wotan_analytics_arimaxfitresult_get_... functions, free it with wotan_analytics_arimaxfitresult_free. */
 typedef struct wotan_analytics_arimaxfitresult wotan_analytics_arimaxfitresult;
@@ -514,6 +562,131 @@ WOTAN_API double wotan_analytics_holtwintersresult_get_aicc(wotan_analytics_holt
 /* statsmodels: n ln(SSE/n) + 2k etc., k counts initial states */
 WOTAN_API double wotan_analytics_holtwintersresult_get_bic(wotan_analytics_holtwintersresult *h);
 
+/*
+ * eigenvalues: descending covariance eigenvalues (ddof = 1, = sklearn explained_variance_)
+ * eigenvectors: one row per component (= sklearn components_); sign convention: the
+ *   largest-|.| loading of each component is positive (sklearn >= 1.5
+ *   svd_flip(u_based_decision=False); sklearn 1.2 fixes signs from the scores instead)
+ * mean: column means of the fitted data (nil when built from a covariance only);
+ *   pca_transform subtracts it and pca_inverse_transform adds it back
+ * A handle: read it with the wotan_analytics_pcaresult_get_... functions, free it with wotan_analytics_pcaresult_free.
+ */
+typedef struct wotan_analytics_pcaresult wotan_analytics_pcaresult;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_analytics_pcaresult_free(wotan_analytics_pcaresult *h);
+
+WOTAN_API const double *wotan_analytics_pcaresult_get_eigenvalues(wotan_analytics_pcaresult *h, int64_t *out_len);
+
+/* The number of elements of eigenvectors. */
+WOTAN_API int64_t wotan_analytics_pcaresult_count_eigenvectors(wotan_analytics_pcaresult *h);
+
+WOTAN_API const double *wotan_analytics_pcaresult_get_eigenvectors(wotan_analytics_pcaresult *h, int64_t i, int64_t *out_len);
+
+WOTAN_API const double *wotan_analytics_pcaresult_get_mean(wotan_analytics_pcaresult *h, int64_t *out_len);
+
+/* A handle: read it with the wotan_analytics_rs_garch_result_get_... functions, free it with wotan_analytics_rs_garch_result_free. */
+typedef struct wotan_analytics_rs_garch_result wotan_analytics_rs_garch_result;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_analytics_rs_garch_result_free(wotan_analytics_rs_garch_result *h);
+
+WOTAN_API wotan_status wotan_analytics_rs_garch_result_get_params(
+    wotan_analytics_rs_garch_result *h,
+    wotan_analytics_rs_garch_params *out);
+
+/* The number of elements of filtered_probs. */
+WOTAN_API int64_t wotan_analytics_rs_garch_result_count_filtered_probs(wotan_analytics_rs_garch_result *h);
+
+/* [time][regime] Probability of being in regime j at time t */
+WOTAN_API const double *wotan_analytics_rs_garch_result_get_filtered_probs(wotan_analytics_rs_garch_result *h, int64_t i, int64_t *out_len);
+
+WOTAN_API double wotan_analytics_rs_garch_result_get_log_likelihood(wotan_analytics_rs_garch_result *h);
+
+WOTAN_API int32_t wotan_analytics_rs_garch_result_get_converged(wotan_analytics_rs_garch_result *h);
+
+/* Viterbi path: 0 or 1 for each time step */
+WOTAN_API const int64_t *wotan_analytics_rs_garch_result_get_most_likely_path(wotan_analytics_rs_garch_result *h, int64_t *out_len);
+
+/* A handle: read it with the wotan_analytics_sarimaforecastresult_get_... functions, free it with wotan_analytics_sarimaforecastresult_free. */
+typedef struct wotan_analytics_sarimaforecastresult wotan_analytics_sarimaforecastresult;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_analytics_sarimaforecastresult_free(wotan_analytics_sarimaforecastresult *h);
+
+WOTAN_API const double *wotan_analytics_sarimaforecastresult_get_mean(wotan_analytics_sarimaforecastresult *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_analytics_sarimaforecastresult_get_lower(wotan_analytics_sarimaforecastresult *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_analytics_sarimaforecastresult_get_upper(wotan_analytics_sarimaforecastresult *h, int64_t *out_len);
+
+/* A handle: read it with the wotan_analytics_sarimaautoresult_get_... functions, free it with wotan_analytics_sarimaautoresult_free. */
+typedef struct wotan_analytics_sarimaautoresult wotan_analytics_sarimaautoresult;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_analytics_sarimaautoresult_free(wotan_analytics_sarimaautoresult *h);
+
+WOTAN_API int64_t wotan_analytics_sarimaautoresult_get_p(wotan_analytics_sarimaautoresult *h);
+
+WOTAN_API int64_t wotan_analytics_sarimaautoresult_get_d(wotan_analytics_sarimaautoresult *h);
+
+WOTAN_API int64_t wotan_analytics_sarimaautoresult_get_q(wotan_analytics_sarimaautoresult *h);
+
+WOTAN_API int64_t wotan_analytics_sarimaautoresult_get_P(wotan_analytics_sarimaautoresult *h);
+
+WOTAN_API int64_t wotan_analytics_sarimaautoresult_get_D(wotan_analytics_sarimaautoresult *h);
+
+WOTAN_API int64_t wotan_analytics_sarimaautoresult_get_Q(wotan_analytics_sarimaautoresult *h);
+
+WOTAN_API int64_t wotan_analytics_sarimaautoresult_get_s(wotan_analytics_sarimaautoresult *h);
+
+/* Borrowed: valid while h lives; do not free it. */
+WOTAN_API struct wotan_analytics_sarimafitresult *wotan_analytics_sarimaautoresult_get_fit(wotan_analytics_sarimaautoresult *h);
+
+/* A handle: read it with the wotan_analytics_sarimafitresult_get_... functions, free it with wotan_analytics_sarimafitresult_free. */
+typedef struct wotan_analytics_sarimafitresult wotan_analytics_sarimafitresult;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_analytics_sarimafitresult_free(wotan_analytics_sarimafitresult *h);
+
+WOTAN_API const double *wotan_analytics_sarimafitresult_get_phi(wotan_analytics_sarimafitresult *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_analytics_sarimafitresult_get_theta(wotan_analytics_sarimafitresult *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_analytics_sarimafitresult_get_Phi(wotan_analytics_sarimafitresult *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_analytics_sarimafitresult_get_Theta(wotan_analytics_sarimafitresult *h, int64_t *out_len);
+
+WOTAN_API double wotan_analytics_sarimafitresult_get_sigma2(wotan_analytics_sarimafitresult *h);
+
+WOTAN_API double wotan_analytics_sarimafitresult_get_loglik(wotan_analytics_sarimafitresult *h);
+
+WOTAN_API double wotan_analytics_sarimafitresult_get_aic(wotan_analytics_sarimafitresult *h);
+
+WOTAN_API double wotan_analytics_sarimafitresult_get_bic(wotan_analytics_sarimafitresult *h);
+
+WOTAN_API int32_t wotan_analytics_sarimafitresult_get_converged(wotan_analytics_sarimafitresult *h);
+
+/* A handle: read it with the wotan_analytics_sarimadiagresult_get_... functions, free it with wotan_analytics_sarimadiagresult_free. */
+typedef struct wotan_analytics_sarimadiagresult wotan_analytics_sarimadiagresult;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_analytics_sarimadiagresult_free(wotan_analytics_sarimadiagresult *h);
+
+WOTAN_API const double *wotan_analytics_sarimadiagresult_get_acf_vals(wotan_analytics_sarimadiagresult *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_analytics_sarimadiagresult_get_pacf_vals(wotan_analytics_sarimadiagresult *h, int64_t *out_len);
+
+WOTAN_API double wotan_analytics_sarimadiagresult_get_Q(wotan_analytics_sarimadiagresult *h);
+
+WOTAN_API int64_t wotan_analytics_sarimadiagresult_get_df(wotan_analytics_sarimadiagresult *h);
+
+WOTAN_API double wotan_analytics_sarimadiagresult_get_p_lb(wotan_analytics_sarimadiagresult *h);
+
+WOTAN_API double wotan_analytics_sarimadiagresult_get_JB(wotan_analytics_sarimadiagresult *h);
+
+WOTAN_API double wotan_analytics_sarimadiagresult_get_p_jb(wotan_analytics_sarimadiagresult *h);
+
 /* A handle: read it with the wotan_analytics_varresult_get_... functions, free it with wotan_analytics_varresult_free. */
 typedef struct wotan_analytics_varresult wotan_analytics_varresult;
 
@@ -534,6 +707,27 @@ WOTAN_API int64_t wotan_analytics_varresult_get_df_resid(wotan_analytics_varresu
 
 /* c (k) */
 WOTAN_API const double *wotan_analytics_varresult_get_intercept(wotan_analytics_varresult *h, int64_t *out_len);
+
+/* (1 + k·p) × k, statsmodels layout: rows const, lag-1 vars, lag-2 vars, …; column = equation */
+WOTAN_API const double *wotan_analytics_varresult_get_params(wotan_analytics_varresult *h, int64_t *out_rows, int64_t *out_cols);
+
+/* standard errors of params, sqrt((ZᵀZ)⁻¹_rr · Σ_u,cc) */
+WOTAN_API const double *wotan_analytics_varresult_get_stderr(wotan_analytics_varresult *h, int64_t *out_rows, int64_t *out_cols);
+
+/* residual covariance, divided by df_resid */
+WOTAN_API const double *wotan_analytics_varresult_get_sigma_u(wotan_analytics_varresult *h, int64_t *out_rows, int64_t *out_cols);
+
+/* residual covariance, divided by nobs */
+WOTAN_API const double *wotan_analytics_varresult_get_sigma_u_mle(wotan_analytics_varresult *h, int64_t *out_rows, int64_t *out_cols);
+
+/* nobs × k */
+WOTAN_API const double *wotan_analytics_varresult_get_resid(wotan_analytics_varresult *h, int64_t *out_rows, int64_t *out_cols);
+
+/* (1 + k·p)² */
+WOTAN_API const double *wotan_analytics_varresult_get_ZtZ_inv(wotan_analytics_varresult *h, int64_t *out_rows, int64_t *out_cols);
+
+/* last p observations (p × k), the start of var_forecast */
+WOTAN_API const double *wotan_analytics_varresult_get_y_last(wotan_analytics_varresult *h, int64_t *out_rows, int64_t *out_cols);
 
 /* Gaussian log-likelihood at Σ_u,mle */
 WOTAN_API double wotan_analytics_varresult_get_llf(wotan_analytics_varresult *h);
@@ -576,6 +770,23 @@ WOTAN_API const double *wotan_analytics_varlagselection_get_bic(wotan_analytics_
 WOTAN_API const double *wotan_analytics_varlagselection_get_hqic(wotan_analytics_varlagselection *h, int64_t *out_len);
 
 WOTAN_API const double *wotan_analytics_varlagselection_get_fpe(wotan_analytics_varlagselection *h, int64_t *out_len);
+
+/* A handle: read it with the wotan_analytics_volatilitymodel_get_... functions, free it with wotan_analytics_volatilitymodel_free. */
+typedef struct wotan_analytics_volatilitymodel wotan_analytics_volatilitymodel;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_analytics_volatilitymodel_free(wotan_analytics_volatilitymodel *h);
+
+WOTAN_API wotan_analytics_volatilitymodel_type wotan_analytics_volatilitymodel_get_model_type(wotan_analytics_volatilitymodel *h);
+
+WOTAN_API int64_t wotan_analytics_volatilitymodel_get_window(wotan_analytics_volatilitymodel *h);
+
+WOTAN_API double wotan_analytics_volatilitymodel_get_alpha(wotan_analytics_volatilitymodel *h);
+
+/* Borrowed: valid while h lives; do not free it. */
+WOTAN_API struct wotan_analytics_garch_result *wotan_analytics_volatilitymodel_get_garch_result(wotan_analytics_volatilitymodel *h);
+
+WOTAN_API const double *wotan_analytics_volatilitymodel_get_conditional_var(wotan_analytics_volatilitymodel *h, int64_t *out_len);
 
 /*
  * If you don't already have this in your core:
@@ -781,6 +992,33 @@ WOTAN_API wotan_status wotan_analytics_arima_unconstrain_params(
     double sigma2,
     wotan_array_f64 **out_x);
 
+/* Wraps analytics.arima_fit. */
+WOTAN_API wotan_status wotan_analytics_arima_fit(
+    const double *y,
+    int64_t y_len,
+    int64_t p,
+    int64_t d,
+    int64_t q,
+    wotan_analytics_arimafitresult **out_result);
+
+/*
+ * Forecast h steps ahead on the original scale of y: exactly h values (none for
+ * h <= 0) with (1 - alpha) Gaussian prediction intervals, as statsmodels'
+ * get_forecast(h).conf_int(alpha). p and q are implied by fit.phi / fit.theta.
+ *
+ * Wraps analytics.arima_forecast.
+ */
+WOTAN_API wotan_status wotan_analytics_arima_forecast(
+    const double *y,
+    int64_t y_len,
+    wotan_analytics_arimafitresult *fit,
+    int64_t p,
+    int64_t d,
+    int64_t q,
+    int64_t h,
+    double alpha,
+    wotan_analytics_arimaforecastresult **out_result);
+
 /* Wraps analytics.arma11_state_space. */
 WOTAN_API wotan_status wotan_analytics_arma11_state_space(
     double phi,
@@ -846,8 +1084,34 @@ WOTAN_API wotan_status wotan_analytics_simulate_arima_pdq(
     int64_t T,
     wotan_array_f64 **out_result);
 
+/*
+ * Order selection by AIC/BIC over p <= max_p, q <= max_q. AIC/BIC are only comparable
+ * between models of the same differenced series (a d = 1 likelihood is a density of
+ * n - 1 differences, a d = 0 one of n levels), so d is fixed first by the ADF + KPSS
+ * rule of auto_arima_d_from_tests (capped at max_d), as pmdarima / R auto.arima do.
+ *
+ * Wraps analytics.arima_auto.
+ */
+WOTAN_API wotan_status wotan_analytics_arima_auto(
+    const double *y,
+    int64_t y_len,
+    int64_t max_p,
+    int64_t max_d,
+    int64_t max_q,
+    const char *criterion,
+    wotan_analytics_arimaautoresult **out_result);
+
 /* Wraps analytics.auto_arima_d_from_tests. */
 WOTAN_API wotan_status wotan_analytics_auto_arima_d_from_tests(const double *y, int64_t y_len, int64_t *out_result);
+
+/* Wraps analytics.arima_auto_with_tests. Defaults in Odin: criterion = "aic". */
+WOTAN_API wotan_status wotan_analytics_arima_auto_with_tests(
+    const double *y,
+    int64_t y_len,
+    int64_t max_p,
+    int64_t max_q,
+    const char *criterion,
+    wotan_analytics_arimaautoresult **out_result);
 
 /* Wraps analytics.df_arima_auto_with_tests. Defaults in Odin: criterion = "aic". */
 WOTAN_API wotan_status wotan_analytics_df_arima_auto_with_tests(
@@ -940,6 +1204,27 @@ WOTAN_API wotan_status wotan_analytics_arimax_fit(
     int64_t d,
     int64_t q,
     wotan_analytics_arimaxfitresult **out_result);
+
+/*
+ * h-step forecasts on the original scale given the future regressors X_future
+ * (h × k): x_{T+j}ᵀ β + the ARIMA forecast of u = y - Xβ, with (1 - alpha)
+ * intervals (parameter uncertainty in β not included, as statsmodels).
+ *
+ * Wraps analytics.arimax_forecast. Defaults in Odin: alpha = 0.05. X: X_rows x X_cols values, row-major; X_future: X_future_rows x X_future_cols values, row-major.
+ */
+WOTAN_API wotan_status wotan_analytics_arimax_forecast(
+    const double *y,
+    int64_t y_len,
+    const double *X,
+    int64_t X_rows,
+    int64_t X_cols,
+    wotan_analytics_arimaxfitresult *fit,
+    int64_t d,
+    const double *X_future,
+    int64_t X_future_rows,
+    int64_t X_future_cols,
+    double alpha,
+    wotan_analytics_arimaforecastresult **out_result);
 
 /*
  * Exact log-likelihood of y - Xβ ~ ARIMA(φ, d, θ, σ²) at given β (no estimation)
@@ -1389,8 +1674,18 @@ WOTAN_API wotan_status wotan_analytics_gamma_inc_lower_regularized(double a, dou
  */
 WOTAN_API wotan_status wotan_analytics_chi2_sf(double x, double df, double *out_result);
 
+/* Wraps analytics.pca_dataframe. */
+WOTAN_API wotan_status wotan_analytics_pca_dataframe(
+    wotan_core_dataframe *df,
+    const char * const *cols,
+    int64_t cols_len,
+    wotan_analytics_pcaresult **out_result);
+
 /* Wraps analytics.argsort_descending. */
 WOTAN_API wotan_status wotan_analytics_argsort_descending(const double *values, int64_t values_len, wotan_array_i64 **out_result);
+
+/* Wraps analytics.pca_explained_variance_ratio. */
+WOTAN_API wotan_status wotan_analytics_pca_explained_variance_ratio(wotan_analytics_pcaresult *pca, wotan_array_f64 **out_result);
 
 /* Wraps analytics.index_of_string. */
 WOTAN_API wotan_status wotan_analytics_index_of_string(
@@ -1398,6 +1693,13 @@ WOTAN_API wotan_status wotan_analytics_index_of_string(
     int64_t list_len,
     const char *s,
     int64_t *out_result);
+
+/* Wraps analytics.pca_from_cov. */
+WOTAN_API wotan_status wotan_analytics_pca_from_cov(
+    const double * const *cov,
+    const int64_t *cov_lens,
+    int64_t cov_count,
+    wotan_analytics_pcaresult **out_result);
 
 /* Wraps analytics.phillips_perron_test. Defaults in Odin: lags = -1, trend = WOTAN_ANALYTICS_COINTTREND_CONSTANT, test_type = WOTAN_ANALYTICS_PPTESTTYPE_TAU. */
 WOTAN_API wotan_status wotan_analytics_phillips_perron_test(
@@ -1542,6 +1844,27 @@ WOTAN_API wotan_status wotan_analytics_ewm_cov_matrix(
     int32_t adjust,
     wotan_core_dataframe **out_result);
 
+/*
+ * ewm_pca at the last row only
+ *
+ * Wraps analytics.ewm_pca_last.
+ */
+WOTAN_API wotan_status wotan_analytics_ewm_pca_last(
+    wotan_core_dataframe *df,
+    const char * const *cols,
+    int64_t cols_len,
+    double alpha,
+    int64_t min_periods,
+    int32_t bias,
+    int32_t adjust,
+    wotan_analytics_pcaresult **out_result);
+
+/* Wraps analytics.rs_garch_fit. */
+WOTAN_API wotan_status wotan_analytics_rs_garch_fit(
+    const double *returns,
+    int64_t returns_len,
+    wotan_analytics_rs_garch_result **out_result);
+
 /* Wraps analytics.sarima_difference. */
 WOTAN_API wotan_status wotan_analytics_sarima_difference(
     const double *y,
@@ -1564,6 +1887,33 @@ WOTAN_API wotan_status wotan_analytics_sarima_inverse_difference(
     int64_t s,
     wotan_array_f64 **out_result);
 
+/*
+ * Forecast h steps ahead on the original scale of y: exactly h values with (1 - alpha)
+ * Gaussian prediction intervals, as statsmodels' SARIMAX get_forecast(h).conf_int(alpha).
+ * The integration (1 - L)^d (1 - L^s)^D is carried in the forecast state, so the
+ * interval width accumulates the psi-weights of the integrated process.
+ *
+ * Wraps analytics.sarima_forecast. Defaults in Odin: alpha = 0.05.
+ */
+WOTAN_API wotan_status wotan_analytics_sarima_forecast(
+    const double *y,
+    int64_t y_len,
+    const double *phi,
+    int64_t phi_len,
+    const double *theta,
+    int64_t theta_len,
+    const double *Phi,
+    int64_t Phi_len,
+    const double *Theta,
+    int64_t Theta_len,
+    int64_t d,
+    int64_t D,
+    int64_t s,
+    int64_t h,
+    double sigma2,
+    double alpha,
+    wotan_analytics_sarimaforecastresult **out_result);
+
 /* Wraps analytics.simulate_sarima_pdqPDQ. */
 WOTAN_API wotan_status wotan_analytics_simulate_sarima_pdqPDQ(
     const double *phi,
@@ -1580,6 +1930,45 @@ WOTAN_API wotan_status wotan_analytics_simulate_sarima_pdqPDQ(
     double sigma2,
     int64_t T,
     wotan_array_f64 **out_result);
+
+/*
+ * Grid search over (p, q, P, Q) by AIC/BIC with d (ADF + KPSS) and D (stationarity
+ * test on the seasonal difference) chosen first: information criteria are only
+ * comparable between models fitted to the same differenced series.
+ *
+ * Wraps analytics.sarima_auto_with_tests. Defaults in Odin: criterion = "aic".
+ */
+WOTAN_API wotan_status wotan_analytics_sarima_auto_with_tests(
+    const double *y,
+    int64_t y_len,
+    int64_t max_p,
+    int64_t max_d,
+    int64_t max_q,
+    int64_t max_P,
+    int64_t max_D,
+    int64_t max_Q,
+    int64_t s,
+    const char *criterion,
+    wotan_analytics_sarimaautoresult **out_result);
+
+/*
+ * Exact-Gaussian MLE of SARIMA(p,d,q)(P,D,Q)_s with stationary / invertible
+ * polynomials (statsmodels SARIMAX / ARIMA with trend = 'n'). AIC/BIC count sigma2 and
+ * use n = len(y) - d - D*s.
+ *
+ * Wraps analytics.sarima_fit.
+ */
+WOTAN_API wotan_status wotan_analytics_sarima_fit(
+    const double *y,
+    int64_t y_len,
+    int64_t p,
+    int64_t d,
+    int64_t q,
+    int64_t P,
+    int64_t D,
+    int64_t Q,
+    int64_t s,
+    wotan_analytics_sarimafitresult **out_result);
 
 /*
  * One-step-ahead innovations v_t = z_t - E[z_t | z_<t] of the differenced series
@@ -1605,6 +1994,25 @@ WOTAN_API wotan_status wotan_analytics_sarima_innovations(
     int64_t s,
     double sigma2,
     wotan_array_f64 **out_result);
+
+/* Wraps analytics.sarima_residual_diagnostics. */
+WOTAN_API wotan_status wotan_analytics_sarima_residual_diagnostics(
+    const double *y,
+    int64_t y_len,
+    const double *phi,
+    int64_t phi_len,
+    const double *theta,
+    int64_t theta_len,
+    const double *Phi,
+    int64_t Phi_len,
+    const double *Theta,
+    int64_t Theta_len,
+    int64_t d,
+    int64_t D,
+    int64_t s,
+    double sigma2,
+    int64_t max_lag,
+    wotan_analytics_sarimadiagresult **out_result);
 
 /* Wraps analytics.df_sarima_residual_diagnostics. */
 WOTAN_API wotan_status wotan_analytics_df_sarima_residual_diagnostics(
@@ -1705,11 +2113,11 @@ WOTAN_API wotan_status wotan_analytics_df_residual_pacf(
     int64_t max_lag,
     wotan_core_dataframe **out_result);
 
-/* Wraps analytics.df_residuals. fit NULL = defaults. */
+/* Wraps analytics.df_residuals. */
 WOTAN_API wotan_status wotan_analytics_df_residuals(
     const double *y,
     int64_t y_len,
-    const wotan_analytics_arimafitresult *fit,
+    wotan_analytics_arimafitresult *fit,
     int64_t p,
     int64_t d,
     int64_t q,
@@ -1780,6 +2188,45 @@ WOTAN_API wotan_status wotan_analytics_var_test_causality(
     int64_t causing_len,
     wotan_analytics_varcausalitykind kind,
     wotan_analytics_varcausalityresult *out_result);
+
+/*
+ * Create rolling variance model (variance of the last `window` values, as computed
+ * by the rolling "var" aggregator; no annualisation). Warm-up rows are NaN
+ *
+ * Wraps analytics.create_rolling_volatility.
+ */
+WOTAN_API wotan_status wotan_analytics_create_rolling_volatility(
+    wotan_core_dataframe *df,
+    const char *column,
+    int64_t window,
+    wotan_analytics_volatilitymodel **out_result);
+
+/*
+ * Create EWMA variance model. `alpha` is the pandas smoothing weight on the newest
+ * observation (RiskMetrics λ = 1 - alpha); the variance matches
+ * pandas ewm(alpha=alpha, adjust=False, min_periods=min_periods).var(bias=False),
+ * i.e. it is taken around the EW mean, not the zero-mean RiskMetrics σ²
+ *
+ * Wraps analytics.create_ewma_volatility.
+ */
+WOTAN_API wotan_status wotan_analytics_create_ewma_volatility(
+    wotan_core_dataframe *df,
+    const char *column,
+    double alpha,
+    int64_t min_periods,
+    wotan_analytics_volatilitymodel **out_result);
+
+/*
+ * Create GARCH model - returns by value
+ *
+ * Wraps analytics.create_garch_volatility. Defaults in Odin: p = 1, q = 1.
+ */
+WOTAN_API wotan_status wotan_analytics_create_garch_volatility(
+    const double *series,
+    int64_t series_len,
+    int64_t p,
+    int64_t q,
+    wotan_analytics_volatilitymodel **out_result);
 
 /* ---- bayes (generated from the package's procedures) ---- */
 
@@ -2461,6 +2908,12 @@ typedef struct wotan_bayes_bayes_arma_result wotan_bayes_bayes_arma_result;
 /* Frees the handle (NULL is ignored). */
 WOTAN_API void wotan_bayes_bayes_arma_result_free(wotan_bayes_bayes_arma_result *h);
 
+/* Borrowed: valid while h lives; do not free it. */
+WOTAN_API struct wotan_bayes_bayes_arma_model_result *wotan_bayes_bayes_arma_result_get_model(wotan_bayes_bayes_arma_result *h);
+
+/* Borrowed: valid while h lives; do not free it. */
+WOTAN_API struct wotan_bayes_sample_result *wotan_bayes_bayes_arma_result_get_sample(wotan_bayes_bayes_arma_result *h);
+
 /* natural parameters per draw */
 WOTAN_API int64_t wotan_bayes_bayes_arma_result_get_q(wotan_bayes_bayes_arma_result *h);
 
@@ -2483,6 +2936,60 @@ WOTAN_API int64_t wotan_bayes_bayes_arma_result_get_sigma_index(wotan_bayes_baye
 WOTAN_API int64_t wotan_bayes_bayes_arma_result_get_ar_index(wotan_bayes_bayes_arma_result *h);
 
 WOTAN_API int64_t wotan_bayes_bayes_arma_result_get_ma_index(wotan_bayes_bayes_arma_result *h);
+
+/*
+ * The draws and the sampler's statistics, chain by chain. Free with
+ * sample_result_destroy.
+ * A handle: read it with the wotan_bayes_sample_result_get_... functions, free it with wotan_bayes_sample_result_free.
+ */
+typedef struct wotan_bayes_sample_result wotan_bayes_sample_result;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_bayes_sample_result_free(wotan_bayes_sample_result *h);
+
+WOTAN_API int64_t wotan_bayes_sample_result_get_dim(wotan_bayes_sample_result *h);
+
+WOTAN_API int64_t wotan_bayes_sample_result_get_chains(wotan_bayes_sample_result *h);
+
+WOTAN_API int64_t wotan_bayes_sample_result_get_draws(wotan_bayes_sample_result *h);
+
+/* chain c, draw i, coordinate j at [(c * draws + i) * dim + j] */
+WOTAN_API const double *wotan_bayes_sample_result_get_samples(wotan_bayes_sample_result *h, int64_t *out_len);
+
+/* at each draw, [c * draws + i] */
+WOTAN_API const double *wotan_bayes_sample_result_get_log_density(wotan_bayes_sample_result *h, int64_t *out_len);
+
+/* NUTS: mean acceptance probability over the tree; Metropolis: min(1, ratio); Slice: 1 */
+WOTAN_API const double *wotan_bayes_sample_result_get_accept_stat(wotan_bayes_sample_result *h, int64_t *out_len);
+
+/* NUTS: the trajectory's energy error exceeded 1000 */
+WOTAN_API const uint8_t *wotan_bayes_sample_result_get_divergent(wotan_bayes_sample_result *h, int64_t *out_len);
+
+/* NUTS */
+WOTAN_API const int64_t *wotan_bayes_sample_result_get_tree_depth(wotan_bayes_sample_result *h, int64_t *out_len);
+
+/* NUTS: leapfrog steps; Slice: log density evaluations */
+WOTAN_API const int64_t *wotan_bayes_sample_result_get_n_leapfrog(wotan_bayes_sample_result *h, int64_t *out_len);
+
+/* NUTS: the Hamiltonian at the draw */
+WOTAN_API const double *wotan_bayes_sample_result_get_energy(wotan_bayes_sample_result *h, int64_t *out_len);
+
+/* per chain after warmup: NUTS step size, Metropolis proposal scale */
+WOTAN_API const double *wotan_bayes_sample_result_get_step_size(wotan_bayes_sample_result *h, int64_t *out_len);
+
+/* per chain, dim values: NUTS metric, Metropolis proposal variances, Slice widths; with a Dense NUTS metric dim x dim per chain */
+WOTAN_API const double *wotan_bayes_sample_result_get_inv_metric(wotan_bayes_sample_result *h, int64_t *out_len);
+
+/* all chains */
+WOTAN_API int64_t wotan_bayes_sample_result_get_divergences(wotan_bayes_sample_result *h);
+
+WOTAN_API wotan_bayes_sampler wotan_bayes_sample_result_get_sampler(wotan_bayes_sample_result *h);
+
+/* NUTS */
+WOTAN_API wotan_bayes_metric wotan_bayes_sample_result_get_metric(wotan_bayes_sample_result *h);
+
+/* NUTS: the limit on the tree depth */
+WOTAN_API int64_t wotan_bayes_sample_result_get_max_depth(wotan_bayes_sample_result *h);
 
 /*
  * The model-averaged posterior. The slices are owned; free with
@@ -2670,6 +3177,15 @@ typedef struct wotan_bayes_dlm_fit wotan_bayes_dlm_fit;
 /* Frees the handle (NULL is ignored). */
 WOTAN_API void wotan_bayes_dlm_fit_free(wotan_bayes_dlm_fit *h);
 
+/* Borrowed: valid while h lives; do not free it. */
+WOTAN_API struct wotan_bayes_dlm_model_result *wotan_bayes_dlm_fit_get_model(wotan_bayes_dlm_fit *h);
+
+/*
+ * the sampler's draws of log σ, with its statistics
+ * Borrowed: valid while h lives; do not free it.
+ */
+WOTAN_API struct wotan_bayes_sample_result *wotan_bayes_dlm_fit_get_sample(wotan_bayes_dlm_fit *h);
+
 /* S x k: the standard deviations, columns in model.components order */
 WOTAN_API const double *wotan_bayes_dlm_fit_get_sd(wotan_bayes_dlm_fit *h, int64_t *out_len);
 
@@ -2693,60 +3209,6 @@ WOTAN_API const double *wotan_bayes_dlm_fit_get_beta(wotan_bayes_dlm_fit *h, int
 
 /* S x dim: the last state α_{n-1}, for dlm_forecast */
 WOTAN_API const double *wotan_bayes_dlm_fit_get_state(wotan_bayes_dlm_fit *h, int64_t *out_len);
-
-/*
- * The draws and the sampler's statistics, chain by chain. Free with
- * sample_result_destroy.
- * A handle: read it with the wotan_bayes_sample_result_get_... functions, free it with wotan_bayes_sample_result_free.
- */
-typedef struct wotan_bayes_sample_result wotan_bayes_sample_result;
-
-/* Frees the handle (NULL is ignored). */
-WOTAN_API void wotan_bayes_sample_result_free(wotan_bayes_sample_result *h);
-
-WOTAN_API int64_t wotan_bayes_sample_result_get_dim(wotan_bayes_sample_result *h);
-
-WOTAN_API int64_t wotan_bayes_sample_result_get_chains(wotan_bayes_sample_result *h);
-
-WOTAN_API int64_t wotan_bayes_sample_result_get_draws(wotan_bayes_sample_result *h);
-
-/* chain c, draw i, coordinate j at [(c * draws + i) * dim + j] */
-WOTAN_API const double *wotan_bayes_sample_result_get_samples(wotan_bayes_sample_result *h, int64_t *out_len);
-
-/* at each draw, [c * draws + i] */
-WOTAN_API const double *wotan_bayes_sample_result_get_log_density(wotan_bayes_sample_result *h, int64_t *out_len);
-
-/* NUTS: mean acceptance probability over the tree; Metropolis: min(1, ratio); Slice: 1 */
-WOTAN_API const double *wotan_bayes_sample_result_get_accept_stat(wotan_bayes_sample_result *h, int64_t *out_len);
-
-/* NUTS: the trajectory's energy error exceeded 1000 */
-WOTAN_API const uint8_t *wotan_bayes_sample_result_get_divergent(wotan_bayes_sample_result *h, int64_t *out_len);
-
-/* NUTS */
-WOTAN_API const int64_t *wotan_bayes_sample_result_get_tree_depth(wotan_bayes_sample_result *h, int64_t *out_len);
-
-/* NUTS: leapfrog steps; Slice: log density evaluations */
-WOTAN_API const int64_t *wotan_bayes_sample_result_get_n_leapfrog(wotan_bayes_sample_result *h, int64_t *out_len);
-
-/* NUTS: the Hamiltonian at the draw */
-WOTAN_API const double *wotan_bayes_sample_result_get_energy(wotan_bayes_sample_result *h, int64_t *out_len);
-
-/* per chain after warmup: NUTS step size, Metropolis proposal scale */
-WOTAN_API const double *wotan_bayes_sample_result_get_step_size(wotan_bayes_sample_result *h, int64_t *out_len);
-
-/* per chain, dim values: NUTS metric, Metropolis proposal variances, Slice widths; with a Dense NUTS metric dim x dim per chain */
-WOTAN_API const double *wotan_bayes_sample_result_get_inv_metric(wotan_bayes_sample_result *h, int64_t *out_len);
-
-/* all chains */
-WOTAN_API int64_t wotan_bayes_sample_result_get_divergences(wotan_bayes_sample_result *h);
-
-WOTAN_API wotan_bayes_sampler wotan_bayes_sample_result_get_sampler(wotan_bayes_sample_result *h);
-
-/* NUTS */
-WOTAN_API wotan_bayes_metric wotan_bayes_sample_result_get_metric(wotan_bayes_sample_result *h);
-
-/* NUTS: the limit on the tree depth */
-WOTAN_API int64_t wotan_bayes_sample_result_get_max_depth(wotan_bayes_sample_result *h);
 
 /*
  * A fitted Bayesian GLM. draws holds the parameters on their natural
@@ -2773,6 +3235,15 @@ typedef struct wotan_bayes_bayes_glm wotan_bayes_bayes_glm;
 
 /* Frees the handle (NULL is ignored). */
 WOTAN_API void wotan_bayes_bayes_glm_free(wotan_bayes_bayes_glm *h);
+
+/* Borrowed: valid while h lives; do not free it. */
+WOTAN_API struct wotan_bayes_bayes_glm_model *wotan_bayes_bayes_glm_get_model(wotan_bayes_bayes_glm *h);
+
+/*
+ * the sampler's draws of the model's parameters, with its statistics
+ * Borrowed: valid while h lives; do not free it.
+ */
+WOTAN_API struct wotan_bayes_sample_result *wotan_bayes_bayes_glm_get_sample(wotan_bayes_bayes_glm *h);
 
 /* natural parameters per draw */
 WOTAN_API int64_t wotan_bayes_bayes_glm_get_q(wotan_bayes_bayes_glm *h);
@@ -2842,121 +3313,6 @@ WOTAN_API int64_t wotan_bayes_bayes_glm_count_smooths(wotan_bayes_bayes_glm *h);
 
 /* per smooth term */
 WOTAN_API wotan_status wotan_bayes_bayes_glm_get_smooths(wotan_bayes_bayes_glm *h, int64_t i, wotan_bayes_glm_smooth_index *out);
-
-/*
- * The columns behind a bayes_glm_from_df fit. Free with glm_design_destroy.
- * A handle: read it with the wotan_bayes_glm_design_get_... functions, free it with wotan_bayes_glm_design_free.
- */
-typedef struct wotan_bayes_glm_design wotan_bayes_glm_design;
-
-/* Frees the handle (NULL is ignored). */
-WOTAN_API void wotan_bayes_glm_design_free(wotan_bayes_glm_design *h);
-
-WOTAN_API int32_t wotan_bayes_glm_design_get_has_zi(wotan_bayes_glm_design *h);
-
-WOTAN_API int32_t wotan_bayes_glm_design_get_has_aux(wotan_bayes_glm_design *h);
-
-/* the DataFrame rows used */
-WOTAN_API const int64_t *wotan_bayes_glm_design_get_rows(wotan_bayes_glm_design *h, int64_t *out_len);
-
-/* The number of elements of response_labels. */
-WOTAN_API int64_t wotan_bayes_glm_design_count_response_labels(wotan_bayes_glm_design *h);
-
-/* a String response: the label of each code */
-WOTAN_API int64_t wotan_bayes_glm_design_get_response_labels(wotan_bayes_glm_design *h, int64_t i, char *out_buf, int64_t buf_len);
-
-/* The number of elements of group_columns. */
-WOTAN_API int64_t wotan_bayes_glm_design_count_group_columns(wotan_bayes_glm_design *h);
-
-/* per term */
-WOTAN_API int64_t wotan_bayes_glm_design_get_group_columns(wotan_bayes_glm_design *h, int64_t i, char *out_buf, int64_t buf_len);
-
-/* The number of elements of smooth_columns. */
-WOTAN_API int64_t wotan_bayes_glm_design_count_smooth_columns(wotan_bayes_glm_design *h);
-
-WOTAN_API int64_t wotan_bayes_glm_design_get_smooth_columns(wotan_bayes_glm_design *h, int64_t i, char *out_buf, int64_t buf_len);
-
-WOTAN_API int64_t wotan_bayes_glm_design_get_trials(wotan_bayes_glm_design *h, char *out_buf, int64_t buf_len);
-
-WOTAN_API int64_t wotan_bayes_glm_design_get_offset(wotan_bayes_glm_design *h, char *out_buf, int64_t buf_len);
-
-/*
- * The model as a log density of the unconstrained parameters: μ (unless
- * no_mean), log ω, the c = p + q (+1 with GJR) logits of the components
- * against the slack, log(ν - 2) (Student t). Free with
- * bayes_garch_model_destroy.
- * A handle: read it with the wotan_bayes_bayes_garch_model_result_get_... functions, free it with wotan_bayes_bayes_garch_model_result_free.
- */
-typedef struct wotan_bayes_bayes_garch_model_result wotan_bayes_bayes_garch_model_result;
-
-/* Frees the handle (NULL is ignored). */
-WOTAN_API void wotan_bayes_bayes_garch_model_result_free(wotan_bayes_bayes_garch_model_result *h);
-
-WOTAN_API const double *wotan_bayes_bayes_garch_model_result_get_y(wotan_bayes_bayes_garch_model_result *h, int64_t *out_len);
-
-WOTAN_API int64_t wotan_bayes_bayes_garch_model_result_get_p(wotan_bayes_bayes_garch_model_result *h);
-
-WOTAN_API int64_t wotan_bayes_bayes_garch_model_result_get_q(wotan_bayes_bayes_garch_model_result *h);
-
-WOTAN_API int32_t wotan_bayes_bayes_garch_model_result_get_gjr(wotan_bayes_bayes_garch_model_result *h);
-
-WOTAN_API wotan_bayes_garch_dist wotan_bayes_bayes_garch_model_result_get_dist(wotan_bayes_bayes_garch_model_result *h);
-
-WOTAN_API int32_t wotan_bayes_bayes_garch_model_result_get_no_mean(wotan_bayes_bayes_garch_model_result *h);
-
-WOTAN_API int64_t wotan_bayes_bayes_garch_model_result_get_dim(wotan_bayes_bayes_garch_model_result *h);
-
-/* components */
-WOTAN_API int64_t wotan_bayes_bayes_garch_model_result_get_c(wotan_bayes_bayes_garch_model_result *h);
-
-WOTAN_API wotan_status wotan_bayes_bayes_garch_model_result_get_prior_mean(wotan_bayes_bayes_garch_model_result *h, wotan_bayes_coef_prior *out);
-
-WOTAN_API wotan_status wotan_bayes_bayes_garch_model_result_get_prior_omega(wotan_bayes_bayes_garch_model_result *h, wotan_bayes_scale_prior *out);
-
-WOTAN_API wotan_status wotan_bayes_bayes_garch_model_result_get_prior_df(wotan_bayes_bayes_garch_model_result *h, wotan_bayes_scale_prior *out);
-
-WOTAN_API double wotan_bayes_bayes_garch_model_result_get_dirichlet(wotan_bayes_bayes_garch_model_result *h);
-
-/*
- * A fitted GARCH model. draws holds per draw μ (mean_index; -1 with
- * no_mean), ω (omega_index), α_1 .. α_p (alpha_index), β_1 .. β_q
- * (beta_index), γ (gamma_index; -1 without GJR), ν (nu_index; -1 for
- * normal errors). log_lik holds the one-step-ahead predictive log
- * densities, S x n (0 for the first max(p, q) values). Free with
- * bayes_garch_destroy.
- * A handle: read it with the wotan_bayes_bayes_garch_result_get_... functions, free it with wotan_bayes_bayes_garch_result_free.
- */
-typedef struct wotan_bayes_bayes_garch_result wotan_bayes_bayes_garch_result;
-
-/* Frees the handle (NULL is ignored). */
-WOTAN_API void wotan_bayes_bayes_garch_result_free(wotan_bayes_bayes_garch_result *h);
-
-/* natural parameters per draw */
-WOTAN_API int64_t wotan_bayes_bayes_garch_result_get_q(wotan_bayes_bayes_garch_result *h);
-
-WOTAN_API const double *wotan_bayes_bayes_garch_result_get_draws(wotan_bayes_bayes_garch_result *h, int64_t *out_len);
-
-/* The number of elements of summary. */
-WOTAN_API int64_t wotan_bayes_bayes_garch_result_count_summary(wotan_bayes_bayes_garch_result *h);
-
-WOTAN_API wotan_status wotan_bayes_bayes_garch_result_get_summary(
-    wotan_bayes_bayes_garch_result *h,
-    int64_t i,
-    wotan_bayes_chain_summary *out);
-
-WOTAN_API const double *wotan_bayes_bayes_garch_result_get_log_lik(wotan_bayes_bayes_garch_result *h, int64_t *out_len);
-
-WOTAN_API int64_t wotan_bayes_bayes_garch_result_get_mean_index(wotan_bayes_bayes_garch_result *h);
-
-WOTAN_API int64_t wotan_bayes_bayes_garch_result_get_omega_index(wotan_bayes_bayes_garch_result *h);
-
-WOTAN_API int64_t wotan_bayes_bayes_garch_result_get_alpha_index(wotan_bayes_bayes_garch_result *h);
-
-WOTAN_API int64_t wotan_bayes_bayes_garch_result_get_beta_index(wotan_bayes_bayes_garch_result *h);
-
-WOTAN_API int64_t wotan_bayes_bayes_garch_result_get_gamma_index(wotan_bayes_bayes_garch_result *h);
-
-WOTAN_API int64_t wotan_bayes_bayes_garch_result_get_nu_index(wotan_bayes_bayes_garch_result *h);
 
 /*
  * The model as a log density for sample, laplace, bridge_sampling and loo.
@@ -3143,6 +3499,127 @@ WOTAN_API int64_t wotan_bayes_bayes_glm_model_get_zi_first(wotan_bayes_bayes_glm
 WOTAN_API double wotan_bayes_bayes_glm_model_get_log_const(wotan_bayes_bayes_glm_model *h);
 
 /*
+ * The columns behind a bayes_glm_from_df fit. Free with glm_design_destroy.
+ * A handle: read it with the wotan_bayes_glm_design_get_... functions, free it with wotan_bayes_glm_design_free.
+ */
+typedef struct wotan_bayes_glm_design wotan_bayes_glm_design;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_bayes_glm_design_free(wotan_bayes_glm_design *h);
+
+WOTAN_API int32_t wotan_bayes_glm_design_get_has_zi(wotan_bayes_glm_design *h);
+
+WOTAN_API int32_t wotan_bayes_glm_design_get_has_aux(wotan_bayes_glm_design *h);
+
+/* the DataFrame rows used */
+WOTAN_API const int64_t *wotan_bayes_glm_design_get_rows(wotan_bayes_glm_design *h, int64_t *out_len);
+
+/* The number of elements of response_labels. */
+WOTAN_API int64_t wotan_bayes_glm_design_count_response_labels(wotan_bayes_glm_design *h);
+
+/* a String response: the label of each code */
+WOTAN_API int64_t wotan_bayes_glm_design_get_response_labels(wotan_bayes_glm_design *h, int64_t i, char *out_buf, int64_t buf_len);
+
+/* The number of elements of group_columns. */
+WOTAN_API int64_t wotan_bayes_glm_design_count_group_columns(wotan_bayes_glm_design *h);
+
+/* per term */
+WOTAN_API int64_t wotan_bayes_glm_design_get_group_columns(wotan_bayes_glm_design *h, int64_t i, char *out_buf, int64_t buf_len);
+
+/* The number of elements of smooth_columns. */
+WOTAN_API int64_t wotan_bayes_glm_design_count_smooth_columns(wotan_bayes_glm_design *h);
+
+WOTAN_API int64_t wotan_bayes_glm_design_get_smooth_columns(wotan_bayes_glm_design *h, int64_t i, char *out_buf, int64_t buf_len);
+
+WOTAN_API int64_t wotan_bayes_glm_design_get_trials(wotan_bayes_glm_design *h, char *out_buf, int64_t buf_len);
+
+WOTAN_API int64_t wotan_bayes_glm_design_get_offset(wotan_bayes_glm_design *h, char *out_buf, int64_t buf_len);
+
+/*
+ * The model as a log density of the unconstrained parameters: μ (unless
+ * no_mean), log ω, the c = p + q (+1 with GJR) logits of the components
+ * against the slack, log(ν - 2) (Student t). Free with
+ * bayes_garch_model_destroy.
+ * A handle: read it with the wotan_bayes_bayes_garch_model_result_get_... functions, free it with wotan_bayes_bayes_garch_model_result_free.
+ */
+typedef struct wotan_bayes_bayes_garch_model_result wotan_bayes_bayes_garch_model_result;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_bayes_bayes_garch_model_result_free(wotan_bayes_bayes_garch_model_result *h);
+
+WOTAN_API const double *wotan_bayes_bayes_garch_model_result_get_y(wotan_bayes_bayes_garch_model_result *h, int64_t *out_len);
+
+WOTAN_API int64_t wotan_bayes_bayes_garch_model_result_get_p(wotan_bayes_bayes_garch_model_result *h);
+
+WOTAN_API int64_t wotan_bayes_bayes_garch_model_result_get_q(wotan_bayes_bayes_garch_model_result *h);
+
+WOTAN_API int32_t wotan_bayes_bayes_garch_model_result_get_gjr(wotan_bayes_bayes_garch_model_result *h);
+
+WOTAN_API wotan_bayes_garch_dist wotan_bayes_bayes_garch_model_result_get_dist(wotan_bayes_bayes_garch_model_result *h);
+
+WOTAN_API int32_t wotan_bayes_bayes_garch_model_result_get_no_mean(wotan_bayes_bayes_garch_model_result *h);
+
+WOTAN_API int64_t wotan_bayes_bayes_garch_model_result_get_dim(wotan_bayes_bayes_garch_model_result *h);
+
+/* components */
+WOTAN_API int64_t wotan_bayes_bayes_garch_model_result_get_c(wotan_bayes_bayes_garch_model_result *h);
+
+WOTAN_API wotan_status wotan_bayes_bayes_garch_model_result_get_prior_mean(wotan_bayes_bayes_garch_model_result *h, wotan_bayes_coef_prior *out);
+
+WOTAN_API wotan_status wotan_bayes_bayes_garch_model_result_get_prior_omega(wotan_bayes_bayes_garch_model_result *h, wotan_bayes_scale_prior *out);
+
+WOTAN_API wotan_status wotan_bayes_bayes_garch_model_result_get_prior_df(wotan_bayes_bayes_garch_model_result *h, wotan_bayes_scale_prior *out);
+
+WOTAN_API double wotan_bayes_bayes_garch_model_result_get_dirichlet(wotan_bayes_bayes_garch_model_result *h);
+
+/*
+ * A fitted GARCH model. draws holds per draw μ (mean_index; -1 with
+ * no_mean), ω (omega_index), α_1 .. α_p (alpha_index), β_1 .. β_q
+ * (beta_index), γ (gamma_index; -1 without GJR), ν (nu_index; -1 for
+ * normal errors). log_lik holds the one-step-ahead predictive log
+ * densities, S x n (0 for the first max(p, q) values). Free with
+ * bayes_garch_destroy.
+ * A handle: read it with the wotan_bayes_bayes_garch_result_get_... functions, free it with wotan_bayes_bayes_garch_result_free.
+ */
+typedef struct wotan_bayes_bayes_garch_result wotan_bayes_bayes_garch_result;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_bayes_bayes_garch_result_free(wotan_bayes_bayes_garch_result *h);
+
+/* Borrowed: valid while h lives; do not free it. */
+WOTAN_API struct wotan_bayes_bayes_garch_model_result *wotan_bayes_bayes_garch_result_get_model(wotan_bayes_bayes_garch_result *h);
+
+/* Borrowed: valid while h lives; do not free it. */
+WOTAN_API struct wotan_bayes_sample_result *wotan_bayes_bayes_garch_result_get_sample(wotan_bayes_bayes_garch_result *h);
+
+/* natural parameters per draw */
+WOTAN_API int64_t wotan_bayes_bayes_garch_result_get_q(wotan_bayes_bayes_garch_result *h);
+
+WOTAN_API const double *wotan_bayes_bayes_garch_result_get_draws(wotan_bayes_bayes_garch_result *h, int64_t *out_len);
+
+/* The number of elements of summary. */
+WOTAN_API int64_t wotan_bayes_bayes_garch_result_count_summary(wotan_bayes_bayes_garch_result *h);
+
+WOTAN_API wotan_status wotan_bayes_bayes_garch_result_get_summary(
+    wotan_bayes_bayes_garch_result *h,
+    int64_t i,
+    wotan_bayes_chain_summary *out);
+
+WOTAN_API const double *wotan_bayes_bayes_garch_result_get_log_lik(wotan_bayes_bayes_garch_result *h, int64_t *out_len);
+
+WOTAN_API int64_t wotan_bayes_bayes_garch_result_get_mean_index(wotan_bayes_bayes_garch_result *h);
+
+WOTAN_API int64_t wotan_bayes_bayes_garch_result_get_omega_index(wotan_bayes_bayes_garch_result *h);
+
+WOTAN_API int64_t wotan_bayes_bayes_garch_result_get_alpha_index(wotan_bayes_bayes_garch_result *h);
+
+WOTAN_API int64_t wotan_bayes_bayes_garch_result_get_beta_index(wotan_bayes_bayes_garch_result *h);
+
+WOTAN_API int64_t wotan_bayes_bayes_garch_result_get_gamma_index(wotan_bayes_bayes_garch_result *h);
+
+WOTAN_API int64_t wotan_bayes_bayes_garch_result_get_nu_index(wotan_bayes_bayes_garch_result *h);
+
+/*
  * An effect: its draws and their summary, per output (one, or per category
  * of a categorical fit)
  * A handle: read it with the wotan_bayes_glm_effect_get_... functions, free it with wotan_bayes_glm_effect_free.
@@ -3267,6 +3744,15 @@ typedef struct wotan_bayes_gp_fit wotan_bayes_gp_fit;
 
 /* Frees the handle (NULL is ignored). */
 WOTAN_API void wotan_bayes_gp_fit_free(wotan_bayes_gp_fit *h);
+
+/* Borrowed: valid while h lives; do not free it. */
+WOTAN_API struct wotan_bayes_gp_model_result *wotan_bayes_gp_fit_get_model(wotan_bayes_gp_fit *h);
+
+/*
+ * draws of the log hyperparameters
+ * Borrowed: valid while h lives; do not free it.
+ */
+WOTAN_API struct wotan_bayes_sample_result *wotan_bayes_gp_fit_get_sample(wotan_bayes_gp_fit *h);
 
 /* S x dim: the hyperparameters (natural scale) */
 WOTAN_API const double *wotan_bayes_gp_fit_get_params(wotan_bayes_gp_fit *h, int64_t *out_len);
@@ -3642,6 +4128,15 @@ typedef struct wotan_bayes_bayes_mvreg_result wotan_bayes_bayes_mvreg_result;
 /* Frees the handle (NULL is ignored). */
 WOTAN_API void wotan_bayes_bayes_mvreg_result_free(wotan_bayes_bayes_mvreg_result *h);
 
+/* Borrowed: valid while h lives; do not free it. */
+WOTAN_API struct wotan_bayes_bayes_mvreg_model_result *wotan_bayes_bayes_mvreg_result_get_model(wotan_bayes_bayes_mvreg_result *h);
+
+/*
+ * the sampler's draws of the model's parameters, with its statistics
+ * Borrowed: valid while h lives; do not free it.
+ */
+WOTAN_API struct wotan_bayes_sample_result *wotan_bayes_bayes_mvreg_result_get_sample(wotan_bayes_bayes_mvreg_result *h);
+
 /* natural parameters per draw */
 WOTAN_API int64_t wotan_bayes_bayes_mvreg_result_get_q(wotan_bayes_bayes_mvreg_result *h);
 
@@ -3830,6 +4325,12 @@ WOTAN_API const double *wotan_bayes_vi_result_get_cov(wotan_bayes_vi_result *h, 
 
 /* ADVI: mean of log p - log q over the draws; Pathfinder: the best path's estimate */
 WOTAN_API double wotan_bayes_vi_result_get_elbo(wotan_bayes_vi_result *h);
+
+/*
+ * one chain; log_density = log p at each draw
+ * Borrowed: valid while h lives; do not free it.
+ */
+WOTAN_API struct wotan_bayes_sample_result *wotan_bayes_vi_result_get_draws(wotan_bayes_vi_result *h);
 
 /* the approximation's log density at each draw (Pathfinder: of the path that drew it) */
 WOTAN_API const double *wotan_bayes_vi_result_get_log_q(wotan_bayes_vi_result *h, int64_t *out_len);
@@ -5697,6 +6198,15 @@ enum {
     WOTAN_FINANCE_BONDTYPE_ZEROCOUPON = 2,
 };
 
+typedef int32_t wotan_finance_copulatype;
+enum {
+    WOTAN_FINANCE_COPULATYPE_GAUSSIAN = 0,
+    WOTAN_FINANCE_COPULATYPE_STUDENTT = 1,
+    WOTAN_FINANCE_COPULATYPE_CLAYTON = 2,
+    WOTAN_FINANCE_COPULATYPE_GUMBEL = 3,
+    WOTAN_FINANCE_COPULATYPE_FRANK = 4,
+};
+
 typedef int32_t wotan_finance_couponfrequency;
 enum {
     WOTAN_FINANCE_COUPONFREQUENCY_ANNUAL = 0,
@@ -5727,6 +6237,27 @@ typedef int32_t wotan_finance_optiontype;
 enum {
     WOTAN_FINANCE_OPTIONTYPE_CALL = 0,
     WOTAN_FINANCE_OPTIONTYPE_PUT = 1,
+};
+
+typedef int32_t wotan_finance_sdf_model;
+enum {
+    WOTAN_FINANCE_SDF_MODEL_POWER_UTILITY = 0,
+    WOTAN_FINANCE_SDF_MODEL_EXPONENTIAL_UTILITY = 1,
+    WOTAN_FINANCE_SDF_MODEL_LINEAR_FACTOR = 2,
+    WOTAN_FINANCE_SDF_MODEL_QUADRATIC = 3,
+    WOTAN_FINANCE_SDF_MODEL_NONPARAMETRIC = 4,
+};
+
+typedef int32_t wotan_finance_swapdirection;
+enum {
+    WOTAN_FINANCE_SWAPDIRECTION_PAYER = 0,
+    WOTAN_FINANCE_SWAPDIRECTION_RECEIVER = 1,
+};
+
+typedef int32_t wotan_finance_swaplegtype;
+enum {
+    WOTAN_FINANCE_SWAPLEGTYPE_FIXED = 0,
+    WOTAN_FINANCE_SWAPLEGTYPE_FLOATING = 1,
 };
 
 typedef int32_t wotan_finance_varmethod;
@@ -5796,6 +6327,15 @@ typedef struct wotan_finance_vr_lsm_result {
     double variance_reduction;
 } wotan_finance_vr_lsm_result;
 
+typedef struct wotan_finance_bondpriceresult {
+    double clean_price; /* Price excluding accrued interest */
+    double dirty_price; /* Price including accrued interest */
+    double accrued_interest; /* Interest accrued since last coupon */
+    double yield_to_maturity; /* YTM (annualized, compounded at the coupon frequency) */
+    double modified_duration; /* −P'(y) / P */
+    double convexity; /* P''(y) / P */
+} wotan_finance_bondpriceresult;
+
 typedef struct wotan_finance_bond {
     double face_value;
     double coupon_rate; /* Annual coupon rate (e.g., 0.05 for 5%) */
@@ -5829,6 +6369,24 @@ typedef struct wotan_finance_cdo_name {
     double recovery;
     double rho; /* copula correlation (factor loading²) */
 } wotan_finance_cdo_name;
+
+typedef struct wotan_finance_cds_price_result {
+    double upfront_pct; /* Upfront to the protection buyer per unit notional (0.01 = 1%) */
+    double rpv01; /* PV of 1bp running (incl. accrual on default) on the notional: annuity × 1e-4 × notional */
+    double premium_leg_pv; /* coupon × annuity × notional */
+    double protection_pv;
+} wotan_finance_cds_price_result;
+
+typedef struct wotan_finance_datedcdsresult {
+    double npv; /* to the side */
+    double protection_leg; /* PV of (1 − R) × notional paid at default (positive) */
+    double premium_leg; /* PV of the coupons plus the premium accrued at default (positive) */
+    double accrual_rebate; /* PV of the accrued coupon returned to the buyer (positive) */
+    double upfront_pv; /* PV of the upfront payment (positive for a positive upfront) */
+    double fair_spread; /* running coupon with zero value and no upfront */
+    double fair_upfront; /* upfront (fraction of notional) with zero value at this coupon; NaN once the upfront date has passed */
+    double risky_annuity; /* premium leg per unit notional and unit coupon */
+} wotan_finance_datedcdsresult;
 
 typedef struct wotan_finance_greeks {
     double price;
@@ -5958,6 +6516,24 @@ typedef struct wotan_finance_es_backtestresult {
     double acerbi_szekely_z2; /* Acerbi & Szekely (2014) Z2; ≈ 0 under H0, 5% critical value ≈ -0.70 */
 } wotan_finance_es_backtestresult;
 
+typedef struct wotan_finance_swapleg {
+    wotan_finance_swaplegtype leg_type;
+    double fixed_rate; /* Only for fixed legs (e.g., 0.03 = 3%) */
+    double floating_spread; /* Spread over floating rate (e.g., 0.005 = 50 bps) */
+    double payment_frequency; /* Years between payments (e.g., 0.25 = quarterly) */
+    wotan_finance_daycountconvention day_count;
+} wotan_finance_swapleg;
+
+typedef struct wotan_finance_swapvaluationresult {
+    double pv_fixed_leg; /* PV of the fixed coupons (positive) */
+    double pv_floating_leg; /* PV of the floating leg incl. spread (positive) */
+    double npv; /* Net present value (receiver - payer) */
+    double par_swap_rate; /* Fixed rate that makes NPV = 0 */
+    double pv01; /* notional × fixed-leg annuity × 1bp */
+    double modified_duration;
+    double convexity;
+} wotan_finance_swapvaluationresult;
+
 /*
  * Coupons are paid at maturity − k/coupon_frequency. Each coupon accrues from
  * the previous coupon date, the first one from the later of that date and
@@ -6065,6 +6641,22 @@ typedef struct wotan_finance_puttablebond {
 /* Sets the options to their defaults (zero) and struct_size. */
 WOTAN_API void wotan_finance_puttablebond_init(wotan_finance_puttablebond *out);
 
+/* Options: zero the struct and set struct_size (or call wotan_finance_interestrateswap_init); a zero field is the default. */
+typedef struct wotan_finance_interestrateswap {
+    int64_t struct_size;
+    double notional;
+    double effective_date; /* Years from today */
+    double maturity; /* Years from today */
+    wotan_finance_swapleg payer_leg; /* The leg you pay */
+    wotan_finance_swapleg receiver_leg; /* The leg you receive */
+    wotan_finance_swapdirection direction;
+    int32_t has_current_fixing; /* 1: current_fixing is given */
+    double current_fixing;
+} wotan_finance_interestrateswap;
+
+/* Sets the options to their defaults (zero) and struct_size. */
+WOTAN_API void wotan_finance_interestrateswap_init(wotan_finance_interestrateswap *out);
+
 /*
  * RiskDecomp holds the breakdown of portfolio risk into individual asset contributions.
  * A handle: read it with the wotan_finance_riskdecomp_get_... functions, free it with wotan_finance_riskdecomp_free.
@@ -6104,6 +6696,30 @@ WOTAN_API void wotan_finance_blacklittermanresult_free(wotan_finance_blacklitter
 
 WOTAN_API const double *wotan_finance_blacklittermanresult_get_posterior_returns(wotan_finance_blacklittermanresult *h, int64_t *out_len);
 
+/* Σ + M */
+WOTAN_API const double *wotan_finance_blacklittermanresult_get_posterior_cov(
+    wotan_finance_blacklittermanresult *h,
+    int64_t *out_rows,
+    int64_t *out_cols);
+
+/* view uncertainty used */
+WOTAN_API const double *wotan_finance_blacklittermanresult_get_omega(
+    wotan_finance_blacklittermanresult *h,
+    int64_t *out_rows,
+    int64_t *out_cols);
+
+/* A handle: read it with the wotan_finance_yieldcurve_get_... functions, free it with wotan_finance_yieldcurve_free. */
+typedef struct wotan_finance_yieldcurve wotan_finance_yieldcurve;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_finance_yieldcurve_free(wotan_finance_yieldcurve *h);
+
+/* In years */
+WOTAN_API const double *wotan_finance_yieldcurve_get_tenors(wotan_finance_yieldcurve *h, int64_t *out_len);
+
+/* Continuously compounded zero rates */
+WOTAN_API const double *wotan_finance_yieldcurve_get_zero_rates(wotan_finance_yieldcurve *h, int64_t *out_len);
+
 /* A handle: read it with the wotan_finance_localvolsurface_get_... functions, free it with wotan_finance_localvolsurface_free. */
 typedef struct wotan_finance_localvolsurface wotan_finance_localvolsurface;
 
@@ -6120,6 +6736,74 @@ WOTAN_API const double *wotan_finance_localvolsurface_get_lv_data(wotan_finance_
 WOTAN_API int64_t wotan_finance_localvolsurface_get_num_strikes(wotan_finance_localvolsurface *h);
 
 WOTAN_API int64_t wotan_finance_localvolsurface_get_num_expiries(wotan_finance_localvolsurface *h);
+
+/* A handle: read it with the wotan_finance_copularesult_get_... functions, free it with wotan_finance_copularesult_free. */
+typedef struct wotan_finance_copularesult wotan_finance_copularesult;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_finance_copularesult_free(wotan_finance_copularesult *h);
+
+WOTAN_API wotan_finance_copulatype wotan_finance_copularesult_get_copula_type(wotan_finance_copularesult *h);
+
+WOTAN_API const double *wotan_finance_copularesult_get_parameters(wotan_finance_copularesult *h, int64_t *out_len);
+
+WOTAN_API double wotan_finance_copularesult_get_log_likelihood(wotan_finance_copularesult *h);
+
+WOTAN_API double wotan_finance_copularesult_get_aic(wotan_finance_copularesult *h);
+
+WOTAN_API double wotan_finance_copularesult_get_bic(wotan_finance_copularesult *h);
+
+WOTAN_API int32_t wotan_finance_copularesult_get_converged(wotan_finance_copularesult *h);
+
+WOTAN_API int64_t wotan_finance_copularesult_get_n_obs(wotan_finance_copularesult *h);
+
+/* A handle: read it with the wotan_finance_cds_curve_get_... functions, free it with wotan_finance_cds_curve_free. */
+typedef struct wotan_finance_cds_curve wotan_finance_cds_curve;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_finance_cds_curve_free(wotan_finance_cds_curve *h);
+
+/* e.g., [1.0, 3.0, 5.0, 7.0, 10.0] */
+WOTAN_API const double *wotan_finance_cds_curve_get_tenors(wotan_finance_cds_curve *h, int64_t *out_len);
+
+/* piecewise constant hazard rates; hazards[i] applies up to tenors[i] */
+WOTAN_API const double *wotan_finance_cds_curve_get_hazards(wotan_finance_cds_curve *h, int64_t *out_len);
+
+WOTAN_API double wotan_finance_cds_curve_get_recovery(wotan_finance_cds_curve *h);
+
+/* flat rate of the year-fraction pricers (dated pricers use a YieldCurve) */
+WOTAN_API double wotan_finance_cds_curve_get_r(wotan_finance_cds_curve *h);
+
+/* A handle: read it with the wotan_finance_datedcds_get_... functions, free it with wotan_finance_datedcds_free. */
+typedef struct wotan_finance_datedcds wotan_finance_datedcds;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_finance_datedcds_free(wotan_finance_datedcds *h);
+
+WOTAN_API double wotan_finance_datedcds_get_notional(wotan_finance_datedcds *h);
+
+/* running coupon, e.g. 0.01 (100bp) */
+WOTAN_API double wotan_finance_datedcds_get_coupon(wotan_finance_datedcds *h);
+
+/* paid by the buyer on upfront_date, fraction of notional */
+WOTAN_API double wotan_finance_datedcds_get_upfront(wotan_finance_datedcds *h);
+
+/* Borrowed: valid while h lives; do not free it. */
+WOTAN_API struct wotan_finance_schedule *wotan_finance_datedcds_get_schedule(wotan_finance_datedcds *h);
+
+/*
+ * dates[0] = effective … dates[n] = termination, adjusted; is_regular[k] says
+ * whether period k (dates[k] → dates[k+1]) is a whole tenor (false for stubs)
+ * A handle: read it with the wotan_finance_schedule_get_... functions, free it with wotan_finance_schedule_free.
+ */
+typedef struct wotan_finance_schedule wotan_finance_schedule;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_finance_schedule_free(wotan_finance_schedule *h);
+
+WOTAN_API const uint8_t *wotan_finance_schedule_get_is_regular(wotan_finance_schedule *h, int64_t *out_len);
+
+WOTAN_API int32_t wotan_finance_schedule_get_end_of_month(wotan_finance_schedule *h);
 
 /*
  * ============================================================================
@@ -6170,6 +6854,267 @@ WOTAN_API const double *wotan_finance_riskdecomposition_get_total_variance(wotan
 WOTAN_API int64_t wotan_finance_riskdecomposition_count_factor_exposure(wotan_finance_riskdecomposition *h);
 
 WOTAN_API const double *wotan_finance_riskdecomposition_get_factor_exposure(wotan_finance_riskdecomposition *h, int64_t i, int64_t *out_len);
+
+/* A handle: read it with the wotan_finance_defaultprobresult_get_... functions, free it with wotan_finance_defaultprobresult_free. */
+typedef struct wotan_finance_defaultprobresult wotan_finance_defaultprobresult;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_finance_defaultprobresult_free(wotan_finance_defaultprobresult *h);
+
+/* Grid of strikes (a copy of the input) */
+WOTAN_API const double *wotan_finance_defaultprobresult_get_rnd_strikes(wotan_finance_defaultprobresult *h, int64_t *out_len);
+
+/* Risk-neutral density at each strike, clamped at 0 */
+WOTAN_API const double *wotan_finance_defaultprobresult_get_rnd_values(wotan_finance_defaultprobresult *h, int64_t *out_len);
+
+/* P(S_T < K_default); NaN if K_default is outside the strike grid */
+WOTAN_API double wotan_finance_defaultprobresult_get_pd_risk_neutral(wotan_finance_defaultprobresult *h);
+
+/* PV of E[(K_default - S_T)^+], the put at K_default (Merton's expected loss to the debt) */
+WOTAN_API double wotan_finance_defaultprobresult_get_expected_loss(wotan_finance_defaultprobresult *h);
+
+/* A handle: read it with the wotan_finance_marketdata_get_... functions, free it with wotan_finance_marketdata_free. */
+typedef struct wotan_finance_marketdata wotan_finance_marketdata;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_finance_marketdata_free(wotan_finance_marketdata *h);
+
+WOTAN_API const double *wotan_finance_marketdata_get_prices(wotan_finance_marketdata *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_finance_marketdata_get_volumes(wotan_finance_marketdata *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_finance_marketdata_get_returns(wotan_finance_marketdata *h, int64_t *out_len);
+
+WOTAN_API int64_t wotan_finance_marketdata_get_n_obs(wotan_finance_marketdata *h);
+
+/* A handle: read it with the wotan_finance_stochasticdiscountfactor_get_... functions, free it with wotan_finance_stochasticdiscountfactor_free. */
+typedef struct wotan_finance_stochasticdiscountfactor wotan_finance_stochasticdiscountfactor;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_finance_stochasticdiscountfactor_free(wotan_finance_stochasticdiscountfactor *h);
+
+WOTAN_API wotan_finance_sdf_model wotan_finance_stochasticdiscountfactor_get_model_type(wotan_finance_stochasticdiscountfactor *h);
+
+/* Realized SDF values across states */
+WOTAN_API const double *wotan_finance_stochasticdiscountfactor_get_values(wotan_finance_stochasticdiscountfactor *h, int64_t *out_len);
+
+/* Model parameters [a, b, c, ...] */
+WOTAN_API const double *wotan_finance_stochasticdiscountfactor_get_parameters(wotan_finance_stochasticdiscountfactor *h, int64_t *out_len);
+
+/* γ parameter */
+WOTAN_API double wotan_finance_stochasticdiscountfactor_get_risk_aversion(wotan_finance_stochasticdiscountfactor *h);
+
+/* β parameter */
+WOTAN_API double wotan_finance_stochasticdiscountfactor_get_discount_factor(wotan_finance_stochasticdiscountfactor *h);
+
+WOTAN_API double wotan_finance_stochasticdiscountfactor_get_mean(wotan_finance_stochasticdiscountfactor *h);
+
+WOTAN_API double wotan_finance_stochasticdiscountfactor_get_variance(wotan_finance_stochasticdiscountfactor *h);
+
+/* A handle: read it with the wotan_finance_payoffdistribution_get_... functions, free it with wotan_finance_payoffdistribution_free. */
+typedef struct wotan_finance_payoffdistribution wotan_finance_payoffdistribution;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_finance_payoffdistribution_free(wotan_finance_payoffdistribution *h);
+
+/* Payoff values in each state */
+WOTAN_API const double *wotan_finance_payoffdistribution_get_payoffs(wotan_finance_payoffdistribution *h, int64_t *out_len);
+
+/* State probabilities (risk-neutral or physical) */
+WOTAN_API const double *wotan_finance_payoffdistribution_get_probabilities(wotan_finance_payoffdistribution *h, int64_t *out_len);
+
+WOTAN_API int64_t wotan_finance_payoffdistribution_get_n_states(wotan_finance_payoffdistribution *h);
+
+WOTAN_API double wotan_finance_payoffdistribution_get_mean(wotan_finance_payoffdistribution *h);
+
+WOTAN_API double wotan_finance_payoffdistribution_get_variance(wotan_finance_payoffdistribution *h);
+
+WOTAN_API double wotan_finance_payoffdistribution_get_skewness(wotan_finance_payoffdistribution *h);
+
+WOTAN_API double wotan_finance_payoffdistribution_get_kurtosis(wotan_finance_payoffdistribution *h);
+
+WOTAN_API double wotan_finance_payoffdistribution_get_min_payoff(wotan_finance_payoffdistribution *h);
+
+WOTAN_API double wotan_finance_payoffdistribution_get_max_payoff(wotan_finance_payoffdistribution *h);
+
+/*
+ * On a uniform grid of states: q(s) = E[M | R = s] f(s), the state-price
+ * density (∫ q ds = E[M]), and f(s), the physical density of the states.
+ * Free with free_state_price_density.
+ * A handle: read it with the wotan_finance_statepricedensity_get_... functions, free it with wotan_finance_statepricedensity_free.
+ */
+typedef struct wotan_finance_statepricedensity wotan_finance_statepricedensity;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_finance_statepricedensity_free(wotan_finance_statepricedensity *h);
+
+/* State values (e.g., market returns) */
+WOTAN_API const double *wotan_finance_statepricedensity_get_states(wotan_finance_statepricedensity *h, int64_t *out_len);
+
+/* State price densities (Arrow-Debreu prices per unit of state) */
+WOTAN_API const double *wotan_finance_statepricedensity_get_densities(wotan_finance_statepricedensity *h, int64_t *out_len);
+
+WOTAN_API int64_t wotan_finance_statepricedensity_get_n_points(wotan_finance_statepricedensity *h);
+
+/* Physical density of the states (nil: unknown) */
+WOTAN_API const double *wotan_finance_statepricedensity_get_physical(wotan_finance_statepricedensity *h, int64_t *out_len);
+
+/* A handle: read it with the wotan_finance_pdpmresult_get_... functions, free it with wotan_finance_pdpmresult_free. */
+typedef struct wotan_finance_pdpmresult wotan_finance_pdpmresult;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_finance_pdpmresult_free(wotan_finance_pdpmresult *h);
+
+/* Fair price of the payoff */
+WOTAN_API double wotan_finance_pdpmresult_get_price(wotan_finance_pdpmresult *h);
+
+/* E[payoff] */
+WOTAN_API double wotan_finance_pdpmresult_get_expected_payoff(wotan_finance_pdpmresult *h);
+
+/* Price - Expected payoff */
+WOTAN_API double wotan_finance_pdpmresult_get_risk_premium(wotan_finance_pdpmresult *h);
+
+/* Arrow-Debreu state prices */
+WOTAN_API const double *wotan_finance_pdpmresult_get_state_prices(wotan_finance_pdpmresult *h, int64_t *out_len);
+
+/* Corr(payoff, SDF) */
+WOTAN_API double wotan_finance_pdpmresult_get_correlation_with_sdf(wotan_finance_pdpmresult *h);
+
+/* Risk-adjusted value */
+WOTAN_API double wotan_finance_pdpmresult_get_certainty_equivalent(wotan_finance_pdpmresult *h);
+
+/*
+ * option_types holds the literals "call" and "put", not allocated strings
+ * A handle: read it with the wotan_finance_optionchain_get_... functions, free it with wotan_finance_optionchain_free.
+ */
+typedef struct wotan_finance_optionchain wotan_finance_optionchain;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_finance_optionchain_free(wotan_finance_optionchain *h);
+
+WOTAN_API const double *wotan_finance_optionchain_get_strikes(wotan_finance_optionchain *h, int64_t *out_len);
+
+/* Time to expiry in years */
+WOTAN_API const double *wotan_finance_optionchain_get_expiries(wotan_finance_optionchain *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_finance_optionchain_get_implied_vols(wotan_finance_optionchain *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_finance_optionchain_get_market_prices(wotan_finance_optionchain *h, int64_t *out_len);
+
+/* The number of elements of option_types. */
+WOTAN_API int64_t wotan_finance_optionchain_count_option_types(wotan_finance_optionchain *h);
+
+/* "call" or "put" */
+WOTAN_API int64_t wotan_finance_optionchain_get_option_types(
+    wotan_finance_optionchain *h,
+    int64_t i,
+    char *out_buf,
+    int64_t buf_len);
+
+WOTAN_API int64_t wotan_finance_optionchain_get_n_options(wotan_finance_optionchain *h);
+
+/*
+ * Sobol' sequence (Joe-Kuo direction numbers, 32 bits, Gray-code order as
+ * scipy.stats.qmc.Sobol(scramble=False, bits=32)); point n is the XOR of the
+ * direction integers selected by the Gray code of n, scaled by 2^-32. An
+ * optional random digital shift (XOR with a random integer per dimension)
+ * randomizes the sequence for error estimates across independent shifts.
+ * A handle: read it with the wotan_finance_sobolsequence_get_... functions, free it with wotan_finance_sobolsequence_free.
+ */
+typedef struct wotan_finance_sobolsequence wotan_finance_sobolsequence;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_finance_sobolsequence_free(wotan_finance_sobolsequence *h);
+
+WOTAN_API int64_t wotan_finance_sobolsequence_get_dims(wotan_finance_sobolsequence *h);
+
+/* A handle: read it with the wotan_finance_brownianbridge_get_... functions, free it with wotan_finance_brownianbridge_free. */
+typedef struct wotan_finance_brownianbridge wotan_finance_brownianbridge;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_finance_brownianbridge_free(wotan_finance_brownianbridge *h);
+
+WOTAN_API int64_t wotan_finance_brownianbridge_get_size(wotan_finance_brownianbridge *h);
+
+WOTAN_API const int64_t *wotan_finance_brownianbridge_get_bridge_index(wotan_finance_brownianbridge *h, int64_t *out_len);
+
+WOTAN_API const int64_t *wotan_finance_brownianbridge_get_left_index(wotan_finance_brownianbridge *h, int64_t *out_len);
+
+WOTAN_API const int64_t *wotan_finance_brownianbridge_get_right_index(wotan_finance_brownianbridge *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_finance_brownianbridge_get_left_weight(wotan_finance_brownianbridge *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_finance_brownianbridge_get_right_weight(wotan_finance_brownianbridge *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_finance_brownianbridge_get_std_dev(wotan_finance_brownianbridge *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_finance_brownianbridge_get_sqrt_dt(wotan_finance_brownianbridge *h, int64_t *out_len);
+
+/* A handle: read it with the wotan_finance_garch_evt_result_get_... functions, free it with wotan_finance_garch_evt_result_free. */
+typedef struct wotan_finance_garch_evt_result wotan_finance_garch_evt_result;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_finance_garch_evt_result_free(wotan_finance_garch_evt_result *h);
+
+WOTAN_API double wotan_finance_garch_evt_result_get_garch_omega(wotan_finance_garch_evt_result *h);
+
+WOTAN_API double wotan_finance_garch_evt_result_get_garch_alpha(wotan_finance_garch_evt_result *h);
+
+WOTAN_API double wotan_finance_garch_evt_result_get_garch_beta(wotan_finance_garch_evt_result *h);
+
+WOTAN_API double wotan_finance_garch_evt_result_get_evt_xi(wotan_finance_garch_evt_result *h);
+
+WOTAN_API double wotan_finance_garch_evt_result_get_evt_beta(wotan_finance_garch_evt_result *h);
+
+WOTAN_API double wotan_finance_garch_evt_result_get_evt_threshold(wotan_finance_garch_evt_result *h);
+
+WOTAN_API int64_t wotan_finance_garch_evt_result_get_n_exceedances(wotan_finance_garch_evt_result *h);
+
+WOTAN_API double wotan_finance_garch_evt_result_get_q_95(wotan_finance_garch_evt_result *h);
+
+WOTAN_API double wotan_finance_garch_evt_result_get_q_99(wotan_finance_garch_evt_result *h);
+
+WOTAN_API double wotan_finance_garch_evt_result_get_es_q_95(wotan_finance_garch_evt_result *h);
+
+WOTAN_API double wotan_finance_garch_evt_result_get_es_q_99(wotan_finance_garch_evt_result *h);
+
+WOTAN_API const double *wotan_finance_garch_evt_result_get_var_95_series(wotan_finance_garch_evt_result *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_finance_garch_evt_result_get_var_99_series(wotan_finance_garch_evt_result *h, int64_t *out_len);
+
+WOTAN_API wotan_status wotan_finance_garch_evt_result_get_backtest_95(
+    wotan_finance_garch_evt_result *h,
+    wotan_finance_var_backtestresult *out);
+
+WOTAN_API wotan_status wotan_finance_garch_evt_result_get_backtest_99(
+    wotan_finance_garch_evt_result *h,
+    wotan_finance_var_backtestresult *out);
+
+WOTAN_API int64_t wotan_finance_garch_evt_result_get_backtest_start(wotan_finance_garch_evt_result *h);
+
+/*
+ * Swap on real dates; times are ACT/365F from the curves' reference_date
+ * A handle: read it with the wotan_finance_datedswap_get_... functions, free it with wotan_finance_datedswap_free.
+ */
+typedef struct wotan_finance_datedswap wotan_finance_datedswap;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_finance_datedswap_free(wotan_finance_datedswap *h);
+
+WOTAN_API double wotan_finance_datedswap_get_notional(wotan_finance_datedswap *h);
+
+/* Payer = pay fixed */
+WOTAN_API wotan_finance_swapdirection wotan_finance_datedswap_get_direction(wotan_finance_datedswap *h);
+
+WOTAN_API double wotan_finance_datedswap_get_fixed_rate(wotan_finance_datedswap *h);
+
+WOTAN_API double wotan_finance_datedswap_get_float_spread(wotan_finance_datedswap *h);
+
+/* Borrowed: valid while h lives; do not free it. */
+WOTAN_API struct wotan_finance_schedule *wotan_finance_datedswap_get_fixed_schedule(wotan_finance_datedswap *h);
+
+/* Borrowed: valid while h lives; do not free it. */
+WOTAN_API struct wotan_finance_schedule *wotan_finance_datedswap_get_float_schedule(wotan_finance_datedswap *h);
 
 /*
  * Market discount curve P(0, t). user_data is passed through unchanged, so a
@@ -6674,6 +7619,19 @@ WOTAN_API wotan_status wotan_finance_calculate_accrued_interest(
     wotan_finance_couponfrequency bond_coupon_frequency,
     wotan_finance_daycountconvention bond_day_count,
     double *out_result);
+
+/* Wraps finance.price_bond_from_yield_curve. */
+WOTAN_API wotan_status wotan_finance_price_bond_from_yield_curve(
+    double bond_face_value,
+    double bond_coupon_rate,
+    double bond_maturity,
+    double bond_issue_date,
+    double bond_settlement_date,
+    wotan_finance_bondtype bond_bond_type,
+    wotan_finance_couponfrequency bond_coupon_frequency,
+    wotan_finance_daycountconvention bond_day_count,
+    wotan_finance_yieldcurve *curve,
+    wotan_finance_bondpriceresult *out_result);
 
 /*
  * Yield y with P(y) = clean_price + accrued interest. Safeguarded Newton on a
@@ -7273,6 +8231,35 @@ WOTAN_API wotan_status wotan_finance_student_t_copula_loglik(
     double *out_result);
 
 /*
+ * ρ̂ maximizes ℓ(ρ) = -n/2·ln(1-ρ²) - (ρ²S - 2ρP)/(2(1-ρ²)); ℓ'(ρ) has the sign of
+ * the cubic g(ρ) = -nρ³ + Pρ² + (n - S)ρ + P, with g(-1) = Σ(x1+x2)² ≥ 0 and
+ * g(1) = -Σ(x1-x2)² ≤ 0. Every + → - sign change of g on (-1, 1) is a local
+ * maximum; they are bracketed on a grid, bisected, and the best is taken.
+ *
+ * Wraps finance.fit_gaussian_copula.
+ */
+WOTAN_API wotan_status wotan_finance_fit_gaussian_copula(
+    const double *u1,
+    int64_t u1_len,
+    const double *u2,
+    int64_t u2_len,
+    wotan_finance_copularesult **out_result);
+
+/*
+ * Profile likelihood: for each ν the scores x = t_ν⁻¹(u) are computed once and
+ * ρ̂(ν) is found by a 1-D search on atanh ρ (each step O(n), no quantiles); the
+ * outer 1-D search is on ln ν over [1, 200].
+ *
+ * Wraps finance.fit_student_t_copula.
+ */
+WOTAN_API wotan_status wotan_finance_fit_student_t_copula(
+    const double *u1,
+    int64_t u1_len,
+    const double *u2,
+    int64_t u2_len,
+    wotan_finance_copularesult **out_result);
+
+/*
  * Kendall's τ_b (tie-corrected, as scipy.stats.kendalltau): stats.kendall's
  * coefficient, O(n log n). Uses the first min(len(x), len(y)) pairs; 0 for
  * fewer than 2 pairs or a constant series, NaN for a NaN or Inf.
@@ -7335,6 +8322,18 @@ WOTAN_API wotan_status wotan_finance_clayton_copula_loglik(
     double theta,
     double *out_result);
 
+/*
+ * MLE over θ ∈ (0, 200]; requires positive dependence (Kendall τ > 0)
+ *
+ * Wraps finance.fit_clayton.
+ */
+WOTAN_API wotan_status wotan_finance_fit_clayton(
+    const double *u1,
+    int64_t u1_len,
+    const double *u2,
+    int64_t u2_len,
+    wotan_finance_copularesult **out_result);
+
 /* Wraps finance.gumbel_copula_loglik. */
 WOTAN_API wotan_status wotan_finance_gumbel_copula_loglik(
     const double *u1,
@@ -7344,6 +8343,18 @@ WOTAN_API wotan_status wotan_finance_gumbel_copula_loglik(
     double theta,
     double *out_result);
 
+/*
+ * MLE over θ ∈ [1, 200]; requires positive dependence (Kendall τ > 0)
+ *
+ * Wraps finance.fit_gumbel.
+ */
+WOTAN_API wotan_status wotan_finance_fit_gumbel(
+    const double *u1,
+    int64_t u1_len,
+    const double *u2,
+    int64_t u2_len,
+    wotan_finance_copularesult **out_result);
+
 /* Wraps finance.frank_copula_loglik. */
 WOTAN_API wotan_status wotan_finance_frank_copula_loglik(
     const double *u1,
@@ -7352,6 +8363,18 @@ WOTAN_API wotan_status wotan_finance_frank_copula_loglik(
     int64_t u2_len,
     double theta,
     double *out_result);
+
+/*
+ * MLE over θ ∈ [-200, 200]
+ *
+ * Wraps finance.fit_frank.
+ */
+WOTAN_API wotan_status wotan_finance_fit_frank(
+    const double *u1,
+    int64_t u1_len,
+    const double *u2,
+    int64_t u2_len,
+    wotan_finance_copularesult **out_result);
 
 /*
  * Analytical CDS Pricing: PV to the protection buyer, notional × (protection −
@@ -7403,6 +8426,55 @@ WOTAN_API wotan_status wotan_finance_price_cdo_tranche_t_copula_mc(
     int64_t n_paths,
     double *out_tranche_pv,
     double *out_expected_loss_pct);
+
+/*
+ * Survival probability e^{−∫_0^t λ} on the piecewise-constant curve (the last
+ * hazard extends beyond the last tenor)
+ *
+ * Wraps finance.get_survival_prob.
+ */
+WOTAN_API wotan_status wotan_finance_get_survival_prob(double t, wotan_finance_cds_curve *curve, double *out_result);
+
+/*
+ * Bootstrap piecewise constant hazard rates so that each par CDS (running
+ * spread = market spread) has zero PV under _cds_legs; tenors ascending
+ *
+ * Wraps finance.bootstrap_cds_curve.
+ */
+WOTAN_API wotan_status wotan_finance_bootstrap_cds_curve(
+    const double *tenors,
+    int64_t tenors_len,
+    const double *market_spreads,
+    int64_t market_spreads_len,
+    double recovery,
+    double r,
+    double payment_freq,
+    wotan_finance_cds_curve **out_result);
+
+/*
+ * Price a CDS paying fixed_coupon on a bootstrapped curve
+ *
+ * Wraps finance.price_cds_full.
+ */
+WOTAN_API wotan_status wotan_finance_price_cds_full(
+    double notional,
+    double fixed_coupon,
+    double maturity,
+    wotan_finance_cds_curve *curve,
+    double payment_freq,
+    wotan_finance_cds_price_result *out_result);
+
+/*
+ * Values the CDS on a hazard curve and a discount curve sharing the valuation
+ * date as reference_date
+ *
+ * Wraps finance.price_dated_cds.
+ */
+WOTAN_API wotan_status wotan_finance_price_dated_cds(
+    wotan_finance_datedcds *cds,
+    wotan_finance_cds_curve *hazard,
+    wotan_finance_yieldcurve *discount,
+    wotan_finance_datedcdsresult *out_result);
 
 /*
  * ============================================================================
@@ -8014,6 +9086,36 @@ WOTAN_API wotan_status wotan_finance_fx_dnt_pde_sensitivities(
     double *out_vega);
 
 /*
+ * Risk-neutral density and default probability from a call price curve.
+ * spot is S e^{-qT} (S without dividends); when given, the expected loss uses
+ * put-call parity exactly. With spot = 0 it assumes the put at the lowest
+ * strike is worthless, which makes the expected loss a lower bound.
+ *
+ * Wraps finance.implied_default_probability. Defaults in Odin: spot = 0.0.
+ */
+WOTAN_API wotan_status wotan_finance_implied_default_probability(
+    const double *strikes,
+    int64_t strikes_len,
+    const double *call_prices,
+    int64_t call_prices_len,
+    double r,
+    double T,
+    double K_default,
+    double spot,
+    wotan_finance_defaultprobresult **out_result);
+
+/*
+ * load_market_data, with ok = false (and the reason on stderr) instead of a
+ * panic
+ *
+ * Wraps finance.try_load_market_data.
+ */
+WOTAN_API wotan_status wotan_finance_try_load_market_data(
+    const char *path,
+    wotan_finance_marketdata **out_result0,
+    int32_t *out_result1);
+
+/*
  * GBM Path Generation (Geometric Brownian Motion)
  * Used in: vanilla, asian, barrier, lookback, basket, rbergomi, digital
  * Returns flattened array: [n_paths * (n_steps + 1)]
@@ -8225,6 +9327,162 @@ WOTAN_API wotan_status wotan_finance_mc_generate_normals(int64_t n, wotan_array_
 WOTAN_API wotan_status wotan_finance_mc_generate_uniforms(int64_t n, wotan_array_f64 **out_result);
 
 /*
+ * Create SDF from power utility: M = β * (C/C0)^(-γ)
+ *
+ * Wraps finance.sdf_power_utility. Defaults in Odin: discount_factor = 0.99.
+ */
+WOTAN_API wotan_status wotan_finance_sdf_power_utility(
+    const double *consumption_growth,
+    int64_t consumption_growth_len,
+    double risk_aversion,
+    double discount_factor,
+    wotan_finance_stochasticdiscountfactor **out_result);
+
+/*
+ * Create SDF from exponential utility: M = exp(-γ*C)
+ *
+ * Wraps finance.sdf_exponential_utility. Defaults in Odin: discount_factor = 0.99.
+ */
+WOTAN_API wotan_status wotan_finance_sdf_exponential_utility(
+    const double *consumption,
+    int64_t consumption_len,
+    double risk_aversion,
+    double discount_factor,
+    wotan_finance_stochasticdiscountfactor **out_result);
+
+/*
+ * Create SDF from linear factor model: M = a + b R, R = 1 + r the gross market
+ * return, with a and b solving E[M] = 1/(1+rf) and E[M R] = 1 (sample moments)
+ *
+ * Wraps finance.sdf_linear_factor.
+ */
+WOTAN_API wotan_status wotan_finance_sdf_linear_factor(
+    const double *market_returns,
+    int64_t market_returns_len,
+    double risk_free_rate,
+    wotan_finance_stochasticdiscountfactor **out_result);
+
+/*
+ * Create SDF from quadratic model: M = a + b R + c R², R = 1 + r the gross market
+ * return. For the given curvature c, a and b solve E[M] = 1/(1+rf) and
+ * E[M R] = 1 (sample moments), so the SDF prices the bond and the market; c = 0
+ * is sdf_linear_factor. (Two assets cannot identify c; calibrate_sdf_quadratic
+ * fits it to option prices.) parameters = [a, b, c].
+ *
+ * Wraps finance.sdf_quadratic. Defaults in Odin: c = 0.0.
+ */
+WOTAN_API wotan_status wotan_finance_sdf_quadratic(
+    const double *market_returns,
+    int64_t market_returns_len,
+    double risk_free_rate,
+    double c,
+    wotan_finance_stochasticdiscountfactor **out_result);
+
+/*
+ * Probability-weighted (population) moments of a payoff: mean, variance,
+ * skewness and excess kurtosis. With probabilities = nil the states are
+ * equally likely and `probabilities` in the result is nil.
+ *
+ * Wraps finance.analyze_payoff_distribution.
+ */
+WOTAN_API wotan_status wotan_finance_analyze_payoff_distribution(
+    const double *payoffs,
+    int64_t payoffs_len,
+    const double *probabilities,
+    int64_t probabilities_len,
+    wotan_finance_payoffdistribution **out_result);
+
+/*
+ * Gaussian-kernel estimates on a uniform grid spanning the observed returns ± 10%
+ * of their range: q(s) = (1/n) Σ M_j K_h(s − r_j) and f(s) = (1/n) Σ K_h(s − r_j).
+ * q is floored at 0 (a linear SDF can be negative in extreme states).
+ *
+ * Wraps finance.estimate_state_price_density. Defaults in Odin: bandwidth = 0.01, n_points = 100.
+ */
+WOTAN_API wotan_status wotan_finance_estimate_state_price_density(
+    wotan_finance_stochasticdiscountfactor *sdf,
+    const double *market_returns,
+    int64_t market_returns_len,
+    double bandwidth,
+    int64_t n_points,
+    wotan_finance_statepricedensity **out_result);
+
+/*
+ * Price a payoff using the stochastic discount factor: P = E[M X] = Σ p_i M_i X_i.
+ * risk_premium = P − E[X] E[M] = Cov(M, X) (the price of the payoff's risk),
+ * certainty_equivalent = P / E[M] (the risk-neutral expected payoff); all
+ * moments under `probabilities` (nil = uniform).
+ *
+ * Wraps finance.price_payoff.
+ */
+WOTAN_API wotan_status wotan_finance_price_payoff(
+    const double *payoff,
+    int64_t payoff_len,
+    wotan_finance_stochasticdiscountfactor *sdf,
+    const double *probabilities,
+    int64_t probabilities_len,
+    wotan_finance_pdpmresult **out_result);
+
+/*
+ * Dybvig's (1988) payoff distribution pricing model: with equally likely states
+ * the cheapest payoff having the same distribution as X pays its order
+ * statistics in the reverse order of the SDF, so the distributional price is
+ *   P_D = (1/n) Σ_i X_(i) M_(n+1−i)   (X ascending, M descending)
+ * and P − P_D ≥ 0 is the efficiency loss of the actual payoff. Result: price =
+ * P_D, certainty_equivalent = P_D / E[M], risk_premium = P_D − E[X] E[M].
+ * n_quantiles is unused (kept for compatibility).
+ *
+ * Wraps finance.dybvig_distributional_price. Defaults in Odin: n_quantiles = 100.
+ */
+WOTAN_API wotan_status wotan_finance_dybvig_distributional_price(
+    const double *payoff,
+    int64_t payoff_len,
+    wotan_finance_stochasticdiscountfactor *sdf,
+    int64_t n_quantiles,
+    wotan_finance_pdpmresult **out_result);
+
+/*
+ * Price a European call max(S_T − K, 0) by PDPM: price_payoff over the
+ * simulated terminal prices, one SDF value per state (the SDF carries the
+ * discounting to the payoff date, so spot and maturity enter only through
+ * terminal_prices and sdf). Free the result with free_pdpm_result.
+ *
+ * Wraps finance.price_european_call.
+ */
+WOTAN_API wotan_status wotan_finance_price_european_call(
+    double strike_price,
+    wotan_finance_stochasticdiscountfactor *sdf,
+    const double *terminal_prices,
+    int64_t terminal_prices_len,
+    wotan_finance_pdpmresult **out_result);
+
+/*
+ * Price a European put max(K − S_T, 0) by PDPM, as price_european_call
+ *
+ * Wraps finance.price_european_put.
+ */
+WOTAN_API wotan_status wotan_finance_price_european_put(
+    double strike_price,
+    wotan_finance_stochasticdiscountfactor *sdf,
+    const double *terminal_prices,
+    int64_t terminal_prices_len,
+    wotan_finance_pdpmresult **out_result);
+
+/*
+ * Price a bull spread (long call at strike_low, short call at strike_high) by
+ * PDPM, as price_european_call
+ *
+ * Wraps finance.price_bull_spread.
+ */
+WOTAN_API wotan_status wotan_finance_price_bull_spread(
+    double strike_low,
+    double strike_high,
+    wotan_finance_stochasticdiscountfactor *sdf,
+    const double *terminal_prices,
+    int64_t terminal_prices_len,
+    wotan_finance_pdpmresult **out_result);
+
+/*
  * Simulate terminal prices under physical measure
  *
  * Wraps finance.simulate_terminal_prices.
@@ -8252,6 +9510,44 @@ WOTAN_API wotan_status wotan_finance_compute_distribution_metrics(
     wotan_finance_distributionmetrics *out_result);
 
 /*
+ * Plot the complete PDPM analysis: payoff distribution, SDF, and state prices
+ *
+ * Wraps finance.plot_pdpm_analysis.
+ */
+WOTAN_API wotan_status wotan_finance_plot_pdpm_analysis(
+    const double *payoffs,
+    int64_t payoffs_len,
+    wotan_finance_stochasticdiscountfactor *sdf,
+    const double *market_returns,
+    int64_t market_returns_len,
+    const char *title,
+    const char *output_path,
+    int32_t *out_result);
+
+/* Wraps finance.plot_option_payoff_profile. */
+WOTAN_API wotan_status wotan_finance_plot_option_payoff_profile(
+    const double *terminal_prices,
+    int64_t terminal_prices_len,
+    double strike,
+    const char *option_type,
+    wotan_finance_stochasticdiscountfactor *sdf,
+    const char *output_path,
+    int32_t *out_result);
+
+/* Wraps finance.compare_to_black_scholes. */
+WOTAN_API wotan_status wotan_finance_compare_to_black_scholes(
+    double spot_price,
+    double strike,
+    double time_to_expiry,
+    double risk_free_rate,
+    double volatility,
+    wotan_finance_stochasticdiscountfactor *sdf,
+    const double *terminal_prices,
+    int64_t terminal_prices_len,
+    double *out_result0,
+    double *out_result1);
+
+/*
  * Map one-period net returns to horizon T by square-root-of-time scaling of the
  * log returns around their mean: ln R_T = h m + (ln R - m) sqrt(h), h = T / period.
  * Preserves the empirical shape of the shocks; the drift scales with h.
@@ -8264,6 +9560,106 @@ WOTAN_API wotan_status wotan_finance_pdpm_horizon_returns(
     double returns_period,
     double T,
     wotan_array_f64 **out_result);
+
+/*
+ * 1D Grid Search for PDPM calibration
+ *
+ * Wraps finance.pdpm_grid_search. Defaults in Odin: b_min = -10.0, b_max = 0.0, n_grid = 100, horizon = PDPM_Horizon{}.
+ */
+WOTAN_API wotan_status wotan_finance_pdpm_grid_search(
+    double mean_R,
+    double rf_discount,
+    const double *market_returns,
+    int64_t market_returns_len,
+    wotan_finance_optionchain *option_chain,
+    double spot_price,
+    double b_min,
+    double b_max,
+    int64_t n_grid,
+    double horizon_returns_period,
+    double horizon_risk_free_rate,
+    double *out_best_b,
+    double *out_best_rmse);
+
+/*
+ * Grid search for power utility parameter γ
+ *
+ * Wraps finance.pdpm_grid_search_power_utility. Defaults in Odin: gamma_min = 0.5, gamma_max = 10.0, n_grid = 100, horizon = PDPM_Horizon{}.
+ */
+WOTAN_API wotan_status wotan_finance_pdpm_grid_search_power_utility(
+    double rf_discount,
+    const double *market_returns,
+    int64_t market_returns_len,
+    wotan_finance_optionchain *option_chain,
+    double spot_price,
+    double gamma_min,
+    double gamma_max,
+    int64_t n_grid,
+    double horizon_returns_period,
+    double horizon_risk_free_rate,
+    double *out_best_gamma,
+    double *out_best_rmse);
+
+/*
+ * 2D Grid search for quadratic SDF parameters (b, c)
+ *
+ * Wraps finance.pdpm_grid_search_quadratic. Defaults in Odin: b_range = 20.0, c_range = 10.0, n_grid = 20, horizon = PDPM_Horizon{}.
+ */
+WOTAN_API wotan_status wotan_finance_pdpm_grid_search_quadratic(
+    double mean_R,
+    double mean_R2,
+    double rf_discount,
+    const double *market_returns,
+    int64_t market_returns_len,
+    wotan_finance_optionchain *option_chain,
+    double spot_price,
+    double b_range,
+    double c_range,
+    int64_t n_grid,
+    double horizon_returns_period,
+    double horizon_risk_free_rate,
+    double *out_best_b,
+    double *out_best_c,
+    double *out_best_rmse);
+
+/*
+ * 1D Grid search for Exponential SDF parameter γ
+ *
+ * Wraps finance.pdpm_grid_search_exponential. Defaults in Odin: gamma_min = -5.0, gamma_max = 5.0, n_grid = 100, horizon = PDPM_Horizon{}.
+ */
+WOTAN_API wotan_status wotan_finance_pdpm_grid_search_exponential(
+    double rf_discount,
+    const double *market_returns,
+    int64_t market_returns_len,
+    wotan_finance_optionchain *option_chain,
+    double spot_price,
+    double gamma_min,
+    double gamma_max,
+    int64_t n_grid,
+    double horizon_returns_period,
+    double horizon_risk_free_rate,
+    double *out_best_gamma,
+    double *out_best_rmse);
+
+/*
+ * 2D Grid search for 2-factor exponential model
+ *
+ * Wraps finance.pdpm_grid_search_multifactor_2d. Defaults in Odin: range1 = 5.0, range2 = 5.0, n_grid = 20, horizon = PDPM_Horizon{}.
+ */
+WOTAN_API wotan_status wotan_finance_pdpm_grid_search_multifactor_2d(
+    const double * const *factors,
+    const int64_t *factors_lens,
+    int64_t factors_count,
+    double rf_discount,
+    wotan_finance_optionchain *option_chain,
+    double spot_price,
+    double range1,
+    double range2,
+    int64_t n_grid,
+    double horizon_returns_period,
+    double horizon_risk_free_rate,
+    wotan_array_f64 **out_best_weights,
+    double *out_best_rmse);
 
 /*
  * Calculate momentum factor (12-month rolling return)
@@ -8286,6 +9682,25 @@ WOTAN_API wotan_status wotan_finance_calculate_macro_factor(
     int64_t returns_len,
     int64_t window,
     wotan_array_f64 **out_result);
+
+/*
+ * 4D Grid search (coarse then fine)
+ *
+ * Wraps finance.pdpm_grid_search_multifactor_4d. Defaults in Odin: range = 5.0, n_grid = 10, horizon = PDPM_Horizon{}.
+ */
+WOTAN_API wotan_status wotan_finance_pdpm_grid_search_multifactor_4d(
+    const double * const *factors,
+    const int64_t *factors_lens,
+    int64_t factors_count,
+    double rf_discount,
+    wotan_finance_optionchain *option_chain,
+    double spot_price,
+    double range,
+    int64_t n_grid,
+    double horizon_returns_period,
+    double horizon_risk_free_rate,
+    wotan_array_f64 **out_best_weights,
+    double *out_best_rmse);
 
 /*
  * Calculate portfolio expected return: w^T * mu
@@ -8450,6 +9865,42 @@ WOTAN_API wotan_status wotan_finance_puttable_bond_lsm_hw1f(
     int64_t poly_degree,
     void *user_data,
     wotan_finance_puttablebondresult *out_result);
+
+/*
+ * Next point in [0, 1)^dims
+ *
+ * Wraps finance.sobol_next.
+ */
+WOTAN_API wotan_status wotan_finance_sobol_next(wotan_finance_sobolsequence *s, double *out, int64_t out_len);
+
+/*
+ * Bridge on the grid t_i = i (equal steps), i = 1 … n_steps
+ *
+ * Wraps finance.make_brownian_bridge.
+ */
+WOTAN_API wotan_status wotan_finance_make_brownian_bridge(int64_t n_steps, wotan_finance_brownianbridge **out_result);
+
+/*
+ * Bridge on the increasing times t_0 < … < t_{n−1} (t_0 > 0)
+ *
+ * Wraps finance.make_brownian_bridge_times.
+ */
+WOTAN_API wotan_status wotan_finance_make_brownian_bridge_times(
+    const double *times,
+    int64_t times_len,
+    wotan_finance_brownianbridge **out_result);
+
+/*
+ * Standardized path increments from the variates z (both of length size)
+ *
+ * Wraps finance.brownian_bridge_transform.
+ */
+WOTAN_API wotan_status wotan_finance_brownian_bridge_transform(
+    wotan_finance_brownianbridge *b,
+    const double *z,
+    int64_t z_len,
+    double *out,
+    int64_t out_len);
 
 /* Wraps finance.gpd_pdf. */
 WOTAN_API wotan_status wotan_finance_gpd_pdf(double y, double xi, double beta, double *out_result);
@@ -8854,6 +10305,34 @@ WOTAN_API wotan_status wotan_finance_ged_quantile(double prob, double shape, dou
 WOTAN_API wotan_status wotan_finance_ged_cvar(double confidence, double shape, double *out_result);
 
 /*
+ * GARCH-EVT (McNeil & Frey 2000): GARCH(1,1)-t on the training returns
+ * returns[:n_train] minus their mean μ, n_train = round(train_fraction·n), then
+ * a GPD on the largest standardized training losses -z_t beyond the
+ * ⌊(1-pct)·n_train⌋+1-th largest. q_p is the standardized loss quantile
+ * (empirical when the level lies more than one observation inside the body)
+ * and es_q_p the standardized ES. The variance is filtered forward with the
+ * training parameters over all returns, σ_t using returns up to t-1, and
+ * VaR_t = σ_t·q_p - μ is a positive loss magnitude (the ES series is
+ * σ_t·es_q_p - μ). The backtests cover the test returns returns[n_train:]
+ * (backtest_start = n_train), so they are out of sample. train_fraction = 1
+ * fits all returns and leaves the backtests empty (backtest_start = n). Needs
+ * at least GARCH_MIN_TRAIN training returns, else the result is empty.
+ * refit_every > 0 re-estimates the GARCH model, μ and the GPD tail every
+ * refit_every test returns on all returns before them (garch_out_of_sample);
+ * VaR_t then uses the fit in force on day t. The reported parameters, threshold
+ * and quantiles are those of the training fit.
+ *
+ * Wraps finance.garch_evt_fit. Defaults in Odin: threshold_percentile = 0.90, train_fraction = 0.5, refit_every = 0.
+ */
+WOTAN_API wotan_status wotan_finance_garch_evt_fit(
+    const double *returns,
+    int64_t returns_len,
+    double threshold_percentile,
+    double train_fraction,
+    int64_t refit_every,
+    wotan_finance_garch_evt_result **out_result);
+
+/*
  * Expected Shortfall backtest. Losses L_t = -r_t; var_series / es_series hold
  * positive loss magnitudes and a violation is L_t > VaR_t.
  *  - Exceedance residuals e_t = L_t - ES_t over the k violations have mean 0
@@ -9026,6 +10505,66 @@ WOTAN_API wotan_status wotan_finance_day_count_fraction(
     double t1,
     double t2,
     wotan_finance_daycountconvention convention,
+    double *out_result);
+
+/*
+ * Values both legs on the curve. The par rate and the PV01 use the fixed leg's
+ * schedule and day count (the payer leg if both legs are of the same type).
+ *
+ * Wraps finance.price_swap. swap NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_finance_price_swap(
+    const wotan_finance_interestrateswap *swap,
+    wotan_finance_yieldcurve *curve,
+    wotan_finance_swapvaluationresult *out_result);
+
+/*
+ * Leg values, NPV for the direction, par rate, PV01 and fixed-leg duration /
+ * convexity as price_swap. Cash flows are discounted on `discount`; floating
+ * coupons are projected on `forecast` (the discount curve when nil). Both
+ * curves must share the reference_date.
+ *
+ * Wraps finance.price_dated_swap. Defaults in Odin: forecast = nil.
+ */
+WOTAN_API wotan_status wotan_finance_price_dated_swap(
+    wotan_finance_datedswap *swap,
+    wotan_finance_yieldcurve *discount,
+    wotan_finance_yieldcurve *forecast,
+    wotan_finance_swapvaluationresult *out_result);
+
+/*
+ * Par rate (1 − DF(T)) / A of a spot-starting swap
+ *
+ * Wraps finance.compute_par_swap_rate. Defaults in Odin: payment_frequency = 0.25, day_count = WOTAN_FINANCE_DAYCOUNTCONVENTION_ACT_360.
+ */
+WOTAN_API wotan_status wotan_finance_compute_par_swap_rate(
+    double maturity,
+    wotan_finance_yieldcurve *curve,
+    double payment_frequency,
+    wotan_finance_daycountconvention day_count,
+    double *out_result);
+
+/* Wraps finance.compute_swap_pv01. Defaults in Odin: payment_frequency = 0.25, day_count = WOTAN_FINANCE_DAYCOUNTCONVENTION_ACT_360. */
+WOTAN_API wotan_status wotan_finance_compute_swap_pv01(
+    double maturity,
+    double notional,
+    wotan_finance_yieldcurve *curve,
+    double payment_frequency,
+    wotan_finance_daycountconvention day_count,
+    double *out_result);
+
+/*
+ * Duration of the fixed side of a spot-starting par swap seen as a par bond
+ * (coupons at the par rate plus the notional at maturity, worth 1):
+ *   D = S Σ t_k dcf_k DF(t_k) + T DF(T),  the parallel-zero-shift duration
+ *
+ * Wraps finance.compute_swap_duration. Defaults in Odin: payment_frequency = 0.25, day_count = WOTAN_FINANCE_DAYCOUNTCONVENTION_ACT_360.
+ */
+WOTAN_API wotan_status wotan_finance_compute_swap_duration(
+    double maturity,
+    wotan_finance_yieldcurve *curve,
+    double payment_frequency,
+    wotan_finance_daycountconvention day_count,
     double *out_result);
 
 /*
@@ -9206,6 +10745,74 @@ WOTAN_API wotan_status wotan_finance_heston_price(
     wotan_finance_optiontype opt,
     int64_t n_points,
     double q,
+    double *out_result);
+
+/*
+ * The chain of one expiration ~30-90 days out (else the first future one); expiries in
+ * years from the market time. ok is false when Yahoo cannot be reached or returns
+ * no options (it rate-limits heavy use); the chain is then empty
+ *
+ * Wraps finance.fetch_yahoo_options.
+ */
+WOTAN_API wotan_status wotan_finance_fetch_yahoo_options(const char *symbol, wotan_finance_optionchain **out_chain);
+
+/*
+ * The chains of every expiration between min_days and max_days ahead (at most
+ * max_expiries of them, spread evenly over the range): a volatility surface. ok is
+ * false when Yahoo cannot be reached or returns no options; the chain is then empty
+ *
+ * Wraps finance.fetch_yahoo_option_surface. Defaults in Odin: min_days = 7, max_days = 800, max_expiries = 12.
+ */
+WOTAN_API wotan_status wotan_finance_fetch_yahoo_option_surface(
+    const char *symbol,
+    double min_days,
+    double max_days,
+    int64_t max_expiries,
+    wotan_finance_optionchain **out_chain);
+
+/*
+ * Bootstrap a yield curve from market par swap rates (spot-starting swaps paying
+ * fixed every payment_frequency years, coupon dates backwards from each tenor
+ * with a short first period, floating leg worth 1 − DF(T)). Tenor by tenor the
+ * zero rate z_i is solved so that the par swap reprices exactly on the final
+ * curve, i.e. with the linear zero-rate interpolation between z_{i−1} and z_i
+ * used for its intermediate coupons; a tenor shorter than one period is a
+ * deposit, DF(T) = 1 / (1 + S · dcf(0, T)). Tenors must be increasing.
+ *
+ * Wraps finance.bootstrap_yield_curve_from_swaps. Defaults in Odin: payment_frequency = 0.25, day_count = WOTAN_FINANCE_DAYCOUNTCONVENTION_ACT_360.
+ */
+WOTAN_API wotan_status wotan_finance_bootstrap_yield_curve_from_swaps(
+    const double *tenors,
+    int64_t tenors_len,
+    const double *par_swap_rates,
+    int64_t par_swap_rates_len,
+    double payment_frequency,
+    wotan_finance_daycountconvention day_count,
+    wotan_finance_yieldcurve **out_result);
+
+/*
+ * Get discount factor for a given time t
+ *
+ * Wraps finance.yield_curve_discount_factor.
+ */
+WOTAN_API wotan_status wotan_finance_yield_curve_discount_factor(wotan_finance_yieldcurve *curve, double t, double *out_result);
+
+/*
+ * Get zero rate for a given time t
+ *
+ * Wraps finance.yield_curve_zero_rate.
+ */
+WOTAN_API wotan_status wotan_finance_yield_curve_zero_rate(wotan_finance_yieldcurve *curve, double t, double *out_result);
+
+/*
+ * Get forward rate between t1 and t2 (continuously compounded)
+ *
+ * Wraps finance.yield_curve_forward_rate.
+ */
+WOTAN_API wotan_status wotan_finance_yield_curve_forward_rate(
+    wotan_finance_yieldcurve *curve,
+    double t1,
+    double t2,
     double *out_result);
 
 /* ---- linalg (generated from the package's procedures) ---- */
@@ -10118,6 +11725,10 @@ WOTAN_API const double *wotan_optimize_optimizeradam_get_m(wotan_optimize_optimi
 
 WOTAN_API const double *wotan_optimize_optimizeradam_get_v(wotan_optimize_optimizeradam *h, int64_t *out_len);
 
+WOTAN_API const double *wotan_optimize_optimizeradam_get_m_mat(wotan_optimize_optimizeradam *h, int64_t *out_rows, int64_t *out_cols);
+
+WOTAN_API const double *wotan_optimize_optimizeradam_get_v_mat(wotan_optimize_optimizeradam *h, int64_t *out_rows, int64_t *out_cols);
+
 /* A handle: read it with the wotan_optimize_calibration_result_get_... functions, free it with wotan_optimize_calibration_result_free. */
 typedef struct wotan_optimize_calibration_result wotan_optimize_calibration_result;
 
@@ -10206,6 +11817,36 @@ WOTAN_API void wotan_optimize_optimizer_free(wotan_optimize_optimizer *h);
 
 WOTAN_API wotan_status wotan_optimize_optimizer_get_config(wotan_optimize_optimizer *h, wotan_optimize_optimizerconfig *out);
 
+/* Borrowed: valid while h lives; do not free it. */
+WOTAN_API struct wotan_optimize_optimizersgd *wotan_optimize_optimizer_get_sgd(wotan_optimize_optimizer *h);
+
+/* Borrowed: valid while h lives; do not free it. */
+WOTAN_API struct wotan_optimize_optimizeradam *wotan_optimize_optimizer_get_adam(wotan_optimize_optimizer *h);
+
+/* Borrowed: valid while h lives; do not free it. */
+WOTAN_API struct wotan_optimize_optimizerrmsprop *wotan_optimize_optimizer_get_rmsprop(wotan_optimize_optimizer *h);
+
+/* Borrowed: valid while h lives; do not free it. */
+WOTAN_API struct wotan_optimize_optimizerlbfgs *wotan_optimize_optimizer_get_lbfgs(wotan_optimize_optimizer *h);
+
+/* A handle: read it with the wotan_optimize_optimizersgd_get_... functions, free it with wotan_optimize_optimizersgd_free. */
+typedef struct wotan_optimize_optimizersgd wotan_optimize_optimizersgd;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_optimize_optimizersgd_free(wotan_optimize_optimizersgd *h);
+
+WOTAN_API double wotan_optimize_optimizersgd_get_learning_rate(wotan_optimize_optimizersgd *h);
+
+WOTAN_API double wotan_optimize_optimizersgd_get_momentum(wotan_optimize_optimizersgd *h);
+
+WOTAN_API double wotan_optimize_optimizersgd_get_weight_decay(wotan_optimize_optimizersgd *h);
+
+/* Momentum buffer (for slice API) */
+WOTAN_API const double *wotan_optimize_optimizersgd_get_velocity(wotan_optimize_optimizersgd *h, int64_t *out_len);
+
+/* Momentum buffer (for matrix API) */
+WOTAN_API const double *wotan_optimize_optimizersgd_get_velocity_mat(wotan_optimize_optimizersgd *h, int64_t *out_rows, int64_t *out_cols);
+
 /* A handle: read it with the wotan_optimize_optimizerrmsprop_get_... functions, free it with wotan_optimize_optimizerrmsprop_free. */
 typedef struct wotan_optimize_optimizerrmsprop wotan_optimize_optimizerrmsprop;
 
@@ -10223,20 +11864,11 @@ WOTAN_API double wotan_optimize_optimizerrmsprop_get_weight_decay(wotan_optimize
 /* Slice buffer */
 WOTAN_API const double *wotan_optimize_optimizerrmsprop_get_cache(wotan_optimize_optimizerrmsprop *h, int64_t *out_len);
 
-/* A handle: read it with the wotan_optimize_optimizersgd_get_... functions, free it with wotan_optimize_optimizersgd_free. */
-typedef struct wotan_optimize_optimizersgd wotan_optimize_optimizersgd;
-
-/* Frees the handle (NULL is ignored). */
-WOTAN_API void wotan_optimize_optimizersgd_free(wotan_optimize_optimizersgd *h);
-
-WOTAN_API double wotan_optimize_optimizersgd_get_learning_rate(wotan_optimize_optimizersgd *h);
-
-WOTAN_API double wotan_optimize_optimizersgd_get_momentum(wotan_optimize_optimizersgd *h);
-
-WOTAN_API double wotan_optimize_optimizersgd_get_weight_decay(wotan_optimize_optimizersgd *h);
-
-/* Momentum buffer (for slice API) */
-WOTAN_API const double *wotan_optimize_optimizersgd_get_velocity(wotan_optimize_optimizersgd *h, int64_t *out_len);
+/* Matrix buffer */
+WOTAN_API const double *wotan_optimize_optimizerrmsprop_get_cache_mat(
+    wotan_optimize_optimizerrmsprop *h,
+    int64_t *out_rows,
+    int64_t *out_cols);
 
 /*
  * Objective at x (the line search of optimizer_lbfgs_step)
@@ -14586,6 +16218,12 @@ typedef struct wotan_stats_step_result wotan_stats_step_result;
 /* Frees the handle (NULL is ignored). */
 WOTAN_API void wotan_stats_step_result_free(wotan_stats_step_result *h);
 
+/*
+ * the selected model
+ * Borrowed: valid while h lives; do not free it.
+ */
+WOTAN_API struct wotan_stats_glm_result *wotan_stats_step_result_get_fit(wotan_stats_step_result *h);
+
 /* The number of elements of path. */
 WOTAN_API int64_t wotan_stats_step_result_count_path(wotan_stats_step_result *h);
 
@@ -15296,31 +16934,11 @@ WOTAN_API const double *wotan_stats_spectrum_get_kernel(wotan_stats_spectrum *h,
 
 WOTAN_API wotan_stats_spectrum_method wotan_stats_spectrum_get_method(wotan_stats_spectrum *h);
 
-/* A handle: read it with the wotan_stats_cross_spectrum_result_get_... functions, free it with wotan_stats_cross_spectrum_result_free. */
-typedef struct wotan_stats_cross_spectrum_result wotan_stats_cross_spectrum_result;
-
-/* Frees the handle (NULL is ignored). */
-WOTAN_API void wotan_stats_cross_spectrum_result_free(wotan_stats_cross_spectrum_result *h);
-
-WOTAN_API const double *wotan_stats_cross_spectrum_result_get_freq(wotan_stats_cross_spectrum_result *h, int64_t *out_len);
-
-WOTAN_API const double *wotan_stats_cross_spectrum_result_get_spec_x(wotan_stats_cross_spectrum_result *h, int64_t *out_len);
-
-WOTAN_API const double *wotan_stats_cross_spectrum_result_get_spec_y(wotan_stats_cross_spectrum_result *h, int64_t *out_len);
-
-/* squared coherency |f_xy|² / (f_x f_y), in [0, 1] (1 everywhere without smoothing) */
-WOTAN_API const double *wotan_stats_cross_spectrum_result_get_coherency(wotan_stats_cross_spectrum_result *h, int64_t *out_len);
-
-/* arg f_xy in (-π, π]: positive when x leads y */
-WOTAN_API const double *wotan_stats_cross_spectrum_result_get_phase(wotan_stats_cross_spectrum_result *h, int64_t *out_len);
-
-WOTAN_API double wotan_stats_cross_spectrum_result_get_df(wotan_stats_cross_spectrum_result *h);
-
-WOTAN_API double wotan_stats_cross_spectrum_result_get_bandwidth(wotan_stats_cross_spectrum_result *h);
-
-WOTAN_API int64_t wotan_stats_cross_spectrum_result_get_n_used(wotan_stats_cross_spectrum_result *h);
-
-WOTAN_API int64_t wotan_stats_cross_spectrum_result_get_n_orig(wotan_stats_cross_spectrum_result *h);
+/*
+ * spec_ar: the autoregression
+ * Borrowed: valid while h lives; do not free it.
+ */
+WOTAN_API struct wotan_stats_ar_result *wotan_stats_spectrum_get_ar(wotan_stats_spectrum *h);
 
 /* A handle: read it with the wotan_stats_ar_result_get_... functions, free it with wotan_stats_ar_result_free. */
 typedef struct wotan_stats_ar_result wotan_stats_ar_result;
@@ -15348,6 +16966,32 @@ WOTAN_API const double *wotan_stats_ar_result_get_partial_acf(wotan_stats_ar_res
 WOTAN_API int64_t wotan_stats_ar_result_get_order_max(wotan_stats_ar_result *h);
 
 WOTAN_API int64_t wotan_stats_ar_result_get_n(wotan_stats_ar_result *h);
+
+/* A handle: read it with the wotan_stats_cross_spectrum_result_get_... functions, free it with wotan_stats_cross_spectrum_result_free. */
+typedef struct wotan_stats_cross_spectrum_result wotan_stats_cross_spectrum_result;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_stats_cross_spectrum_result_free(wotan_stats_cross_spectrum_result *h);
+
+WOTAN_API const double *wotan_stats_cross_spectrum_result_get_freq(wotan_stats_cross_spectrum_result *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_stats_cross_spectrum_result_get_spec_x(wotan_stats_cross_spectrum_result *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_stats_cross_spectrum_result_get_spec_y(wotan_stats_cross_spectrum_result *h, int64_t *out_len);
+
+/* squared coherency |f_xy|² / (f_x f_y), in [0, 1] (1 everywhere without smoothing) */
+WOTAN_API const double *wotan_stats_cross_spectrum_result_get_coherency(wotan_stats_cross_spectrum_result *h, int64_t *out_len);
+
+/* arg f_xy in (-π, π]: positive when x leads y */
+WOTAN_API const double *wotan_stats_cross_spectrum_result_get_phase(wotan_stats_cross_spectrum_result *h, int64_t *out_len);
+
+WOTAN_API double wotan_stats_cross_spectrum_result_get_df(wotan_stats_cross_spectrum_result *h);
+
+WOTAN_API double wotan_stats_cross_spectrum_result_get_bandwidth(wotan_stats_cross_spectrum_result *h);
+
+WOTAN_API int64_t wotan_stats_cross_spectrum_result_get_n_used(wotan_stats_cross_spectrum_result *h);
+
+WOTAN_API int64_t wotan_stats_cross_spectrum_result_get_n_orig(wotan_stats_cross_spectrum_result *h);
 
 /*
  * The Kaplan-Meier estimate, one row per distinct time (event or censoring)
