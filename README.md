@@ -135,7 +135,7 @@ Wotan is a library for data analysis, statistics and quantitative finance in Odi
 - PNG charts: line, multi-line, scatter, histogram, Q-Q, bar and heatmap
 
 **Other languages** (`capi`)
-- A shared library with a C interface and one header, `wotan.h`, for C, C++, Python, Rust, Java and any other language that can call C: procedures of `stats` (654), `finance` (261), `analytics` (106), `bayes` (125), `linalg` (61) and `optimize` (35) generated from their Odin source (fitted models as handles, callbacks as function pointers), DataFrames with their CSV and Parquet files, Bayesian GLMs, MCMC and optimization of functions written in the calling language ([C interface guide](docs/capi_guide.md))
+- A shared library with a C interface and one header, `wotan.h`, for C, C++, Python, Rust, Java and any other language that can call C: procedures of `stats` (654), `finance` (261), `analytics` (106), `bayes` (125), `linalg` (61), `optimize` (35) and the machine-learning package `ml` (135) generated from their Odin source (fitted models as handles, callbacks as function pointers), DataFrames with their CSV and Parquet files, Bayesian GLMs, MCMC and optimization of functions written in the calling language ([C interface guide](docs/capi_guide.md))
 
 ## Getting started
 

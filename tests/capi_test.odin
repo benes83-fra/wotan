@@ -6,6 +6,7 @@ import by "../wotan/bayes"
 import c "../capi"
 import fin "../wotan/finance"
 import la "../wotan/linalg"
+import ml "../wotan/analytics/ML"
 import opt "../wotan/optimize"
 import st "../wotan/stats"
 import "core:fmt"
@@ -639,6 +640,87 @@ capi_test :: proc(allocator: mem.Allocator) {
 		c.wotan_finance_cds_curve_free(curve)
 		fin.cds_curve_free(&wcurve)
 		expect(&passed, &total, ok, "model results as handles: arima_fit and arima_forecast, the fit inside arima_auto (borrowed through _get_fit), and a bootstrapped CDS curve passed to get_survival_prob give the direct calls' bits")
+	}
+
+	// 12. machine learning (analytics/ML): a regression tree and a scaler +
+	// ridge pipeline through C give the direct calls' bits; an X with too few
+	// columns, sample weights for ridge and a NaN score are refused
+	{
+		same :: proc(a: ^c.Array_F64, w: []f64) -> bool {
+			n: i64
+			p := c.wotan_array_f64_data(a, &n)
+			if int(n) != len(w) {return false}
+			for v, i in w {if p[i] != v {return false}}
+			return true
+		}
+		ok := true
+		X := la.matrix_new(f64, 40, 3)
+		defer la.matrix_free(&X)
+		y := make([]f64, 40)
+		defer delete(y)
+		for i in 0 ..< 40 {
+			for j in 0 ..< 3 {X.data[i * 3 + j] = math.sin(f64(i * (j + 2)) * 0.37)}
+			y[i] = 2 * X.data[i * 3] - X.data[i * 3 + 2] + 0.1 * math.cos(f64(i))
+		}
+
+		tree: ^c.Ml_DecisionTree
+		st1 := c.wotan_ml_dt_fit(&X.data[0], 40, 3, &y[0], 40, 4, 2, 0, .MSE, .None, nil, 0, &tree)
+		wtree := ml.dt_fit(&X, y, ml.TreeParams{max_depth = 4, min_samples = 2})
+		pred: ^c.Array_F64
+		sp := c.wotan_ml_dt_predict(tree, &X.data[0], 40, 3, &pred)
+		wpred := ml.dt_predict(&wtree, &X)
+		ok &&= st1 == .Ok && sp == .Ok && same(pred, wpred)
+		c.wotan_array_f64_free(pred)
+		narrow: ^c.Array_F64
+		ok &&= c.wotan_ml_dt_predict(tree, &X.data[0], 40, 1, &narrow) == .Invalid_Argument && narrow == nil
+		c.wotan_ml_decisiontree_free(tree)
+		delete(wpred)
+		ml.dt_free(&wtree)
+
+		pipe: ^c.Ml_Pipeline
+		ok &&= c.wotan_ml_pipeline_new(&pipe) == .Ok
+		ok &&= c.wotan_ml_pipeline_add_standard_scaler(pipe) == .Ok && c.wotan_ml_pipeline_set_ridge(pipe, 0.5, .Cholesky) == .Ok
+		w1 := [40]f64{0 ..< 40 = 1}
+		ok &&= c.wotan_ml_pipeline_fit(pipe, &X.data[0], 40, 3, &y[0], 40, &w1[0], 40) == .Invalid_Argument // ridge takes no weights
+		ok &&= c.wotan_ml_pipeline_fit(pipe, &X.data[0], 40, 3, &y[0], 40, nil, 0) == .Ok
+		wpipe := ml.pipeline_new()
+		ml.pipeline_add_standard_scaler(&wpipe)
+		ml.pipeline_set_ridge(&wpipe, ml.RidgeParams{lambda = 0.5, method = .Cholesky})
+		ml.pipeline_fit(&wpipe, &X, y)
+		pp: ^c.Array_F64
+		ok &&= c.wotan_ml_pipeline_predict(pipe, &X.data[0], 40, 3, &pp) == .Ok
+		wpp := ml.pipeline_predict(&wpipe, &X)
+		ok &&= same(pp, wpp)
+		c.wotan_array_f64_free(pp)
+		ok &&= c.wotan_ml_pipeline_predict(pipe, &X.data[0], 60, 2, &pp) == .Invalid_Argument
+		c.wotan_ml_pipeline_free(pipe)
+		delete(wpp)
+		ml.pipeline_free(&wpipe)
+
+		// logistic regression: its options hold optimize's OptimizerType
+		yb := make([]f64, 40)
+		defer delete(yb)
+		for v, i in y {yb[i] = 1 if v > 0 else 0}
+		lr: ^c.Ml_LogisticRegression
+		sl := c.wotan_ml_logistic_fit(&X.data[0], 40, 3, &yb[0], 40, 1, 200, 1e-8, 0.1, 1, .LBFGS, .None, nil, 0, &lr)
+		wlr := ml.logistic_fit(&X, yb, ml.LogisticParams{C = 1, max_iter = 200, tol = 1e-8, learning_rate = 0.1, fit_intercept = true, optimizer_type = .LBFGS})
+		lp: ^c.Array_F64
+		ok &&= sl == .Ok && c.wotan_ml_logistic_predict_proba(lr, &X.data[0], 40, 3, &lp) == .Ok
+		wlp := ml.logistic_predict_proba(&wlr, &X)
+		ok &&= same(lp, wlp) && c.wotan_ml_logisticregression_get_bias(lr) == wlr.bias
+		c.wotan_array_f64_free(lp)
+		c.wotan_ml_logisticregression_free(lr)
+		delete(wlp)
+		ml.logistic_free(&wlr)
+		ok &&= c.wotan_ml_logistic_fit(&X.data[0], 40, 3, &y[0], 40, 1, 200, 1e-8, 0.1, 1, .LBFGS, .None, nil, 0, &lr) == .Invalid_Argument // labels not 0/1
+		bad_opt := transmute(c.Optimize_OptimizerType)i32(9)
+		ok &&= c.wotan_ml_logistic_fit(&X.data[0], 40, 3, &yb[0], 40, 1, 200, 1e-8, 0.1, 1, bad_opt, .None, nil, 0, &lr) == .Invalid_Argument
+
+		labels := [4]f64{0, 1, 0, 1}
+		scores := [4]f64{0.1, math.nan_f64(), 0.3, 0.8}
+		auc: f64
+		ok &&= c.wotan_ml_metrics_roc_auc(&labels[0], 4, &scores[0], 4, 1, &auc) == .Invalid_Argument
+		expect(&passed, &total, ok, "machine learning: dt_fit/dt_predict, a standard-scaler + ridge pipeline and logistic_fit (L-BFGS, an enum of optimize) give the direct calls' bits; too few columns, weights for ridge, labels other than 0/1, an optimizer out of range and a NaN score are refused")
 	}
 
 	fmt.printf("capi: %d/%d passed\n", passed, total)

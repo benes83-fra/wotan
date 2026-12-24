@@ -228,6 +228,4632 @@ WOTAN_API int64_t wotan_core_dataframe_get_string(
     char *out_buf,
     int64_t buf_len);
 
+/* ---- finance (generated from the package's procedures) ---- */
+
+typedef int32_t wotan_finance_bondtype;
+enum {
+    WOTAN_FINANCE_BONDTYPE_FIXED = 0,
+    WOTAN_FINANCE_BONDTYPE_FLOATING = 1,
+    WOTAN_FINANCE_BONDTYPE_ZEROCOUPON = 2,
+};
+
+typedef int32_t wotan_finance_copulatype;
+enum {
+    WOTAN_FINANCE_COPULATYPE_GAUSSIAN = 0,
+    WOTAN_FINANCE_COPULATYPE_STUDENTT = 1,
+    WOTAN_FINANCE_COPULATYPE_CLAYTON = 2,
+    WOTAN_FINANCE_COPULATYPE_GUMBEL = 3,
+    WOTAN_FINANCE_COPULATYPE_FRANK = 4,
+};
+
+typedef int32_t wotan_finance_couponfrequency;
+enum {
+    WOTAN_FINANCE_COUPONFREQUENCY_ANNUAL = 0,
+    WOTAN_FINANCE_COUPONFREQUENCY_SEMIANNUAL = 1,
+    WOTAN_FINANCE_COUPONFREQUENCY_QUARTERLY = 2,
+    WOTAN_FINANCE_COUPONFREQUENCY_MONTHLY = 3,
+};
+
+typedef int32_t wotan_finance_daycountconvention;
+enum {
+    WOTAN_FINANCE_DAYCOUNTCONVENTION_ACT_360 = 0,
+    WOTAN_FINANCE_DAYCOUNTCONVENTION_ACT_365 = 1,
+    WOTAN_FINANCE_DAYCOUNTCONVENTION_ACT_ACT = 2,
+    WOTAN_FINANCE_DAYCOUNTCONVENTION_THIRTY_360 = 3,
+    WOTAN_FINANCE_DAYCOUNTCONVENTION_ACT_ACT_ICMA = 4,
+    WOTAN_FINANCE_DAYCOUNTCONVENTION_THIRTY_360_US = 5,
+    WOTAN_FINANCE_DAYCOUNTCONVENTION_THIRTY_E_360 = 6,
+    WOTAN_FINANCE_DAYCOUNTCONVENTION_THIRTY_E_360_ISDA = 7,
+};
+
+typedef int32_t wotan_finance_fxoptiontype;
+enum {
+    WOTAN_FINANCE_FXOPTIONTYPE_CALL = 0,
+    WOTAN_FINANCE_FXOPTIONTYPE_PUT = 1,
+};
+
+typedef int32_t wotan_finance_optiontype;
+enum {
+    WOTAN_FINANCE_OPTIONTYPE_CALL = 0,
+    WOTAN_FINANCE_OPTIONTYPE_PUT = 1,
+};
+
+typedef int32_t wotan_finance_sdf_model;
+enum {
+    WOTAN_FINANCE_SDF_MODEL_POWER_UTILITY = 0,
+    WOTAN_FINANCE_SDF_MODEL_EXPONENTIAL_UTILITY = 1,
+    WOTAN_FINANCE_SDF_MODEL_LINEAR_FACTOR = 2,
+    WOTAN_FINANCE_SDF_MODEL_QUADRATIC = 3,
+    WOTAN_FINANCE_SDF_MODEL_NONPARAMETRIC = 4,
+};
+
+typedef int32_t wotan_finance_swapdirection;
+enum {
+    WOTAN_FINANCE_SWAPDIRECTION_PAYER = 0,
+    WOTAN_FINANCE_SWAPDIRECTION_RECEIVER = 1,
+};
+
+typedef int32_t wotan_finance_swaplegtype;
+enum {
+    WOTAN_FINANCE_SWAPLEGTYPE_FIXED = 0,
+    WOTAN_FINANCE_SWAPLEGTYPE_FLOATING = 1,
+};
+
+typedef int32_t wotan_finance_varmethod;
+enum {
+    WOTAN_FINANCE_VARMETHOD_HISTORICAL = 0,
+    WOTAN_FINANCE_VARMETHOD_PARAMETRIC = 1,
+    WOTAN_FINANCE_VARMETHOD_MONTECARLO = 2,
+    WOTAN_FINANCE_VARMETHOD_GARCH = 3,
+};
+
+typedef struct wotan_finance_hw_params {
+    double a; /* Mean reversion speed */
+    double sigma; /* Short rate volatility */
+} wotan_finance_hw_params;
+
+typedef struct wotan_finance_hw_calibrationresult {
+    wotan_finance_hw_params params;
+    double rmse;
+    int32_t converged;
+    int64_t iterations;
+} wotan_finance_hw_calibrationresult;
+
+typedef struct wotan_finance_hw2_params {
+    double a; /* Mean reversion of short rate (fast) */
+    double b; /* Mean reversion of second factor (slow) */
+    double sigma; /* Volatility of short rate */
+    double eta; /* Volatility of second factor */
+    double rho; /* Correlation between Brownian motions */
+} wotan_finance_hw2_params;
+
+typedef struct wotan_finance_hw2_calibrationresult {
+    wotan_finance_hw2_params params;
+    double rmse;
+    int32_t converged;
+    int64_t iterations;
+} wotan_finance_hw2_calibrationresult;
+
+typedef struct wotan_finance_americanoptionresult {
+    double price;
+    double delta;
+    double gamma;
+    double theta;
+    double early_exercise_premium;
+} wotan_finance_americanoptionresult;
+
+typedef struct wotan_finance_finitedifferenceresult {
+    double price;
+    double delta;
+    double gamma;
+    double theta;
+} wotan_finance_finitedifferenceresult;
+
+typedef struct wotan_finance_lsm_result {
+    double price;
+    double delta;
+    double gamma;
+    double vega;
+    double theta;
+} wotan_finance_lsm_result;
+
+typedef struct wotan_finance_vr_lsm_result {
+    double price;
+    double delta;
+    double gamma;
+    double vega;
+    double theta;
+    double variance_reduction;
+} wotan_finance_vr_lsm_result;
+
+typedef struct wotan_finance_bondpriceresult {
+    double clean_price; /* Price excluding accrued interest */
+    double dirty_price; /* Price including accrued interest */
+    double accrued_interest; /* Interest accrued since last coupon */
+    double yield_to_maturity; /* YTM (annualized, compounded at the coupon frequency) */
+    double modified_duration; /* −P'(y) / P */
+    double convexity; /* P''(y) / P */
+} wotan_finance_bondpriceresult;
+
+typedef struct wotan_finance_bond {
+    double face_value;
+    double coupon_rate; /* Annual coupon rate (e.g., 0.05 for 5%) */
+    double maturity; /* Years from issuance */
+    double issue_date; /* Years from today (0 = issued today, < 0 = issued in the past) */
+    double settlement_date; /* Years from today (when bond is purchased) */
+    wotan_finance_bondtype bond_type;
+    wotan_finance_couponfrequency coupon_frequency;
+    wotan_finance_daycountconvention day_count;
+} wotan_finance_bond;
+
+typedef struct wotan_finance_calldate {
+    double time; /* Time from today (in years) */
+    double price; /* Call price (usually par or par + premium) */
+} wotan_finance_calldate;
+
+typedef struct wotan_finance_callablebondresult {
+    double price; /* dirty (including accrued interest) */
+    double clean_price; /* price − accrued_interest */
+    double accrued_interest;
+    double straight_bond_price;
+    double embedded_call_value;
+    double effective_duration; /* −∂P/∂s / P for a parallel shift s of the initial curve */
+    double effective_convexity; /* ∂²P/∂s² / P */
+    double call_probability; /* Probability of being called */
+} wotan_finance_callablebondresult;
+
+typedef struct wotan_finance_cdo_name {
+    double notional; /* relative size in the pool */
+    double lambda; /* hazard rate */
+    double recovery;
+    double rho; /* copula correlation (factor loading²) */
+} wotan_finance_cdo_name;
+
+typedef struct wotan_finance_cds_price_result {
+    double upfront_pct; /* Upfront to the protection buyer per unit notional (0.01 = 1%) */
+    double rpv01; /* PV of 1bp running (incl. accrual on default) on the notional: annuity × 1e-4 × notional */
+    double premium_leg_pv; /* coupon × annuity × notional */
+    double protection_pv;
+} wotan_finance_cds_price_result;
+
+typedef struct wotan_finance_datedcdsresult {
+    double npv; /* to the side */
+    double protection_leg; /* PV of (1 − R) × notional paid at default (positive) */
+    double premium_leg; /* PV of the coupons plus the premium accrued at default (positive) */
+    double accrual_rebate; /* PV of the accrued coupon returned to the buyer (positive) */
+    double upfront_pv; /* PV of the upfront payment (positive for a positive upfront) */
+    double fair_spread; /* running coupon with zero value and no upfront */
+    double fair_upfront; /* upfront (fraction of notional) with zero value at this coupon; NaN once the upfront date has passed */
+    double risky_annuity; /* premium leg per unit notional and unit coupon */
+} wotan_finance_datedcdsresult;
+
+typedef struct wotan_finance_greeks {
+    double price;
+    double delta; /* ∂V/∂S */
+    double gamma; /* ∂²V/∂S² */
+    double vega; /* ∂V/∂σ  (per 1% move, divide by 100) */
+    double theta; /* ∂V/∂T  (per day, divide by 365) */
+    double rho; /* ∂V/∂r  (per 1% move, divide by 100) */
+} wotan_finance_greeks;
+
+typedef struct wotan_finance_fxgkresult {
+    double price;
+    double delta; /* dP/dS (spot delta) */
+    double delta_f; /* forward delta e^{r_f T} · dP/dS (not premium-adjusted) */
+    double gamma; /* d²P/dS² */
+    double vega; /* dP/dσ */
+    double theta; /* -dP/dT */
+    double rho_d; /* dP/dr_d */
+    double rho_f; /* dP/dr_f */
+} wotan_finance_fxgkresult;
+
+typedef struct wotan_finance_quantoresult {
+    double price;
+    double delta;
+    double gamma;
+    double vega; /* dP/dσ, including σ's effect through the quanto yield */
+    double theta; /* dP/dt */
+    double rho; /* dP/dr_d, including r_d's effect through the quanto yield */
+    double dividend_rho; /* dP/dq */
+    double qvega; /* dP/dσ_X */
+    double qrho; /* dP/dr_f */
+    double qlambda; /* dP/dρ */
+} wotan_finance_quantoresult;
+
+typedef struct wotan_finance_fxsmilevols {
+    double vol_25d_put;
+    double vol_atm;
+    double vol_25d_call;
+} wotan_finance_fxsmilevols;
+
+typedef struct wotan_finance_vannavolgaresult {
+    double price_bs;
+    double price_vv;
+    double adjustment;
+    double weight_25d_put;
+    double weight_atm;
+    double weight_25d_call;
+} wotan_finance_vannavolgaresult;
+
+typedef struct wotan_finance_distributionmetrics {
+    double mean;
+    double variance;
+    double skewness;
+    double kurtosis;
+    double value_at_risk_95;
+    double value_at_risk_99;
+    double expected_shortfall_95;
+} wotan_finance_distributionmetrics;
+
+typedef struct wotan_finance_putdate {
+    double time; /* Time from today (in years) */
+    double price; /* Put price (usually par or par + premium) */
+} wotan_finance_putdate;
+
+typedef struct wotan_finance_puttablebondresult {
+    double price; /* dirty (including accrued interest) */
+    double clean_price; /* price − accrued_interest */
+    double accrued_interest;
+    double straight_bond_price;
+    double embedded_put_value; /* Puttable bonds are worth MORE than straight bonds */
+    double effective_duration; /* −∂P/∂s / P for a parallel shift s of the initial curve */
+    double effective_convexity; /* ∂²P/∂s² / P */
+    double put_probability; /* Probability of being put */
+} wotan_finance_puttablebondresult;
+
+typedef struct wotan_finance_evt_result {
+    double threshold; /* Threshold u (a return level, negative in the loss tail) */
+    double xi; /* Shape parameter ξ */
+    double beta; /* Scale parameter β */
+    int64_t n_exceedances; /* Number of exceedances N_u */
+    int64_t n_total; /* Total observations n */
+    double var_95; /* 95% VaR (positive loss magnitude) */
+    double var_99; /* 99% VaR */
+    double cvar_95; /* 95% CVaR (Expected Shortfall, positive loss magnitude) */
+    double cvar_99; /* 99% CVaR */
+    int32_t converged;
+} wotan_finance_evt_result;
+
+typedef struct wotan_finance_var_backtestresult {
+    int64_t n_obs;
+    int64_t n_breaches;
+    double expected_breaches;
+    double breach_rate;
+    double kupiec_stat;
+    double kupiec_pvalue;
+    int32_t passes_test; /* True if p-value > 0.05 */
+} wotan_finance_var_backtestresult;
+
+typedef struct wotan_finance_riskmetrics {
+    double var_95;
+    double var_99;
+    double cvar_95;
+    double cvar_99;
+    double volatility;
+    double volatility_ewma;
+    double max_drawdown;
+    double sharpe_ratio;
+    double sortino_ratio;
+    double beta;
+    double correlation;
+    double tracking_error;
+    double calmar_ratio;
+    double win_rate;
+    double profit_factor;
+    double avg_win;
+    double avg_loss;
+} wotan_finance_riskmetrics;
+
+typedef struct wotan_finance_es_backtestresult {
+    int64_t n_obs;
+    int64_t n_violations;
+    double violation_rate;
+    double mean_excess_loss; /* mean of (loss - predicted ES) over the VaR violations */
+    double z_statistic; /* exceedance-residual t statistic (McNeil & Frey 2000) */
+    double p_value; /* one-sided, H1: ES too small */
+    int32_t passes_test; /* p_value > 0.05 */
+    double acerbi_szekely_z2; /* Acerbi & Szekely (2014) Z2; ≈ 0 under H0, 5% critical value ≈ -0.70 */
+} wotan_finance_es_backtestresult;
+
+typedef struct wotan_finance_swapleg {
+    wotan_finance_swaplegtype leg_type;
+    double fixed_rate; /* Only for fixed legs (e.g., 0.03 = 3%) */
+    double floating_spread; /* Spread over floating rate (e.g., 0.005 = 50 bps) */
+    double payment_frequency; /* Years between payments (e.g., 0.25 = quarterly) */
+    wotan_finance_daycountconvention day_count;
+} wotan_finance_swapleg;
+
+typedef struct wotan_finance_swapvaluationresult {
+    double pv_fixed_leg; /* PV of the fixed coupons (positive) */
+    double pv_floating_leg; /* PV of the floating leg incl. spread (positive) */
+    double npv; /* Net present value (receiver - payer) */
+    double par_swap_rate; /* Fixed rate that makes NPV = 0 */
+    double pv01; /* notional × fixed-leg annuity × 1bp */
+    double modified_duration;
+    double convexity;
+} wotan_finance_swapvaluationresult;
+
+/*
+ * Coupons are paid at maturity − k/coupon_frequency. Each coupon accrues from
+ * the previous coupon date, the first one from the later of that date and
+ * issue_time (a short first period pays a pro-rata coupon). issue_time 0 is a
+ * new issue; issue_time < 0 a bond issued in the past, whose accrued interest
+ * is linear in time over the coupon period in progress. Call prices are clean:
+ * exercising pays the call price plus the accrued interest, and on a call date
+ * that is also a coupon date the coupon is paid as well.
+ * Options: zero the struct and set struct_size (or call wotan_finance_callablebond_init); a zero field is the default.
+ */
+typedef struct wotan_finance_callablebond {
+    int64_t struct_size;
+    double face_value;
+    double coupon_rate; /* Annual coupon rate */
+    int64_t coupon_frequency; /* Payments per year (e.g., 2 for semi-annual) */
+    double maturity; /* Bond maturity in years */
+    const wotan_finance_calldate *call_schedule; /* Call dates and prices (dates outside (0, maturity) are ignored) */
+    int64_t call_schedule_len;
+    double issue_time; /* issue date in years from today (≤ 0; 0 = issued today) */
+} wotan_finance_callablebond;
+
+/* Sets the options to their defaults (zero) and struct_size. */
+WOTAN_API void wotan_finance_callablebond_init(wotan_finance_callablebond *out);
+
+/* Options: zero the struct and set struct_size (or call wotan_finance_grouplimit_init); a zero field is the default. */
+typedef struct wotan_finance_grouplimit {
+    int64_t struct_size;
+    const int64_t *asset_indices; /* indices of assets in this group (no duplicates) */
+    int64_t asset_indices_len;
+    double max_weight; /* sum of weights in group <= max_weight (0 = no upper limit) */
+    double min_weight; /* sum of weights in group >= min_weight (0 = no lower limit) */
+} wotan_finance_grouplimit;
+
+/* Sets the options to their defaults (zero) and struct_size. */
+WOTAN_API void wotan_finance_grouplimit_init(wotan_finance_grouplimit *out);
+
+/*
+ * ============================================================================
+ * Portfolio Constraints
+ * ============================================================================
+ * The feasible set is C = {Σw = 1, lo ≤ w_i ≤ hi} ∩ {min_g ≤ Σ_{i∈g} w_i ≤ max_g},
+ * with lo = 0 for no_short_selling (raised to min_weight when that is > 0) and
+ * hi = max_weight when > 0. With min_weight_if_held, min_weight applies only to
+ * the assets held: each weight is 0 or in [min_weight, hi] (and never negative).
+ * That set is not convex; the optimizers and project_constraints then search
+ * the assets held exactly, by branch and bound over the convex relaxations.
+ * Options: zero the struct and set struct_size (or call wotan_finance_portfolioconstraints_init); a zero field is the default.
+ */
+typedef struct wotan_finance_portfolioconstraints {
+    int64_t struct_size;
+    int32_t no_short_selling; /* weights >= 0 */
+    double max_weight; /* weights <= max_weight (0 = no limit) */
+    double min_weight; /* weights >= min_weight (0 = no limit) */
+    int32_t min_weight_if_held; /* min_weight only for weights that are not 0 */
+    const wotan_finance_grouplimit *group_limits; /* sector/asset class limits */
+    int64_t group_limits_len;
+} wotan_finance_portfolioconstraints;
+
+/* Sets the options to their defaults (zero) and struct_size. */
+WOTAN_API void wotan_finance_portfolioconstraints_init(wotan_finance_portfolioconstraints *out);
+
+/* Options: zero the struct and set struct_size (or call wotan_finance_cdo_tranche_init); a zero field is the default. */
+typedef struct wotan_finance_cdo_tranche {
+    int64_t struct_size;
+    const char *name;
+    double attach; /* Attachment point (e.g., 0.00 for Equity, 0.03 for Mezz) */
+    double detach; /* Detachment point (e.g., 0.03 for Equity, 0.07 for Mezz) */
+} wotan_finance_cdo_tranche;
+
+/* Sets the options to their defaults (zero) and struct_size. */
+WOTAN_API void wotan_finance_cdo_tranche_init(wotan_finance_cdo_tranche *out);
+
+/* Options: zero the struct and set struct_size (or call wotan_finance_cdo_params_init); a zero field is the default. */
+typedef struct wotan_finance_cdo_params {
+    int64_t struct_size;
+    int64_t N; /* Number of names in portfolio */
+    double lambda; /* Homogeneous hazard rate for all names */
+    double recovery; /* Homogeneous recovery rate */
+    double r; /* Risk-free rate */
+    double rho; /* Copula correlation (factor loading²) */
+    double maturity; /* CDO maturity */
+    double payment_freq; /* Coupon period in years (0 = quarterly) */
+    const wotan_finance_cdo_name *names;
+    int64_t names_len;
+} wotan_finance_cdo_params;
+
+/* Sets the options to their defaults (zero) and struct_size. */
+WOTAN_API void wotan_finance_cdo_params_init(wotan_finance_cdo_params *out);
+
+/*
+ * Same schedule conventions as CallableBond; put prices are clean.
+ * Options: zero the struct and set struct_size (or call wotan_finance_puttablebond_init); a zero field is the default.
+ */
+typedef struct wotan_finance_puttablebond {
+    int64_t struct_size;
+    double face_value;
+    double coupon_rate; /* Annual coupon rate */
+    int64_t coupon_frequency; /* Payments per year (e.g., 2 for semi-annual) */
+    double maturity; /* Bond maturity in years */
+    const wotan_finance_putdate *put_schedule; /* Put dates and prices (dates outside (0, maturity) are ignored) */
+    int64_t put_schedule_len;
+    double issue_time; /* issue date in years from today (≤ 0; 0 = issued today) */
+} wotan_finance_puttablebond;
+
+/* Sets the options to their defaults (zero) and struct_size. */
+WOTAN_API void wotan_finance_puttablebond_init(wotan_finance_puttablebond *out);
+
+/* Options: zero the struct and set struct_size (or call wotan_finance_interestrateswap_init); a zero field is the default. */
+typedef struct wotan_finance_interestrateswap {
+    int64_t struct_size;
+    double notional;
+    double effective_date; /* Years from today */
+    double maturity; /* Years from today */
+    wotan_finance_swapleg payer_leg; /* The leg you pay */
+    wotan_finance_swapleg receiver_leg; /* The leg you receive */
+    wotan_finance_swapdirection direction;
+    int32_t has_current_fixing; /* 1: current_fixing is given */
+    double current_fixing;
+} wotan_finance_interestrateswap;
+
+/* Sets the options to their defaults (zero) and struct_size. */
+WOTAN_API void wotan_finance_interestrateswap_init(wotan_finance_interestrateswap *out);
+
+/*
+ * RiskDecomp holds the breakdown of portfolio risk into individual asset contributions.
+ * A handle: read it with the wotan_finance_riskdecomp_get_... functions, free it with wotan_finance_riskdecomp_free.
+ */
+typedef struct wotan_finance_riskdecomp wotan_finance_riskdecomp;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_finance_riskdecomp_free(wotan_finance_riskdecomp *h);
+
+/* Marginal contribution to risk ∂σ/∂w_i = (Σw)_i / σ */
+WOTAN_API const double *wotan_finance_riskdecomp_get_mctr(wotan_finance_riskdecomp *h, int64_t *out_len);
+
+/* Component contribution w_i · MCTR_i (sums to total_risk) */
+WOTAN_API const double *wotan_finance_riskdecomp_get_ctr(wotan_finance_riskdecomp *h, int64_t *out_len);
+
+/* Portfolio volatility sqrt(wᵀΣw) */
+WOTAN_API double wotan_finance_riskdecomp_get_total_risk(wotan_finance_riskdecomp *h);
+
+/* A handle: read it with the wotan_finance_portfolio_get_... functions, free it with wotan_finance_portfolio_free. */
+typedef struct wotan_finance_portfolio wotan_finance_portfolio;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_finance_portfolio_free(wotan_finance_portfolio *h);
+
+WOTAN_API double wotan_finance_portfolio_get_cash(wotan_finance_portfolio *h);
+
+WOTAN_API int64_t wotan_finance_portfolio_get_current_bar(wotan_finance_portfolio *h);
+
+/* ids start at 1 */
+WOTAN_API int64_t wotan_finance_portfolio_get_next_order_id(wotan_finance_portfolio *h);
+
+/* A handle: read it with the wotan_finance_blacklittermanresult_get_... functions, free it with wotan_finance_blacklittermanresult_free. */
+typedef struct wotan_finance_blacklittermanresult wotan_finance_blacklittermanresult;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_finance_blacklittermanresult_free(wotan_finance_blacklittermanresult *h);
+
+WOTAN_API const double *wotan_finance_blacklittermanresult_get_posterior_returns(wotan_finance_blacklittermanresult *h, int64_t *out_len);
+
+/* Σ + M */
+WOTAN_API const double *wotan_finance_blacklittermanresult_get_posterior_cov(
+    wotan_finance_blacklittermanresult *h,
+    int64_t *out_rows,
+    int64_t *out_cols);
+
+/* view uncertainty used */
+WOTAN_API const double *wotan_finance_blacklittermanresult_get_omega(
+    wotan_finance_blacklittermanresult *h,
+    int64_t *out_rows,
+    int64_t *out_cols);
+
+/* A handle: read it with the wotan_finance_yieldcurve_get_... functions, free it with wotan_finance_yieldcurve_free. */
+typedef struct wotan_finance_yieldcurve wotan_finance_yieldcurve;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_finance_yieldcurve_free(wotan_finance_yieldcurve *h);
+
+/* In years */
+WOTAN_API const double *wotan_finance_yieldcurve_get_tenors(wotan_finance_yieldcurve *h, int64_t *out_len);
+
+/* Continuously compounded zero rates */
+WOTAN_API const double *wotan_finance_yieldcurve_get_zero_rates(wotan_finance_yieldcurve *h, int64_t *out_len);
+
+/* A handle: read it with the wotan_finance_localvolsurface_get_... functions, free it with wotan_finance_localvolsurface_free. */
+typedef struct wotan_finance_localvolsurface wotan_finance_localvolsurface;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_finance_localvolsurface_free(wotan_finance_localvolsurface *h);
+
+WOTAN_API const double *wotan_finance_localvolsurface_get_strikes(wotan_finance_localvolsurface *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_finance_localvolsurface_get_expiries(wotan_finance_localvolsurface *h, int64_t *out_len);
+
+/* Flattened 2D grid: lv_data[expiry_idx * num_strikes + strike_idx] */
+WOTAN_API const double *wotan_finance_localvolsurface_get_lv_data(wotan_finance_localvolsurface *h, int64_t *out_len);
+
+WOTAN_API int64_t wotan_finance_localvolsurface_get_num_strikes(wotan_finance_localvolsurface *h);
+
+WOTAN_API int64_t wotan_finance_localvolsurface_get_num_expiries(wotan_finance_localvolsurface *h);
+
+/* A handle: read it with the wotan_finance_copularesult_get_... functions, free it with wotan_finance_copularesult_free. */
+typedef struct wotan_finance_copularesult wotan_finance_copularesult;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_finance_copularesult_free(wotan_finance_copularesult *h);
+
+WOTAN_API wotan_finance_copulatype wotan_finance_copularesult_get_copula_type(wotan_finance_copularesult *h);
+
+WOTAN_API const double *wotan_finance_copularesult_get_parameters(wotan_finance_copularesult *h, int64_t *out_len);
+
+WOTAN_API double wotan_finance_copularesult_get_log_likelihood(wotan_finance_copularesult *h);
+
+WOTAN_API double wotan_finance_copularesult_get_aic(wotan_finance_copularesult *h);
+
+WOTAN_API double wotan_finance_copularesult_get_bic(wotan_finance_copularesult *h);
+
+WOTAN_API int32_t wotan_finance_copularesult_get_converged(wotan_finance_copularesult *h);
+
+WOTAN_API int64_t wotan_finance_copularesult_get_n_obs(wotan_finance_copularesult *h);
+
+/* A handle: read it with the wotan_finance_cds_curve_get_... functions, free it with wotan_finance_cds_curve_free. */
+typedef struct wotan_finance_cds_curve wotan_finance_cds_curve;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_finance_cds_curve_free(wotan_finance_cds_curve *h);
+
+/* e.g., [1.0, 3.0, 5.0, 7.0, 10.0] */
+WOTAN_API const double *wotan_finance_cds_curve_get_tenors(wotan_finance_cds_curve *h, int64_t *out_len);
+
+/* piecewise constant hazard rates; hazards[i] applies up to tenors[i] */
+WOTAN_API const double *wotan_finance_cds_curve_get_hazards(wotan_finance_cds_curve *h, int64_t *out_len);
+
+WOTAN_API double wotan_finance_cds_curve_get_recovery(wotan_finance_cds_curve *h);
+
+/* flat rate of the year-fraction pricers (dated pricers use a YieldCurve) */
+WOTAN_API double wotan_finance_cds_curve_get_r(wotan_finance_cds_curve *h);
+
+/* A handle: read it with the wotan_finance_datedcds_get_... functions, free it with wotan_finance_datedcds_free. */
+typedef struct wotan_finance_datedcds wotan_finance_datedcds;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_finance_datedcds_free(wotan_finance_datedcds *h);
+
+WOTAN_API double wotan_finance_datedcds_get_notional(wotan_finance_datedcds *h);
+
+/* running coupon, e.g. 0.01 (100bp) */
+WOTAN_API double wotan_finance_datedcds_get_coupon(wotan_finance_datedcds *h);
+
+/* paid by the buyer on upfront_date, fraction of notional */
+WOTAN_API double wotan_finance_datedcds_get_upfront(wotan_finance_datedcds *h);
+
+/* Borrowed: valid while h lives; do not free it. */
+WOTAN_API struct wotan_finance_schedule *wotan_finance_datedcds_get_schedule(wotan_finance_datedcds *h);
+
+/*
+ * dates[0] = effective … dates[n] = termination, adjusted; is_regular[k] says
+ * whether period k (dates[k] → dates[k+1]) is a whole tenor (false for stubs)
+ * A handle: read it with the wotan_finance_schedule_get_... functions, free it with wotan_finance_schedule_free.
+ */
+typedef struct wotan_finance_schedule wotan_finance_schedule;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_finance_schedule_free(wotan_finance_schedule *h);
+
+WOTAN_API const uint8_t *wotan_finance_schedule_get_is_regular(wotan_finance_schedule *h, int64_t *out_len);
+
+WOTAN_API int32_t wotan_finance_schedule_get_end_of_month(wotan_finance_schedule *h);
+
+/*
+ * ============================================================================
+ * Factor Analysis Result
+ * ============================================================================
+ * A handle: read it with the wotan_finance_factoranalysisresult_get_... functions, free it with wotan_finance_factoranalysisresult_free.
+ */
+typedef struct wotan_finance_factoranalysisresult wotan_finance_factoranalysisresult;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_finance_factoranalysisresult_free(wotan_finance_factoranalysisresult *h);
+
+/* The number of elements of loadings. */
+WOTAN_API int64_t wotan_finance_factoranalysisresult_count_loadings(wotan_finance_factoranalysisresult *h);
+
+WOTAN_API const double *wotan_finance_factoranalysisresult_get_loadings(wotan_finance_factoranalysisresult *h, int64_t i, int64_t *out_len);
+
+WOTAN_API const double *wotan_finance_factoranalysisresult_get_communalities(wotan_finance_factoranalysisresult *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_finance_factoranalysisresult_get_uniqueness(wotan_finance_factoranalysisresult *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_finance_factoranalysisresult_get_eigenvalues(wotan_finance_factoranalysisresult *h, int64_t *out_len);
+
+WOTAN_API int64_t wotan_finance_factoranalysisresult_get_n_factors(wotan_finance_factoranalysisresult *h);
+
+WOTAN_API int32_t wotan_finance_factoranalysisresult_get_converged(wotan_finance_factoranalysisresult *h);
+
+WOTAN_API int64_t wotan_finance_factoranalysisresult_get_n_iterations(wotan_finance_factoranalysisresult *h);
+
+/*
+ * ============================================================================
+ * Risk Decomposition
+ * ============================================================================
+ * A handle: read it with the wotan_finance_riskdecomposition_get_... functions, free it with wotan_finance_riskdecomposition_free.
+ */
+typedef struct wotan_finance_riskdecomposition wotan_finance_riskdecomposition;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_finance_riskdecomposition_free(wotan_finance_riskdecomposition *h);
+
+WOTAN_API const double *wotan_finance_riskdecomposition_get_factor_variance(wotan_finance_riskdecomposition *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_finance_riskdecomposition_get_idiosyncratic_var(wotan_finance_riskdecomposition *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_finance_riskdecomposition_get_total_variance(wotan_finance_riskdecomposition *h, int64_t *out_len);
+
+/* The number of elements of factor_exposure. */
+WOTAN_API int64_t wotan_finance_riskdecomposition_count_factor_exposure(wotan_finance_riskdecomposition *h);
+
+WOTAN_API const double *wotan_finance_riskdecomposition_get_factor_exposure(wotan_finance_riskdecomposition *h, int64_t i, int64_t *out_len);
+
+/* A handle: read it with the wotan_finance_defaultprobresult_get_... functions, free it with wotan_finance_defaultprobresult_free. */
+typedef struct wotan_finance_defaultprobresult wotan_finance_defaultprobresult;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_finance_defaultprobresult_free(wotan_finance_defaultprobresult *h);
+
+/* Grid of strikes (a copy of the input) */
+WOTAN_API const double *wotan_finance_defaultprobresult_get_rnd_strikes(wotan_finance_defaultprobresult *h, int64_t *out_len);
+
+/* Risk-neutral density at each strike, clamped at 0 */
+WOTAN_API const double *wotan_finance_defaultprobresult_get_rnd_values(wotan_finance_defaultprobresult *h, int64_t *out_len);
+
+/* P(S_T < K_default); NaN if K_default is outside the strike grid */
+WOTAN_API double wotan_finance_defaultprobresult_get_pd_risk_neutral(wotan_finance_defaultprobresult *h);
+
+/* PV of E[(K_default - S_T)^+], the put at K_default (Merton's expected loss to the debt) */
+WOTAN_API double wotan_finance_defaultprobresult_get_expected_loss(wotan_finance_defaultprobresult *h);
+
+/* A handle: read it with the wotan_finance_marketdata_get_... functions, free it with wotan_finance_marketdata_free. */
+typedef struct wotan_finance_marketdata wotan_finance_marketdata;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_finance_marketdata_free(wotan_finance_marketdata *h);
+
+WOTAN_API const double *wotan_finance_marketdata_get_prices(wotan_finance_marketdata *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_finance_marketdata_get_volumes(wotan_finance_marketdata *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_finance_marketdata_get_returns(wotan_finance_marketdata *h, int64_t *out_len);
+
+WOTAN_API int64_t wotan_finance_marketdata_get_n_obs(wotan_finance_marketdata *h);
+
+/* A handle: read it with the wotan_finance_stochasticdiscountfactor_get_... functions, free it with wotan_finance_stochasticdiscountfactor_free. */
+typedef struct wotan_finance_stochasticdiscountfactor wotan_finance_stochasticdiscountfactor;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_finance_stochasticdiscountfactor_free(wotan_finance_stochasticdiscountfactor *h);
+
+WOTAN_API wotan_finance_sdf_model wotan_finance_stochasticdiscountfactor_get_model_type(wotan_finance_stochasticdiscountfactor *h);
+
+/* Realized SDF values across states */
+WOTAN_API const double *wotan_finance_stochasticdiscountfactor_get_values(wotan_finance_stochasticdiscountfactor *h, int64_t *out_len);
+
+/* Model parameters [a, b, c, ...] */
+WOTAN_API const double *wotan_finance_stochasticdiscountfactor_get_parameters(wotan_finance_stochasticdiscountfactor *h, int64_t *out_len);
+
+/* γ parameter */
+WOTAN_API double wotan_finance_stochasticdiscountfactor_get_risk_aversion(wotan_finance_stochasticdiscountfactor *h);
+
+/* β parameter */
+WOTAN_API double wotan_finance_stochasticdiscountfactor_get_discount_factor(wotan_finance_stochasticdiscountfactor *h);
+
+WOTAN_API double wotan_finance_stochasticdiscountfactor_get_mean(wotan_finance_stochasticdiscountfactor *h);
+
+WOTAN_API double wotan_finance_stochasticdiscountfactor_get_variance(wotan_finance_stochasticdiscountfactor *h);
+
+/* A handle: read it with the wotan_finance_payoffdistribution_get_... functions, free it with wotan_finance_payoffdistribution_free. */
+typedef struct wotan_finance_payoffdistribution wotan_finance_payoffdistribution;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_finance_payoffdistribution_free(wotan_finance_payoffdistribution *h);
+
+/* Payoff values in each state */
+WOTAN_API const double *wotan_finance_payoffdistribution_get_payoffs(wotan_finance_payoffdistribution *h, int64_t *out_len);
+
+/* State probabilities (risk-neutral or physical) */
+WOTAN_API const double *wotan_finance_payoffdistribution_get_probabilities(wotan_finance_payoffdistribution *h, int64_t *out_len);
+
+WOTAN_API int64_t wotan_finance_payoffdistribution_get_n_states(wotan_finance_payoffdistribution *h);
+
+WOTAN_API double wotan_finance_payoffdistribution_get_mean(wotan_finance_payoffdistribution *h);
+
+WOTAN_API double wotan_finance_payoffdistribution_get_variance(wotan_finance_payoffdistribution *h);
+
+WOTAN_API double wotan_finance_payoffdistribution_get_skewness(wotan_finance_payoffdistribution *h);
+
+WOTAN_API double wotan_finance_payoffdistribution_get_kurtosis(wotan_finance_payoffdistribution *h);
+
+WOTAN_API double wotan_finance_payoffdistribution_get_min_payoff(wotan_finance_payoffdistribution *h);
+
+WOTAN_API double wotan_finance_payoffdistribution_get_max_payoff(wotan_finance_payoffdistribution *h);
+
+/*
+ * On a uniform grid of states: q(s) = E[M | R = s] f(s), the state-price
+ * density (∫ q ds = E[M]), and f(s), the physical density of the states.
+ * Free with free_state_price_density.
+ * A handle: read it with the wotan_finance_statepricedensity_get_... functions, free it with wotan_finance_statepricedensity_free.
+ */
+typedef struct wotan_finance_statepricedensity wotan_finance_statepricedensity;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_finance_statepricedensity_free(wotan_finance_statepricedensity *h);
+
+/* State values (e.g., market returns) */
+WOTAN_API const double *wotan_finance_statepricedensity_get_states(wotan_finance_statepricedensity *h, int64_t *out_len);
+
+/* State price densities (Arrow-Debreu prices per unit of state) */
+WOTAN_API const double *wotan_finance_statepricedensity_get_densities(wotan_finance_statepricedensity *h, int64_t *out_len);
+
+WOTAN_API int64_t wotan_finance_statepricedensity_get_n_points(wotan_finance_statepricedensity *h);
+
+/* Physical density of the states (nil: unknown) */
+WOTAN_API const double *wotan_finance_statepricedensity_get_physical(wotan_finance_statepricedensity *h, int64_t *out_len);
+
+/* A handle: read it with the wotan_finance_pdpmresult_get_... functions, free it with wotan_finance_pdpmresult_free. */
+typedef struct wotan_finance_pdpmresult wotan_finance_pdpmresult;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_finance_pdpmresult_free(wotan_finance_pdpmresult *h);
+
+/* Fair price of the payoff */
+WOTAN_API double wotan_finance_pdpmresult_get_price(wotan_finance_pdpmresult *h);
+
+/* E[payoff] */
+WOTAN_API double wotan_finance_pdpmresult_get_expected_payoff(wotan_finance_pdpmresult *h);
+
+/* Price - Expected payoff */
+WOTAN_API double wotan_finance_pdpmresult_get_risk_premium(wotan_finance_pdpmresult *h);
+
+/* Arrow-Debreu state prices */
+WOTAN_API const double *wotan_finance_pdpmresult_get_state_prices(wotan_finance_pdpmresult *h, int64_t *out_len);
+
+/* Corr(payoff, SDF) */
+WOTAN_API double wotan_finance_pdpmresult_get_correlation_with_sdf(wotan_finance_pdpmresult *h);
+
+/* Risk-adjusted value */
+WOTAN_API double wotan_finance_pdpmresult_get_certainty_equivalent(wotan_finance_pdpmresult *h);
+
+/*
+ * option_types holds the literals "call" and "put", not allocated strings
+ * A handle: read it with the wotan_finance_optionchain_get_... functions, free it with wotan_finance_optionchain_free.
+ */
+typedef struct wotan_finance_optionchain wotan_finance_optionchain;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_finance_optionchain_free(wotan_finance_optionchain *h);
+
+WOTAN_API const double *wotan_finance_optionchain_get_strikes(wotan_finance_optionchain *h, int64_t *out_len);
+
+/* Time to expiry in years */
+WOTAN_API const double *wotan_finance_optionchain_get_expiries(wotan_finance_optionchain *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_finance_optionchain_get_implied_vols(wotan_finance_optionchain *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_finance_optionchain_get_market_prices(wotan_finance_optionchain *h, int64_t *out_len);
+
+/* The number of elements of option_types. */
+WOTAN_API int64_t wotan_finance_optionchain_count_option_types(wotan_finance_optionchain *h);
+
+/* "call" or "put" */
+WOTAN_API int64_t wotan_finance_optionchain_get_option_types(
+    wotan_finance_optionchain *h,
+    int64_t i,
+    char *out_buf,
+    int64_t buf_len);
+
+WOTAN_API int64_t wotan_finance_optionchain_get_n_options(wotan_finance_optionchain *h);
+
+/*
+ * Sobol' sequence (Joe-Kuo direction numbers, 32 bits, Gray-code order as
+ * scipy.stats.qmc.Sobol(scramble=False, bits=32)); point n is the XOR of the
+ * direction integers selected by the Gray code of n, scaled by 2^-32. An
+ * optional random digital shift (XOR with a random integer per dimension)
+ * randomizes the sequence for error estimates across independent shifts.
+ * A handle: read it with the wotan_finance_sobolsequence_get_... functions, free it with wotan_finance_sobolsequence_free.
+ */
+typedef struct wotan_finance_sobolsequence wotan_finance_sobolsequence;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_finance_sobolsequence_free(wotan_finance_sobolsequence *h);
+
+WOTAN_API int64_t wotan_finance_sobolsequence_get_dims(wotan_finance_sobolsequence *h);
+
+/* A handle: read it with the wotan_finance_brownianbridge_get_... functions, free it with wotan_finance_brownianbridge_free. */
+typedef struct wotan_finance_brownianbridge wotan_finance_brownianbridge;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_finance_brownianbridge_free(wotan_finance_brownianbridge *h);
+
+WOTAN_API int64_t wotan_finance_brownianbridge_get_size(wotan_finance_brownianbridge *h);
+
+WOTAN_API const int64_t *wotan_finance_brownianbridge_get_bridge_index(wotan_finance_brownianbridge *h, int64_t *out_len);
+
+WOTAN_API const int64_t *wotan_finance_brownianbridge_get_left_index(wotan_finance_brownianbridge *h, int64_t *out_len);
+
+WOTAN_API const int64_t *wotan_finance_brownianbridge_get_right_index(wotan_finance_brownianbridge *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_finance_brownianbridge_get_left_weight(wotan_finance_brownianbridge *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_finance_brownianbridge_get_right_weight(wotan_finance_brownianbridge *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_finance_brownianbridge_get_std_dev(wotan_finance_brownianbridge *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_finance_brownianbridge_get_sqrt_dt(wotan_finance_brownianbridge *h, int64_t *out_len);
+
+/* A handle: read it with the wotan_finance_garch_evt_result_get_... functions, free it with wotan_finance_garch_evt_result_free. */
+typedef struct wotan_finance_garch_evt_result wotan_finance_garch_evt_result;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_finance_garch_evt_result_free(wotan_finance_garch_evt_result *h);
+
+WOTAN_API double wotan_finance_garch_evt_result_get_garch_omega(wotan_finance_garch_evt_result *h);
+
+WOTAN_API double wotan_finance_garch_evt_result_get_garch_alpha(wotan_finance_garch_evt_result *h);
+
+WOTAN_API double wotan_finance_garch_evt_result_get_garch_beta(wotan_finance_garch_evt_result *h);
+
+WOTAN_API double wotan_finance_garch_evt_result_get_evt_xi(wotan_finance_garch_evt_result *h);
+
+WOTAN_API double wotan_finance_garch_evt_result_get_evt_beta(wotan_finance_garch_evt_result *h);
+
+WOTAN_API double wotan_finance_garch_evt_result_get_evt_threshold(wotan_finance_garch_evt_result *h);
+
+WOTAN_API int64_t wotan_finance_garch_evt_result_get_n_exceedances(wotan_finance_garch_evt_result *h);
+
+WOTAN_API double wotan_finance_garch_evt_result_get_q_95(wotan_finance_garch_evt_result *h);
+
+WOTAN_API double wotan_finance_garch_evt_result_get_q_99(wotan_finance_garch_evt_result *h);
+
+WOTAN_API double wotan_finance_garch_evt_result_get_es_q_95(wotan_finance_garch_evt_result *h);
+
+WOTAN_API double wotan_finance_garch_evt_result_get_es_q_99(wotan_finance_garch_evt_result *h);
+
+WOTAN_API const double *wotan_finance_garch_evt_result_get_var_95_series(wotan_finance_garch_evt_result *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_finance_garch_evt_result_get_var_99_series(wotan_finance_garch_evt_result *h, int64_t *out_len);
+
+WOTAN_API wotan_status wotan_finance_garch_evt_result_get_backtest_95(
+    wotan_finance_garch_evt_result *h,
+    wotan_finance_var_backtestresult *out);
+
+WOTAN_API wotan_status wotan_finance_garch_evt_result_get_backtest_99(
+    wotan_finance_garch_evt_result *h,
+    wotan_finance_var_backtestresult *out);
+
+WOTAN_API int64_t wotan_finance_garch_evt_result_get_backtest_start(wotan_finance_garch_evt_result *h);
+
+/*
+ * Swap on real dates; times are ACT/365F from the curves' reference_date
+ * A handle: read it with the wotan_finance_datedswap_get_... functions, free it with wotan_finance_datedswap_free.
+ */
+typedef struct wotan_finance_datedswap wotan_finance_datedswap;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_finance_datedswap_free(wotan_finance_datedswap *h);
+
+WOTAN_API double wotan_finance_datedswap_get_notional(wotan_finance_datedswap *h);
+
+/* Payer = pay fixed */
+WOTAN_API wotan_finance_swapdirection wotan_finance_datedswap_get_direction(wotan_finance_datedswap *h);
+
+WOTAN_API double wotan_finance_datedswap_get_fixed_rate(wotan_finance_datedswap *h);
+
+WOTAN_API double wotan_finance_datedswap_get_float_spread(wotan_finance_datedswap *h);
+
+/* Borrowed: valid while h lives; do not free it. */
+WOTAN_API struct wotan_finance_schedule *wotan_finance_datedswap_get_fixed_schedule(wotan_finance_datedswap *h);
+
+/* Borrowed: valid while h lives; do not free it. */
+WOTAN_API struct wotan_finance_schedule *wotan_finance_datedswap_get_float_schedule(wotan_finance_datedswap *h);
+
+/*
+ * Market discount curve P(0, t). user_data is passed through unchanged, so a
+ * curve can be given without a global (see discount_fn_yield_curve).
+ *
+ * The C form of finance.Discount_Fn. It may be called from several threads at once when the procedure runs in parallel.
+ */
+typedef double (*wotan_finance_discount_fn)(double t, void *user_data);
+
+/*
+ * Price of a European option of strike K at the swap's maturity (any model:
+ * Black-Scholes on a smile, Heston COS, ...)
+ *
+ * The C form of finance.OptionPriceFn. It may be called from several threads at once when the procedure runs in parallel.
+ */
+typedef double (*wotan_finance_optionpricefn)(double K, wotan_finance_optiontype opt, void *data);
+
+/* Wraps finance.calibrate_hull_white. */
+WOTAN_API wotan_status wotan_finance_calibrate_hull_white(
+    const double *market_prices,
+    int64_t market_prices_len,
+    const double *T_start,
+    int64_t T_start_len,
+    const double *T_end,
+    int64_t T_end_len,
+    const double *F,
+    int64_t F_len,
+    const double *K,
+    int64_t K_len,
+    const double *P,
+    int64_t P_len,
+    int64_t n_caplets,
+    wotan_finance_hw_calibrationresult *out_result);
+
+/* Wraps finance.calibrate_hull_white_2f. */
+WOTAN_API wotan_status wotan_finance_calibrate_hull_white_2f(
+    const double *market_prices,
+    int64_t market_prices_len,
+    const double *T_start,
+    int64_t T_start_len,
+    const double *T_end,
+    int64_t T_end_len,
+    const double *F,
+    int64_t F_len,
+    const double *K,
+    int64_t K_len,
+    const double *P,
+    int64_t P_len,
+    int64_t n_caplets,
+    wotan_finance_hw2_calibrationresult *out_result);
+
+/*
+ * ============================================================================
+ * CRR Binomial Tree for American Options
+ * ============================================================================
+ * u = e^{σ√Δt}, d = 1/u, p = (e^{(r−q)Δt} − d)/(u − d). The node prices of
+ * every level lie on the lattice S·u^k, k = −n..n, so the exercise values are
+ * computed once; backward induction works in place on one level (O(n) memory).
+ * Delta, gamma and theta come from the nodes of levels 1 and 2 (Hull).
+ *
+ * Wraps finance.american_option_binomial. Defaults in Odin: n_steps = 1000.
+ */
+WOTAN_API wotan_status wotan_finance_american_option_binomial(
+    double S,
+    double K,
+    double T,
+    double r,
+    double sigma,
+    double q,
+    wotan_finance_optiontype opt,
+    int64_t n_steps,
+    wotan_finance_americanoptionresult *out_result);
+
+/* Wraps finance.american_call_binomial. Defaults in Odin: q = 0.0, n_steps = 1000. */
+WOTAN_API wotan_status wotan_finance_american_call_binomial(
+    double S,
+    double K,
+    double T,
+    double r,
+    double sigma,
+    double q,
+    int64_t n_steps,
+    wotan_finance_americanoptionresult *out_result);
+
+/* Wraps finance.american_put_binomial. Defaults in Odin: q = 0.0, n_steps = 1000. */
+WOTAN_API wotan_status wotan_finance_american_put_binomial(
+    double S,
+    double K,
+    double T,
+    double r,
+    double sigma,
+    double q,
+    int64_t n_steps,
+    wotan_finance_americanoptionresult *out_result);
+
+/*
+ * ============================================================================
+ * TRINOMIAL TREE FOR AMERICAN OPTIONS
+ * ============================================================================
+ * Log-price steps of Δx = σ√(3Δt) with probabilities matching the mean νΔt and
+ * second moment σ²Δt + ν²Δt² of a step (ν = r − q − σ²/2):
+ *   p_u = ½(b + a), p_d = ½(b − a), p_m = 1 − b,
+ *   a = νΔt/Δx, b = (σ²Δt + ν²Δt²)/Δx²  (≈ 1/3, so p_m ≈ 2/3)
+ * Node j of a level has price S·e^{jΔx}; two rolling levels (O(n) memory).
+ * Gamma uses the non-uniform spacing of S·e^{−Δx}, S, S·e^{Δx}.
+ *
+ * Wraps finance.american_option_trinomial. Defaults in Odin: n_steps = 1000.
+ */
+WOTAN_API wotan_status wotan_finance_american_option_trinomial(
+    double S,
+    double K,
+    double T,
+    double r,
+    double sigma,
+    double q,
+    wotan_finance_optiontype opt,
+    int64_t n_steps,
+    wotan_finance_americanoptionresult *out_result);
+
+/* Wraps finance.american_call_trinomial. Defaults in Odin: q = 0.0, n_steps = 1000. */
+WOTAN_API wotan_status wotan_finance_american_call_trinomial(
+    double S,
+    double K,
+    double T,
+    double r,
+    double sigma,
+    double q,
+    int64_t n_steps,
+    wotan_finance_americanoptionresult *out_result);
+
+/* Wraps finance.american_put_trinomial. Defaults in Odin: q = 0.0, n_steps = 1000. */
+WOTAN_API wotan_status wotan_finance_american_put_trinomial(
+    double S,
+    double K,
+    double T,
+    double r,
+    double sigma,
+    double q,
+    int64_t n_steps,
+    wotan_finance_americanoptionresult *out_result);
+
+/*
+ * European option by Crank-Nicolson (with Rannacher start-up)
+ *
+ * Wraps finance.crank_nicolson_european. Defaults in Odin: n_space = 200, n_time = 200, q = 0.0.
+ */
+WOTAN_API wotan_status wotan_finance_crank_nicolson_european(
+    double S,
+    double K,
+    double T,
+    double r,
+    double sigma,
+    wotan_finance_optiontype opt,
+    int64_t n_space,
+    int64_t n_time,
+    double q,
+    wotan_finance_finitedifferenceresult *out_result);
+
+/*
+ * ============================================================================
+ * Convenience Wrappers
+ * ============================================================================
+ *
+ * Wraps finance.crank_nicolson_call. Defaults in Odin: n_space = 200, n_time = 200, q = 0.0.
+ */
+WOTAN_API wotan_status wotan_finance_crank_nicolson_call(
+    double S,
+    double K,
+    double T,
+    double r,
+    double sigma,
+    int64_t n_space,
+    int64_t n_time,
+    double q,
+    wotan_finance_finitedifferenceresult *out_result);
+
+/* Wraps finance.crank_nicolson_put. Defaults in Odin: n_space = 200, n_time = 200, q = 0.0. */
+WOTAN_API wotan_status wotan_finance_crank_nicolson_put(
+    double S,
+    double K,
+    double T,
+    double r,
+    double sigma,
+    int64_t n_space,
+    int64_t n_time,
+    double q,
+    wotan_finance_finitedifferenceresult *out_result);
+
+/*
+ * American option by Crank-Nicolson with Rannacher start-up and the
+ * Brennan-Schwartz early-exercise projection
+ *
+ * Wraps finance.finite_difference_american. Defaults in Odin: n_space = 200, n_time = 200, q = 0.0.
+ */
+WOTAN_API wotan_status wotan_finance_finite_difference_american(
+    double S,
+    double K,
+    double T,
+    double r,
+    double sigma,
+    wotan_finance_optiontype opt,
+    int64_t n_space,
+    int64_t n_time,
+    double q,
+    wotan_finance_finitedifferenceresult *out_result);
+
+/*
+ * Convenience Wrappers
+ *
+ * Wraps finance.fd_american_call. Defaults in Odin: n_space = 200, n_time = 200, q = 0.0.
+ */
+WOTAN_API wotan_status wotan_finance_fd_american_call(
+    double S,
+    double K,
+    double T,
+    double r,
+    double sigma,
+    int64_t n_space,
+    int64_t n_time,
+    double q,
+    wotan_finance_finitedifferenceresult *out_result);
+
+/* Wraps finance.fd_american_put. Defaults in Odin: n_space = 200, n_time = 200, q = 0.0. */
+WOTAN_API wotan_status wotan_finance_fd_american_put(
+    double S,
+    double K,
+    double T,
+    double r,
+    double sigma,
+    int64_t n_space,
+    int64_t n_time,
+    double q,
+    wotan_finance_finitedifferenceresult *out_result);
+
+/*
+ * ============================================================================
+ * LSM: American Vanilla Option
+ * ============================================================================
+ *
+ * Wraps finance.lsm_american_vanilla. Defaults in Odin: n_paths = 10000, n_steps = 50, n_exercise_dates = 10, poly_degree = 3, q = 0.0.
+ */
+WOTAN_API wotan_status wotan_finance_lsm_american_vanilla(
+    double S_0,
+    double K,
+    double T,
+    double r,
+    double sigma,
+    wotan_finance_optiontype opt,
+    int64_t n_paths,
+    int64_t n_steps,
+    int64_t n_exercise_dates,
+    int64_t poly_degree,
+    double q,
+    wotan_finance_lsm_result *out_result);
+
+/*
+ * Convenience wrappers
+ *
+ * Wraps finance.lsm_american_call. Defaults in Odin: n_paths = 10000, n_steps = 50, n_exercise_dates = 10, poly_degree = 3, q = 0.0.
+ */
+WOTAN_API wotan_status wotan_finance_lsm_american_call(
+    double S_0,
+    double K,
+    double T,
+    double r,
+    double sigma,
+    int64_t n_paths,
+    int64_t n_steps,
+    int64_t n_exercise_dates,
+    int64_t poly_degree,
+    double q,
+    wotan_finance_lsm_result *out_result);
+
+/* Wraps finance.lsm_american_put. Defaults in Odin: n_paths = 10000, n_steps = 50, n_exercise_dates = 10, poly_degree = 3, q = 0.0. */
+WOTAN_API wotan_status wotan_finance_lsm_american_put(
+    double S_0,
+    double K,
+    double T,
+    double r,
+    double sigma,
+    int64_t n_paths,
+    int64_t n_steps,
+    int64_t n_exercise_dates,
+    int64_t poly_degree,
+    double q,
+    wotan_finance_lsm_result *out_result);
+
+/*
+ * ============================================================================
+ * LONGSTAFF-SCHWARTZ: AMERICAN ASIAN CALL OPTION
+ * ============================================================================
+ * Exercise pays the running arithmetic average (S_0 included) minus K.
+ *
+ * Wraps finance.lsm_american_asian_call. Defaults in Odin: n_paths = 10000, n_steps = 50, n_exercise_dates = 10, poly_degree = 3, q = 0.0.
+ */
+WOTAN_API wotan_status wotan_finance_lsm_american_asian_call(
+    double S_0,
+    double K,
+    double T,
+    double r,
+    double sigma,
+    int64_t n_paths,
+    int64_t n_steps,
+    int64_t n_exercise_dates,
+    int64_t poly_degree,
+    double q,
+    wotan_finance_lsm_result *out_result);
+
+/* Wraps finance.lsm_american_vanilla_reduced. Defaults in Odin: n_paths = 10000, n_steps = 50, n_exercise_dates = 10, poly_degree = 3, q = 0.0. */
+WOTAN_API wotan_status wotan_finance_lsm_american_vanilla_reduced(
+    double S_0,
+    double K,
+    double T,
+    double r,
+    double sigma,
+    wotan_finance_optiontype opt,
+    int64_t n_paths,
+    int64_t n_steps,
+    int64_t n_exercise_dates,
+    int64_t poly_degree,
+    double q,
+    wotan_finance_vr_lsm_result *out_result);
+
+/*
+ * Euler decomposition of portfolio volatility; MCTR and CTR are 0 when the
+ * portfolio variance is 0
+ *
+ * Wraps finance.risk_decomposition. cov: cov_rows x cov_cols values, row-major.
+ */
+WOTAN_API wotan_status wotan_finance_risk_decomposition(
+    const double *weights,
+    int64_t weights_len,
+    const double *cov,
+    int64_t cov_rows,
+    int64_t cov_cols,
+    wotan_finance_riskdecomp **out_result);
+
+/* Wraps finance.rolling_corr_matrix. */
+WOTAN_API wotan_status wotan_finance_rolling_corr_matrix(
+    wotan_core_dataframe *df,
+    const char * const *cols,
+    int64_t cols_len,
+    int64_t window,
+    int64_t min_periods,
+    wotan_core_dataframe **out_result);
+
+/* Wraps finance.rolling_cov_matrix. */
+WOTAN_API wotan_status wotan_finance_rolling_cov_matrix(
+    wotan_core_dataframe *df,
+    const char * const *cols,
+    int64_t cols_len,
+    int64_t window,
+    int64_t min_periods,
+    wotan_core_dataframe **out_result);
+
+/* Wraps finance.ewm_cov_matrix. */
+WOTAN_API wotan_status wotan_finance_ewm_cov_matrix(
+    wotan_core_dataframe *df,
+    const char * const *cols,
+    int64_t cols_len,
+    double alpha,
+    int64_t min_periods,
+    int32_t bias,
+    int32_t adjust,
+    wotan_core_dataframe **out_result);
+
+/*
+ * Price columns rebased to 100 at their first positive value; a null repeats the
+ * previous point. Columns without a positive price are skipped
+ *
+ * Wraps finance.plot_cumulative_returns.
+ */
+WOTAN_API wotan_status wotan_finance_plot_cumulative_returns(
+    wotan_core_dataframe *df,
+    const char * const *cols,
+    int64_t cols_len,
+    const char *path,
+    int32_t *out_result);
+
+/*
+ * Drawdown (%) of a price column from its running peak; a null or non-positive
+ * price repeats the previous point
+ *
+ * Wraps finance.plot_drawdown.
+ */
+WOTAN_API wotan_status wotan_finance_plot_drawdown(
+    wotan_core_dataframe *df,
+    const char *col,
+    const char *path,
+    int32_t *out_result);
+
+/*
+ * plot_risk_decomposition creates a bar chart of Component Contribution to Risk (CTR).
+ *
+ * Wraps finance.plot_risk_decomposition.
+ */
+WOTAN_API wotan_status wotan_finance_plot_risk_decomposition(
+    wotan_finance_riskdecomp *decomp,
+    const char * const *asset_names,
+    int64_t asset_names_len,
+    const char *path,
+    int32_t *out_result);
+
+/* Wraps finance.portfolio_init. */
+WOTAN_API wotan_status wotan_finance_portfolio_init(double capital, wotan_finance_portfolio **out_result);
+
+/*
+ * Risk aversion implied by the market: δ = (E[R_m] − r_f) / σ_m²
+ *
+ * Wraps finance.bl_market_risk_aversion. Defaults in Odin: risk_free = 0.0.
+ */
+WOTAN_API wotan_status wotan_finance_bl_market_risk_aversion(
+    double market_return,
+    double market_variance,
+    double risk_free,
+    double *out_result);
+
+/*
+ * Equilibrium excess returns Π = δ Σ w_mkt
+ *
+ * Wraps finance.bl_implied_returns. cov: cov_rows x cov_cols values, row-major.
+ */
+WOTAN_API wotan_status wotan_finance_bl_implied_returns(
+    const double *cov,
+    int64_t cov_rows,
+    int64_t cov_cols,
+    const double *market_weights,
+    int64_t market_weights_len,
+    double risk_aversion,
+    wotan_array_f64 **out_result);
+
+/*
+ * Posterior returns and covariance. `omega` (k × k) takes precedence, then
+ * `confidences` (Idzorek), else He-Litterman's default.
+ *
+ * Wraps finance.black_litterman. Defaults in Odin: tau = 0.05, omega = nil. cov: cov_rows x cov_cols values, row-major; P: P_rows x P_cols values, row-major; omega: omega_rows x omega_cols values, row-major.
+ */
+WOTAN_API wotan_status wotan_finance_black_litterman(
+    const double *cov,
+    int64_t cov_rows,
+    int64_t cov_cols,
+    const double *prior,
+    int64_t prior_len,
+    const double *P,
+    int64_t P_rows,
+    int64_t P_cols,
+    const double *Q,
+    int64_t Q_len,
+    double tau,
+    const double *omega,
+    int64_t omega_rows,
+    int64_t omega_cols,
+    const double *confidences,
+    int64_t confidences_len,
+    wotan_finance_blacklittermanresult **out_result);
+
+/*
+ * Unconstrained mean-variance weights w = (δ Σ)⁻¹ μ (not normalized; with the
+ * posterior these are He-Litterman's (w_mkt + Pᵀ Λ)/(1 + τ))
+ *
+ * Wraps finance.bl_optimal_weights. cov: cov_rows x cov_cols values, row-major.
+ */
+WOTAN_API wotan_status wotan_finance_bl_optimal_weights(
+    const double *cov,
+    int64_t cov_rows,
+    int64_t cov_cols,
+    const double *mu,
+    int64_t mu_len,
+    double risk_aversion,
+    wotan_array_f64 **out_result);
+
+/*
+ * Coupon dates (years from today), generated backwards from maturity: when the
+ * maturity is not a whole number of periods the first period is a short stub.
+ *
+ * Wraps finance.get_coupon_dates.
+ */
+WOTAN_API wotan_status wotan_finance_get_coupon_dates(
+    double bond_face_value,
+    double bond_coupon_rate,
+    double bond_maturity,
+    double bond_issue_date,
+    double bond_settlement_date,
+    wotan_finance_bondtype bond_bond_type,
+    wotan_finance_couponfrequency bond_coupon_frequency,
+    wotan_finance_daycountconvention bond_day_count,
+    wotan_array_f64 **out_result);
+
+/*
+ * Coupon of the current period × elapsed fraction of the period; zero before
+ * issue, on a coupon date and after maturity.
+ *
+ * Wraps finance.calculate_accrued_interest.
+ */
+WOTAN_API wotan_status wotan_finance_calculate_accrued_interest(
+    double bond_face_value,
+    double bond_coupon_rate,
+    double bond_maturity,
+    double bond_issue_date,
+    double bond_settlement_date,
+    wotan_finance_bondtype bond_bond_type,
+    wotan_finance_couponfrequency bond_coupon_frequency,
+    wotan_finance_daycountconvention bond_day_count,
+    double *out_result);
+
+/* Wraps finance.price_bond_from_yield_curve. */
+WOTAN_API wotan_status wotan_finance_price_bond_from_yield_curve(
+    double bond_face_value,
+    double bond_coupon_rate,
+    double bond_maturity,
+    double bond_issue_date,
+    double bond_settlement_date,
+    wotan_finance_bondtype bond_bond_type,
+    wotan_finance_couponfrequency bond_coupon_frequency,
+    wotan_finance_daycountconvention bond_day_count,
+    wotan_finance_yieldcurve *curve,
+    wotan_finance_bondpriceresult *out_result);
+
+/*
+ * Yield y with P(y) = clean_price + accrued interest. Safeguarded Newton on a
+ * bracket (P is decreasing for y > −f); NaN when no flows remain or the dirty
+ * price is not positive.
+ *
+ * Wraps finance.solve_ytm.
+ */
+WOTAN_API wotan_status wotan_finance_solve_ytm(
+    double bond_face_value,
+    double bond_coupon_rate,
+    double bond_maturity,
+    double bond_issue_date,
+    double bond_settlement_date,
+    wotan_finance_bondtype bond_bond_type,
+    wotan_finance_couponfrequency bond_coupon_frequency,
+    wotan_finance_daycountconvention bond_day_count,
+    double clean_price,
+    double *out_result);
+
+/*
+ * Modified duration −P'(y)/P and convexity P''(y)/P of the dirty price at
+ * settlement, at the yield `ytm` (compounded at the coupon frequency).
+ *
+ * Wraps finance.calculate_duration_convexity.
+ */
+WOTAN_API wotan_status wotan_finance_calculate_duration_convexity(
+    double bond_face_value,
+    double bond_coupon_rate,
+    double bond_maturity,
+    double bond_issue_date,
+    double bond_settlement_date,
+    wotan_finance_bondtype bond_bond_type,
+    wotan_finance_couponfrequency bond_coupon_frequency,
+    wotan_finance_daycountconvention bond_day_count,
+    double ytm,
+    double *out_modified_duration,
+    double *out_convexity);
+
+/* Wraps finance.create_fixed_bond. Defaults in Odin: coupon_frequency = WOTAN_FINANCE_COUPONFREQUENCY_SEMIANNUAL, day_count = WOTAN_FINANCE_DAYCOUNTCONVENTION_ACT_ACT. */
+WOTAN_API wotan_status wotan_finance_create_fixed_bond(
+    double face_value,
+    double coupon_rate,
+    double maturity,
+    wotan_finance_couponfrequency coupon_frequency,
+    wotan_finance_daycountconvention day_count,
+    wotan_finance_bond *out_result);
+
+/* Wraps finance.create_zero_coupon_bond. */
+WOTAN_API wotan_status wotan_finance_create_zero_coupon_bond(double face_value, double maturity, wotan_finance_bond *out_result);
+
+/*
+ * Generalized Barrier Option (Supports Call/Put and Up/Down): knocked out when
+ * S_i ≥ barrier (up) or S_i ≤ barrier (down) on the grid
+ *
+ * Wraps finance.heston_mc_barrier_option.
+ */
+WOTAN_API wotan_status wotan_finance_heston_mc_barrier_option(
+    double S_0,
+    double K,
+    double T,
+    double r,
+    double barrier,
+    int32_t is_up,
+    wotan_finance_optiontype opt,
+    double params_v0,
+    double params_kappa,
+    double params_theta,
+    double params_sigma,
+    double params_rho,
+    int64_t n_paths,
+    int64_t n_steps,
+    double *out_price,
+    double *out_delta,
+    double *out_vega);
+
+/*
+ * Up-and-out call (heston_mc_barrier_option with is_up = true, .Call)
+ *
+ * Wraps finance.heston_mc_barrier_call.
+ */
+WOTAN_API wotan_status wotan_finance_heston_mc_barrier_call(
+    double S_0,
+    double K,
+    double T,
+    double r,
+    double barrier,
+    double params_v0,
+    double params_kappa,
+    double params_theta,
+    double params_sigma,
+    double params_rho,
+    int64_t n_paths,
+    int64_t n_steps,
+    double *out_price,
+    double *out_delta,
+    double *out_vega);
+
+/*
+ * Arithmetic-average Asian option on mean(S_1..S_n)
+ *
+ * Wraps finance.heston_mc_asian_option.
+ */
+WOTAN_API wotan_status wotan_finance_heston_mc_asian_option(
+    double S_0,
+    double K,
+    double T,
+    double r,
+    wotan_finance_optiontype opt,
+    double params_v0,
+    double params_kappa,
+    double params_theta,
+    double params_sigma,
+    double params_rho,
+    int64_t n_paths,
+    int64_t n_steps,
+    double *out_price,
+    double *out_delta,
+    double *out_vega);
+
+/* Wraps finance.heston_mc_asian_call. */
+WOTAN_API wotan_status wotan_finance_heston_mc_asian_call(
+    double S_0,
+    double K,
+    double T,
+    double r,
+    double params_v0,
+    double params_kappa,
+    double params_theta,
+    double params_sigma,
+    double params_rho,
+    int64_t n_paths,
+    int64_t n_steps,
+    double *out_price,
+    double *out_delta,
+    double *out_vega);
+
+/*
+ * Fixed-strike lookback: call pays max(max S − K, 0), put max(K − min S, 0)
+ *
+ * Wraps finance.heston_mc_lookback_option.
+ */
+WOTAN_API wotan_status wotan_finance_heston_mc_lookback_option(
+    double S_0,
+    double K,
+    double T,
+    double r,
+    wotan_finance_optiontype opt,
+    double params_v0,
+    double params_kappa,
+    double params_theta,
+    double params_sigma,
+    double params_rho,
+    int64_t n_paths,
+    int64_t n_steps,
+    double *out_price,
+    double *out_delta,
+    double *out_vega);
+
+/* Wraps finance.heston_mc_lookback_call. */
+WOTAN_API wotan_status wotan_finance_heston_mc_lookback_call(
+    double S_0,
+    double K,
+    double T,
+    double r,
+    double params_v0,
+    double params_kappa,
+    double params_theta,
+    double params_sigma,
+    double params_rho,
+    int64_t n_paths,
+    int64_t n_steps,
+    double *out_price,
+    double *out_delta,
+    double *out_vega);
+
+/*
+ * European basket on the terminal prices: pays max(±(w1·S1_T + w2·S2_T − K), 0).
+ * corr_12 is the correlation of the two stocks' Brownian motions; each variance
+ * is driven by its own shock, correlated with its stock only. The stock shocks
+ * are correlated with ρ* = corr_12 / (√(1−ρ1²)·√(1−ρ2²)), clamped to [−1, 1]
+ * when the requested correlation is not attainable.
+ * (monte_carlo_basket_option in european_options.odin is an Asian basket on
+ * the average prices.)
+ *
+ * Wraps finance.heston_mc_basket_option.
+ */
+WOTAN_API wotan_status wotan_finance_heston_mc_basket_option(
+    double S1_0,
+    double S2_0,
+    double K,
+    double T,
+    double r,
+    double w1,
+    double w2,
+    wotan_finance_optiontype opt,
+    double params1_v0,
+    double params1_kappa,
+    double params1_theta,
+    double params1_sigma,
+    double params1_rho,
+    double params2_v0,
+    double params2_kappa,
+    double params2_theta,
+    double params2_sigma,
+    double params2_rho,
+    double corr_12,
+    int64_t n_paths,
+    int64_t n_steps,
+    double *out_price,
+    double *out_delta1,
+    double *out_delta2,
+    double *out_vega1,
+    double *out_vega2);
+
+/* Wraps finance.heston_mc_basket_call. */
+WOTAN_API wotan_status wotan_finance_heston_mc_basket_call(
+    double S1_0,
+    double S2_0,
+    double K,
+    double T,
+    double r,
+    double w1,
+    double w2,
+    double params1_v0,
+    double params1_kappa,
+    double params1_theta,
+    double params1_sigma,
+    double params1_rho,
+    double params2_v0,
+    double params2_kappa,
+    double params2_theta,
+    double params2_sigma,
+    double params2_rho,
+    double corr_12,
+    int64_t n_paths,
+    int64_t n_steps,
+    double *out_price,
+    double *out_delta1,
+    double *out_delta2,
+    double *out_vega1,
+    double *out_vega2);
+
+/*
+ * Barrier option (call/put, up/down) under Merton jump diffusion
+ *
+ * Wraps finance.mjd_mc_barrier_option.
+ */
+WOTAN_API wotan_status wotan_finance_mjd_mc_barrier_option(
+    double S_0,
+    double K,
+    double T,
+    double r,
+    double barrier,
+    int32_t is_up,
+    wotan_finance_optiontype opt,
+    double params_sigma,
+    double params_lambda,
+    double params_mu_j,
+    double params_sigma_j,
+    int64_t n_paths,
+    int64_t n_steps,
+    double *out_price,
+    double *out_delta,
+    double *out_vega);
+
+/*
+ * Arithmetic-average Asian option under Merton jump diffusion
+ *
+ * Wraps finance.mjd_mc_asian_option.
+ */
+WOTAN_API wotan_status wotan_finance_mjd_mc_asian_option(
+    double S_0,
+    double K,
+    double T,
+    double r,
+    wotan_finance_optiontype opt,
+    double params_sigma,
+    double params_lambda,
+    double params_mu_j,
+    double params_sigma_j,
+    int64_t n_paths,
+    int64_t n_steps,
+    double *out_price,
+    double *out_delta,
+    double *out_vega);
+
+/*
+ * Helper: Bilinear interpolation for Local Volatility
+ *
+ * Wraps finance.get_local_vol.
+ */
+WOTAN_API wotan_status wotan_finance_get_local_vol(
+    wotan_finance_localvolsurface *lv,
+    double S,
+    double t,
+    double *out_result);
+
+/*
+ * Build LV Surface from Calibrated Heston Model using Dupire's Formula.
+ * Without dividends: σ²_loc(K, T) = (∂C/∂T + r·K·∂C/∂K) / (½·K²·∂²C/∂K²).
+ * Put-call parity leaves the formula unchanged for puts, which are used below
+ * the forward so that deep in-the-money calls do not lose the derivatives to
+ * cancellation. Free the result with lv_surface_free.
+ *
+ * Grid: num_strikes strikes evenly from strike_lo·S_0 to strike_hi·S_0, and
+ * num_expiries expiries max_expiry / num_expiries, 2·max_expiry / num_expiries,
+ * …, max_expiry (the default: 21 strikes 0.6–1.4·S_0, 10 expiries 0.1–1 year).
+ * The edge rows and columns copy their nearest interior neighbour, so the
+ * grid should reach past the spots and times the surface is used for.
+ *
+ * Wraps finance.build_lv_surface_from_heston. Defaults in Odin: strike_lo = 0.6, strike_hi = 1.4, max_expiry = 1.0, num_strikes = 21, num_expiries = 10.
+ */
+WOTAN_API wotan_status wotan_finance_build_lv_surface_from_heston(
+    double S_0,
+    double r,
+    double params_v0,
+    double params_kappa,
+    double params_theta,
+    double params_sigma,
+    double params_rho,
+    double strike_lo,
+    double strike_hi,
+    double max_expiry,
+    int64_t num_strikes,
+    int64_t num_expiries,
+    wotan_finance_localvolsurface **out_result);
+
+/*
+ * Barrier option (call/put, up/down) under local volatility. The local vol of a
+ * step is taken at its start. Vega is the derivative for a parallel shift of
+ * the whole surface (σ_loc + h), so a flat surface σ gives the Black-Scholes vega.
+ *
+ * Wraps finance.lv_mc_barrier_option.
+ */
+WOTAN_API wotan_status wotan_finance_lv_mc_barrier_option(
+    double S_0,
+    double K,
+    double T,
+    double r,
+    double barrier,
+    int32_t is_up,
+    wotan_finance_optiontype opt,
+    wotan_finance_localvolsurface *lv,
+    int64_t n_paths,
+    int64_t n_steps,
+    double *out_price,
+    double *out_delta,
+    double *out_vega);
+
+/*
+ * ============================================================================
+ * OAS SOLVER
+ * ============================================================================
+ * Constant spread over the Hull-White short rate (a parallel shift of the
+ * initial curve) at which the model's clean price equals market_price (a clean
+ * price, as quoted); NaN if no spread in [−100%, 100%] matches. The paths are
+ * sampled exactly at the call dates. user_data is passed to P0T_func.
+ *
+ * Wraps finance.callable_bond_oas. Defaults in Odin: n_paths = 5000, poly_degree = 3, user_data = nil. bond NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_finance_callable_bond_oas(
+    const wotan_finance_callablebond *bond,
+    double a,
+    double sigma,
+    double r0,
+    wotan_finance_discount_fn P0T_func,
+    double market_price,
+    int64_t n_paths,
+    int64_t poly_degree,
+    void *user_data,
+    double *out_result);
+
+/*
+ * ============================================================================
+ * MAIN API: LSM FOR CALLABLE BONDS (HULL-WHITE 1F)
+ * ============================================================================
+ * Price at zero spread. r0 = f(0,0) makes the model fit P0T_func exactly; another
+ * r0 starts the short rate off the curve. Effective duration and convexity use
+ * ±50 bp parallel shifts on the same paths (the exercise policy is re-estimated
+ * for each shift; smaller shifts amplify the regression noise). The paths are
+ * sampled exactly at the call dates. user_data is passed to P0T_func.
+ * For the option-adjusted spread at a market price, see callable_bond_oas.
+ *
+ * Wraps finance.callable_bond_lsm_hw1f. Defaults in Odin: n_paths = 10000, poly_degree = 3, user_data = nil. bond NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_finance_callable_bond_lsm_hw1f(
+    const wotan_finance_callablebond *bond,
+    double a,
+    double sigma,
+    double r0,
+    wotan_finance_discount_fn P0T_func,
+    int64_t n_paths,
+    int64_t poly_degree,
+    void *user_data,
+    wotan_finance_callablebondresult *out_result);
+
+/*
+ * Euclidean projection onto the simplex {w ≥ 0, Σw = 1} (Duchi et al. 2008)
+ *
+ * Wraps finance.project_simplex.
+ */
+WOTAN_API wotan_status wotan_finance_project_simplex(
+    const double *weights,
+    int64_t weights_len,
+    wotan_array_f64 **out_result);
+
+/*
+ * Nearest point of the feasible set (see PortfolioConstraints), as a new slice;
+ * the input is not modified
+ *
+ * Wraps finance.project_constraints. constraints NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_finance_project_constraints(
+    const double *weights,
+    int64_t weights_len,
+    const wotan_finance_portfolioconstraints *constraints,
+    wotan_array_f64 **out_result);
+
+/*
+ * Compute portfolio variance: w' Σ w
+ *
+ * Wraps finance.portfolio_variance. cov: cov_rows x cov_cols values, row-major.
+ */
+WOTAN_API wotan_status wotan_finance_portfolio_variance(
+    const double *weights,
+    int64_t weights_len,
+    const double *cov,
+    int64_t cov_rows,
+    int64_t cov_cols,
+    double *out_result);
+
+/*
+ * Compute portfolio variance gradient: 2 Σ w
+ *
+ * Wraps finance.portfolio_variance_gradient. cov: cov_rows x cov_cols values, row-major.
+ */
+WOTAN_API wotan_status wotan_finance_portfolio_variance_gradient(
+    const double *weights,
+    int64_t weights_len,
+    const double *cov,
+    int64_t cov_rows,
+    int64_t cov_cols,
+    wotan_array_f64 **out_result);
+
+/*
+ * Negative Sharpe ratio -(μᵀw - rf) / σ(w); 1e10 for a zero-volatility portfolio
+ *
+ * Wraps finance.negative_sharpe. cov: cov_rows x cov_cols values, row-major.
+ */
+WOTAN_API wotan_status wotan_finance_negative_sharpe(
+    const double *weights,
+    int64_t weights_len,
+    const double *returns,
+    int64_t returns_len,
+    const double *cov,
+    int64_t cov_rows,
+    int64_t cov_cols,
+    double rf,
+    double *out_result);
+
+/*
+ * Gradient of the negative Sharpe ratio: -(μ σ - (μᵀw - rf) Σw / σ) / σ²
+ *
+ * Wraps finance.negative_sharpe_gradient. cov: cov_rows x cov_cols values, row-major.
+ */
+WOTAN_API wotan_status wotan_finance_negative_sharpe_gradient(
+    const double *weights,
+    int64_t weights_len,
+    const double *returns,
+    int64_t returns_len,
+    const double *cov,
+    int64_t cov_rows,
+    int64_t cov_cols,
+    double rf,
+    wotan_array_f64 **out_result);
+
+/*
+ * Constrained minimum variance portfolio: min wᵀΣw over the feasible set
+ *
+ * Wraps finance.constrained_min_variance_portfolio. Defaults in Odin: max_iter = 10_000, tol = 1e-12. cov: cov_rows x cov_cols values, row-major; constraints NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_finance_constrained_min_variance_portfolio(
+    const double *cov,
+    int64_t cov_rows,
+    int64_t cov_cols,
+    const wotan_finance_portfolioconstraints *constraints,
+    int64_t max_iter,
+    double tol,
+    wotan_array_f64 **out_result);
+
+/*
+ * Constrained maximum Sharpe ratio portfolio: max (μᵀw - rf)/σ(w) over the
+ * feasible set. Global when some feasible portfolio beats rf
+ *
+ * Wraps finance.constrained_max_sharpe_portfolio. Defaults in Odin: max_iter = 10_000, tol = 1e-12. cov: cov_rows x cov_cols values, row-major; constraints NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_finance_constrained_max_sharpe_portfolio(
+    const double *returns,
+    int64_t returns_len,
+    const double *cov,
+    int64_t cov_rows,
+    int64_t cov_cols,
+    double rf,
+    const wotan_finance_portfolioconstraints *constraints,
+    int64_t max_iter,
+    double tol,
+    wotan_array_f64 **out_result);
+
+/*
+ * Constrained mean-variance portfolio: min wᵀΣw over the feasible set with
+ * μᵀw = target_return exactly (the target is part of the projection). The
+ * target must be attainable under the constraints
+ *
+ * Wraps finance.constrained_mean_variance_portfolio. Defaults in Odin: max_iter = 10_000, tol = 1e-12. cov: cov_rows x cov_cols values, row-major; constraints NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_finance_constrained_mean_variance_portfolio(
+    const double *returns,
+    int64_t returns_len,
+    const double *cov,
+    int64_t cov_rows,
+    int64_t cov_cols,
+    double target_return,
+    const wotan_finance_portfolioconstraints *constraints,
+    int64_t max_iter,
+    double tol,
+    wotan_array_f64 **out_result);
+
+/*
+ * Constrained mean-variance utility portfolio: max μᵀw - (γ/2) wᵀΣw over the
+ * feasible set (unconstrained: risk_aversion_portfolio)
+ *
+ * Wraps finance.constrained_risk_aversion_portfolio. Defaults in Odin: max_iter = 10_000, tol = 1e-12. cov: cov_rows x cov_cols values, row-major; constraints NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_finance_constrained_risk_aversion_portfolio(
+    const double *returns,
+    int64_t returns_len,
+    const double *cov,
+    int64_t cov_rows,
+    int64_t cov_cols,
+    double gamma,
+    const wotan_finance_portfolioconstraints *constraints,
+    int64_t max_iter,
+    double tol,
+    wotan_array_f64 **out_result);
+
+/*
+ * The nearest feasible weights (exact projection, new slice). The optimizers
+ * above already return feasible weights; this is for weights from elsewhere
+ *
+ * Wraps finance.enforce_constraints. constraints NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_finance_enforce_constraints(
+    const double *weights,
+    int64_t weights_len,
+    const wotan_finance_portfolioconstraints *constraints,
+    wotan_array_f64 **out_result);
+
+/*
+ * Pseudo-observations rank/(n+1); tied values get their average rank
+ * (scipy.stats.rankdata(method="average") / (n+1)). O(n log n).
+ *
+ * Wraps finance.pit_empirical.
+ */
+WOTAN_API wotan_status wotan_finance_pit_empirical(const double *data, int64_t data_len, wotan_array_f64 **out_result);
+
+/*
+ * Φ(x): for data that is already standard normal
+ *
+ * Wraps finance.pit_normal.
+ */
+WOTAN_API wotan_status wotan_finance_pit_normal(const double *data, int64_t data_len, wotan_array_f64 **out_result);
+
+/* Wraps finance.gaussian_copula_pdf. */
+WOTAN_API wotan_status wotan_finance_gaussian_copula_pdf(double u1, double u2, double rho, double *out_result);
+
+/* Wraps finance.gaussian_copula_loglik. */
+WOTAN_API wotan_status wotan_finance_gaussian_copula_loglik(
+    const double *u1,
+    int64_t u1_len,
+    const double *u2,
+    int64_t u2_len,
+    double rho,
+    double *out_result);
+
+/* Wraps finance.student_t_copula_log_pdf. */
+WOTAN_API wotan_status wotan_finance_student_t_copula_log_pdf(double u1, double u2, double rho, double nu, double *out_result);
+
+/* Wraps finance.student_t_copula_loglik. */
+WOTAN_API wotan_status wotan_finance_student_t_copula_loglik(
+    const double *u1,
+    int64_t u1_len,
+    const double *u2,
+    int64_t u2_len,
+    double rho,
+    double nu,
+    double *out_result);
+
+/*
+ * ρ̂ maximizes ℓ(ρ) = -n/2·ln(1-ρ²) - (ρ²S - 2ρP)/(2(1-ρ²)); ℓ'(ρ) has the sign of
+ * the cubic g(ρ) = -nρ³ + Pρ² + (n - S)ρ + P, with g(-1) = Σ(x1+x2)² ≥ 0 and
+ * g(1) = -Σ(x1-x2)² ≤ 0. Every + → - sign change of g on (-1, 1) is a local
+ * maximum; they are bracketed on a grid, bisected, and the best is taken.
+ *
+ * Wraps finance.fit_gaussian_copula.
+ */
+WOTAN_API wotan_status wotan_finance_fit_gaussian_copula(
+    const double *u1,
+    int64_t u1_len,
+    const double *u2,
+    int64_t u2_len,
+    wotan_finance_copularesult **out_result);
+
+/*
+ * Profile likelihood: for each ν the scores x = t_ν⁻¹(u) are computed once and
+ * ρ̂(ν) is found by a 1-D search on atanh ρ (each step O(n), no quantiles); the
+ * outer 1-D search is on ln ν over [1, 200].
+ *
+ * Wraps finance.fit_student_t_copula.
+ */
+WOTAN_API wotan_status wotan_finance_fit_student_t_copula(
+    const double *u1,
+    int64_t u1_len,
+    const double *u2,
+    int64_t u2_len,
+    wotan_finance_copularesult **out_result);
+
+/*
+ * Kendall's τ_b (tie-corrected, as scipy.stats.kendalltau): stats.kendall's
+ * coefficient, O(n log n). Uses the first min(len(x), len(y)) pairs; 0 for
+ * fewer than 2 pairs or a constant series, NaN for a NaN or Inf.
+ *
+ * Wraps finance.kendall_tau.
+ */
+WOTAN_API wotan_status wotan_finance_kendall_tau(
+    const double *x,
+    int64_t x_len,
+    const double *y,
+    int64_t y_len,
+    double *out_result);
+
+/*
+ * Spearman's ρ: Pearson correlation of the average ranks (stats.spearman's
+ * coefficient). Uses the first min(len(x), len(y)) pairs; 0 for fewer than 2
+ * pairs or a constant series, NaN for a NaN or Inf.
+ *
+ * Wraps finance.spearman_rho.
+ */
+WOTAN_API wotan_status wotan_finance_spearman_rho(
+    const double *x,
+    int64_t x_len,
+    const double *y,
+    int64_t y_len,
+    double *out_result);
+
+/*
+ * P(U2 < t | U1 < t)
+ *
+ * Wraps finance.lower_tail_dependence. Defaults in Odin: threshold = 0.05.
+ */
+WOTAN_API wotan_status wotan_finance_lower_tail_dependence(
+    const double *u1,
+    int64_t u1_len,
+    const double *u2,
+    int64_t u2_len,
+    double threshold,
+    double *out_result);
+
+/*
+ * P(U2 > t | U1 > t)
+ *
+ * Wraps finance.upper_tail_dependence. Defaults in Odin: threshold = 0.95.
+ */
+WOTAN_API wotan_status wotan_finance_upper_tail_dependence(
+    const double *u1,
+    int64_t u1_len,
+    const double *u2,
+    int64_t u2_len,
+    double threshold,
+    double *out_result);
+
+/* Wraps finance.clayton_copula_loglik. */
+WOTAN_API wotan_status wotan_finance_clayton_copula_loglik(
+    const double *u1,
+    int64_t u1_len,
+    const double *u2,
+    int64_t u2_len,
+    double theta,
+    double *out_result);
+
+/*
+ * MLE over θ ∈ (0, 200]; requires positive dependence (Kendall τ > 0)
+ *
+ * Wraps finance.fit_clayton.
+ */
+WOTAN_API wotan_status wotan_finance_fit_clayton(
+    const double *u1,
+    int64_t u1_len,
+    const double *u2,
+    int64_t u2_len,
+    wotan_finance_copularesult **out_result);
+
+/* Wraps finance.gumbel_copula_loglik. */
+WOTAN_API wotan_status wotan_finance_gumbel_copula_loglik(
+    const double *u1,
+    int64_t u1_len,
+    const double *u2,
+    int64_t u2_len,
+    double theta,
+    double *out_result);
+
+/*
+ * MLE over θ ∈ [1, 200]; requires positive dependence (Kendall τ > 0)
+ *
+ * Wraps finance.fit_gumbel.
+ */
+WOTAN_API wotan_status wotan_finance_fit_gumbel(
+    const double *u1,
+    int64_t u1_len,
+    const double *u2,
+    int64_t u2_len,
+    wotan_finance_copularesult **out_result);
+
+/* Wraps finance.frank_copula_loglik. */
+WOTAN_API wotan_status wotan_finance_frank_copula_loglik(
+    const double *u1,
+    int64_t u1_len,
+    const double *u2,
+    int64_t u2_len,
+    double theta,
+    double *out_result);
+
+/*
+ * MLE over θ ∈ [-200, 200]
+ *
+ * Wraps finance.fit_frank.
+ */
+WOTAN_API wotan_status wotan_finance_fit_frank(
+    const double *u1,
+    int64_t u1_len,
+    const double *u2,
+    int64_t u2_len,
+    wotan_finance_copularesult **out_result);
+
+/*
+ * Analytical CDS Pricing: PV to the protection buyer, notional × (protection −
+ * spread × annuity), constant hazard and rate (premium accrued on default included)
+ *
+ * Wraps finance.price_cds.
+ */
+WOTAN_API wotan_status wotan_finance_price_cds(
+    double notional,
+    double spread,
+    double maturity,
+    double params_lambda,
+    double params_recovery,
+    double params_r,
+    double payment_freq,
+    double *out_result);
+
+/*
+ * Single-Factor Gaussian Copula Monte Carlo for CDO Tranche Pricing
+ *
+ * Wraps finance.price_cdo_tranche_mc. tranche NULL = defaults; params NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_finance_price_cdo_tranche_mc(
+    const wotan_finance_cdo_tranche *tranche,
+    const wotan_finance_cdo_params *params,
+    double spread,
+    int64_t n_paths,
+    double *out_tranche_pv,
+    double *out_expected_loss_pct);
+
+/*
+ * Student-t CDF (exact, regularized incomplete beta)
+ *
+ * Wraps finance.student_t_cdf.
+ */
+WOTAN_API wotan_status wotan_finance_student_t_cdf(double x, double nu, double *out_result);
+
+/*
+ * Student-t Copula Monte Carlo for CDO Tranche Pricing: X_i = (√ρ Z + √(1−ρ) ε_i)/√(W/ν)
+ * with one W ~ χ²_ν per path (any real ν > 0), U_i = t_ν(X_i)
+ *
+ * Wraps finance.price_cdo_tranche_t_copula_mc. tranche NULL = defaults; params NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_finance_price_cdo_tranche_t_copula_mc(
+    const wotan_finance_cdo_tranche *tranche,
+    const wotan_finance_cdo_params *params,
+    double nu,
+    double spread,
+    int64_t n_paths,
+    double *out_tranche_pv,
+    double *out_expected_loss_pct);
+
+/*
+ * Survival probability e^{−∫_0^t λ} on the piecewise-constant curve (the last
+ * hazard extends beyond the last tenor)
+ *
+ * Wraps finance.get_survival_prob.
+ */
+WOTAN_API wotan_status wotan_finance_get_survival_prob(double t, wotan_finance_cds_curve *curve, double *out_result);
+
+/*
+ * Bootstrap piecewise constant hazard rates so that each par CDS (running
+ * spread = market spread) has zero PV under _cds_legs; tenors ascending
+ *
+ * Wraps finance.bootstrap_cds_curve.
+ */
+WOTAN_API wotan_status wotan_finance_bootstrap_cds_curve(
+    const double *tenors,
+    int64_t tenors_len,
+    const double *market_spreads,
+    int64_t market_spreads_len,
+    double recovery,
+    double r,
+    double payment_freq,
+    wotan_finance_cds_curve **out_result);
+
+/*
+ * Price a CDS paying fixed_coupon on a bootstrapped curve
+ *
+ * Wraps finance.price_cds_full.
+ */
+WOTAN_API wotan_status wotan_finance_price_cds_full(
+    double notional,
+    double fixed_coupon,
+    double maturity,
+    wotan_finance_cds_curve *curve,
+    double payment_freq,
+    wotan_finance_cds_price_result *out_result);
+
+/*
+ * Values the CDS on a hazard curve and a discount curve sharing the valuation
+ * date as reference_date
+ *
+ * Wraps finance.price_dated_cds.
+ */
+WOTAN_API wotan_status wotan_finance_price_dated_cds(
+    wotan_finance_datedcds *cds,
+    wotan_finance_cds_curve *hazard,
+    wotan_finance_yieldcurve *discount,
+    wotan_finance_datedcdsresult *out_result);
+
+/*
+ * ============================================================================
+ * Closed-form Black-Scholes Price and Greeks
+ * ============================================================================
+ * Analytic price, delta, gamma, vega, theta and rho (Black-Scholes-Merton with
+ * a continuous dividend yield q, passed by name: `q = 0.02`). Vega and rho are
+ * per 1% move of σ and r, theta per calendar day (−∂V/∂T / 365). At T ≤ 0 the
+ * option is worth its payoff; with σ ≤ 0 the forward is certain and the option
+ * is worth the discounted payoff of the forward.
+ * ============================================================================
+ *
+ * Wraps finance.compute_greeks. Defaults in Odin: q = 0.0.
+ */
+WOTAN_API wotan_status wotan_finance_compute_greeks(
+    double S,
+    double K,
+    double T,
+    double r,
+    double sigma,
+    wotan_finance_optiontype opt,
+    double q,
+    wotan_finance_greeks *out_result);
+
+/*
+ * ============================================================================
+ * Implied Volatility
+ * ============================================================================
+ * Newton steps on the log of the closed-form price, safeguarded by a bracket:
+ * the price increases in σ, so every evaluation narrows [lo, hi], and a step
+ * that leaves the bracket is replaced by bisection. Starts at the inflection
+ * point of the price in σ, √(2|ln(S/(K·e^{-rT}))|/T) (Manaster & Koehler).
+ * Converged when the price error is below `tol` and the
+ * next step would change σ by less than 1e-10 relative (or the bracket has
+ * shrunk to rounding). Prices outside the no-arbitrage bounds (intrinsic value
+ * below; S for a call, K·e^{-rT} for a put above) have no implied volatility and
+ * return (0, false, 0).
+ * q: continuous dividend yield, as in compute_greeks. The Black-Scholes-Merton
+ * price with yield q is the q = 0 price on the spot S·e^{-qT}, so the solver
+ * works on that spot (the bounds above then hold with S·e^{-qT} for S).
+ * ============================================================================
+ *
+ * Wraps finance.implied_volatility. Defaults in Odin: max_iter = 50, tol = 1e-8, q = 0.0.
+ */
+WOTAN_API wotan_status wotan_finance_implied_volatility(
+    double market_price,
+    double S,
+    double K,
+    double T,
+    double r,
+    wotan_finance_optiontype opt,
+    int64_t max_iter,
+    double tol,
+    double q,
+    double *out_sigma,
+    int32_t *out_converged,
+    int64_t *out_iterations);
+
+/*
+ * ============================================================================
+ * Convenience: Price + Greeks in one call
+ * ============================================================================
+ * q: continuous dividend yield, as in compute_greeks
+ *
+ * Wraps finance.price_and_greeks. Defaults in Odin: q = 0.0.
+ */
+WOTAN_API wotan_status wotan_finance_price_and_greeks(
+    double S,
+    double K,
+    double T,
+    double r,
+    double sigma,
+    wotan_finance_optiontype opt,
+    double q,
+    double *out_price,
+    wotan_finance_greeks *out_greeks);
+
+/*
+ * Average annualised volatility over the next horizon_days days from GARCH(1,1):
+ *   v_1 = current_var, v_{h+1} = omega + (alpha + beta) v_h  (E[sigma^2_{t+h}], arch's analytic
+ *   forecast; exact for any persistence: IGARCH gives v_h = v_1 + (h - 1) omega, and no
+ *   long-run variance omega / (1 - alpha - beta) is needed)
+ *   sigma = sqrt(252 mean_h v_h)
+ * current_var: the one-step-ahead variance sigma^2_{t+1}. horizon_days <= 0: sqrt(252 current_var).
+ *
+ * Wraps finance.garch_term_structure_vol.
+ */
+WOTAN_API wotan_status wotan_finance_garch_term_structure_vol(
+    double omega,
+    double alpha,
+    double beta,
+    double current_var,
+    int64_t horizon_days,
+    double *out_result);
+
+/*
+ * Price an option and compute Greeks using GARCH-forecasted volatility
+ *
+ * Wraps finance.garch_price_and_greeks.
+ */
+WOTAN_API wotan_status wotan_finance_garch_price_and_greeks(
+    double S,
+    double K,
+    double T_years,
+    double r,
+    double omega,
+    double alpha,
+    double beta,
+    double current_var,
+    wotan_finance_optiontype opt,
+    double *out_price,
+    wotan_finance_greeks *out_greeks);
+
+/*
+ * Price an arithmetic-average Asian call: max(mean(S_1..S_n) − K, 0)
+ *
+ * Wraps finance.monte_carlo_asian_option. Defaults in Odin: q = 0.0.
+ */
+WOTAN_API wotan_status wotan_finance_monte_carlo_asian_option(
+    double S_0,
+    double K,
+    double T,
+    double r,
+    double sigma,
+    int64_t n_paths,
+    int64_t n_steps,
+    double q,
+    double *out_price,
+    double *out_delta,
+    double *out_vega);
+
+/*
+ * Up-and-Out Asian Call: pays max(mean(S_1..S_n) − K, 0) unless some S_i > barrier
+ *
+ * Wraps finance.monte_carlo_barrier_asian_option. Defaults in Odin: q = 0.0.
+ */
+WOTAN_API wotan_status wotan_finance_monte_carlo_barrier_asian_option(
+    double S_0,
+    double K,
+    double T,
+    double r,
+    double sigma,
+    double barrier,
+    int64_t n_paths,
+    int64_t n_steps,
+    double q,
+    double *out_price,
+    double *out_delta,
+    double *out_vega);
+
+/*
+ * 2-Asset Basket Call: pays max(w1·mean(S1) + w2·mean(S2) − K, 0)
+ *
+ * Wraps finance.monte_carlo_basket_option. Defaults in Odin: q1 = 0.0, q2 = 0.0.
+ */
+WOTAN_API wotan_status wotan_finance_monte_carlo_basket_option(
+    double S1_0,
+    double S2_0,
+    double K,
+    double T,
+    double r,
+    double sigma1,
+    double sigma2,
+    double corr,
+    double w1,
+    double w2,
+    int64_t n_paths,
+    int64_t n_steps,
+    double q1,
+    double q2,
+    double *out_price,
+    double *out_delta1,
+    double *out_delta2,
+    double *out_vega1,
+    double *out_vega2);
+
+/*
+ * Fixed Strike Lookback Call: Pays max(max(S_0, S_1..S_n) − K, 0)
+ *
+ * Wraps finance.monte_carlo_lookback_call_option. Defaults in Odin: q = 0.0.
+ */
+WOTAN_API wotan_status wotan_finance_monte_carlo_lookback_call_option(
+    double S_0,
+    double K,
+    double T,
+    double r,
+    double sigma,
+    int64_t n_paths,
+    int64_t n_steps,
+    double q,
+    double *out_price,
+    double *out_delta,
+    double *out_vega);
+
+/*
+ * ============================================================================
+ * Black-Scholes Monte Carlo: Up-and-Out Call Option
+ * ============================================================================
+ * Pays max(S_n − K, 0) unless some S_i ≥ barrier
+ *
+ * Wraps finance.monte_carlo_barrier_call_bs. Defaults in Odin: q = 0.0.
+ */
+WOTAN_API wotan_status wotan_finance_monte_carlo_barrier_call_bs(
+    double S_0,
+    double K,
+    double T,
+    double r,
+    double sigma,
+    double barrier,
+    int64_t n_paths,
+    int64_t n_steps,
+    double q,
+    double *out_price,
+    double *out_delta,
+    double *out_vega);
+
+/*
+ * Cholesky factor of the fBm covariance at the given times (t ≥ 0). Build it once
+ * and call fbm_path_from_cholesky per path: the factorisation is O(n³), a path O(n²)
+ *
+ * Wraps finance.fbm_cholesky.
+ */
+WOTAN_API wotan_status wotan_finance_fbm_cholesky(
+    const double *times,
+    int64_t times_len,
+    double H,
+    wotan_matrix_f64 **out_result);
+
+/*
+ * One fBm path from a factor built by fbm_cholesky (B^H = 0 exactly where t = 0)
+ *
+ * Wraps finance.fbm_path_from_cholesky. L: L_rows x L_cols values, row-major.
+ */
+WOTAN_API wotan_status wotan_finance_fbm_path_from_cholesky(
+    const double *L,
+    int64_t L_rows,
+    int64_t L_cols,
+    wotan_array_f64 **out_result);
+
+/*
+ * One fBm path at the given times; caller deletes it. For many paths on the same
+ * grid use fbm_cholesky + fbm_path_from_cholesky instead
+ *
+ * Wraps finance.generate_fbm_path.
+ */
+WOTAN_API wotan_status wotan_finance_generate_fbm_path(
+    const double *times,
+    int64_t times_len,
+    double H,
+    wotan_array_f64 **out_result);
+
+/* Wraps finance.fbm_european_call_closed_form. */
+WOTAN_API wotan_status wotan_finance_fbm_european_call_closed_form(
+    double S,
+    double K,
+    double T,
+    double r,
+    double sigma,
+    double H,
+    double *out_result);
+
+/*
+ * Monte Carlo of the same model. The payoff depends only on B^H_T ~ N(0, T^{2H}),
+ * so that is sampled directly (no path, no time steps)
+ *
+ * Wraps finance.fbm_european_call_price.
+ */
+WOTAN_API wotan_status wotan_finance_fbm_european_call_price(
+    double S,
+    double K,
+    double T,
+    double r,
+    double sigma,
+    double H,
+    int64_t n_paths,
+    double *out_result);
+
+/*
+ * Joint covariance of the rBergomi Gaussian drivers on t_i = i T/n:
+ *   variables 0 .. n-1:    ΔW_i = W_{t_{i+1}} - W_{t_i}
+ *   variables n .. 2n-2:   Ṽ_{t_j}, j = 1 .. n-1   (Ṽ_0 = 0; Ṽ_{t_n} is never used)
+ * with Cov(Ṽ_u, Ṽ_v) = 2H ∫₀ᵘ (u-s)^{H-½} (v-s)^{H-½} ds (u ≤ v), so Var(Ṽ_t) = t^{2H}
+ *
+ * Wraps finance.rbergomi_covariance.
+ */
+WOTAN_API wotan_status wotan_finance_rbergomi_covariance(int64_t n_steps, double T, double H, wotan_matrix_f64 **out_result);
+
+/*
+ * Price a European call under rBergomi by Monte Carlo
+ *
+ * Wraps finance.rbergomi_mc_call.
+ */
+WOTAN_API wotan_status wotan_finance_rbergomi_mc_call(
+    double S_0,
+    double K,
+    double T,
+    double r,
+    double params_xi_0,
+    double params_eta,
+    double params_H,
+    double params_rho,
+    int64_t n_paths,
+    int64_t n_steps,
+    double *out_result);
+
+/*
+ * Calls at several strikes from one set of paths (cheaper than one run per strike,
+ * and the prices across strikes are consistent: a smile without strike-to-strike noise)
+ *
+ * Wraps finance.rbergomi_mc_calls.
+ */
+WOTAN_API wotan_status wotan_finance_rbergomi_mc_calls(
+    double S_0,
+    const double *strikes,
+    int64_t strikes_len,
+    double T,
+    double r,
+    double params_xi_0,
+    double params_eta,
+    double params_H,
+    double params_rho,
+    int64_t n_paths,
+    int64_t n_steps,
+    wotan_array_f64 **out_result);
+
+/*
+ * ============================================================================
+ * Factor Analysis via Principal Axis Method
+ * ============================================================================
+ * Principal axis factoring of the correlation matrix (psych::fa(fm = "pa")):
+ * start from the squared multiple correlations 1 - 1/(R⁻¹)_ii, replace the
+ * diagonal of R by the communalities, take the top n_factors eigenpairs
+ * (loadings = eigenvector·sqrt(eigenvalue)) and iterate until the communalities
+ * change by less than tol. Communalities are clamped to [0, 1] (Heywood cases).
+ * loadings[f][v]; eigenvalues are the sums of squared loadings per factor
+ * (stats.factanal is the maximum-likelihood method with its test of fit)
+ *
+ * Wraps finance.factor_analysis. Defaults in Odin: max_iter = 1000, tol = 1e-9.
+ */
+WOTAN_API wotan_status wotan_finance_factor_analysis(
+    const double * const *data,
+    const int64_t *data_lens,
+    int64_t data_count,
+    int64_t n_factors,
+    int64_t max_iter,
+    double tol,
+    wotan_finance_factoranalysisresult **out_result);
+
+/*
+ * ============================================================================
+ * Market Factor Extraction (SIMD Optimized)
+ * ============================================================================
+ * First principal component of the correlation matrix: scores of the
+ * standardised returns on it, signed so that it loads positively on the average
+ * asset, and the fraction of the total variance it explains
+ *
+ * Wraps finance.extract_market_factor.
+ */
+WOTAN_API wotan_status wotan_finance_extract_market_factor(
+    const double * const *returns_data,
+    const int64_t *returns_data_lens,
+    int64_t returns_data_count,
+    wotan_array_f64 **out_result0,
+    double *out_result1);
+
+/*
+ * Factor decomposition of each asset's STANDARDISED variance (principal axis on
+ * the correlation matrix): factor_variance = communality, idiosyncratic_var =
+ * uniqueness, total_variance = 1, factor_exposure = loadings. Multiply by an
+ * asset's variance for return-variance units
+ *
+ * Wraps finance.decompose_risk.
+ */
+WOTAN_API wotan_status wotan_finance_decompose_risk(
+    const double * const *returns_data,
+    const int64_t *returns_data_lens,
+    int64_t returns_data_count,
+    int64_t n_factors,
+    wotan_finance_riskdecomposition **out_result);
+
+/*
+ * ============================================================================
+ * DataFrame Integration
+ * ============================================================================
+ *
+ * Wraps finance.factor_analysis_df.
+ */
+WOTAN_API wotan_status wotan_finance_factor_analysis_df(
+    wotan_core_dataframe *df,
+    const char * const *cols,
+    int64_t cols_len,
+    int64_t n_factors,
+    wotan_finance_factoranalysisresult **out_result);
+
+/*
+ * Garman-Kohlhagen price; σ = 0 gives the discounted forward intrinsic value
+ *
+ * Wraps finance.fx_gk_price.
+ */
+WOTAN_API wotan_status wotan_finance_fx_gk_price(
+    double S,
+    double K,
+    double T,
+    double r_d,
+    double r_f,
+    double sigma,
+    wotan_finance_fxoptiontype opt,
+    double *out_result);
+
+/* Wraps finance.fx_gk_greeks. */
+WOTAN_API wotan_status wotan_finance_fx_gk_greeks(
+    double S,
+    double K,
+    double T,
+    double r_d,
+    double r_f,
+    double sigma,
+    wotan_finance_fxoptiontype opt,
+    wotan_finance_fxgkresult *out_result);
+
+/* Wraps finance.fx_gk_call. */
+WOTAN_API wotan_status wotan_finance_fx_gk_call(
+    double S,
+    double K,
+    double T,
+    double r_d,
+    double r_f,
+    double sigma,
+    wotan_finance_fxgkresult *out_result);
+
+/* Wraps finance.fx_gk_put. */
+WOTAN_API wotan_status wotan_finance_fx_gk_put(
+    double S,
+    double K,
+    double T,
+    double r_d,
+    double r_f,
+    double sigma,
+    wotan_finance_fxgkresult *out_result);
+
+/*
+ * Forward of the asset under the domestic measure, the quanto-adjusted forward
+ *
+ * Wraps finance.quanto_forward.
+ */
+WOTAN_API wotan_status wotan_finance_quanto_forward(
+    double S,
+    double T,
+    double r_f,
+    double q,
+    double sigma,
+    double sigma_fx,
+    double rho,
+    double *out_result);
+
+/* Wraps finance.quanto_option. Defaults in Odin: fixed_fx = 1.0. */
+WOTAN_API wotan_status wotan_finance_quanto_option(
+    double S,
+    double K,
+    double T,
+    double r_d,
+    double r_f,
+    double q,
+    double sigma,
+    double sigma_fx,
+    double rho,
+    wotan_finance_optiontype opt,
+    double fixed_fx,
+    wotan_finance_quantoresult *out_result);
+
+/*
+ * Strike with the given spot delta (call Δ ∈ (0, e^{−r_f T}), put Δ ∈ (−e^{−r_f T}, 0)),
+ * not premium-adjusted
+ *
+ * Wraps finance.fx_strike_from_delta.
+ */
+WOTAN_API wotan_status wotan_finance_fx_strike_from_delta(
+    double S,
+    double delta_target,
+    double T,
+    double r_d,
+    double r_f,
+    double sigma,
+    wotan_finance_fxoptiontype opt,
+    double *out_result);
+
+/* Wraps finance.fx_smile_to_vols. */
+WOTAN_API wotan_status wotan_finance_fx_smile_to_vols(
+    double smile_atm_vol,
+    double smile_risk_reversal_25d,
+    double smile_butterfly_25d,
+    wotan_finance_fxsmilevols *out_result);
+
+/*
+ * Vanna-volga smile adjustment (Castagna & Mercurio 2007). The three pillars are
+ * the 25Δ put, the ATM-forward call and the 25Δ call, with strikes from their
+ * smile vols. Weights w solve Σ w_i (vega, vanna, volga)_i = the exotic's
+ * (vega, vanna, volga), all Greeks at the ATM vol, and
+ *   price_vv = exotic_bs_price + Σ w_i (market_price_i − GK_i(σ_ATM)).
+ * exotic_bs_price and the exotic Greeks must also be at the ATM vol. With the
+ * exotic's vega the price of a vanilla at a pillar strike is that pillar's
+ * market price; the default exotic_vega = 0 hedges vanna and volga only.
+ *
+ * Wraps finance.fx_vanna_volga_adjust. Defaults in Odin: exotic_vega = 0.0.
+ */
+WOTAN_API wotan_status wotan_finance_fx_vanna_volga_adjust(
+    double S,
+    double T,
+    double r_d,
+    double r_f,
+    double smile_atm_vol,
+    double smile_risk_reversal_25d,
+    double smile_butterfly_25d,
+    double exotic_bs_price,
+    double exotic_vanna,
+    double exotic_volga,
+    double market_price_25d_put,
+    double market_price_atm,
+    double market_price_25d_call,
+    double exotic_vega,
+    wotan_finance_vannavolgaresult *out_result);
+
+/*
+ * Cash-or-nothing call: pays 1 (domestic) at T if S_T > K
+ *
+ * Wraps finance.fx_digital_call_price.
+ */
+WOTAN_API wotan_status wotan_finance_fx_digital_call_price(
+    double S,
+    double K,
+    double T,
+    double r_d,
+    double r_f,
+    double sigma,
+    double *out_result);
+
+/*
+ * Vanna, volga and vega of the digital call by central differences
+ *
+ * Wraps finance.fx_digital_call_sensitivities.
+ */
+WOTAN_API wotan_status wotan_finance_fx_digital_call_sensitivities(
+    double S,
+    double K,
+    double T,
+    double r_d,
+    double r_f,
+    double sigma,
+    double *out_vanna,
+    double *out_volga,
+    double *out_vega);
+
+/* Wraps finance.fx_down_and_out_digital_call_price. */
+WOTAN_API wotan_status wotan_finance_fx_down_and_out_digital_call_price(
+    double S,
+    double K,
+    double L,
+    double T,
+    double r_d,
+    double r_f,
+    double sigma,
+    double *out_result);
+
+/*
+ * Vanna, volga and vega by central differences on the analytical price
+ *
+ * Wraps finance.fx_down_and_out_digital_call_sensitivities.
+ */
+WOTAN_API wotan_status wotan_finance_fx_down_and_out_digital_call_sensitivities(
+    double S,
+    double K,
+    double L,
+    double T,
+    double r_d,
+    double r_f,
+    double sigma,
+    double *out_vanna,
+    double *out_volga,
+    double *out_vega);
+
+/* Wraps finance.fx_dnt_pde_price. Defaults in Odin: n_space = 200, n_time = 1000. */
+WOTAN_API wotan_status wotan_finance_fx_dnt_pde_price(
+    double S,
+    double L,
+    double U,
+    double T,
+    double r_d,
+    double r_f,
+    double sigma,
+    int64_t n_space,
+    int64_t n_time,
+    double *out_result);
+
+/*
+ * Vanna, volga and vega by central differences on the PDE price (default grid)
+ *
+ * Wraps finance.fx_dnt_pde_sensitivities.
+ */
+WOTAN_API wotan_status wotan_finance_fx_dnt_pde_sensitivities(
+    double S,
+    double L,
+    double U,
+    double T,
+    double r_d,
+    double r_f,
+    double sigma,
+    double *out_vanna,
+    double *out_volga,
+    double *out_vega);
+
+/*
+ * Risk-neutral density and default probability from a call price curve.
+ * spot is S e^{-qT} (S without dividends); when given, the expected loss uses
+ * put-call parity exactly. With spot = 0 it assumes the put at the lowest
+ * strike is worthless, which makes the expected loss a lower bound.
+ *
+ * Wraps finance.implied_default_probability. Defaults in Odin: spot = 0.0.
+ */
+WOTAN_API wotan_status wotan_finance_implied_default_probability(
+    const double *strikes,
+    int64_t strikes_len,
+    const double *call_prices,
+    int64_t call_prices_len,
+    double r,
+    double T,
+    double K_default,
+    double spot,
+    wotan_finance_defaultprobresult **out_result);
+
+/*
+ * load_market_data, with ok = false (and the reason on stderr) instead of a
+ * panic
+ *
+ * Wraps finance.try_load_market_data.
+ */
+WOTAN_API wotan_status wotan_finance_try_load_market_data(
+    const char *path,
+    wotan_finance_marketdata **out_result0,
+    int32_t *out_result1);
+
+/*
+ * GBM Path Generation (Geometric Brownian Motion)
+ * Used in: vanilla, asian, barrier, lookback, basket, rbergomi, digital
+ * Returns flattened array: [n_paths * (n_steps + 1)]
+ * S_paths[path * (n_steps + 1) + step] = S at that path/step
+ *
+ * Wraps finance.mc_generate_gbm_paths.
+ */
+WOTAN_API wotan_status wotan_finance_mc_generate_gbm_paths(
+    double S_0,
+    double r,
+    double sigma,
+    double T,
+    int64_t n_paths,
+    int64_t n_steps,
+    const double *norm_data,
+    int64_t norm_data_len,
+    wotan_array_f64 **out_result);
+
+/*
+ * GBM with Antithetic Variates: paths 0 ..< h use the normals, paths h ..< n_paths
+ * their negatives, h = ceil(n_paths / 2) (an odd count drops the last mirror)
+ *
+ * Wraps finance.mc_generate_gbm_paths_antithetic.
+ */
+WOTAN_API wotan_status wotan_finance_mc_generate_gbm_paths_antithetic(
+    double S_0,
+    double r,
+    double sigma,
+    double T,
+    int64_t n_paths,
+    int64_t n_steps,
+    const double *norm_data,
+    int64_t norm_data_len,
+    wotan_array_f64 **out_result);
+
+/*
+ * Heston Stochastic Volatility Path Generation, full-truncation Euler (Lord,
+ * Koekkoek & van Dijk 2010): with v⁺ = max(v, 0) from the start of the step,
+ *   v ← v + κ(θ − v⁺)Δt + σ √v⁺ √Δt Z_v
+ *   S ← S exp((r − v⁺/2)Δt + √v⁺ √Δt Z_s),  Z_s = ρ Z_v + √(1−ρ²) Z_⊥
+ * so the discounted stock is a martingale step by step. V_paths holds v⁺.
+ *
+ * Wraps finance.mc_generate_heston_paths.
+ */
+WOTAN_API wotan_status wotan_finance_mc_generate_heston_paths(
+    double S_0,
+    double r,
+    double T,
+    double params_v0,
+    double params_kappa,
+    double params_theta,
+    double params_sigma,
+    double params_rho,
+    int64_t n_paths,
+    int64_t n_steps,
+    const double *norm_data,
+    int64_t norm_data_len,
+    wotan_array_f64 **out_S_paths,
+    wotan_array_f64 **out_V_paths);
+
+/*
+ * Merton Jump Diffusion Path Generation, exact on the grid: per step the
+ * number of jumps is Poisson(λΔt) (inverse CDF of the uniform) and their total
+ * log size N μ_J + σ_J √N Z_J; the drift r − λκ − σ²/2, κ = e^{μ_J + σ_J²/2} − 1,
+ * makes the discounted stock a martingale.
+ *
+ * Wraps finance.mc_generate_mjd_paths.
+ */
+WOTAN_API wotan_status wotan_finance_mc_generate_mjd_paths(
+    double S_0,
+    double r,
+    double T,
+    double params_sigma,
+    double params_lambda,
+    double params_mu_j,
+    double params_sigma_j,
+    int64_t n_paths,
+    int64_t n_steps,
+    const double *norm_data,
+    int64_t norm_data_len,
+    const double *unif_data,
+    int64_t unif_data_len,
+    wotan_array_f64 **out_result);
+
+/*
+ * Hull-White 1F short-rate paths fitted to the flat curve e^{−r0 t}, sampled
+ * exactly: r(t) = x(t) + α(t), x an OU process from 0,
+ *   x_{k+1} = x_k e^{−aΔ} + σ √((1 − e^{−2aΔ})/(2a)) Z,  α(t) = r0 + σ²/(2a²)(1 − e^{−at})²
+ *
+ * Wraps finance.mc_generate_hw1f_paths.
+ */
+WOTAN_API wotan_status wotan_finance_mc_generate_hw1f_paths(
+    double r0,
+    double T,
+    double params_a,
+    double params_sigma,
+    int64_t n_paths,
+    int64_t n_steps,
+    const double *norm_data,
+    int64_t norm_data_len,
+    wotan_array_f64 **out_result);
+
+/*
+ * Arithmetic average of S_1 … S_n (discrete monitoring on the grid, S_0 excluded)
+ *
+ * Wraps finance.mc_compute_asian_average.
+ */
+WOTAN_API wotan_status wotan_finance_mc_compute_asian_average(
+    const double *S_paths,
+    int64_t S_paths_len,
+    int64_t path,
+    int64_t n_steps,
+    double *out_result);
+
+/*
+ * Running average of S_0 … S_step on a path of n_steps steps (for early exercise)
+ *
+ * Wraps finance.mc_compute_asian_average_to_step.
+ */
+WOTAN_API wotan_status wotan_finance_mc_compute_asian_average_to_step(
+    const double *S_paths,
+    int64_t S_paths_len,
+    int64_t path,
+    int64_t step,
+    int64_t n_steps,
+    double *out_result);
+
+/*
+ * Barrier Check: true if the barrier is touched at any grid date 1 … n_steps
+ * (discrete monitoring)
+ *
+ * Wraps finance.mc_check_barrier_breached.
+ */
+WOTAN_API wotan_status wotan_finance_mc_check_barrier_breached(
+    const double *S_paths,
+    int64_t S_paths_len,
+    int64_t path,
+    int64_t n_steps,
+    double barrier,
+    int32_t is_up,
+    int32_t *out_result);
+
+/*
+ * Double Barrier Check (returns true if EITHER barrier is breached)
+ *
+ * Wraps finance.mc_check_double_barrier_breached.
+ */
+WOTAN_API wotan_status wotan_finance_mc_check_double_barrier_breached(
+    const double *S_paths,
+    int64_t S_paths_len,
+    int64_t path,
+    int64_t n_steps,
+    double lower,
+    double upper,
+    int32_t *out_result);
+
+/*
+ * Lookback Running Maximum
+ *
+ * Wraps finance.mc_compute_lookback_max.
+ */
+WOTAN_API wotan_status wotan_finance_mc_compute_lookback_max(
+    const double *S_paths,
+    int64_t S_paths_len,
+    int64_t path,
+    int64_t n_steps,
+    double *out_result);
+
+/*
+ * Lookback Running Minimum
+ *
+ * Wraps finance.mc_compute_lookback_min.
+ */
+WOTAN_API wotan_status wotan_finance_mc_compute_lookback_min(
+    const double *S_paths,
+    int64_t S_paths_len,
+    int64_t path,
+    int64_t n_steps,
+    double *out_result);
+
+/*
+ * Control Variate Adjustment
+ * Returns adjusted price
+ *
+ * Wraps finance.mc_apply_control_variate.
+ */
+WOTAN_API wotan_status wotan_finance_mc_apply_control_variate(
+    const double *payoffs,
+    int64_t payoffs_len,
+    const double *control_payoffs,
+    int64_t control_payoffs_len,
+    double control_analytical,
+    int64_t n_paths,
+    double *out_adjusted_price,
+    double *out_variance_reduction);
+
+/*
+ * Generate standard normal random numbers
+ *
+ * Wraps finance.mc_generate_normals.
+ */
+WOTAN_API wotan_status wotan_finance_mc_generate_normals(int64_t n, wotan_array_f64 **out_result);
+
+/*
+ * Generate uniform random numbers
+ *
+ * Wraps finance.mc_generate_uniforms.
+ */
+WOTAN_API wotan_status wotan_finance_mc_generate_uniforms(int64_t n, wotan_array_f64 **out_result);
+
+/*
+ * Create SDF from power utility: M = β * (C/C0)^(-γ)
+ *
+ * Wraps finance.sdf_power_utility. Defaults in Odin: discount_factor = 0.99.
+ */
+WOTAN_API wotan_status wotan_finance_sdf_power_utility(
+    const double *consumption_growth,
+    int64_t consumption_growth_len,
+    double risk_aversion,
+    double discount_factor,
+    wotan_finance_stochasticdiscountfactor **out_result);
+
+/*
+ * Create SDF from exponential utility: M = exp(-γ*C)
+ *
+ * Wraps finance.sdf_exponential_utility. Defaults in Odin: discount_factor = 0.99.
+ */
+WOTAN_API wotan_status wotan_finance_sdf_exponential_utility(
+    const double *consumption,
+    int64_t consumption_len,
+    double risk_aversion,
+    double discount_factor,
+    wotan_finance_stochasticdiscountfactor **out_result);
+
+/*
+ * Create SDF from linear factor model: M = a + b R, R = 1 + r the gross market
+ * return, with a and b solving E[M] = 1/(1+rf) and E[M R] = 1 (sample moments)
+ *
+ * Wraps finance.sdf_linear_factor.
+ */
+WOTAN_API wotan_status wotan_finance_sdf_linear_factor(
+    const double *market_returns,
+    int64_t market_returns_len,
+    double risk_free_rate,
+    wotan_finance_stochasticdiscountfactor **out_result);
+
+/*
+ * Create SDF from quadratic model: M = a + b R + c R², R = 1 + r the gross market
+ * return. For the given curvature c, a and b solve E[M] = 1/(1+rf) and
+ * E[M R] = 1 (sample moments), so the SDF prices the bond and the market; c = 0
+ * is sdf_linear_factor. (Two assets cannot identify c; calibrate_sdf_quadratic
+ * fits it to option prices.) parameters = [a, b, c].
+ *
+ * Wraps finance.sdf_quadratic. Defaults in Odin: c = 0.0.
+ */
+WOTAN_API wotan_status wotan_finance_sdf_quadratic(
+    const double *market_returns,
+    int64_t market_returns_len,
+    double risk_free_rate,
+    double c,
+    wotan_finance_stochasticdiscountfactor **out_result);
+
+/*
+ * Probability-weighted (population) moments of a payoff: mean, variance,
+ * skewness and excess kurtosis. With probabilities = nil the states are
+ * equally likely and `probabilities` in the result is nil.
+ *
+ * Wraps finance.analyze_payoff_distribution.
+ */
+WOTAN_API wotan_status wotan_finance_analyze_payoff_distribution(
+    const double *payoffs,
+    int64_t payoffs_len,
+    const double *probabilities,
+    int64_t probabilities_len,
+    wotan_finance_payoffdistribution **out_result);
+
+/*
+ * Gaussian-kernel estimates on a uniform grid spanning the observed returns ± 10%
+ * of their range: q(s) = (1/n) Σ M_j K_h(s − r_j) and f(s) = (1/n) Σ K_h(s − r_j).
+ * q is floored at 0 (a linear SDF can be negative in extreme states).
+ *
+ * Wraps finance.estimate_state_price_density. Defaults in Odin: bandwidth = 0.01, n_points = 100.
+ */
+WOTAN_API wotan_status wotan_finance_estimate_state_price_density(
+    wotan_finance_stochasticdiscountfactor *sdf,
+    const double *market_returns,
+    int64_t market_returns_len,
+    double bandwidth,
+    int64_t n_points,
+    wotan_finance_statepricedensity **out_result);
+
+/*
+ * Price a payoff using the stochastic discount factor: P = E[M X] = Σ p_i M_i X_i.
+ * risk_premium = P − E[X] E[M] = Cov(M, X) (the price of the payoff's risk),
+ * certainty_equivalent = P / E[M] (the risk-neutral expected payoff); all
+ * moments under `probabilities` (nil = uniform).
+ *
+ * Wraps finance.price_payoff.
+ */
+WOTAN_API wotan_status wotan_finance_price_payoff(
+    const double *payoff,
+    int64_t payoff_len,
+    wotan_finance_stochasticdiscountfactor *sdf,
+    const double *probabilities,
+    int64_t probabilities_len,
+    wotan_finance_pdpmresult **out_result);
+
+/*
+ * Dybvig's (1988) payoff distribution pricing model: with equally likely states
+ * the cheapest payoff having the same distribution as X pays its order
+ * statistics in the reverse order of the SDF, so the distributional price is
+ *   P_D = (1/n) Σ_i X_(i) M_(n+1−i)   (X ascending, M descending)
+ * and P − P_D ≥ 0 is the efficiency loss of the actual payoff. Result: price =
+ * P_D, certainty_equivalent = P_D / E[M], risk_premium = P_D − E[X] E[M].
+ * n_quantiles is unused (kept for compatibility).
+ *
+ * Wraps finance.dybvig_distributional_price. Defaults in Odin: n_quantiles = 100.
+ */
+WOTAN_API wotan_status wotan_finance_dybvig_distributional_price(
+    const double *payoff,
+    int64_t payoff_len,
+    wotan_finance_stochasticdiscountfactor *sdf,
+    int64_t n_quantiles,
+    wotan_finance_pdpmresult **out_result);
+
+/*
+ * Price a European call max(S_T − K, 0) by PDPM: price_payoff over the
+ * simulated terminal prices, one SDF value per state (the SDF carries the
+ * discounting to the payoff date, so spot and maturity enter only through
+ * terminal_prices and sdf). Free the result with free_pdpm_result.
+ *
+ * Wraps finance.price_european_call.
+ */
+WOTAN_API wotan_status wotan_finance_price_european_call(
+    double strike_price,
+    wotan_finance_stochasticdiscountfactor *sdf,
+    const double *terminal_prices,
+    int64_t terminal_prices_len,
+    wotan_finance_pdpmresult **out_result);
+
+/*
+ * Price a European put max(K − S_T, 0) by PDPM, as price_european_call
+ *
+ * Wraps finance.price_european_put.
+ */
+WOTAN_API wotan_status wotan_finance_price_european_put(
+    double strike_price,
+    wotan_finance_stochasticdiscountfactor *sdf,
+    const double *terminal_prices,
+    int64_t terminal_prices_len,
+    wotan_finance_pdpmresult **out_result);
+
+/*
+ * Price a bull spread (long call at strike_low, short call at strike_high) by
+ * PDPM, as price_european_call
+ *
+ * Wraps finance.price_bull_spread.
+ */
+WOTAN_API wotan_status wotan_finance_price_bull_spread(
+    double strike_low,
+    double strike_high,
+    wotan_finance_stochasticdiscountfactor *sdf,
+    const double *terminal_prices,
+    int64_t terminal_prices_len,
+    wotan_finance_pdpmresult **out_result);
+
+/*
+ * Simulate terminal prices under physical measure
+ *
+ * Wraps finance.simulate_terminal_prices.
+ */
+WOTAN_API wotan_status wotan_finance_simulate_terminal_prices(
+    double spot_price,
+    double drift,
+    double volatility,
+    double time_to_maturity,
+    int64_t n_simulations,
+    wotan_array_f64 **out_result);
+
+/*
+ * Sample distribution metrics: mean, unbiased variance (n − 1), population
+ * skewness m3/m2^1.5 and excess kurtosis m4/m2² − 3 (scipy.stats defaults),
+ * VaR_α as minus the lower empirical α-quantile, -x_(⌈αn⌉), and ES_95 as minus
+ * the mean of the ⌈0.05 n⌉ smallest values: positive loss magnitudes in the
+ * units of `values`, as everywhere in the package.
+ *
+ * Wraps finance.compute_distribution_metrics.
+ */
+WOTAN_API wotan_status wotan_finance_compute_distribution_metrics(
+    const double *values,
+    int64_t values_len,
+    wotan_finance_distributionmetrics *out_result);
+
+/*
+ * Plot the complete PDPM analysis: payoff distribution, SDF, and state prices
+ *
+ * Wraps finance.plot_pdpm_analysis.
+ */
+WOTAN_API wotan_status wotan_finance_plot_pdpm_analysis(
+    const double *payoffs,
+    int64_t payoffs_len,
+    wotan_finance_stochasticdiscountfactor *sdf,
+    const double *market_returns,
+    int64_t market_returns_len,
+    const char *title,
+    const char *output_path,
+    int32_t *out_result);
+
+/* Wraps finance.plot_option_payoff_profile. */
+WOTAN_API wotan_status wotan_finance_plot_option_payoff_profile(
+    const double *terminal_prices,
+    int64_t terminal_prices_len,
+    double strike,
+    const char *option_type,
+    wotan_finance_stochasticdiscountfactor *sdf,
+    const char *output_path,
+    int32_t *out_result);
+
+/* Wraps finance.compare_to_black_scholes. */
+WOTAN_API wotan_status wotan_finance_compare_to_black_scholes(
+    double spot_price,
+    double strike,
+    double time_to_expiry,
+    double risk_free_rate,
+    double volatility,
+    wotan_finance_stochasticdiscountfactor *sdf,
+    const double *terminal_prices,
+    int64_t terminal_prices_len,
+    double *out_result0,
+    double *out_result1);
+
+/*
+ * Map one-period net returns to horizon T by square-root-of-time scaling of the
+ * log returns around their mean: ln R_T = h m + (ln R - m) sqrt(h), h = T / period.
+ * Preserves the empirical shape of the shocks; the drift scales with h.
+ *
+ * Wraps finance.pdpm_horizon_returns.
+ */
+WOTAN_API wotan_status wotan_finance_pdpm_horizon_returns(
+    const double *returns,
+    int64_t returns_len,
+    double returns_period,
+    double T,
+    wotan_array_f64 **out_result);
+
+/*
+ * 1D Grid Search for PDPM calibration
+ *
+ * Wraps finance.pdpm_grid_search. Defaults in Odin: b_min = -10.0, b_max = 0.0, n_grid = 100, horizon = PDPM_Horizon{}.
+ */
+WOTAN_API wotan_status wotan_finance_pdpm_grid_search(
+    double mean_R,
+    double rf_discount,
+    const double *market_returns,
+    int64_t market_returns_len,
+    wotan_finance_optionchain *option_chain,
+    double spot_price,
+    double b_min,
+    double b_max,
+    int64_t n_grid,
+    double horizon_returns_period,
+    double horizon_risk_free_rate,
+    double *out_best_b,
+    double *out_best_rmse);
+
+/*
+ * Grid search for power utility parameter γ
+ *
+ * Wraps finance.pdpm_grid_search_power_utility. Defaults in Odin: gamma_min = 0.5, gamma_max = 10.0, n_grid = 100, horizon = PDPM_Horizon{}.
+ */
+WOTAN_API wotan_status wotan_finance_pdpm_grid_search_power_utility(
+    double rf_discount,
+    const double *market_returns,
+    int64_t market_returns_len,
+    wotan_finance_optionchain *option_chain,
+    double spot_price,
+    double gamma_min,
+    double gamma_max,
+    int64_t n_grid,
+    double horizon_returns_period,
+    double horizon_risk_free_rate,
+    double *out_best_gamma,
+    double *out_best_rmse);
+
+/*
+ * 2D Grid search for quadratic SDF parameters (b, c)
+ *
+ * Wraps finance.pdpm_grid_search_quadratic. Defaults in Odin: b_range = 20.0, c_range = 10.0, n_grid = 20, horizon = PDPM_Horizon{}.
+ */
+WOTAN_API wotan_status wotan_finance_pdpm_grid_search_quadratic(
+    double mean_R,
+    double mean_R2,
+    double rf_discount,
+    const double *market_returns,
+    int64_t market_returns_len,
+    wotan_finance_optionchain *option_chain,
+    double spot_price,
+    double b_range,
+    double c_range,
+    int64_t n_grid,
+    double horizon_returns_period,
+    double horizon_risk_free_rate,
+    double *out_best_b,
+    double *out_best_c,
+    double *out_best_rmse);
+
+/*
+ * 1D Grid search for Exponential SDF parameter γ
+ *
+ * Wraps finance.pdpm_grid_search_exponential. Defaults in Odin: gamma_min = -5.0, gamma_max = 5.0, n_grid = 100, horizon = PDPM_Horizon{}.
+ */
+WOTAN_API wotan_status wotan_finance_pdpm_grid_search_exponential(
+    double rf_discount,
+    const double *market_returns,
+    int64_t market_returns_len,
+    wotan_finance_optionchain *option_chain,
+    double spot_price,
+    double gamma_min,
+    double gamma_max,
+    int64_t n_grid,
+    double horizon_returns_period,
+    double horizon_risk_free_rate,
+    double *out_best_gamma,
+    double *out_best_rmse);
+
+/*
+ * 2D Grid search for 2-factor exponential model
+ *
+ * Wraps finance.pdpm_grid_search_multifactor_2d. Defaults in Odin: range1 = 5.0, range2 = 5.0, n_grid = 20, horizon = PDPM_Horizon{}.
+ */
+WOTAN_API wotan_status wotan_finance_pdpm_grid_search_multifactor_2d(
+    const double * const *factors,
+    const int64_t *factors_lens,
+    int64_t factors_count,
+    double rf_discount,
+    wotan_finance_optionchain *option_chain,
+    double spot_price,
+    double range1,
+    double range2,
+    int64_t n_grid,
+    double horizon_returns_period,
+    double horizon_risk_free_rate,
+    wotan_array_f64 **out_best_weights,
+    double *out_best_rmse);
+
+/*
+ * Calculate momentum factor (12-month rolling return)
+ *
+ * Wraps finance.calculate_momentum. Defaults in Odin: window = 252.
+ */
+WOTAN_API wotan_status wotan_finance_calculate_momentum(
+    const double *returns,
+    int64_t returns_len,
+    int64_t window,
+    wotan_array_f64 **out_result);
+
+/*
+ * Calculate macro factor (6-month rolling average of returns)
+ *
+ * Wraps finance.calculate_macro_factor. Defaults in Odin: window = 126.
+ */
+WOTAN_API wotan_status wotan_finance_calculate_macro_factor(
+    const double *returns,
+    int64_t returns_len,
+    int64_t window,
+    wotan_array_f64 **out_result);
+
+/*
+ * 4D Grid search (coarse then fine)
+ *
+ * Wraps finance.pdpm_grid_search_multifactor_4d. Defaults in Odin: range = 5.0, n_grid = 10, horizon = PDPM_Horizon{}.
+ */
+WOTAN_API wotan_status wotan_finance_pdpm_grid_search_multifactor_4d(
+    const double * const *factors,
+    const int64_t *factors_lens,
+    int64_t factors_count,
+    double rf_discount,
+    wotan_finance_optionchain *option_chain,
+    double spot_price,
+    double range,
+    int64_t n_grid,
+    double horizon_returns_period,
+    double horizon_risk_free_rate,
+    wotan_array_f64 **out_best_weights,
+    double *out_best_rmse);
+
+/*
+ * Calculate portfolio expected return: w^T * mu
+ *
+ * Wraps finance.portfolio_return.
+ */
+WOTAN_API wotan_status wotan_finance_portfolio_return(
+    const double *weights,
+    int64_t weights_len,
+    const double *expected_returns,
+    int64_t expected_returns_len,
+    double *out_result);
+
+/*
+ * Calculate portfolio volatility: sqrt(w^T * Sigma * w)
+ *
+ * Wraps finance.portfolio_volatility. cov_matrix: cov_matrix_rows x cov_matrix_cols values, row-major.
+ */
+WOTAN_API wotan_status wotan_finance_portfolio_volatility(
+    const double *weights,
+    int64_t weights_len,
+    const double *cov_matrix,
+    int64_t cov_matrix_rows,
+    int64_t cov_matrix_cols,
+    double *out_result);
+
+/*
+ * Calculate Sharpe ratio: (return - risk_free) / volatility
+ *
+ * Wraps finance.sharpe_ratio.
+ */
+WOTAN_API wotan_status wotan_finance_sharpe_ratio(
+    double expected_return,
+    double volatility,
+    double risk_free_rate,
+    double *out_result);
+
+/*
+ * Solve: min w^T * Sigma * w  subject to: sum(w) = 1
+ * Solution: w = Sigma^{-1} * 1 / (1^T * Sigma^{-1} * 1)
+ * Panics if the covariance is not positive definite
+ *
+ * Wraps finance.min_variance_portfolio. cov_matrix: cov_matrix_rows x cov_matrix_cols values, row-major.
+ */
+WOTAN_API wotan_status wotan_finance_min_variance_portfolio(
+    const double *cov_matrix,
+    int64_t cov_matrix_rows,
+    int64_t cov_matrix_cols,
+    wotan_array_f64 **out_result);
+
+/*
+ * Solve: max (w^T * mu - rf) / sqrt(w^T * Sigma * w)  subject to: sum(w) = 1
+ * Solution: w = Sigma^{-1} (mu - rf 1) / (1^T Sigma^{-1} (mu - rf 1)).
+ * That is the maximum only when the minimum-variance portfolio earns more than
+ * rf (the denominator is then positive). Otherwise the formula gives the
+ * portfolio with the LOWEST Sharpe ratio and no finite maximum exists, so the
+ * weights are NaN
+ *
+ * Wraps finance.max_sharpe_portfolio. Defaults in Odin: risk_free_rate = 0.0. cov_matrix: cov_matrix_rows x cov_matrix_cols values, row-major.
+ */
+WOTAN_API wotan_status wotan_finance_max_sharpe_portfolio(
+    const double *expected_returns,
+    int64_t expected_returns_len,
+    const double *cov_matrix,
+    int64_t cov_matrix_rows,
+    int64_t cov_matrix_cols,
+    double risk_free_rate,
+    wotan_array_f64 **out_result);
+
+/*
+ * Solve: max wᵀμ - (γ/2) wᵀΣw  subject to: sum(w) = 1 (short sales allowed)
+ * Solution (Das, Markowitz, Scheid & Statman 2010, eq. 3):
+ *   w = (1/γ) Σ⁻¹ [μ - ((1ᵀΣ⁻¹μ - γ) / 1ᵀΣ⁻¹1) 1]
+ * γ → ∞ gives the minimum variance portfolio
+ *
+ * Wraps finance.risk_aversion_portfolio. cov_matrix: cov_matrix_rows x cov_matrix_cols values, row-major.
+ */
+WOTAN_API wotan_status wotan_finance_risk_aversion_portfolio(
+    const double *expected_returns,
+    int64_t expected_returns_len,
+    const double *cov_matrix,
+    int64_t cov_matrix_rows,
+    int64_t cov_matrix_cols,
+    double gamma,
+    wotan_array_f64 **out_result);
+
+/*
+ * Sample covariance matrix (n - 1) of returns data: rows = time periods, cols = assets
+ *
+ * Wraps finance.covariance_matrix. returns_data: returns_data_rows x returns_data_cols values, row-major.
+ */
+WOTAN_API wotan_status wotan_finance_covariance_matrix(
+    const double *returns_data,
+    int64_t returns_data_rows,
+    int64_t returns_data_cols,
+    wotan_matrix_f64 **out_result);
+
+/*
+ * Arithmetic mean return of each asset (column)
+ *
+ * Wraps finance.expected_returns_from_history. returns_data: returns_data_rows x returns_data_cols values, row-major.
+ */
+WOTAN_API wotan_status wotan_finance_expected_returns_from_history(
+    const double *returns_data,
+    int64_t returns_data_rows,
+    int64_t returns_data_cols,
+    wotan_array_f64 **out_result);
+
+/*
+ * Annualize an arithmetic mean daily return (simple scaling, not compounding)
+ *
+ * Wraps finance.annualize_return. Defaults in Odin: trading_days = 252.
+ */
+WOTAN_API wotan_status wotan_finance_annualize_return(double daily_return, int64_t trading_days, double *out_result);
+
+/*
+ * Annualize volatility (square-root-of-time scaling)
+ *
+ * Wraps finance.annualize_volatility. Defaults in Odin: trading_days = 252.
+ */
+WOTAN_API wotan_status wotan_finance_annualize_volatility(double daily_volatility, int64_t trading_days, double *out_result);
+
+/*
+ * ============================================================================
+ * OAS SOLVER FOR PUTTABLE BONDS
+ * ============================================================================
+ * Constant spread over the Hull-White short rate (a parallel shift of the
+ * initial curve) at which the model's clean price equals market_price (a clean
+ * price, as quoted); NaN if no spread in [−100%, 100%] matches. user_data is
+ * passed to P0T_func.
+ *
+ * Wraps finance.puttable_bond_oas. Defaults in Odin: n_paths = 5000, poly_degree = 3, user_data = nil. bond NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_finance_puttable_bond_oas(
+    const wotan_finance_puttablebond *bond,
+    double a,
+    double sigma,
+    double r0,
+    wotan_finance_discount_fn P0T_func,
+    double market_price,
+    int64_t n_paths,
+    int64_t poly_degree,
+    void *user_data,
+    double *out_result);
+
+/*
+ * ============================================================================
+ * MAIN API: LSM FOR PUTTABLE BONDS (HULL-WHITE 1F)
+ * ============================================================================
+ * See callable_bond_lsm_hw1f; the investor puts when the put price exceeds the
+ * continuation value.
+ *
+ * Wraps finance.puttable_bond_lsm_hw1f. Defaults in Odin: n_paths = 10000, poly_degree = 3, user_data = nil. bond NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_finance_puttable_bond_lsm_hw1f(
+    const wotan_finance_puttablebond *bond,
+    double a,
+    double sigma,
+    double r0,
+    wotan_finance_discount_fn P0T_func,
+    int64_t n_paths,
+    int64_t poly_degree,
+    void *user_data,
+    wotan_finance_puttablebondresult *out_result);
+
+/*
+ * Next point in [0, 1)^dims
+ *
+ * Wraps finance.sobol_next.
+ */
+WOTAN_API wotan_status wotan_finance_sobol_next(wotan_finance_sobolsequence *s, double *out, int64_t out_len);
+
+/*
+ * Bridge on the grid t_i = i (equal steps), i = 1 … n_steps
+ *
+ * Wraps finance.make_brownian_bridge.
+ */
+WOTAN_API wotan_status wotan_finance_make_brownian_bridge(int64_t n_steps, wotan_finance_brownianbridge **out_result);
+
+/*
+ * Bridge on the increasing times t_0 < … < t_{n−1} (t_0 > 0)
+ *
+ * Wraps finance.make_brownian_bridge_times.
+ */
+WOTAN_API wotan_status wotan_finance_make_brownian_bridge_times(
+    const double *times,
+    int64_t times_len,
+    wotan_finance_brownianbridge **out_result);
+
+/*
+ * Standardized path increments from the variates z (both of length size)
+ *
+ * Wraps finance.brownian_bridge_transform.
+ */
+WOTAN_API wotan_status wotan_finance_brownian_bridge_transform(
+    wotan_finance_brownianbridge *b,
+    const double *z,
+    int64_t z_len,
+    double *out,
+    int64_t out_len);
+
+/* Wraps finance.gpd_pdf. */
+WOTAN_API wotan_status wotan_finance_gpd_pdf(double y, double xi, double beta, double *out_result);
+
+/* Wraps finance.gpd_cdf. */
+WOTAN_API wotan_status wotan_finance_gpd_cdf(double y, double xi, double beta, double *out_result);
+
+/* Wraps finance.gpd_quantile. */
+WOTAN_API wotan_status wotan_finance_gpd_quantile(double p, double xi, double beta, double *out_result);
+
+/*
+ * GPD maximum likelihood by the profile in θ = ξ/β (Grimshaw 1993): for fixed θ
+ * the likelihood is maximized by ξ(θ) = mean ln(1 + θy), β = ξ/θ, leaving
+ *   ℓ(θ)/n = -ln(ξ(θ)/θ) - 1 - ξ(θ)
+ * to a 1-D search over θ ∈ (-1/y_max, ∞), written θ = (e^s - 1)/y_max. The
+ * MLE does not exist for ξ < -1 (the likelihood is unbounded there), so the
+ * search is restricted to ξ ≥ -1. `converged` is false for fewer than 10
+ * exceedances, negative data, or an optimum on the boundary.
+ *
+ * Wraps finance.gpd_fit.
+ */
+WOTAN_API wotan_status wotan_finance_gpd_fit(
+    const double *exceedances,
+    int64_t exceedances_len,
+    double *out_xi,
+    double *out_beta,
+    int32_t *out_converged);
+
+/*
+ * EVT (peaks over threshold) for the left tail: the threshold u (a return
+ * level) is the ⌊(1-pct)·n⌋+1-th smallest return, the exceedances u - r over the
+ * returns below it are fitted with a GPD. 95% / 99% VaR and ES (positive loss
+ * magnitudes) come from the GPD tail, or empirically (inverse ECDF,
+ * Acerbi-Tasche) when the level lies more than one observation inside the body.
+ *
+ * Wraps finance.evt_fit. Defaults in Odin: threshold_percentile = 0.95.
+ */
+WOTAN_API wotan_status wotan_finance_evt_fit(
+    const double *returns,
+    int64_t returns_len,
+    double threshold_percentile,
+    wotan_finance_evt_result *out_result);
+
+/*
+ * Standard normal quantile to full double precision (stats.normal_ppf).
+ * -Inf / +Inf for p <= 0 / p >= 1.
+ *
+ * Wraps finance.norm_inv.
+ */
+WOTAN_API wotan_status wotan_finance_norm_inv(double p, double *out_result);
+
+/*
+ * Student-t quantile (inverse CDF) for nu ≥ 1: Hill's approximation (CACM
+ * algorithm 396, as in R's qt), refined by Halley steps on the exact upper tail
+ * (regularized incomplete beta). ~1e-14 relative also deep in the tails.
+ *
+ * Wraps finance.t_quantile.
+ */
+WOTAN_API wotan_status wotan_finance_t_quantile(double p, double nu, double *out_result);
+
+/*
+ * Empirical VaR: minus the inverse-ECDF α-quantile of the returns
+ *
+ * Wraps finance.var_historical. Defaults in Odin: confidence = 0.95.
+ */
+WOTAN_API wotan_status wotan_finance_var_historical(
+    const double *returns,
+    int64_t returns_len,
+    double confidence,
+    double *out_result);
+
+/*
+ * Normal VaR: z_c·s - μ (sample mean μ and standard deviation s)
+ *
+ * Wraps finance.var_parametric. Defaults in Odin: confidence = 0.95.
+ */
+WOTAN_API wotan_status wotan_finance_var_parametric(
+    const double *returns,
+    int64_t returns_len,
+    double confidence,
+    double *out_result);
+
+/*
+ * Simulated normal VaR of the `horizon`-period sum of returns (minus the
+ * inverse-ECDF α-quantile of the simulated sums)
+ *
+ * Wraps finance.var_monte_carlo. Defaults in Odin: confidence = 0.95, n_simulations = 10000, horizon = 1.
+ */
+WOTAN_API wotan_status wotan_finance_var_monte_carlo(
+    const double *returns,
+    int64_t returns_len,
+    double confidence,
+    int64_t n_simulations,
+    int64_t horizon,
+    double *out_result);
+
+/*
+ * Zero-mean normal VaR z_c·σ for one conditional variance σ²
+ *
+ * Wraps finance.var_garch_single. Defaults in Odin: confidence = 0.95.
+ */
+WOTAN_API wotan_status wotan_finance_var_garch_single(double cond_variance, double confidence, double *out_result);
+
+/*
+ * VaR of the next period by `method` (positive loss magnitude):
+ *  - Historical, Parametric, MonteCarlo: var_historical, var_parametric,
+ *    var_monte_carlo (n_simulations, horizon);
+ *  - GARCH: a normal GARCH(1,1) fitted to the returns minus their sample mean
+ *    μ, then z_c·σ_{n+1} - μ with the one-step-ahead forecast σ_{n+1}
+ *    (horizon is ignored; at least 10 returns, else 0).
+ *
+ * Wraps finance.value_at_risk. Defaults in Odin: confidence = 0.95, method = WOTAN_FINANCE_VARMETHOD_HISTORICAL, n_simulations = 10000, horizon = 1.
+ */
+WOTAN_API wotan_status wotan_finance_value_at_risk(
+    const double *returns,
+    int64_t returns_len,
+    double confidence,
+    wotan_finance_varmethod method,
+    int64_t n_simulations,
+    int64_t horizon,
+    double *out_result);
+
+/*
+ * Empirical ES (Acerbi-Tasche): minus the mean of the worst α·n returns
+ *
+ * Wraps finance.conditional_var. Defaults in Odin: confidence = 0.95.
+ */
+WOTAN_API wotan_status wotan_finance_conditional_var(
+    const double *returns,
+    int64_t returns_len,
+    double confidence,
+    double *out_result);
+
+/* Wraps finance.expected_shortfall. Defaults in Odin: confidence = 0.95. */
+WOTAN_API wotan_status wotan_finance_expected_shortfall(
+    const double *returns,
+    int64_t returns_len,
+    double confidence,
+    double *out_result);
+
+/*
+ * Normal ES series σ_t·φ(z_c)/(1-c); see cvar_garch_series for Student-t /
+ * GED errors
+ *
+ * Wraps finance.cvar_garch. Defaults in Odin: confidence = 0.95.
+ */
+WOTAN_API wotan_status wotan_finance_cvar_garch(
+    const double *cond_var,
+    int64_t cond_var_len,
+    double confidence,
+    wotan_array_f64 **out_result);
+
+/*
+ * ============================================================================
+ * VaR Backtesting (Kupiec POF Test)
+ * ============================================================================
+ * A breach is a return below -VaR (var_series holds positive loss magnitudes)
+ *
+ * Wraps finance.backtest_var. Defaults in Odin: confidence = 0.95.
+ */
+WOTAN_API wotan_status wotan_finance_backtest_var(
+    const double *returns,
+    int64_t returns_len,
+    const double *var_series,
+    int64_t var_series_len,
+    double confidence,
+    wotan_finance_var_backtestresult *out_result);
+
+/*
+ * Annualized sample standard deviation (n - 1)
+ *
+ * Wraps finance.historical_volatility. Defaults in Odin: periods_per_year = 252.0.
+ */
+WOTAN_API wotan_status wotan_finance_historical_volatility(
+    const double *returns,
+    int64_t returns_len,
+    double periods_per_year,
+    double *out_result);
+
+/*
+ * RiskMetrics EWMA volatility (zero mean, σ²_0 = r_0²): σ²_t = λσ²_{t-1} + (1-λ)r_t²,
+ * annualized. ewma_volatility_df instead gives the demeaned (pandas ewm) variance.
+ *
+ * Wraps finance.ewma_volatility. Defaults in Odin: lambda = 0.94, periods_per_year = 252.0.
+ */
+WOTAN_API wotan_status wotan_finance_ewma_volatility(
+    const double *returns,
+    int64_t returns_len,
+    double lambda,
+    double periods_per_year,
+    double *out_result);
+
+/*
+ * Drawdown after each return (allocated with `allocator`, the temp allocator by default)
+ *
+ * Wraps finance.drawdown_series.
+ */
+WOTAN_API wotan_status wotan_finance_drawdown_series(
+    const double *returns,
+    int64_t returns_len,
+    wotan_array_f64 **out_result);
+
+/*
+ * Largest drawdown (≤ 0)
+ *
+ * Wraps finance.max_drawdown.
+ */
+WOTAN_API wotan_status wotan_finance_max_drawdown(const double *returns, int64_t returns_len, double *out_result);
+
+/*
+ * Mean drawdown over the periods spent below the running peak (≤ 0)
+ *
+ * Wraps finance.avg_drawdown.
+ */
+WOTAN_API wotan_status wotan_finance_avg_drawdown(const double *returns, int64_t returns_len, double *out_result);
+
+/*
+ * mean(excess) / std(excess, n - 1) · sqrt(periods_per_year)
+ *
+ * Wraps finance.sharpe_ratio_from_returns. Defaults in Odin: risk_free_rate = 0.0, periods_per_year = 252.0.
+ */
+WOTAN_API wotan_status wotan_finance_sharpe_ratio_from_returns(
+    const double *returns,
+    int64_t returns_len,
+    double risk_free_rate,
+    double periods_per_year,
+    double *out_result);
+
+/*
+ * mean(excess) / DD · sqrt(periods_per_year), downside deviation
+ * DD = sqrt((1/n) Σ min(excess, 0)²) over all n periods (Sortino & Price; the
+ * periods without a shortfall count as zero, they are not dropped)
+ *
+ * Wraps finance.sortino_ratio_from_returns. Defaults in Odin: risk_free_rate = 0.0, periods_per_year = 252.0.
+ */
+WOTAN_API wotan_status wotan_finance_sortino_ratio_from_returns(
+    const double *returns,
+    int64_t returns_len,
+    double risk_free_rate,
+    double periods_per_year,
+    double *out_result);
+
+/*
+ * Compound annual growth rate / |max drawdown|
+ *
+ * Wraps finance.calmar_ratio. Defaults in Odin: periods_per_year = 252.0.
+ */
+WOTAN_API wotan_status wotan_finance_calmar_ratio(
+    const double *returns,
+    int64_t returns_len,
+    double periods_per_year,
+    double *out_result);
+
+/*
+ * cov(r, b) / var(b)
+ *
+ * Wraps finance.beta.
+ */
+WOTAN_API wotan_status wotan_finance_beta(
+    const double *returns,
+    int64_t returns_len,
+    const double *benchmark_returns,
+    int64_t benchmark_returns_len,
+    double *out_result);
+
+/*
+ * Pearson correlation
+ *
+ * Wraps finance.correlation.
+ */
+WOTAN_API wotan_status wotan_finance_correlation(
+    const double *returns,
+    int64_t returns_len,
+    const double *benchmark_returns,
+    int64_t benchmark_returns_len,
+    double *out_result);
+
+/*
+ * Per-period (not annualized) standard deviation (n - 1) of the active returns
+ * r - b; multiply by sqrt(periods_per_year) for the annual figure
+ *
+ * Wraps finance.tracking_error.
+ */
+WOTAN_API wotan_status wotan_finance_tracking_error(
+    const double *returns,
+    int64_t returns_len,
+    const double *benchmark_returns,
+    int64_t benchmark_returns_len,
+    double *out_result);
+
+/* Wraps finance.win_rate. */
+WOTAN_API wotan_status wotan_finance_win_rate(const double *returns, int64_t returns_len, double *out_result);
+
+/*
+ * Gross profit / gross loss; 0 when there are no losses
+ *
+ * Wraps finance.profit_factor.
+ */
+WOTAN_API wotan_status wotan_finance_profit_factor(const double *returns, int64_t returns_len, double *out_result);
+
+/* Wraps finance.avg_win. */
+WOTAN_API wotan_status wotan_finance_avg_win(const double *returns, int64_t returns_len, double *out_result);
+
+/* Wraps finance.avg_loss. */
+WOTAN_API wotan_status wotan_finance_avg_loss(const double *returns, int64_t returns_len, double *out_result);
+
+/* Wraps finance.calculate_risk_metrics. Defaults in Odin: risk_free_rate = 0.02. */
+WOTAN_API wotan_status wotan_finance_calculate_risk_metrics(
+    const double *returns,
+    int64_t returns_len,
+    const double *benchmark_returns,
+    int64_t benchmark_returns_len,
+    double risk_free_rate,
+    wotan_finance_riskmetrics *out_result);
+
+/*
+ * Risk metrics of a returns column; with a benchmark column, rows where either
+ * value is null are dropped from both, so the pairs stay aligned
+ *
+ * Wraps finance.risk_metrics_from_df. Defaults in Odin: benchmark_column = NULL, risk_free_rate = 0.02.
+ */
+WOTAN_API wotan_status wotan_finance_risk_metrics_from_df(
+    wotan_core_dataframe *df,
+    const char *column_name,
+    const char *benchmark_column,
+    double risk_free_rate,
+    wotan_finance_riskmetrics *out_result);
+
+/* Wraps finance.rolling_risk_metrics_df. Defaults in Odin: benchmark_col = NULL, window = 252, min_periods = 60, risk_free_rate = 0.02. */
+WOTAN_API wotan_status wotan_finance_rolling_risk_metrics_df(
+    wotan_core_dataframe *df,
+    const char *returns_col,
+    const char *benchmark_col,
+    int64_t window,
+    int64_t min_periods,
+    double risk_free_rate,
+    wotan_core_dataframe **out_result);
+
+/* Wraps finance.returns_normality_test. */
+WOTAN_API wotan_status wotan_finance_returns_normality_test(
+    const double *returns,
+    int64_t returns_len,
+    double *out_jb_stat,
+    double *out_p_value);
+
+/* Wraps finance.returns_autocorrelation_test. Defaults in Odin: max_lag = 10. */
+WOTAN_API wotan_status wotan_finance_returns_autocorrelation_test(
+    const double *returns,
+    int64_t returns_len,
+    int64_t max_lag,
+    double *out_q_stat,
+    double *out_p_value);
+
+/* Wraps finance.returns_stationarity_test. */
+WOTAN_API wotan_status wotan_finance_returns_stationarity_test(
+    const double *returns,
+    int64_t returns_len,
+    double *out_stat,
+    double *out_p_value,
+    int32_t *out_is_stationary);
+
+/*
+ * Rolling historical VaR as a positive loss magnitude: entry i uses the
+ * `window` returns before i (returns[i-window:i]); the first `window` entries are 0
+ *
+ * Wraps finance.historical_var_rolling. Defaults in Odin: confidence = 0.95, window = 252.
+ */
+WOTAN_API wotan_status wotan_finance_historical_var_rolling(
+    const double *returns,
+    int64_t returns_len,
+    double confidence,
+    int64_t window,
+    wotan_array_f64 **out_result);
+
+/*
+ * Rolling historical ES (Acerbi-Tasche) as a positive loss magnitude, same
+ * windows as historical_var_rolling
+ *
+ * Wraps finance.historical_cvar_rolling. Defaults in Odin: confidence = 0.95, window = 252.
+ */
+WOTAN_API wotan_status wotan_finance_historical_cvar_rolling(
+    const double *returns,
+    int64_t returns_len,
+    double confidence,
+    int64_t window,
+    wotan_array_f64 **out_result);
+
+/* Wraps finance.ged_pdf. */
+WOTAN_API wotan_status wotan_finance_ged_pdf(double z, double shape, double *out_result);
+
+/* Wraps finance.ged_cdf. */
+WOTAN_API wotan_status wotan_finance_ged_cdf(double z, double shape, double *out_result);
+
+/* Wraps finance.ged_quantile. */
+WOTAN_API wotan_status wotan_finance_ged_quantile(double prob, double shape, double *out_result);
+
+/*
+ * ES of the unit-variance GED as a positive loss magnitude: E[-Z | Z < z_{1-c}]
+ *
+ * Wraps finance.ged_cvar.
+ */
+WOTAN_API wotan_status wotan_finance_ged_cvar(double confidence, double shape, double *out_result);
+
+/*
+ * GARCH-EVT (McNeil & Frey 2000): GARCH(1,1)-t on the training returns
+ * returns[:n_train] minus their mean μ, n_train = round(train_fraction·n), then
+ * a GPD on the largest standardized training losses -z_t beyond the
+ * ⌊(1-pct)·n_train⌋+1-th largest. q_p is the standardized loss quantile
+ * (empirical when the level lies more than one observation inside the body)
+ * and es_q_p the standardized ES. The variance is filtered forward with the
+ * training parameters over all returns, σ_t using returns up to t-1, and
+ * VaR_t = σ_t·q_p - μ is a positive loss magnitude (the ES series is
+ * σ_t·es_q_p - μ). The backtests cover the test returns returns[n_train:]
+ * (backtest_start = n_train), so they are out of sample. train_fraction = 1
+ * fits all returns and leaves the backtests empty (backtest_start = n). Needs
+ * at least GARCH_MIN_TRAIN training returns, else the result is empty.
+ * refit_every > 0 re-estimates the GARCH model, μ and the GPD tail every
+ * refit_every test returns on all returns before them (garch_out_of_sample);
+ * VaR_t then uses the fit in force on day t. The reported parameters, threshold
+ * and quantiles are those of the training fit.
+ *
+ * Wraps finance.garch_evt_fit. Defaults in Odin: threshold_percentile = 0.90, train_fraction = 0.5, refit_every = 0.
+ */
+WOTAN_API wotan_status wotan_finance_garch_evt_fit(
+    const double *returns,
+    int64_t returns_len,
+    double threshold_percentile,
+    double train_fraction,
+    int64_t refit_every,
+    wotan_finance_garch_evt_result **out_result);
+
+/*
+ * Expected Shortfall backtest. Losses L_t = -r_t; var_series / es_series hold
+ * positive loss magnitudes and a violation is L_t > VaR_t.
+ *  - Exceedance residuals e_t = L_t - ES_t over the k violations have mean 0
+ *    under a correct ES; z = ē / (s/√k) with the sample standard deviation s,
+ *    one-sided normal p-value (needs k ≥ 2, else z = 0).
+ *  - Z2 = 1 - Σ_t L_t·1[violation] / (T·α·ES_t), α = 1 - confidence: negative
+ *    when ES is underestimated or violations are too frequent. Its critical
+ *    values depend only weakly on the distribution (≈ -0.70 at 5%, ≈ -1.8 at 0.01%).
+ *
+ * Wraps finance.backtest_es. Defaults in Odin: confidence = 0.95.
+ */
+WOTAN_API wotan_status wotan_finance_backtest_es(
+    const double *returns,
+    int64_t returns_len,
+    const double *var_series,
+    int64_t var_series_len,
+    const double *es_series,
+    int64_t es_series_len,
+    double confidence,
+    wotan_finance_es_backtestresult *out_result);
+
+/*
+ * RiskMetrics EWMA covariance (zero mean): Σ_t λ^{T-1-t} r_t r_tᵀ / Σ_t λ^{T-1-t},
+ * the most recent row weighted 1 (the IGARCH(1,1) special case with a fixed λ)
+ *
+ * Wraps finance.ewma_covariance. Defaults in Odin: lambda = 0.94. returns_data: returns_data_rows x returns_data_cols values, row-major.
+ */
+WOTAN_API wotan_status wotan_finance_ewma_covariance(
+    const double *returns_data,
+    int64_t returns_data_rows,
+    int64_t returns_data_cols,
+    double lambda,
+    wotan_matrix_f64 **out_result);
+
+/*
+ * Compute portfolio returns from asset returns
+ *
+ * Wraps finance.portfolio_returns. returns_data: returns_data_rows x returns_data_cols values, row-major.
+ */
+WOTAN_API wotan_status wotan_finance_portfolio_returns(
+    const double *weights,
+    int64_t weights_len,
+    const double *returns_data,
+    int64_t returns_data_rows,
+    int64_t returns_data_cols,
+    wotan_array_f64 **out_result);
+
+/*
+ * Historical CVaR as a positive loss: the Acerbi-Tasche mean of the worst
+ * (1 - confidence)·n returns, the boundary return weighted by the fractional part
+ * (same estimator as conditional_var / expected_shortfall)
+ *
+ * Wraps finance.portfolio_cvar_historical. Defaults in Odin: confidence = 0.95.
+ */
+WOTAN_API wotan_status wotan_finance_portfolio_cvar_historical(
+    const double *portfolio_returns,
+    int64_t portfolio_returns_len,
+    double confidence,
+    double *out_result);
+
+/*
+ * Compute CVaR using EVT (Peak-over-Threshold)
+ *
+ * Wraps finance.portfolio_cvar_evt. Defaults in Odin: confidence = 0.95.
+ */
+WOTAN_API wotan_status wotan_finance_portfolio_cvar_evt(
+    const double *portfolio_returns,
+    int64_t portfolio_returns_len,
+    double confidence,
+    double *out_result);
+
+/*
+ * Gradient of the historical CVaR (positive loss) with respect to the weights:
+ * minus the Acerbi-Tasche tail average of each asset's returns over the worst
+ * portfolio scenarios. CVaR is homogeneous of degree 1, so w_i · grad_i are the
+ * Euler (component) CVaR contributions and sum to the CVaR. Exact where the
+ * ordering of the scenarios has no ties
+ *
+ * Wraps finance.cvar_gradient. returns_data: returns_data_rows x returns_data_cols values, row-major.
+ */
+WOTAN_API wotan_status wotan_finance_cvar_gradient(
+    const double *weights,
+    int64_t weights_len,
+    const double *returns_data,
+    int64_t returns_data_rows,
+    int64_t returns_data_cols,
+    double confidence,
+    wotan_array_f64 **out_result);
+
+/*
+ * Weight of each scenario in the historical CVaR (Acerbi-Tasche): the worst
+ * (1 - confidence)·n returns weigh 1 / ((1 - confidence)·n) each, the boundary
+ * return the fractional rest, all others 0, so the weights sum to 1 and
+ * -Σ weight_s·returns_s = portfolio_cvar_historical(returns, confidence). They are
+ * the CVaR's gradient with respect to the returns (exact where they have no ties)
+ *
+ * Wraps finance.cvar_scenario_weights.
+ */
+WOTAN_API wotan_status wotan_finance_cvar_scenario_weights(
+    const double *returns,
+    int64_t returns_len,
+    double confidence,
+    wotan_array_f64 **out_result);
+
+/*
+ * Minimum historical CVaR portfolio under the given constraints.
+ *
+ * Rockafellar & Uryasev: CVaR(w) = min_ζ ζ + E[(L(w) - ζ)^+] / α with losses
+ * L_t = -r_tᵀw and α = 1 - confidence, a convex problem in (w, ζ). The kink is
+ * smoothed with μ·softplus(·/μ) (error ≤ μ·ln 2 / α) and minimised by accelerated
+ * projected gradient (FISTA with backtracking and restarts) onto the exact
+ * constraint projection, for a decreasing sequence of μ down to 1e-9 of the
+ * return scale. tol is the stopping tolerance on the weights per stage
+ *
+ * Wraps finance.min_cvar_portfolio. Defaults in Odin: confidence = 0.95, max_iter = 5000, tol = 1e-10. returns_data: returns_data_rows x returns_data_cols values, row-major; constraints NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_finance_min_cvar_portfolio(
+    const double *returns_data,
+    int64_t returns_data_rows,
+    int64_t returns_data_cols,
+    const wotan_finance_portfolioconstraints *constraints,
+    double confidence,
+    int64_t max_iter,
+    double tol,
+    wotan_array_f64 **out_result);
+
+/*
+ * Risk contributions w_i (Σw)_i / sqrt(w'Σw); they sum to the portfolio volatility
+ * (all 0 when the portfolio variance is 0)
+ *
+ * Wraps finance.risk_contributions. cov_matrix: cov_matrix_rows x cov_matrix_cols values, row-major.
+ */
+WOTAN_API wotan_status wotan_finance_risk_contributions(
+    const double *weights,
+    int64_t weights_len,
+    const double *cov_matrix,
+    int64_t cov_matrix_rows,
+    int64_t cov_matrix_cols,
+    wotan_array_f64 **out_result);
+
+/*
+ * Long-only risk parity (equal risk contribution, or the given risk budgets b,
+ * Σb = 1): every asset's share of the portfolio volatility equals b_i.
+ * Cyclical coordinate descent on ½yᵀΣy - Σ b_i ln y_i (Griveau-Billion, Richard &
+ * Roncalli 2013), which converges for any positive definite Σ; w = y / Σy.
+ * The constraints are applied afterwards by exact projection: with binding
+ * bounds or group limits the contributions are then no longer equal
+ *
+ * Wraps finance.risk_parity_portfolio. Defaults in Odin: max_iter = 1000, tol = 1e-12. cov_matrix: cov_matrix_rows x cov_matrix_cols values, row-major; constraints NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_finance_risk_parity_portfolio(
+    const double *cov_matrix,
+    int64_t cov_matrix_rows,
+    int64_t cov_matrix_cols,
+    const wotan_finance_portfolioconstraints *constraints,
+    int64_t max_iter,
+    double tol,
+    const double *budgets,
+    int64_t budgets_len,
+    wotan_array_f64 **out_result);
+
+/*
+ * Times are ACT/365 year fractions, so ACT/360 scales them by 365/360 and the
+ * other conventions use them as they are (see year_fraction for the exact
+ * conventions on dates)
+ *
+ * Wraps finance.day_count_fraction.
+ */
+WOTAN_API wotan_status wotan_finance_day_count_fraction(
+    double t1,
+    double t2,
+    wotan_finance_daycountconvention convention,
+    double *out_result);
+
+/*
+ * Values both legs on the curve. The par rate and the PV01 use the fixed leg's
+ * schedule and day count (the payer leg if both legs are of the same type).
+ *
+ * Wraps finance.price_swap. swap NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_finance_price_swap(
+    const wotan_finance_interestrateswap *swap,
+    wotan_finance_yieldcurve *curve,
+    wotan_finance_swapvaluationresult *out_result);
+
+/*
+ * Leg values, NPV for the direction, par rate, PV01 and fixed-leg duration /
+ * convexity as price_swap. Cash flows are discounted on `discount`; floating
+ * coupons are projected on `forecast` (the discount curve when nil). Both
+ * curves must share the reference_date.
+ *
+ * Wraps finance.price_dated_swap. Defaults in Odin: forecast = nil.
+ */
+WOTAN_API wotan_status wotan_finance_price_dated_swap(
+    wotan_finance_datedswap *swap,
+    wotan_finance_yieldcurve *discount,
+    wotan_finance_yieldcurve *forecast,
+    wotan_finance_swapvaluationresult *out_result);
+
+/*
+ * Par rate (1 − DF(T)) / A of a spot-starting swap
+ *
+ * Wraps finance.compute_par_swap_rate. Defaults in Odin: payment_frequency = 0.25, day_count = WOTAN_FINANCE_DAYCOUNTCONVENTION_ACT_360.
+ */
+WOTAN_API wotan_status wotan_finance_compute_par_swap_rate(
+    double maturity,
+    wotan_finance_yieldcurve *curve,
+    double payment_frequency,
+    wotan_finance_daycountconvention day_count,
+    double *out_result);
+
+/* Wraps finance.compute_swap_pv01. Defaults in Odin: payment_frequency = 0.25, day_count = WOTAN_FINANCE_DAYCOUNTCONVENTION_ACT_360. */
+WOTAN_API wotan_status wotan_finance_compute_swap_pv01(
+    double maturity,
+    double notional,
+    wotan_finance_yieldcurve *curve,
+    double payment_frequency,
+    wotan_finance_daycountconvention day_count,
+    double *out_result);
+
+/*
+ * Duration of the fixed side of a spot-starting par swap seen as a par bond
+ * (coupons at the par rate plus the notional at maturity, worth 1):
+ *   D = S Σ t_k dcf_k DF(t_k) + T DF(T),  the parallel-zero-shift duration
+ *
+ * Wraps finance.compute_swap_duration. Defaults in Odin: payment_frequency = 0.25, day_count = WOTAN_FINANCE_DAYCOUNTCONVENTION_ACT_360.
+ */
+WOTAN_API wotan_status wotan_finance_compute_swap_duration(
+    double maturity,
+    wotan_finance_yieldcurve *curve,
+    double payment_frequency,
+    wotan_finance_daycountconvention day_count,
+    double *out_result);
+
+/*
+ * Fair variance from a finite strip of calls (strikes ≥ the boundary S*, the
+ * lowest call strike) and puts (≤ S*, the highest put strike), as QuantLib's
+ * ReplicatingVarianceSwapEngine: the log payoff (2/T)((K − S*)/S* − ln(K/S*))
+ * is matched piecewise linearly between strikes (one extra strike dk beyond
+ * each end), and
+ *   K_var = 2/T [(r − q)T − (F/S* − 1) − ln(S* /S)] + e^{rT} Σ w_i O_i,
+ * F = S e^{(r−q)T} (QuantLib omits q).
+ *
+ * Wraps finance.variance_swap_replication. Defaults in Odin: dk = 5.0.
+ */
+WOTAN_API wotan_status wotan_finance_variance_swap_replication(
+    double S,
+    double T,
+    double r,
+    double q,
+    const double *call_strikes,
+    int64_t call_strikes_len,
+    const double *put_strikes,
+    int64_t put_strikes_len,
+    wotan_finance_optionpricefn price,
+    void *data,
+    double dk,
+    double *out_result);
+
+/*
+ * Fair variance from a continuum of strikes (the exact limit of the strip):
+ *   K_var = (2 e^{rT} / T) [∫_0^F P(K)/K² dK + ∫_F^∞ C(K)/K² dK],
+ * integrated in log-strike x = ln(K/F) by 10-point Gauss-Legendre on
+ * n_panels panels per side of the forward (where the integrand has a kink),
+ * over a range widened until the out-of-the-money prices are negligible
+ *
+ * Wraps finance.variance_swap_fair_variance. Defaults in Odin: n_panels = 40.
+ */
+WOTAN_API wotan_status wotan_finance_variance_swap_fair_variance(
+    double S,
+    double T,
+    double r,
+    double q,
+    wotan_finance_optionpricefn price,
+    void *data,
+    int64_t n_panels,
+    double *out_result);
+
+/*
+ * Annualized realized variance of a price series, (A/n) Σ ln²(S_i/S_{i−1})
+ * (zero-mean convention of variance-swap term sheets; A observations a year)
+ *
+ * Wraps finance.realized_variance. Defaults in Odin: periods_per_year = 252.0.
+ */
+WOTAN_API wotan_status wotan_finance_realized_variance(
+    const double *prices,
+    int64_t prices_len,
+    double periods_per_year,
+    double *out_result);
+
+/*
+ * Value to the long side of a variance swap at time t into its life:
+ *   N_var · DF(T) · [(t/T) σ²_realized + ((T − t)/T) K_var(t, T) − K]
+ * with the fair variance K_var(t, T) of the remaining period
+ *
+ * Wraps finance.variance_swap_value.
+ */
+WOTAN_API wotan_status wotan_finance_variance_swap_value(
+    double notional_var,
+    double strike_var,
+    double realized_var,
+    double elapsed,
+    double T,
+    double remaining_fair_var,
+    double discount,
+    double *out_result);
+
+/*
+ * Variance notional of a vega notional (P&L per volatility point at the strike)
+ *
+ * Wraps finance.variance_notional_from_vega.
+ */
+WOTAN_API wotan_status wotan_finance_variance_notional_from_vega(double vega_notional, double strike_vol, double *out_result);
+
+/*
+ * E[(1/T) ∫_0^T v dt] = θ + (v0 − θ)(1 − e^{−κT})/(κT), the fair variance
+ *
+ * Wraps finance.heston_fair_variance.
+ */
+WOTAN_API wotan_status wotan_finance_heston_fair_variance(
+    double T,
+    double p_v0,
+    double p_kappa,
+    double p_theta,
+    double p_sigma,
+    double p_rho,
+    double *out_result);
+
+/*
+ * Laplace transform E[exp(−s ∫_0^T v dt)] = exp(ln A − B v0) of the integrated
+ * variance (the CIR bond price with rate s·v), written without the 1/σ²
+ * cancellation of the textbook form (γ − κ = 2σ²s/(γ + κ)):
+ *   γ = √(κ² + 2σ²s),  e = e^{−γT},  den = (γ + κ)(1 − e) + 2γ e,
+ *   B = 2s(1 − e)/den,
+ *   ln A = 2κθ [−sT/(γ + κ) − ln(1 + y)/σ²],  y = −σ² s(1 − e)/(γ(γ + κ)),
+ * so σ → 0 is exact (deterministic variance)
+ *
+ * Wraps finance.heston_integrated_variance_laplace.
+ */
+WOTAN_API wotan_status wotan_finance_heston_integrated_variance_laplace(
+    double s,
+    double T,
+    double p_v0,
+    double p_kappa,
+    double p_theta,
+    double p_sigma,
+    double p_rho,
+    double *out_result);
+
+/*
+ * Fair volatility-swap strike E[√((1/T) ∫_0^T v dt)] by
+ *   E[√I] = (1/(2√π)) ∫_0^∞ (1 − E[e^{−sI}]) s^{−3/2} ds,
+ * with s = u²: ∫_0^∞ 2(1 − L(u²))/u² du on [0, u_max] (Gauss-Legendre panels)
+ * plus the tail 2/u_max where L has vanished
+ *
+ * Wraps finance.heston_fair_volatility.
+ */
+WOTAN_API wotan_status wotan_finance_heston_fair_volatility(
+    double T,
+    double p_v0,
+    double p_kappa,
+    double p_theta,
+    double p_sigma,
+    double p_rho,
+    double *out_result);
+
+/*
+ * Hagan's lognormal implied volatility:
+ *   σ_B = α / [(FK)^{(1−β)/2}·(1 + (1−β)²/24·ℓ² + (1−β)⁴/1920·ℓ⁴)] · z/x(z)
+ *         · (1 + [(1−β)²/24·α²/(FK)^{1−β} + ρβνα/(4(FK)^{(1−β)/2}) + (2−3ρ²)/24·ν²]·T)
+ * with ℓ = ln(F/K), z = ν/α·(FK)^{(1−β)/2}·ℓ, x(z) = ln((√(1−2ρz+z²) + z − ρ)/(1−ρ)).
+ * One expression covers the money too: z/x(z) → 1 as z → 0.
+ *
+ * Wraps finance.sabr_implied_vol.
+ */
+WOTAN_API wotan_status wotan_finance_sabr_implied_vol(
+    double F,
+    double K,
+    double T,
+    double params_alpha,
+    double params_beta,
+    double params_rho,
+    double params_nu,
+    double *out_result);
+
+/*
+ * Black-Scholes call at full precision (also deep out of the money)
+ *
+ * Wraps finance.black_scholes_call.
+ */
+WOTAN_API wotan_status wotan_finance_black_scholes_call(
+    double S,
+    double K,
+    double T,
+    double r,
+    double sigma,
+    double *out_result);
+
+/* Wraps finance.heston_price. Defaults in Odin: n_points = 64, q = 0.0. */
+WOTAN_API wotan_status wotan_finance_heston_price(
+    double S,
+    double K,
+    double T,
+    double r,
+    double params_v0,
+    double params_kappa,
+    double params_theta,
+    double params_sigma,
+    double params_rho,
+    wotan_finance_optiontype opt,
+    int64_t n_points,
+    double q,
+    double *out_result);
+
+/*
+ * The chain of one expiration ~30-90 days out (else the first future one); expiries in
+ * years from the market time. ok is false when Yahoo cannot be reached or returns
+ * no options (it rate-limits heavy use); the chain is then empty
+ *
+ * Wraps finance.fetch_yahoo_options.
+ */
+WOTAN_API wotan_status wotan_finance_fetch_yahoo_options(const char *symbol, wotan_finance_optionchain **out_chain);
+
+/*
+ * The chains of every expiration between min_days and max_days ahead (at most
+ * max_expiries of them, spread evenly over the range): a volatility surface. ok is
+ * false when Yahoo cannot be reached or returns no options; the chain is then empty
+ *
+ * Wraps finance.fetch_yahoo_option_surface. Defaults in Odin: min_days = 7, max_days = 800, max_expiries = 12.
+ */
+WOTAN_API wotan_status wotan_finance_fetch_yahoo_option_surface(
+    const char *symbol,
+    double min_days,
+    double max_days,
+    int64_t max_expiries,
+    wotan_finance_optionchain **out_chain);
+
+/*
+ * Bootstrap a yield curve from market par swap rates (spot-starting swaps paying
+ * fixed every payment_frequency years, coupon dates backwards from each tenor
+ * with a short first period, floating leg worth 1 − DF(T)). Tenor by tenor the
+ * zero rate z_i is solved so that the par swap reprices exactly on the final
+ * curve, i.e. with the linear zero-rate interpolation between z_{i−1} and z_i
+ * used for its intermediate coupons; a tenor shorter than one period is a
+ * deposit, DF(T) = 1 / (1 + S · dcf(0, T)). Tenors must be increasing.
+ *
+ * Wraps finance.bootstrap_yield_curve_from_swaps. Defaults in Odin: payment_frequency = 0.25, day_count = WOTAN_FINANCE_DAYCOUNTCONVENTION_ACT_360.
+ */
+WOTAN_API wotan_status wotan_finance_bootstrap_yield_curve_from_swaps(
+    const double *tenors,
+    int64_t tenors_len,
+    const double *par_swap_rates,
+    int64_t par_swap_rates_len,
+    double payment_frequency,
+    wotan_finance_daycountconvention day_count,
+    wotan_finance_yieldcurve **out_result);
+
+/*
+ * Get discount factor for a given time t
+ *
+ * Wraps finance.yield_curve_discount_factor.
+ */
+WOTAN_API wotan_status wotan_finance_yield_curve_discount_factor(wotan_finance_yieldcurve *curve, double t, double *out_result);
+
+/*
+ * Get zero rate for a given time t
+ *
+ * Wraps finance.yield_curve_zero_rate.
+ */
+WOTAN_API wotan_status wotan_finance_yield_curve_zero_rate(wotan_finance_yieldcurve *curve, double t, double *out_result);
+
+/*
+ * Get forward rate between t1 and t2 (continuously compounded)
+ *
+ * Wraps finance.yield_curve_forward_rate.
+ */
+WOTAN_API wotan_status wotan_finance_yield_curve_forward_rate(
+    wotan_finance_yieldcurve *curve,
+    double t1,
+    double t2,
+    double *out_result);
+
 /* ---- analytics (generated from the package's procedures) ---- */
 
 typedef int32_t wotan_analytics_cointtrend;
@@ -6189,5381 +10815,6 @@ WOTAN_API wotan_status wotan_bayes_lbfgs_diagonal_update(
     int64_t y_len,
     int32_t *out_result);
 
-/* ---- finance (generated from the package's procedures) ---- */
-
-typedef int32_t wotan_finance_bondtype;
-enum {
-    WOTAN_FINANCE_BONDTYPE_FIXED = 0,
-    WOTAN_FINANCE_BONDTYPE_FLOATING = 1,
-    WOTAN_FINANCE_BONDTYPE_ZEROCOUPON = 2,
-};
-
-typedef int32_t wotan_finance_copulatype;
-enum {
-    WOTAN_FINANCE_COPULATYPE_GAUSSIAN = 0,
-    WOTAN_FINANCE_COPULATYPE_STUDENTT = 1,
-    WOTAN_FINANCE_COPULATYPE_CLAYTON = 2,
-    WOTAN_FINANCE_COPULATYPE_GUMBEL = 3,
-    WOTAN_FINANCE_COPULATYPE_FRANK = 4,
-};
-
-typedef int32_t wotan_finance_couponfrequency;
-enum {
-    WOTAN_FINANCE_COUPONFREQUENCY_ANNUAL = 0,
-    WOTAN_FINANCE_COUPONFREQUENCY_SEMIANNUAL = 1,
-    WOTAN_FINANCE_COUPONFREQUENCY_QUARTERLY = 2,
-    WOTAN_FINANCE_COUPONFREQUENCY_MONTHLY = 3,
-};
-
-typedef int32_t wotan_finance_daycountconvention;
-enum {
-    WOTAN_FINANCE_DAYCOUNTCONVENTION_ACT_360 = 0,
-    WOTAN_FINANCE_DAYCOUNTCONVENTION_ACT_365 = 1,
-    WOTAN_FINANCE_DAYCOUNTCONVENTION_ACT_ACT = 2,
-    WOTAN_FINANCE_DAYCOUNTCONVENTION_THIRTY_360 = 3,
-    WOTAN_FINANCE_DAYCOUNTCONVENTION_ACT_ACT_ICMA = 4,
-    WOTAN_FINANCE_DAYCOUNTCONVENTION_THIRTY_360_US = 5,
-    WOTAN_FINANCE_DAYCOUNTCONVENTION_THIRTY_E_360 = 6,
-    WOTAN_FINANCE_DAYCOUNTCONVENTION_THIRTY_E_360_ISDA = 7,
-};
-
-typedef int32_t wotan_finance_fxoptiontype;
-enum {
-    WOTAN_FINANCE_FXOPTIONTYPE_CALL = 0,
-    WOTAN_FINANCE_FXOPTIONTYPE_PUT = 1,
-};
-
-typedef int32_t wotan_finance_optiontype;
-enum {
-    WOTAN_FINANCE_OPTIONTYPE_CALL = 0,
-    WOTAN_FINANCE_OPTIONTYPE_PUT = 1,
-};
-
-typedef int32_t wotan_finance_sdf_model;
-enum {
-    WOTAN_FINANCE_SDF_MODEL_POWER_UTILITY = 0,
-    WOTAN_FINANCE_SDF_MODEL_EXPONENTIAL_UTILITY = 1,
-    WOTAN_FINANCE_SDF_MODEL_LINEAR_FACTOR = 2,
-    WOTAN_FINANCE_SDF_MODEL_QUADRATIC = 3,
-    WOTAN_FINANCE_SDF_MODEL_NONPARAMETRIC = 4,
-};
-
-typedef int32_t wotan_finance_swapdirection;
-enum {
-    WOTAN_FINANCE_SWAPDIRECTION_PAYER = 0,
-    WOTAN_FINANCE_SWAPDIRECTION_RECEIVER = 1,
-};
-
-typedef int32_t wotan_finance_swaplegtype;
-enum {
-    WOTAN_FINANCE_SWAPLEGTYPE_FIXED = 0,
-    WOTAN_FINANCE_SWAPLEGTYPE_FLOATING = 1,
-};
-
-typedef int32_t wotan_finance_varmethod;
-enum {
-    WOTAN_FINANCE_VARMETHOD_HISTORICAL = 0,
-    WOTAN_FINANCE_VARMETHOD_PARAMETRIC = 1,
-    WOTAN_FINANCE_VARMETHOD_MONTECARLO = 2,
-    WOTAN_FINANCE_VARMETHOD_GARCH = 3,
-};
-
-typedef struct wotan_finance_hw_params {
-    double a; /* Mean reversion speed */
-    double sigma; /* Short rate volatility */
-} wotan_finance_hw_params;
-
-typedef struct wotan_finance_hw_calibrationresult {
-    wotan_finance_hw_params params;
-    double rmse;
-    int32_t converged;
-    int64_t iterations;
-} wotan_finance_hw_calibrationresult;
-
-typedef struct wotan_finance_hw2_params {
-    double a; /* Mean reversion of short rate (fast) */
-    double b; /* Mean reversion of second factor (slow) */
-    double sigma; /* Volatility of short rate */
-    double eta; /* Volatility of second factor */
-    double rho; /* Correlation between Brownian motions */
-} wotan_finance_hw2_params;
-
-typedef struct wotan_finance_hw2_calibrationresult {
-    wotan_finance_hw2_params params;
-    double rmse;
-    int32_t converged;
-    int64_t iterations;
-} wotan_finance_hw2_calibrationresult;
-
-typedef struct wotan_finance_americanoptionresult {
-    double price;
-    double delta;
-    double gamma;
-    double theta;
-    double early_exercise_premium;
-} wotan_finance_americanoptionresult;
-
-typedef struct wotan_finance_finitedifferenceresult {
-    double price;
-    double delta;
-    double gamma;
-    double theta;
-} wotan_finance_finitedifferenceresult;
-
-typedef struct wotan_finance_lsm_result {
-    double price;
-    double delta;
-    double gamma;
-    double vega;
-    double theta;
-} wotan_finance_lsm_result;
-
-typedef struct wotan_finance_vr_lsm_result {
-    double price;
-    double delta;
-    double gamma;
-    double vega;
-    double theta;
-    double variance_reduction;
-} wotan_finance_vr_lsm_result;
-
-typedef struct wotan_finance_bondpriceresult {
-    double clean_price; /* Price excluding accrued interest */
-    double dirty_price; /* Price including accrued interest */
-    double accrued_interest; /* Interest accrued since last coupon */
-    double yield_to_maturity; /* YTM (annualized, compounded at the coupon frequency) */
-    double modified_duration; /* −P'(y) / P */
-    double convexity; /* P''(y) / P */
-} wotan_finance_bondpriceresult;
-
-typedef struct wotan_finance_bond {
-    double face_value;
-    double coupon_rate; /* Annual coupon rate (e.g., 0.05 for 5%) */
-    double maturity; /* Years from issuance */
-    double issue_date; /* Years from today (0 = issued today, < 0 = issued in the past) */
-    double settlement_date; /* Years from today (when bond is purchased) */
-    wotan_finance_bondtype bond_type;
-    wotan_finance_couponfrequency coupon_frequency;
-    wotan_finance_daycountconvention day_count;
-} wotan_finance_bond;
-
-typedef struct wotan_finance_calldate {
-    double time; /* Time from today (in years) */
-    double price; /* Call price (usually par or par + premium) */
-} wotan_finance_calldate;
-
-typedef struct wotan_finance_callablebondresult {
-    double price; /* dirty (including accrued interest) */
-    double clean_price; /* price − accrued_interest */
-    double accrued_interest;
-    double straight_bond_price;
-    double embedded_call_value;
-    double effective_duration; /* −∂P/∂s / P for a parallel shift s of the initial curve */
-    double effective_convexity; /* ∂²P/∂s² / P */
-    double call_probability; /* Probability of being called */
-} wotan_finance_callablebondresult;
-
-typedef struct wotan_finance_cdo_name {
-    double notional; /* relative size in the pool */
-    double lambda; /* hazard rate */
-    double recovery;
-    double rho; /* copula correlation (factor loading²) */
-} wotan_finance_cdo_name;
-
-typedef struct wotan_finance_cds_price_result {
-    double upfront_pct; /* Upfront to the protection buyer per unit notional (0.01 = 1%) */
-    double rpv01; /* PV of 1bp running (incl. accrual on default) on the notional: annuity × 1e-4 × notional */
-    double premium_leg_pv; /* coupon × annuity × notional */
-    double protection_pv;
-} wotan_finance_cds_price_result;
-
-typedef struct wotan_finance_datedcdsresult {
-    double npv; /* to the side */
-    double protection_leg; /* PV of (1 − R) × notional paid at default (positive) */
-    double premium_leg; /* PV of the coupons plus the premium accrued at default (positive) */
-    double accrual_rebate; /* PV of the accrued coupon returned to the buyer (positive) */
-    double upfront_pv; /* PV of the upfront payment (positive for a positive upfront) */
-    double fair_spread; /* running coupon with zero value and no upfront */
-    double fair_upfront; /* upfront (fraction of notional) with zero value at this coupon; NaN once the upfront date has passed */
-    double risky_annuity; /* premium leg per unit notional and unit coupon */
-} wotan_finance_datedcdsresult;
-
-typedef struct wotan_finance_greeks {
-    double price;
-    double delta; /* ∂V/∂S */
-    double gamma; /* ∂²V/∂S² */
-    double vega; /* ∂V/∂σ  (per 1% move, divide by 100) */
-    double theta; /* ∂V/∂T  (per day, divide by 365) */
-    double rho; /* ∂V/∂r  (per 1% move, divide by 100) */
-} wotan_finance_greeks;
-
-typedef struct wotan_finance_fxgkresult {
-    double price;
-    double delta; /* dP/dS (spot delta) */
-    double delta_f; /* forward delta e^{r_f T} · dP/dS (not premium-adjusted) */
-    double gamma; /* d²P/dS² */
-    double vega; /* dP/dσ */
-    double theta; /* -dP/dT */
-    double rho_d; /* dP/dr_d */
-    double rho_f; /* dP/dr_f */
-} wotan_finance_fxgkresult;
-
-typedef struct wotan_finance_quantoresult {
-    double price;
-    double delta;
-    double gamma;
-    double vega; /* dP/dσ, including σ's effect through the quanto yield */
-    double theta; /* dP/dt */
-    double rho; /* dP/dr_d, including r_d's effect through the quanto yield */
-    double dividend_rho; /* dP/dq */
-    double qvega; /* dP/dσ_X */
-    double qrho; /* dP/dr_f */
-    double qlambda; /* dP/dρ */
-} wotan_finance_quantoresult;
-
-typedef struct wotan_finance_fxsmilevols {
-    double vol_25d_put;
-    double vol_atm;
-    double vol_25d_call;
-} wotan_finance_fxsmilevols;
-
-typedef struct wotan_finance_vannavolgaresult {
-    double price_bs;
-    double price_vv;
-    double adjustment;
-    double weight_25d_put;
-    double weight_atm;
-    double weight_25d_call;
-} wotan_finance_vannavolgaresult;
-
-typedef struct wotan_finance_distributionmetrics {
-    double mean;
-    double variance;
-    double skewness;
-    double kurtosis;
-    double value_at_risk_95;
-    double value_at_risk_99;
-    double expected_shortfall_95;
-} wotan_finance_distributionmetrics;
-
-typedef struct wotan_finance_putdate {
-    double time; /* Time from today (in years) */
-    double price; /* Put price (usually par or par + premium) */
-} wotan_finance_putdate;
-
-typedef struct wotan_finance_puttablebondresult {
-    double price; /* dirty (including accrued interest) */
-    double clean_price; /* price − accrued_interest */
-    double accrued_interest;
-    double straight_bond_price;
-    double embedded_put_value; /* Puttable bonds are worth MORE than straight bonds */
-    double effective_duration; /* −∂P/∂s / P for a parallel shift s of the initial curve */
-    double effective_convexity; /* ∂²P/∂s² / P */
-    double put_probability; /* Probability of being put */
-} wotan_finance_puttablebondresult;
-
-typedef struct wotan_finance_evt_result {
-    double threshold; /* Threshold u (a return level, negative in the loss tail) */
-    double xi; /* Shape parameter ξ */
-    double beta; /* Scale parameter β */
-    int64_t n_exceedances; /* Number of exceedances N_u */
-    int64_t n_total; /* Total observations n */
-    double var_95; /* 95% VaR (positive loss magnitude) */
-    double var_99; /* 99% VaR */
-    double cvar_95; /* 95% CVaR (Expected Shortfall, positive loss magnitude) */
-    double cvar_99; /* 99% CVaR */
-    int32_t converged;
-} wotan_finance_evt_result;
-
-typedef struct wotan_finance_var_backtestresult {
-    int64_t n_obs;
-    int64_t n_breaches;
-    double expected_breaches;
-    double breach_rate;
-    double kupiec_stat;
-    double kupiec_pvalue;
-    int32_t passes_test; /* True if p-value > 0.05 */
-} wotan_finance_var_backtestresult;
-
-typedef struct wotan_finance_riskmetrics {
-    double var_95;
-    double var_99;
-    double cvar_95;
-    double cvar_99;
-    double volatility;
-    double volatility_ewma;
-    double max_drawdown;
-    double sharpe_ratio;
-    double sortino_ratio;
-    double beta;
-    double correlation;
-    double tracking_error;
-    double calmar_ratio;
-    double win_rate;
-    double profit_factor;
-    double avg_win;
-    double avg_loss;
-} wotan_finance_riskmetrics;
-
-typedef struct wotan_finance_es_backtestresult {
-    int64_t n_obs;
-    int64_t n_violations;
-    double violation_rate;
-    double mean_excess_loss; /* mean of (loss - predicted ES) over the VaR violations */
-    double z_statistic; /* exceedance-residual t statistic (McNeil & Frey 2000) */
-    double p_value; /* one-sided, H1: ES too small */
-    int32_t passes_test; /* p_value > 0.05 */
-    double acerbi_szekely_z2; /* Acerbi & Szekely (2014) Z2; ≈ 0 under H0, 5% critical value ≈ -0.70 */
-} wotan_finance_es_backtestresult;
-
-typedef struct wotan_finance_swapleg {
-    wotan_finance_swaplegtype leg_type;
-    double fixed_rate; /* Only for fixed legs (e.g., 0.03 = 3%) */
-    double floating_spread; /* Spread over floating rate (e.g., 0.005 = 50 bps) */
-    double payment_frequency; /* Years between payments (e.g., 0.25 = quarterly) */
-    wotan_finance_daycountconvention day_count;
-} wotan_finance_swapleg;
-
-typedef struct wotan_finance_swapvaluationresult {
-    double pv_fixed_leg; /* PV of the fixed coupons (positive) */
-    double pv_floating_leg; /* PV of the floating leg incl. spread (positive) */
-    double npv; /* Net present value (receiver - payer) */
-    double par_swap_rate; /* Fixed rate that makes NPV = 0 */
-    double pv01; /* notional × fixed-leg annuity × 1bp */
-    double modified_duration;
-    double convexity;
-} wotan_finance_swapvaluationresult;
-
-/*
- * Coupons are paid at maturity − k/coupon_frequency. Each coupon accrues from
- * the previous coupon date, the first one from the later of that date and
- * issue_time (a short first period pays a pro-rata coupon). issue_time 0 is a
- * new issue; issue_time < 0 a bond issued in the past, whose accrued interest
- * is linear in time over the coupon period in progress. Call prices are clean:
- * exercising pays the call price plus the accrued interest, and on a call date
- * that is also a coupon date the coupon is paid as well.
- * Options: zero the struct and set struct_size (or call wotan_finance_callablebond_init); a zero field is the default.
- */
-typedef struct wotan_finance_callablebond {
-    int64_t struct_size;
-    double face_value;
-    double coupon_rate; /* Annual coupon rate */
-    int64_t coupon_frequency; /* Payments per year (e.g., 2 for semi-annual) */
-    double maturity; /* Bond maturity in years */
-    const wotan_finance_calldate *call_schedule; /* Call dates and prices (dates outside (0, maturity) are ignored) */
-    int64_t call_schedule_len;
-    double issue_time; /* issue date in years from today (≤ 0; 0 = issued today) */
-} wotan_finance_callablebond;
-
-/* Sets the options to their defaults (zero) and struct_size. */
-WOTAN_API void wotan_finance_callablebond_init(wotan_finance_callablebond *out);
-
-/* Options: zero the struct and set struct_size (or call wotan_finance_grouplimit_init); a zero field is the default. */
-typedef struct wotan_finance_grouplimit {
-    int64_t struct_size;
-    const int64_t *asset_indices; /* indices of assets in this group (no duplicates) */
-    int64_t asset_indices_len;
-    double max_weight; /* sum of weights in group <= max_weight (0 = no upper limit) */
-    double min_weight; /* sum of weights in group >= min_weight (0 = no lower limit) */
-} wotan_finance_grouplimit;
-
-/* Sets the options to their defaults (zero) and struct_size. */
-WOTAN_API void wotan_finance_grouplimit_init(wotan_finance_grouplimit *out);
-
-/*
- * ============================================================================
- * Portfolio Constraints
- * ============================================================================
- * The feasible set is C = {Σw = 1, lo ≤ w_i ≤ hi} ∩ {min_g ≤ Σ_{i∈g} w_i ≤ max_g},
- * with lo = 0 for no_short_selling (raised to min_weight when that is > 0) and
- * hi = max_weight when > 0. With min_weight_if_held, min_weight applies only to
- * the assets held: each weight is 0 or in [min_weight, hi] (and never negative).
- * That set is not convex; the optimizers and project_constraints then search
- * the assets held exactly, by branch and bound over the convex relaxations.
- * Options: zero the struct and set struct_size (or call wotan_finance_portfolioconstraints_init); a zero field is the default.
- */
-typedef struct wotan_finance_portfolioconstraints {
-    int64_t struct_size;
-    int32_t no_short_selling; /* weights >= 0 */
-    double max_weight; /* weights <= max_weight (0 = no limit) */
-    double min_weight; /* weights >= min_weight (0 = no limit) */
-    int32_t min_weight_if_held; /* min_weight only for weights that are not 0 */
-    const wotan_finance_grouplimit *group_limits; /* sector/asset class limits */
-    int64_t group_limits_len;
-} wotan_finance_portfolioconstraints;
-
-/* Sets the options to their defaults (zero) and struct_size. */
-WOTAN_API void wotan_finance_portfolioconstraints_init(wotan_finance_portfolioconstraints *out);
-
-/* Options: zero the struct and set struct_size (or call wotan_finance_cdo_tranche_init); a zero field is the default. */
-typedef struct wotan_finance_cdo_tranche {
-    int64_t struct_size;
-    const char *name;
-    double attach; /* Attachment point (e.g., 0.00 for Equity, 0.03 for Mezz) */
-    double detach; /* Detachment point (e.g., 0.03 for Equity, 0.07 for Mezz) */
-} wotan_finance_cdo_tranche;
-
-/* Sets the options to their defaults (zero) and struct_size. */
-WOTAN_API void wotan_finance_cdo_tranche_init(wotan_finance_cdo_tranche *out);
-
-/* Options: zero the struct and set struct_size (or call wotan_finance_cdo_params_init); a zero field is the default. */
-typedef struct wotan_finance_cdo_params {
-    int64_t struct_size;
-    int64_t N; /* Number of names in portfolio */
-    double lambda; /* Homogeneous hazard rate for all names */
-    double recovery; /* Homogeneous recovery rate */
-    double r; /* Risk-free rate */
-    double rho; /* Copula correlation (factor loading²) */
-    double maturity; /* CDO maturity */
-    double payment_freq; /* Coupon period in years (0 = quarterly) */
-    const wotan_finance_cdo_name *names;
-    int64_t names_len;
-} wotan_finance_cdo_params;
-
-/* Sets the options to their defaults (zero) and struct_size. */
-WOTAN_API void wotan_finance_cdo_params_init(wotan_finance_cdo_params *out);
-
-/*
- * Same schedule conventions as CallableBond; put prices are clean.
- * Options: zero the struct and set struct_size (or call wotan_finance_puttablebond_init); a zero field is the default.
- */
-typedef struct wotan_finance_puttablebond {
-    int64_t struct_size;
-    double face_value;
-    double coupon_rate; /* Annual coupon rate */
-    int64_t coupon_frequency; /* Payments per year (e.g., 2 for semi-annual) */
-    double maturity; /* Bond maturity in years */
-    const wotan_finance_putdate *put_schedule; /* Put dates and prices (dates outside (0, maturity) are ignored) */
-    int64_t put_schedule_len;
-    double issue_time; /* issue date in years from today (≤ 0; 0 = issued today) */
-} wotan_finance_puttablebond;
-
-/* Sets the options to their defaults (zero) and struct_size. */
-WOTAN_API void wotan_finance_puttablebond_init(wotan_finance_puttablebond *out);
-
-/* Options: zero the struct and set struct_size (or call wotan_finance_interestrateswap_init); a zero field is the default. */
-typedef struct wotan_finance_interestrateswap {
-    int64_t struct_size;
-    double notional;
-    double effective_date; /* Years from today */
-    double maturity; /* Years from today */
-    wotan_finance_swapleg payer_leg; /* The leg you pay */
-    wotan_finance_swapleg receiver_leg; /* The leg you receive */
-    wotan_finance_swapdirection direction;
-    int32_t has_current_fixing; /* 1: current_fixing is given */
-    double current_fixing;
-} wotan_finance_interestrateswap;
-
-/* Sets the options to their defaults (zero) and struct_size. */
-WOTAN_API void wotan_finance_interestrateswap_init(wotan_finance_interestrateswap *out);
-
-/*
- * RiskDecomp holds the breakdown of portfolio risk into individual asset contributions.
- * A handle: read it with the wotan_finance_riskdecomp_get_... functions, free it with wotan_finance_riskdecomp_free.
- */
-typedef struct wotan_finance_riskdecomp wotan_finance_riskdecomp;
-
-/* Frees the handle (NULL is ignored). */
-WOTAN_API void wotan_finance_riskdecomp_free(wotan_finance_riskdecomp *h);
-
-/* Marginal contribution to risk ∂σ/∂w_i = (Σw)_i / σ */
-WOTAN_API const double *wotan_finance_riskdecomp_get_mctr(wotan_finance_riskdecomp *h, int64_t *out_len);
-
-/* Component contribution w_i · MCTR_i (sums to total_risk) */
-WOTAN_API const double *wotan_finance_riskdecomp_get_ctr(wotan_finance_riskdecomp *h, int64_t *out_len);
-
-/* Portfolio volatility sqrt(wᵀΣw) */
-WOTAN_API double wotan_finance_riskdecomp_get_total_risk(wotan_finance_riskdecomp *h);
-
-/* A handle: read it with the wotan_finance_portfolio_get_... functions, free it with wotan_finance_portfolio_free. */
-typedef struct wotan_finance_portfolio wotan_finance_portfolio;
-
-/* Frees the handle (NULL is ignored). */
-WOTAN_API void wotan_finance_portfolio_free(wotan_finance_portfolio *h);
-
-WOTAN_API double wotan_finance_portfolio_get_cash(wotan_finance_portfolio *h);
-
-WOTAN_API int64_t wotan_finance_portfolio_get_current_bar(wotan_finance_portfolio *h);
-
-/* ids start at 1 */
-WOTAN_API int64_t wotan_finance_portfolio_get_next_order_id(wotan_finance_portfolio *h);
-
-/* A handle: read it with the wotan_finance_blacklittermanresult_get_... functions, free it with wotan_finance_blacklittermanresult_free. */
-typedef struct wotan_finance_blacklittermanresult wotan_finance_blacklittermanresult;
-
-/* Frees the handle (NULL is ignored). */
-WOTAN_API void wotan_finance_blacklittermanresult_free(wotan_finance_blacklittermanresult *h);
-
-WOTAN_API const double *wotan_finance_blacklittermanresult_get_posterior_returns(wotan_finance_blacklittermanresult *h, int64_t *out_len);
-
-/* Σ + M */
-WOTAN_API const double *wotan_finance_blacklittermanresult_get_posterior_cov(
-    wotan_finance_blacklittermanresult *h,
-    int64_t *out_rows,
-    int64_t *out_cols);
-
-/* view uncertainty used */
-WOTAN_API const double *wotan_finance_blacklittermanresult_get_omega(
-    wotan_finance_blacklittermanresult *h,
-    int64_t *out_rows,
-    int64_t *out_cols);
-
-/* A handle: read it with the wotan_finance_yieldcurve_get_... functions, free it with wotan_finance_yieldcurve_free. */
-typedef struct wotan_finance_yieldcurve wotan_finance_yieldcurve;
-
-/* Frees the handle (NULL is ignored). */
-WOTAN_API void wotan_finance_yieldcurve_free(wotan_finance_yieldcurve *h);
-
-/* In years */
-WOTAN_API const double *wotan_finance_yieldcurve_get_tenors(wotan_finance_yieldcurve *h, int64_t *out_len);
-
-/* Continuously compounded zero rates */
-WOTAN_API const double *wotan_finance_yieldcurve_get_zero_rates(wotan_finance_yieldcurve *h, int64_t *out_len);
-
-/* A handle: read it with the wotan_finance_localvolsurface_get_... functions, free it with wotan_finance_localvolsurface_free. */
-typedef struct wotan_finance_localvolsurface wotan_finance_localvolsurface;
-
-/* Frees the handle (NULL is ignored). */
-WOTAN_API void wotan_finance_localvolsurface_free(wotan_finance_localvolsurface *h);
-
-WOTAN_API const double *wotan_finance_localvolsurface_get_strikes(wotan_finance_localvolsurface *h, int64_t *out_len);
-
-WOTAN_API const double *wotan_finance_localvolsurface_get_expiries(wotan_finance_localvolsurface *h, int64_t *out_len);
-
-/* Flattened 2D grid: lv_data[expiry_idx * num_strikes + strike_idx] */
-WOTAN_API const double *wotan_finance_localvolsurface_get_lv_data(wotan_finance_localvolsurface *h, int64_t *out_len);
-
-WOTAN_API int64_t wotan_finance_localvolsurface_get_num_strikes(wotan_finance_localvolsurface *h);
-
-WOTAN_API int64_t wotan_finance_localvolsurface_get_num_expiries(wotan_finance_localvolsurface *h);
-
-/* A handle: read it with the wotan_finance_copularesult_get_... functions, free it with wotan_finance_copularesult_free. */
-typedef struct wotan_finance_copularesult wotan_finance_copularesult;
-
-/* Frees the handle (NULL is ignored). */
-WOTAN_API void wotan_finance_copularesult_free(wotan_finance_copularesult *h);
-
-WOTAN_API wotan_finance_copulatype wotan_finance_copularesult_get_copula_type(wotan_finance_copularesult *h);
-
-WOTAN_API const double *wotan_finance_copularesult_get_parameters(wotan_finance_copularesult *h, int64_t *out_len);
-
-WOTAN_API double wotan_finance_copularesult_get_log_likelihood(wotan_finance_copularesult *h);
-
-WOTAN_API double wotan_finance_copularesult_get_aic(wotan_finance_copularesult *h);
-
-WOTAN_API double wotan_finance_copularesult_get_bic(wotan_finance_copularesult *h);
-
-WOTAN_API int32_t wotan_finance_copularesult_get_converged(wotan_finance_copularesult *h);
-
-WOTAN_API int64_t wotan_finance_copularesult_get_n_obs(wotan_finance_copularesult *h);
-
-/* A handle: read it with the wotan_finance_cds_curve_get_... functions, free it with wotan_finance_cds_curve_free. */
-typedef struct wotan_finance_cds_curve wotan_finance_cds_curve;
-
-/* Frees the handle (NULL is ignored). */
-WOTAN_API void wotan_finance_cds_curve_free(wotan_finance_cds_curve *h);
-
-/* e.g., [1.0, 3.0, 5.0, 7.0, 10.0] */
-WOTAN_API const double *wotan_finance_cds_curve_get_tenors(wotan_finance_cds_curve *h, int64_t *out_len);
-
-/* piecewise constant hazard rates; hazards[i] applies up to tenors[i] */
-WOTAN_API const double *wotan_finance_cds_curve_get_hazards(wotan_finance_cds_curve *h, int64_t *out_len);
-
-WOTAN_API double wotan_finance_cds_curve_get_recovery(wotan_finance_cds_curve *h);
-
-/* flat rate of the year-fraction pricers (dated pricers use a YieldCurve) */
-WOTAN_API double wotan_finance_cds_curve_get_r(wotan_finance_cds_curve *h);
-
-/* A handle: read it with the wotan_finance_datedcds_get_... functions, free it with wotan_finance_datedcds_free. */
-typedef struct wotan_finance_datedcds wotan_finance_datedcds;
-
-/* Frees the handle (NULL is ignored). */
-WOTAN_API void wotan_finance_datedcds_free(wotan_finance_datedcds *h);
-
-WOTAN_API double wotan_finance_datedcds_get_notional(wotan_finance_datedcds *h);
-
-/* running coupon, e.g. 0.01 (100bp) */
-WOTAN_API double wotan_finance_datedcds_get_coupon(wotan_finance_datedcds *h);
-
-/* paid by the buyer on upfront_date, fraction of notional */
-WOTAN_API double wotan_finance_datedcds_get_upfront(wotan_finance_datedcds *h);
-
-/* Borrowed: valid while h lives; do not free it. */
-WOTAN_API struct wotan_finance_schedule *wotan_finance_datedcds_get_schedule(wotan_finance_datedcds *h);
-
-/*
- * dates[0] = effective … dates[n] = termination, adjusted; is_regular[k] says
- * whether period k (dates[k] → dates[k+1]) is a whole tenor (false for stubs)
- * A handle: read it with the wotan_finance_schedule_get_... functions, free it with wotan_finance_schedule_free.
- */
-typedef struct wotan_finance_schedule wotan_finance_schedule;
-
-/* Frees the handle (NULL is ignored). */
-WOTAN_API void wotan_finance_schedule_free(wotan_finance_schedule *h);
-
-WOTAN_API const uint8_t *wotan_finance_schedule_get_is_regular(wotan_finance_schedule *h, int64_t *out_len);
-
-WOTAN_API int32_t wotan_finance_schedule_get_end_of_month(wotan_finance_schedule *h);
-
-/*
- * ============================================================================
- * Factor Analysis Result
- * ============================================================================
- * A handle: read it with the wotan_finance_factoranalysisresult_get_... functions, free it with wotan_finance_factoranalysisresult_free.
- */
-typedef struct wotan_finance_factoranalysisresult wotan_finance_factoranalysisresult;
-
-/* Frees the handle (NULL is ignored). */
-WOTAN_API void wotan_finance_factoranalysisresult_free(wotan_finance_factoranalysisresult *h);
-
-/* The number of elements of loadings. */
-WOTAN_API int64_t wotan_finance_factoranalysisresult_count_loadings(wotan_finance_factoranalysisresult *h);
-
-WOTAN_API const double *wotan_finance_factoranalysisresult_get_loadings(wotan_finance_factoranalysisresult *h, int64_t i, int64_t *out_len);
-
-WOTAN_API const double *wotan_finance_factoranalysisresult_get_communalities(wotan_finance_factoranalysisresult *h, int64_t *out_len);
-
-WOTAN_API const double *wotan_finance_factoranalysisresult_get_uniqueness(wotan_finance_factoranalysisresult *h, int64_t *out_len);
-
-WOTAN_API const double *wotan_finance_factoranalysisresult_get_eigenvalues(wotan_finance_factoranalysisresult *h, int64_t *out_len);
-
-WOTAN_API int64_t wotan_finance_factoranalysisresult_get_n_factors(wotan_finance_factoranalysisresult *h);
-
-WOTAN_API int32_t wotan_finance_factoranalysisresult_get_converged(wotan_finance_factoranalysisresult *h);
-
-WOTAN_API int64_t wotan_finance_factoranalysisresult_get_n_iterations(wotan_finance_factoranalysisresult *h);
-
-/*
- * ============================================================================
- * Risk Decomposition
- * ============================================================================
- * A handle: read it with the wotan_finance_riskdecomposition_get_... functions, free it with wotan_finance_riskdecomposition_free.
- */
-typedef struct wotan_finance_riskdecomposition wotan_finance_riskdecomposition;
-
-/* Frees the handle (NULL is ignored). */
-WOTAN_API void wotan_finance_riskdecomposition_free(wotan_finance_riskdecomposition *h);
-
-WOTAN_API const double *wotan_finance_riskdecomposition_get_factor_variance(wotan_finance_riskdecomposition *h, int64_t *out_len);
-
-WOTAN_API const double *wotan_finance_riskdecomposition_get_idiosyncratic_var(wotan_finance_riskdecomposition *h, int64_t *out_len);
-
-WOTAN_API const double *wotan_finance_riskdecomposition_get_total_variance(wotan_finance_riskdecomposition *h, int64_t *out_len);
-
-/* The number of elements of factor_exposure. */
-WOTAN_API int64_t wotan_finance_riskdecomposition_count_factor_exposure(wotan_finance_riskdecomposition *h);
-
-WOTAN_API const double *wotan_finance_riskdecomposition_get_factor_exposure(wotan_finance_riskdecomposition *h, int64_t i, int64_t *out_len);
-
-/* A handle: read it with the wotan_finance_defaultprobresult_get_... functions, free it with wotan_finance_defaultprobresult_free. */
-typedef struct wotan_finance_defaultprobresult wotan_finance_defaultprobresult;
-
-/* Frees the handle (NULL is ignored). */
-WOTAN_API void wotan_finance_defaultprobresult_free(wotan_finance_defaultprobresult *h);
-
-/* Grid of strikes (a copy of the input) */
-WOTAN_API const double *wotan_finance_defaultprobresult_get_rnd_strikes(wotan_finance_defaultprobresult *h, int64_t *out_len);
-
-/* Risk-neutral density at each strike, clamped at 0 */
-WOTAN_API const double *wotan_finance_defaultprobresult_get_rnd_values(wotan_finance_defaultprobresult *h, int64_t *out_len);
-
-/* P(S_T < K_default); NaN if K_default is outside the strike grid */
-WOTAN_API double wotan_finance_defaultprobresult_get_pd_risk_neutral(wotan_finance_defaultprobresult *h);
-
-/* PV of E[(K_default - S_T)^+], the put at K_default (Merton's expected loss to the debt) */
-WOTAN_API double wotan_finance_defaultprobresult_get_expected_loss(wotan_finance_defaultprobresult *h);
-
-/* A handle: read it with the wotan_finance_marketdata_get_... functions, free it with wotan_finance_marketdata_free. */
-typedef struct wotan_finance_marketdata wotan_finance_marketdata;
-
-/* Frees the handle (NULL is ignored). */
-WOTAN_API void wotan_finance_marketdata_free(wotan_finance_marketdata *h);
-
-WOTAN_API const double *wotan_finance_marketdata_get_prices(wotan_finance_marketdata *h, int64_t *out_len);
-
-WOTAN_API const double *wotan_finance_marketdata_get_volumes(wotan_finance_marketdata *h, int64_t *out_len);
-
-WOTAN_API const double *wotan_finance_marketdata_get_returns(wotan_finance_marketdata *h, int64_t *out_len);
-
-WOTAN_API int64_t wotan_finance_marketdata_get_n_obs(wotan_finance_marketdata *h);
-
-/* A handle: read it with the wotan_finance_stochasticdiscountfactor_get_... functions, free it with wotan_finance_stochasticdiscountfactor_free. */
-typedef struct wotan_finance_stochasticdiscountfactor wotan_finance_stochasticdiscountfactor;
-
-/* Frees the handle (NULL is ignored). */
-WOTAN_API void wotan_finance_stochasticdiscountfactor_free(wotan_finance_stochasticdiscountfactor *h);
-
-WOTAN_API wotan_finance_sdf_model wotan_finance_stochasticdiscountfactor_get_model_type(wotan_finance_stochasticdiscountfactor *h);
-
-/* Realized SDF values across states */
-WOTAN_API const double *wotan_finance_stochasticdiscountfactor_get_values(wotan_finance_stochasticdiscountfactor *h, int64_t *out_len);
-
-/* Model parameters [a, b, c, ...] */
-WOTAN_API const double *wotan_finance_stochasticdiscountfactor_get_parameters(wotan_finance_stochasticdiscountfactor *h, int64_t *out_len);
-
-/* γ parameter */
-WOTAN_API double wotan_finance_stochasticdiscountfactor_get_risk_aversion(wotan_finance_stochasticdiscountfactor *h);
-
-/* β parameter */
-WOTAN_API double wotan_finance_stochasticdiscountfactor_get_discount_factor(wotan_finance_stochasticdiscountfactor *h);
-
-WOTAN_API double wotan_finance_stochasticdiscountfactor_get_mean(wotan_finance_stochasticdiscountfactor *h);
-
-WOTAN_API double wotan_finance_stochasticdiscountfactor_get_variance(wotan_finance_stochasticdiscountfactor *h);
-
-/* A handle: read it with the wotan_finance_payoffdistribution_get_... functions, free it with wotan_finance_payoffdistribution_free. */
-typedef struct wotan_finance_payoffdistribution wotan_finance_payoffdistribution;
-
-/* Frees the handle (NULL is ignored). */
-WOTAN_API void wotan_finance_payoffdistribution_free(wotan_finance_payoffdistribution *h);
-
-/* Payoff values in each state */
-WOTAN_API const double *wotan_finance_payoffdistribution_get_payoffs(wotan_finance_payoffdistribution *h, int64_t *out_len);
-
-/* State probabilities (risk-neutral or physical) */
-WOTAN_API const double *wotan_finance_payoffdistribution_get_probabilities(wotan_finance_payoffdistribution *h, int64_t *out_len);
-
-WOTAN_API int64_t wotan_finance_payoffdistribution_get_n_states(wotan_finance_payoffdistribution *h);
-
-WOTAN_API double wotan_finance_payoffdistribution_get_mean(wotan_finance_payoffdistribution *h);
-
-WOTAN_API double wotan_finance_payoffdistribution_get_variance(wotan_finance_payoffdistribution *h);
-
-WOTAN_API double wotan_finance_payoffdistribution_get_skewness(wotan_finance_payoffdistribution *h);
-
-WOTAN_API double wotan_finance_payoffdistribution_get_kurtosis(wotan_finance_payoffdistribution *h);
-
-WOTAN_API double wotan_finance_payoffdistribution_get_min_payoff(wotan_finance_payoffdistribution *h);
-
-WOTAN_API double wotan_finance_payoffdistribution_get_max_payoff(wotan_finance_payoffdistribution *h);
-
-/*
- * On a uniform grid of states: q(s) = E[M | R = s] f(s), the state-price
- * density (∫ q ds = E[M]), and f(s), the physical density of the states.
- * Free with free_state_price_density.
- * A handle: read it with the wotan_finance_statepricedensity_get_... functions, free it with wotan_finance_statepricedensity_free.
- */
-typedef struct wotan_finance_statepricedensity wotan_finance_statepricedensity;
-
-/* Frees the handle (NULL is ignored). */
-WOTAN_API void wotan_finance_statepricedensity_free(wotan_finance_statepricedensity *h);
-
-/* State values (e.g., market returns) */
-WOTAN_API const double *wotan_finance_statepricedensity_get_states(wotan_finance_statepricedensity *h, int64_t *out_len);
-
-/* State price densities (Arrow-Debreu prices per unit of state) */
-WOTAN_API const double *wotan_finance_statepricedensity_get_densities(wotan_finance_statepricedensity *h, int64_t *out_len);
-
-WOTAN_API int64_t wotan_finance_statepricedensity_get_n_points(wotan_finance_statepricedensity *h);
-
-/* Physical density of the states (nil: unknown) */
-WOTAN_API const double *wotan_finance_statepricedensity_get_physical(wotan_finance_statepricedensity *h, int64_t *out_len);
-
-/* A handle: read it with the wotan_finance_pdpmresult_get_... functions, free it with wotan_finance_pdpmresult_free. */
-typedef struct wotan_finance_pdpmresult wotan_finance_pdpmresult;
-
-/* Frees the handle (NULL is ignored). */
-WOTAN_API void wotan_finance_pdpmresult_free(wotan_finance_pdpmresult *h);
-
-/* Fair price of the payoff */
-WOTAN_API double wotan_finance_pdpmresult_get_price(wotan_finance_pdpmresult *h);
-
-/* E[payoff] */
-WOTAN_API double wotan_finance_pdpmresult_get_expected_payoff(wotan_finance_pdpmresult *h);
-
-/* Price - Expected payoff */
-WOTAN_API double wotan_finance_pdpmresult_get_risk_premium(wotan_finance_pdpmresult *h);
-
-/* Arrow-Debreu state prices */
-WOTAN_API const double *wotan_finance_pdpmresult_get_state_prices(wotan_finance_pdpmresult *h, int64_t *out_len);
-
-/* Corr(payoff, SDF) */
-WOTAN_API double wotan_finance_pdpmresult_get_correlation_with_sdf(wotan_finance_pdpmresult *h);
-
-/* Risk-adjusted value */
-WOTAN_API double wotan_finance_pdpmresult_get_certainty_equivalent(wotan_finance_pdpmresult *h);
-
-/*
- * option_types holds the literals "call" and "put", not allocated strings
- * A handle: read it with the wotan_finance_optionchain_get_... functions, free it with wotan_finance_optionchain_free.
- */
-typedef struct wotan_finance_optionchain wotan_finance_optionchain;
-
-/* Frees the handle (NULL is ignored). */
-WOTAN_API void wotan_finance_optionchain_free(wotan_finance_optionchain *h);
-
-WOTAN_API const double *wotan_finance_optionchain_get_strikes(wotan_finance_optionchain *h, int64_t *out_len);
-
-/* Time to expiry in years */
-WOTAN_API const double *wotan_finance_optionchain_get_expiries(wotan_finance_optionchain *h, int64_t *out_len);
-
-WOTAN_API const double *wotan_finance_optionchain_get_implied_vols(wotan_finance_optionchain *h, int64_t *out_len);
-
-WOTAN_API const double *wotan_finance_optionchain_get_market_prices(wotan_finance_optionchain *h, int64_t *out_len);
-
-/* The number of elements of option_types. */
-WOTAN_API int64_t wotan_finance_optionchain_count_option_types(wotan_finance_optionchain *h);
-
-/* "call" or "put" */
-WOTAN_API int64_t wotan_finance_optionchain_get_option_types(
-    wotan_finance_optionchain *h,
-    int64_t i,
-    char *out_buf,
-    int64_t buf_len);
-
-WOTAN_API int64_t wotan_finance_optionchain_get_n_options(wotan_finance_optionchain *h);
-
-/*
- * Sobol' sequence (Joe-Kuo direction numbers, 32 bits, Gray-code order as
- * scipy.stats.qmc.Sobol(scramble=False, bits=32)); point n is the XOR of the
- * direction integers selected by the Gray code of n, scaled by 2^-32. An
- * optional random digital shift (XOR with a random integer per dimension)
- * randomizes the sequence for error estimates across independent shifts.
- * A handle: read it with the wotan_finance_sobolsequence_get_... functions, free it with wotan_finance_sobolsequence_free.
- */
-typedef struct wotan_finance_sobolsequence wotan_finance_sobolsequence;
-
-/* Frees the handle (NULL is ignored). */
-WOTAN_API void wotan_finance_sobolsequence_free(wotan_finance_sobolsequence *h);
-
-WOTAN_API int64_t wotan_finance_sobolsequence_get_dims(wotan_finance_sobolsequence *h);
-
-/* A handle: read it with the wotan_finance_brownianbridge_get_... functions, free it with wotan_finance_brownianbridge_free. */
-typedef struct wotan_finance_brownianbridge wotan_finance_brownianbridge;
-
-/* Frees the handle (NULL is ignored). */
-WOTAN_API void wotan_finance_brownianbridge_free(wotan_finance_brownianbridge *h);
-
-WOTAN_API int64_t wotan_finance_brownianbridge_get_size(wotan_finance_brownianbridge *h);
-
-WOTAN_API const int64_t *wotan_finance_brownianbridge_get_bridge_index(wotan_finance_brownianbridge *h, int64_t *out_len);
-
-WOTAN_API const int64_t *wotan_finance_brownianbridge_get_left_index(wotan_finance_brownianbridge *h, int64_t *out_len);
-
-WOTAN_API const int64_t *wotan_finance_brownianbridge_get_right_index(wotan_finance_brownianbridge *h, int64_t *out_len);
-
-WOTAN_API const double *wotan_finance_brownianbridge_get_left_weight(wotan_finance_brownianbridge *h, int64_t *out_len);
-
-WOTAN_API const double *wotan_finance_brownianbridge_get_right_weight(wotan_finance_brownianbridge *h, int64_t *out_len);
-
-WOTAN_API const double *wotan_finance_brownianbridge_get_std_dev(wotan_finance_brownianbridge *h, int64_t *out_len);
-
-WOTAN_API const double *wotan_finance_brownianbridge_get_sqrt_dt(wotan_finance_brownianbridge *h, int64_t *out_len);
-
-/* A handle: read it with the wotan_finance_garch_evt_result_get_... functions, free it with wotan_finance_garch_evt_result_free. */
-typedef struct wotan_finance_garch_evt_result wotan_finance_garch_evt_result;
-
-/* Frees the handle (NULL is ignored). */
-WOTAN_API void wotan_finance_garch_evt_result_free(wotan_finance_garch_evt_result *h);
-
-WOTAN_API double wotan_finance_garch_evt_result_get_garch_omega(wotan_finance_garch_evt_result *h);
-
-WOTAN_API double wotan_finance_garch_evt_result_get_garch_alpha(wotan_finance_garch_evt_result *h);
-
-WOTAN_API double wotan_finance_garch_evt_result_get_garch_beta(wotan_finance_garch_evt_result *h);
-
-WOTAN_API double wotan_finance_garch_evt_result_get_evt_xi(wotan_finance_garch_evt_result *h);
-
-WOTAN_API double wotan_finance_garch_evt_result_get_evt_beta(wotan_finance_garch_evt_result *h);
-
-WOTAN_API double wotan_finance_garch_evt_result_get_evt_threshold(wotan_finance_garch_evt_result *h);
-
-WOTAN_API int64_t wotan_finance_garch_evt_result_get_n_exceedances(wotan_finance_garch_evt_result *h);
-
-WOTAN_API double wotan_finance_garch_evt_result_get_q_95(wotan_finance_garch_evt_result *h);
-
-WOTAN_API double wotan_finance_garch_evt_result_get_q_99(wotan_finance_garch_evt_result *h);
-
-WOTAN_API double wotan_finance_garch_evt_result_get_es_q_95(wotan_finance_garch_evt_result *h);
-
-WOTAN_API double wotan_finance_garch_evt_result_get_es_q_99(wotan_finance_garch_evt_result *h);
-
-WOTAN_API const double *wotan_finance_garch_evt_result_get_var_95_series(wotan_finance_garch_evt_result *h, int64_t *out_len);
-
-WOTAN_API const double *wotan_finance_garch_evt_result_get_var_99_series(wotan_finance_garch_evt_result *h, int64_t *out_len);
-
-WOTAN_API wotan_status wotan_finance_garch_evt_result_get_backtest_95(
-    wotan_finance_garch_evt_result *h,
-    wotan_finance_var_backtestresult *out);
-
-WOTAN_API wotan_status wotan_finance_garch_evt_result_get_backtest_99(
-    wotan_finance_garch_evt_result *h,
-    wotan_finance_var_backtestresult *out);
-
-WOTAN_API int64_t wotan_finance_garch_evt_result_get_backtest_start(wotan_finance_garch_evt_result *h);
-
-/*
- * Swap on real dates; times are ACT/365F from the curves' reference_date
- * A handle: read it with the wotan_finance_datedswap_get_... functions, free it with wotan_finance_datedswap_free.
- */
-typedef struct wotan_finance_datedswap wotan_finance_datedswap;
-
-/* Frees the handle (NULL is ignored). */
-WOTAN_API void wotan_finance_datedswap_free(wotan_finance_datedswap *h);
-
-WOTAN_API double wotan_finance_datedswap_get_notional(wotan_finance_datedswap *h);
-
-/* Payer = pay fixed */
-WOTAN_API wotan_finance_swapdirection wotan_finance_datedswap_get_direction(wotan_finance_datedswap *h);
-
-WOTAN_API double wotan_finance_datedswap_get_fixed_rate(wotan_finance_datedswap *h);
-
-WOTAN_API double wotan_finance_datedswap_get_float_spread(wotan_finance_datedswap *h);
-
-/* Borrowed: valid while h lives; do not free it. */
-WOTAN_API struct wotan_finance_schedule *wotan_finance_datedswap_get_fixed_schedule(wotan_finance_datedswap *h);
-
-/* Borrowed: valid while h lives; do not free it. */
-WOTAN_API struct wotan_finance_schedule *wotan_finance_datedswap_get_float_schedule(wotan_finance_datedswap *h);
-
-/*
- * Market discount curve P(0, t). user_data is passed through unchanged, so a
- * curve can be given without a global (see discount_fn_yield_curve).
- *
- * The C form of finance.Discount_Fn. It may be called from several threads at once when the procedure runs in parallel.
- */
-typedef double (*wotan_finance_discount_fn)(double t, void *user_data);
-
-/*
- * Price of a European option of strike K at the swap's maturity (any model:
- * Black-Scholes on a smile, Heston COS, ...)
- *
- * The C form of finance.OptionPriceFn. It may be called from several threads at once when the procedure runs in parallel.
- */
-typedef double (*wotan_finance_optionpricefn)(double K, wotan_finance_optiontype opt, void *data);
-
-/* Wraps finance.calibrate_hull_white. */
-WOTAN_API wotan_status wotan_finance_calibrate_hull_white(
-    const double *market_prices,
-    int64_t market_prices_len,
-    const double *T_start,
-    int64_t T_start_len,
-    const double *T_end,
-    int64_t T_end_len,
-    const double *F,
-    int64_t F_len,
-    const double *K,
-    int64_t K_len,
-    const double *P,
-    int64_t P_len,
-    int64_t n_caplets,
-    wotan_finance_hw_calibrationresult *out_result);
-
-/* Wraps finance.calibrate_hull_white_2f. */
-WOTAN_API wotan_status wotan_finance_calibrate_hull_white_2f(
-    const double *market_prices,
-    int64_t market_prices_len,
-    const double *T_start,
-    int64_t T_start_len,
-    const double *T_end,
-    int64_t T_end_len,
-    const double *F,
-    int64_t F_len,
-    const double *K,
-    int64_t K_len,
-    const double *P,
-    int64_t P_len,
-    int64_t n_caplets,
-    wotan_finance_hw2_calibrationresult *out_result);
-
-/*
- * ============================================================================
- * CRR Binomial Tree for American Options
- * ============================================================================
- * u = e^{σ√Δt}, d = 1/u, p = (e^{(r−q)Δt} − d)/(u − d). The node prices of
- * every level lie on the lattice S·u^k, k = −n..n, so the exercise values are
- * computed once; backward induction works in place on one level (O(n) memory).
- * Delta, gamma and theta come from the nodes of levels 1 and 2 (Hull).
- *
- * Wraps finance.american_option_binomial. Defaults in Odin: n_steps = 1000.
- */
-WOTAN_API wotan_status wotan_finance_american_option_binomial(
-    double S,
-    double K,
-    double T,
-    double r,
-    double sigma,
-    double q,
-    wotan_finance_optiontype opt,
-    int64_t n_steps,
-    wotan_finance_americanoptionresult *out_result);
-
-/* Wraps finance.american_call_binomial. Defaults in Odin: q = 0.0, n_steps = 1000. */
-WOTAN_API wotan_status wotan_finance_american_call_binomial(
-    double S,
-    double K,
-    double T,
-    double r,
-    double sigma,
-    double q,
-    int64_t n_steps,
-    wotan_finance_americanoptionresult *out_result);
-
-/* Wraps finance.american_put_binomial. Defaults in Odin: q = 0.0, n_steps = 1000. */
-WOTAN_API wotan_status wotan_finance_american_put_binomial(
-    double S,
-    double K,
-    double T,
-    double r,
-    double sigma,
-    double q,
-    int64_t n_steps,
-    wotan_finance_americanoptionresult *out_result);
-
-/*
- * ============================================================================
- * TRINOMIAL TREE FOR AMERICAN OPTIONS
- * ============================================================================
- * Log-price steps of Δx = σ√(3Δt) with probabilities matching the mean νΔt and
- * second moment σ²Δt + ν²Δt² of a step (ν = r − q − σ²/2):
- *   p_u = ½(b + a), p_d = ½(b − a), p_m = 1 − b,
- *   a = νΔt/Δx, b = (σ²Δt + ν²Δt²)/Δx²  (≈ 1/3, so p_m ≈ 2/3)
- * Node j of a level has price S·e^{jΔx}; two rolling levels (O(n) memory).
- * Gamma uses the non-uniform spacing of S·e^{−Δx}, S, S·e^{Δx}.
- *
- * Wraps finance.american_option_trinomial. Defaults in Odin: n_steps = 1000.
- */
-WOTAN_API wotan_status wotan_finance_american_option_trinomial(
-    double S,
-    double K,
-    double T,
-    double r,
-    double sigma,
-    double q,
-    wotan_finance_optiontype opt,
-    int64_t n_steps,
-    wotan_finance_americanoptionresult *out_result);
-
-/* Wraps finance.american_call_trinomial. Defaults in Odin: q = 0.0, n_steps = 1000. */
-WOTAN_API wotan_status wotan_finance_american_call_trinomial(
-    double S,
-    double K,
-    double T,
-    double r,
-    double sigma,
-    double q,
-    int64_t n_steps,
-    wotan_finance_americanoptionresult *out_result);
-
-/* Wraps finance.american_put_trinomial. Defaults in Odin: q = 0.0, n_steps = 1000. */
-WOTAN_API wotan_status wotan_finance_american_put_trinomial(
-    double S,
-    double K,
-    double T,
-    double r,
-    double sigma,
-    double q,
-    int64_t n_steps,
-    wotan_finance_americanoptionresult *out_result);
-
-/*
- * European option by Crank-Nicolson (with Rannacher start-up)
- *
- * Wraps finance.crank_nicolson_european. Defaults in Odin: n_space = 200, n_time = 200, q = 0.0.
- */
-WOTAN_API wotan_status wotan_finance_crank_nicolson_european(
-    double S,
-    double K,
-    double T,
-    double r,
-    double sigma,
-    wotan_finance_optiontype opt,
-    int64_t n_space,
-    int64_t n_time,
-    double q,
-    wotan_finance_finitedifferenceresult *out_result);
-
-/*
- * ============================================================================
- * Convenience Wrappers
- * ============================================================================
- *
- * Wraps finance.crank_nicolson_call. Defaults in Odin: n_space = 200, n_time = 200, q = 0.0.
- */
-WOTAN_API wotan_status wotan_finance_crank_nicolson_call(
-    double S,
-    double K,
-    double T,
-    double r,
-    double sigma,
-    int64_t n_space,
-    int64_t n_time,
-    double q,
-    wotan_finance_finitedifferenceresult *out_result);
-
-/* Wraps finance.crank_nicolson_put. Defaults in Odin: n_space = 200, n_time = 200, q = 0.0. */
-WOTAN_API wotan_status wotan_finance_crank_nicolson_put(
-    double S,
-    double K,
-    double T,
-    double r,
-    double sigma,
-    int64_t n_space,
-    int64_t n_time,
-    double q,
-    wotan_finance_finitedifferenceresult *out_result);
-
-/*
- * American option by Crank-Nicolson with Rannacher start-up and the
- * Brennan-Schwartz early-exercise projection
- *
- * Wraps finance.finite_difference_american. Defaults in Odin: n_space = 200, n_time = 200, q = 0.0.
- */
-WOTAN_API wotan_status wotan_finance_finite_difference_american(
-    double S,
-    double K,
-    double T,
-    double r,
-    double sigma,
-    wotan_finance_optiontype opt,
-    int64_t n_space,
-    int64_t n_time,
-    double q,
-    wotan_finance_finitedifferenceresult *out_result);
-
-/*
- * Convenience Wrappers
- *
- * Wraps finance.fd_american_call. Defaults in Odin: n_space = 200, n_time = 200, q = 0.0.
- */
-WOTAN_API wotan_status wotan_finance_fd_american_call(
-    double S,
-    double K,
-    double T,
-    double r,
-    double sigma,
-    int64_t n_space,
-    int64_t n_time,
-    double q,
-    wotan_finance_finitedifferenceresult *out_result);
-
-/* Wraps finance.fd_american_put. Defaults in Odin: n_space = 200, n_time = 200, q = 0.0. */
-WOTAN_API wotan_status wotan_finance_fd_american_put(
-    double S,
-    double K,
-    double T,
-    double r,
-    double sigma,
-    int64_t n_space,
-    int64_t n_time,
-    double q,
-    wotan_finance_finitedifferenceresult *out_result);
-
-/*
- * ============================================================================
- * LSM: American Vanilla Option
- * ============================================================================
- *
- * Wraps finance.lsm_american_vanilla. Defaults in Odin: n_paths = 10000, n_steps = 50, n_exercise_dates = 10, poly_degree = 3, q = 0.0.
- */
-WOTAN_API wotan_status wotan_finance_lsm_american_vanilla(
-    double S_0,
-    double K,
-    double T,
-    double r,
-    double sigma,
-    wotan_finance_optiontype opt,
-    int64_t n_paths,
-    int64_t n_steps,
-    int64_t n_exercise_dates,
-    int64_t poly_degree,
-    double q,
-    wotan_finance_lsm_result *out_result);
-
-/*
- * Convenience wrappers
- *
- * Wraps finance.lsm_american_call. Defaults in Odin: n_paths = 10000, n_steps = 50, n_exercise_dates = 10, poly_degree = 3, q = 0.0.
- */
-WOTAN_API wotan_status wotan_finance_lsm_american_call(
-    double S_0,
-    double K,
-    double T,
-    double r,
-    double sigma,
-    int64_t n_paths,
-    int64_t n_steps,
-    int64_t n_exercise_dates,
-    int64_t poly_degree,
-    double q,
-    wotan_finance_lsm_result *out_result);
-
-/* Wraps finance.lsm_american_put. Defaults in Odin: n_paths = 10000, n_steps = 50, n_exercise_dates = 10, poly_degree = 3, q = 0.0. */
-WOTAN_API wotan_status wotan_finance_lsm_american_put(
-    double S_0,
-    double K,
-    double T,
-    double r,
-    double sigma,
-    int64_t n_paths,
-    int64_t n_steps,
-    int64_t n_exercise_dates,
-    int64_t poly_degree,
-    double q,
-    wotan_finance_lsm_result *out_result);
-
-/*
- * ============================================================================
- * LONGSTAFF-SCHWARTZ: AMERICAN ASIAN CALL OPTION
- * ============================================================================
- * Exercise pays the running arithmetic average (S_0 included) minus K.
- *
- * Wraps finance.lsm_american_asian_call. Defaults in Odin: n_paths = 10000, n_steps = 50, n_exercise_dates = 10, poly_degree = 3, q = 0.0.
- */
-WOTAN_API wotan_status wotan_finance_lsm_american_asian_call(
-    double S_0,
-    double K,
-    double T,
-    double r,
-    double sigma,
-    int64_t n_paths,
-    int64_t n_steps,
-    int64_t n_exercise_dates,
-    int64_t poly_degree,
-    double q,
-    wotan_finance_lsm_result *out_result);
-
-/* Wraps finance.lsm_american_vanilla_reduced. Defaults in Odin: n_paths = 10000, n_steps = 50, n_exercise_dates = 10, poly_degree = 3, q = 0.0. */
-WOTAN_API wotan_status wotan_finance_lsm_american_vanilla_reduced(
-    double S_0,
-    double K,
-    double T,
-    double r,
-    double sigma,
-    wotan_finance_optiontype opt,
-    int64_t n_paths,
-    int64_t n_steps,
-    int64_t n_exercise_dates,
-    int64_t poly_degree,
-    double q,
-    wotan_finance_vr_lsm_result *out_result);
-
-/*
- * Euler decomposition of portfolio volatility; MCTR and CTR are 0 when the
- * portfolio variance is 0
- *
- * Wraps finance.risk_decomposition. cov: cov_rows x cov_cols values, row-major.
- */
-WOTAN_API wotan_status wotan_finance_risk_decomposition(
-    const double *weights,
-    int64_t weights_len,
-    const double *cov,
-    int64_t cov_rows,
-    int64_t cov_cols,
-    wotan_finance_riskdecomp **out_result);
-
-/* Wraps finance.rolling_corr_matrix. */
-WOTAN_API wotan_status wotan_finance_rolling_corr_matrix(
-    wotan_core_dataframe *df,
-    const char * const *cols,
-    int64_t cols_len,
-    int64_t window,
-    int64_t min_periods,
-    wotan_core_dataframe **out_result);
-
-/* Wraps finance.rolling_cov_matrix. */
-WOTAN_API wotan_status wotan_finance_rolling_cov_matrix(
-    wotan_core_dataframe *df,
-    const char * const *cols,
-    int64_t cols_len,
-    int64_t window,
-    int64_t min_periods,
-    wotan_core_dataframe **out_result);
-
-/* Wraps finance.ewm_cov_matrix. */
-WOTAN_API wotan_status wotan_finance_ewm_cov_matrix(
-    wotan_core_dataframe *df,
-    const char * const *cols,
-    int64_t cols_len,
-    double alpha,
-    int64_t min_periods,
-    int32_t bias,
-    int32_t adjust,
-    wotan_core_dataframe **out_result);
-
-/*
- * Price columns rebased to 100 at their first positive value; a null repeats the
- * previous point. Columns without a positive price are skipped
- *
- * Wraps finance.plot_cumulative_returns.
- */
-WOTAN_API wotan_status wotan_finance_plot_cumulative_returns(
-    wotan_core_dataframe *df,
-    const char * const *cols,
-    int64_t cols_len,
-    const char *path,
-    int32_t *out_result);
-
-/*
- * Drawdown (%) of a price column from its running peak; a null or non-positive
- * price repeats the previous point
- *
- * Wraps finance.plot_drawdown.
- */
-WOTAN_API wotan_status wotan_finance_plot_drawdown(
-    wotan_core_dataframe *df,
-    const char *col,
-    const char *path,
-    int32_t *out_result);
-
-/*
- * plot_risk_decomposition creates a bar chart of Component Contribution to Risk (CTR).
- *
- * Wraps finance.plot_risk_decomposition.
- */
-WOTAN_API wotan_status wotan_finance_plot_risk_decomposition(
-    wotan_finance_riskdecomp *decomp,
-    const char * const *asset_names,
-    int64_t asset_names_len,
-    const char *path,
-    int32_t *out_result);
-
-/* Wraps finance.portfolio_init. */
-WOTAN_API wotan_status wotan_finance_portfolio_init(double capital, wotan_finance_portfolio **out_result);
-
-/*
- * Risk aversion implied by the market: δ = (E[R_m] − r_f) / σ_m²
- *
- * Wraps finance.bl_market_risk_aversion. Defaults in Odin: risk_free = 0.0.
- */
-WOTAN_API wotan_status wotan_finance_bl_market_risk_aversion(
-    double market_return,
-    double market_variance,
-    double risk_free,
-    double *out_result);
-
-/*
- * Equilibrium excess returns Π = δ Σ w_mkt
- *
- * Wraps finance.bl_implied_returns. cov: cov_rows x cov_cols values, row-major.
- */
-WOTAN_API wotan_status wotan_finance_bl_implied_returns(
-    const double *cov,
-    int64_t cov_rows,
-    int64_t cov_cols,
-    const double *market_weights,
-    int64_t market_weights_len,
-    double risk_aversion,
-    wotan_array_f64 **out_result);
-
-/*
- * Posterior returns and covariance. `omega` (k × k) takes precedence, then
- * `confidences` (Idzorek), else He-Litterman's default.
- *
- * Wraps finance.black_litterman. Defaults in Odin: tau = 0.05, omega = nil. cov: cov_rows x cov_cols values, row-major; P: P_rows x P_cols values, row-major; omega: omega_rows x omega_cols values, row-major.
- */
-WOTAN_API wotan_status wotan_finance_black_litterman(
-    const double *cov,
-    int64_t cov_rows,
-    int64_t cov_cols,
-    const double *prior,
-    int64_t prior_len,
-    const double *P,
-    int64_t P_rows,
-    int64_t P_cols,
-    const double *Q,
-    int64_t Q_len,
-    double tau,
-    const double *omega,
-    int64_t omega_rows,
-    int64_t omega_cols,
-    const double *confidences,
-    int64_t confidences_len,
-    wotan_finance_blacklittermanresult **out_result);
-
-/*
- * Unconstrained mean-variance weights w = (δ Σ)⁻¹ μ (not normalized; with the
- * posterior these are He-Litterman's (w_mkt + Pᵀ Λ)/(1 + τ))
- *
- * Wraps finance.bl_optimal_weights. cov: cov_rows x cov_cols values, row-major.
- */
-WOTAN_API wotan_status wotan_finance_bl_optimal_weights(
-    const double *cov,
-    int64_t cov_rows,
-    int64_t cov_cols,
-    const double *mu,
-    int64_t mu_len,
-    double risk_aversion,
-    wotan_array_f64 **out_result);
-
-/*
- * Coupon dates (years from today), generated backwards from maturity: when the
- * maturity is not a whole number of periods the first period is a short stub.
- *
- * Wraps finance.get_coupon_dates.
- */
-WOTAN_API wotan_status wotan_finance_get_coupon_dates(
-    double bond_face_value,
-    double bond_coupon_rate,
-    double bond_maturity,
-    double bond_issue_date,
-    double bond_settlement_date,
-    wotan_finance_bondtype bond_bond_type,
-    wotan_finance_couponfrequency bond_coupon_frequency,
-    wotan_finance_daycountconvention bond_day_count,
-    wotan_array_f64 **out_result);
-
-/*
- * Coupon of the current period × elapsed fraction of the period; zero before
- * issue, on a coupon date and after maturity.
- *
- * Wraps finance.calculate_accrued_interest.
- */
-WOTAN_API wotan_status wotan_finance_calculate_accrued_interest(
-    double bond_face_value,
-    double bond_coupon_rate,
-    double bond_maturity,
-    double bond_issue_date,
-    double bond_settlement_date,
-    wotan_finance_bondtype bond_bond_type,
-    wotan_finance_couponfrequency bond_coupon_frequency,
-    wotan_finance_daycountconvention bond_day_count,
-    double *out_result);
-
-/* Wraps finance.price_bond_from_yield_curve. */
-WOTAN_API wotan_status wotan_finance_price_bond_from_yield_curve(
-    double bond_face_value,
-    double bond_coupon_rate,
-    double bond_maturity,
-    double bond_issue_date,
-    double bond_settlement_date,
-    wotan_finance_bondtype bond_bond_type,
-    wotan_finance_couponfrequency bond_coupon_frequency,
-    wotan_finance_daycountconvention bond_day_count,
-    wotan_finance_yieldcurve *curve,
-    wotan_finance_bondpriceresult *out_result);
-
-/*
- * Yield y with P(y) = clean_price + accrued interest. Safeguarded Newton on a
- * bracket (P is decreasing for y > −f); NaN when no flows remain or the dirty
- * price is not positive.
- *
- * Wraps finance.solve_ytm.
- */
-WOTAN_API wotan_status wotan_finance_solve_ytm(
-    double bond_face_value,
-    double bond_coupon_rate,
-    double bond_maturity,
-    double bond_issue_date,
-    double bond_settlement_date,
-    wotan_finance_bondtype bond_bond_type,
-    wotan_finance_couponfrequency bond_coupon_frequency,
-    wotan_finance_daycountconvention bond_day_count,
-    double clean_price,
-    double *out_result);
-
-/*
- * Modified duration −P'(y)/P and convexity P''(y)/P of the dirty price at
- * settlement, at the yield `ytm` (compounded at the coupon frequency).
- *
- * Wraps finance.calculate_duration_convexity.
- */
-WOTAN_API wotan_status wotan_finance_calculate_duration_convexity(
-    double bond_face_value,
-    double bond_coupon_rate,
-    double bond_maturity,
-    double bond_issue_date,
-    double bond_settlement_date,
-    wotan_finance_bondtype bond_bond_type,
-    wotan_finance_couponfrequency bond_coupon_frequency,
-    wotan_finance_daycountconvention bond_day_count,
-    double ytm,
-    double *out_modified_duration,
-    double *out_convexity);
-
-/* Wraps finance.create_fixed_bond. Defaults in Odin: coupon_frequency = WOTAN_FINANCE_COUPONFREQUENCY_SEMIANNUAL, day_count = WOTAN_FINANCE_DAYCOUNTCONVENTION_ACT_ACT. */
-WOTAN_API wotan_status wotan_finance_create_fixed_bond(
-    double face_value,
-    double coupon_rate,
-    double maturity,
-    wotan_finance_couponfrequency coupon_frequency,
-    wotan_finance_daycountconvention day_count,
-    wotan_finance_bond *out_result);
-
-/* Wraps finance.create_zero_coupon_bond. */
-WOTAN_API wotan_status wotan_finance_create_zero_coupon_bond(double face_value, double maturity, wotan_finance_bond *out_result);
-
-/*
- * Generalized Barrier Option (Supports Call/Put and Up/Down): knocked out when
- * S_i ≥ barrier (up) or S_i ≤ barrier (down) on the grid
- *
- * Wraps finance.heston_mc_barrier_option.
- */
-WOTAN_API wotan_status wotan_finance_heston_mc_barrier_option(
-    double S_0,
-    double K,
-    double T,
-    double r,
-    double barrier,
-    int32_t is_up,
-    wotan_finance_optiontype opt,
-    double params_v0,
-    double params_kappa,
-    double params_theta,
-    double params_sigma,
-    double params_rho,
-    int64_t n_paths,
-    int64_t n_steps,
-    double *out_price,
-    double *out_delta,
-    double *out_vega);
-
-/*
- * Up-and-out call (heston_mc_barrier_option with is_up = true, .Call)
- *
- * Wraps finance.heston_mc_barrier_call.
- */
-WOTAN_API wotan_status wotan_finance_heston_mc_barrier_call(
-    double S_0,
-    double K,
-    double T,
-    double r,
-    double barrier,
-    double params_v0,
-    double params_kappa,
-    double params_theta,
-    double params_sigma,
-    double params_rho,
-    int64_t n_paths,
-    int64_t n_steps,
-    double *out_price,
-    double *out_delta,
-    double *out_vega);
-
-/*
- * Arithmetic-average Asian option on mean(S_1..S_n)
- *
- * Wraps finance.heston_mc_asian_option.
- */
-WOTAN_API wotan_status wotan_finance_heston_mc_asian_option(
-    double S_0,
-    double K,
-    double T,
-    double r,
-    wotan_finance_optiontype opt,
-    double params_v0,
-    double params_kappa,
-    double params_theta,
-    double params_sigma,
-    double params_rho,
-    int64_t n_paths,
-    int64_t n_steps,
-    double *out_price,
-    double *out_delta,
-    double *out_vega);
-
-/* Wraps finance.heston_mc_asian_call. */
-WOTAN_API wotan_status wotan_finance_heston_mc_asian_call(
-    double S_0,
-    double K,
-    double T,
-    double r,
-    double params_v0,
-    double params_kappa,
-    double params_theta,
-    double params_sigma,
-    double params_rho,
-    int64_t n_paths,
-    int64_t n_steps,
-    double *out_price,
-    double *out_delta,
-    double *out_vega);
-
-/*
- * Fixed-strike lookback: call pays max(max S − K, 0), put max(K − min S, 0)
- *
- * Wraps finance.heston_mc_lookback_option.
- */
-WOTAN_API wotan_status wotan_finance_heston_mc_lookback_option(
-    double S_0,
-    double K,
-    double T,
-    double r,
-    wotan_finance_optiontype opt,
-    double params_v0,
-    double params_kappa,
-    double params_theta,
-    double params_sigma,
-    double params_rho,
-    int64_t n_paths,
-    int64_t n_steps,
-    double *out_price,
-    double *out_delta,
-    double *out_vega);
-
-/* Wraps finance.heston_mc_lookback_call. */
-WOTAN_API wotan_status wotan_finance_heston_mc_lookback_call(
-    double S_0,
-    double K,
-    double T,
-    double r,
-    double params_v0,
-    double params_kappa,
-    double params_theta,
-    double params_sigma,
-    double params_rho,
-    int64_t n_paths,
-    int64_t n_steps,
-    double *out_price,
-    double *out_delta,
-    double *out_vega);
-
-/*
- * European basket on the terminal prices: pays max(±(w1·S1_T + w2·S2_T − K), 0).
- * corr_12 is the correlation of the two stocks' Brownian motions; each variance
- * is driven by its own shock, correlated with its stock only. The stock shocks
- * are correlated with ρ* = corr_12 / (√(1−ρ1²)·√(1−ρ2²)), clamped to [−1, 1]
- * when the requested correlation is not attainable.
- * (monte_carlo_basket_option in european_options.odin is an Asian basket on
- * the average prices.)
- *
- * Wraps finance.heston_mc_basket_option.
- */
-WOTAN_API wotan_status wotan_finance_heston_mc_basket_option(
-    double S1_0,
-    double S2_0,
-    double K,
-    double T,
-    double r,
-    double w1,
-    double w2,
-    wotan_finance_optiontype opt,
-    double params1_v0,
-    double params1_kappa,
-    double params1_theta,
-    double params1_sigma,
-    double params1_rho,
-    double params2_v0,
-    double params2_kappa,
-    double params2_theta,
-    double params2_sigma,
-    double params2_rho,
-    double corr_12,
-    int64_t n_paths,
-    int64_t n_steps,
-    double *out_price,
-    double *out_delta1,
-    double *out_delta2,
-    double *out_vega1,
-    double *out_vega2);
-
-/* Wraps finance.heston_mc_basket_call. */
-WOTAN_API wotan_status wotan_finance_heston_mc_basket_call(
-    double S1_0,
-    double S2_0,
-    double K,
-    double T,
-    double r,
-    double w1,
-    double w2,
-    double params1_v0,
-    double params1_kappa,
-    double params1_theta,
-    double params1_sigma,
-    double params1_rho,
-    double params2_v0,
-    double params2_kappa,
-    double params2_theta,
-    double params2_sigma,
-    double params2_rho,
-    double corr_12,
-    int64_t n_paths,
-    int64_t n_steps,
-    double *out_price,
-    double *out_delta1,
-    double *out_delta2,
-    double *out_vega1,
-    double *out_vega2);
-
-/*
- * Barrier option (call/put, up/down) under Merton jump diffusion
- *
- * Wraps finance.mjd_mc_barrier_option.
- */
-WOTAN_API wotan_status wotan_finance_mjd_mc_barrier_option(
-    double S_0,
-    double K,
-    double T,
-    double r,
-    double barrier,
-    int32_t is_up,
-    wotan_finance_optiontype opt,
-    double params_sigma,
-    double params_lambda,
-    double params_mu_j,
-    double params_sigma_j,
-    int64_t n_paths,
-    int64_t n_steps,
-    double *out_price,
-    double *out_delta,
-    double *out_vega);
-
-/*
- * Arithmetic-average Asian option under Merton jump diffusion
- *
- * Wraps finance.mjd_mc_asian_option.
- */
-WOTAN_API wotan_status wotan_finance_mjd_mc_asian_option(
-    double S_0,
-    double K,
-    double T,
-    double r,
-    wotan_finance_optiontype opt,
-    double params_sigma,
-    double params_lambda,
-    double params_mu_j,
-    double params_sigma_j,
-    int64_t n_paths,
-    int64_t n_steps,
-    double *out_price,
-    double *out_delta,
-    double *out_vega);
-
-/*
- * Helper: Bilinear interpolation for Local Volatility
- *
- * Wraps finance.get_local_vol.
- */
-WOTAN_API wotan_status wotan_finance_get_local_vol(
-    wotan_finance_localvolsurface *lv,
-    double S,
-    double t,
-    double *out_result);
-
-/*
- * Build LV Surface from Calibrated Heston Model using Dupire's Formula.
- * Without dividends: σ²_loc(K, T) = (∂C/∂T + r·K·∂C/∂K) / (½·K²·∂²C/∂K²).
- * Put-call parity leaves the formula unchanged for puts, which are used below
- * the forward so that deep in-the-money calls do not lose the derivatives to
- * cancellation. Free the result with lv_surface_free.
- *
- * Grid: num_strikes strikes evenly from strike_lo·S_0 to strike_hi·S_0, and
- * num_expiries expiries max_expiry / num_expiries, 2·max_expiry / num_expiries,
- * …, max_expiry (the default: 21 strikes 0.6–1.4·S_0, 10 expiries 0.1–1 year).
- * The edge rows and columns copy their nearest interior neighbour, so the
- * grid should reach past the spots and times the surface is used for.
- *
- * Wraps finance.build_lv_surface_from_heston. Defaults in Odin: strike_lo = 0.6, strike_hi = 1.4, max_expiry = 1.0, num_strikes = 21, num_expiries = 10.
- */
-WOTAN_API wotan_status wotan_finance_build_lv_surface_from_heston(
-    double S_0,
-    double r,
-    double params_v0,
-    double params_kappa,
-    double params_theta,
-    double params_sigma,
-    double params_rho,
-    double strike_lo,
-    double strike_hi,
-    double max_expiry,
-    int64_t num_strikes,
-    int64_t num_expiries,
-    wotan_finance_localvolsurface **out_result);
-
-/*
- * Barrier option (call/put, up/down) under local volatility. The local vol of a
- * step is taken at its start. Vega is the derivative for a parallel shift of
- * the whole surface (σ_loc + h), so a flat surface σ gives the Black-Scholes vega.
- *
- * Wraps finance.lv_mc_barrier_option.
- */
-WOTAN_API wotan_status wotan_finance_lv_mc_barrier_option(
-    double S_0,
-    double K,
-    double T,
-    double r,
-    double barrier,
-    int32_t is_up,
-    wotan_finance_optiontype opt,
-    wotan_finance_localvolsurface *lv,
-    int64_t n_paths,
-    int64_t n_steps,
-    double *out_price,
-    double *out_delta,
-    double *out_vega);
-
-/*
- * ============================================================================
- * OAS SOLVER
- * ============================================================================
- * Constant spread over the Hull-White short rate (a parallel shift of the
- * initial curve) at which the model's clean price equals market_price (a clean
- * price, as quoted); NaN if no spread in [−100%, 100%] matches. The paths are
- * sampled exactly at the call dates. user_data is passed to P0T_func.
- *
- * Wraps finance.callable_bond_oas. Defaults in Odin: n_paths = 5000, poly_degree = 3, user_data = nil. bond NULL = defaults.
- */
-WOTAN_API wotan_status wotan_finance_callable_bond_oas(
-    const wotan_finance_callablebond *bond,
-    double a,
-    double sigma,
-    double r0,
-    wotan_finance_discount_fn P0T_func,
-    double market_price,
-    int64_t n_paths,
-    int64_t poly_degree,
-    void *user_data,
-    double *out_result);
-
-/*
- * ============================================================================
- * MAIN API: LSM FOR CALLABLE BONDS (HULL-WHITE 1F)
- * ============================================================================
- * Price at zero spread. r0 = f(0,0) makes the model fit P0T_func exactly; another
- * r0 starts the short rate off the curve. Effective duration and convexity use
- * ±50 bp parallel shifts on the same paths (the exercise policy is re-estimated
- * for each shift; smaller shifts amplify the regression noise). The paths are
- * sampled exactly at the call dates. user_data is passed to P0T_func.
- * For the option-adjusted spread at a market price, see callable_bond_oas.
- *
- * Wraps finance.callable_bond_lsm_hw1f. Defaults in Odin: n_paths = 10000, poly_degree = 3, user_data = nil. bond NULL = defaults.
- */
-WOTAN_API wotan_status wotan_finance_callable_bond_lsm_hw1f(
-    const wotan_finance_callablebond *bond,
-    double a,
-    double sigma,
-    double r0,
-    wotan_finance_discount_fn P0T_func,
-    int64_t n_paths,
-    int64_t poly_degree,
-    void *user_data,
-    wotan_finance_callablebondresult *out_result);
-
-/*
- * Euclidean projection onto the simplex {w ≥ 0, Σw = 1} (Duchi et al. 2008)
- *
- * Wraps finance.project_simplex.
- */
-WOTAN_API wotan_status wotan_finance_project_simplex(
-    const double *weights,
-    int64_t weights_len,
-    wotan_array_f64 **out_result);
-
-/*
- * Nearest point of the feasible set (see PortfolioConstraints), as a new slice;
- * the input is not modified
- *
- * Wraps finance.project_constraints. constraints NULL = defaults.
- */
-WOTAN_API wotan_status wotan_finance_project_constraints(
-    const double *weights,
-    int64_t weights_len,
-    const wotan_finance_portfolioconstraints *constraints,
-    wotan_array_f64 **out_result);
-
-/*
- * Compute portfolio variance: w' Σ w
- *
- * Wraps finance.portfolio_variance. cov: cov_rows x cov_cols values, row-major.
- */
-WOTAN_API wotan_status wotan_finance_portfolio_variance(
-    const double *weights,
-    int64_t weights_len,
-    const double *cov,
-    int64_t cov_rows,
-    int64_t cov_cols,
-    double *out_result);
-
-/*
- * Compute portfolio variance gradient: 2 Σ w
- *
- * Wraps finance.portfolio_variance_gradient. cov: cov_rows x cov_cols values, row-major.
- */
-WOTAN_API wotan_status wotan_finance_portfolio_variance_gradient(
-    const double *weights,
-    int64_t weights_len,
-    const double *cov,
-    int64_t cov_rows,
-    int64_t cov_cols,
-    wotan_array_f64 **out_result);
-
-/*
- * Negative Sharpe ratio -(μᵀw - rf) / σ(w); 1e10 for a zero-volatility portfolio
- *
- * Wraps finance.negative_sharpe. cov: cov_rows x cov_cols values, row-major.
- */
-WOTAN_API wotan_status wotan_finance_negative_sharpe(
-    const double *weights,
-    int64_t weights_len,
-    const double *returns,
-    int64_t returns_len,
-    const double *cov,
-    int64_t cov_rows,
-    int64_t cov_cols,
-    double rf,
-    double *out_result);
-
-/*
- * Gradient of the negative Sharpe ratio: -(μ σ - (μᵀw - rf) Σw / σ) / σ²
- *
- * Wraps finance.negative_sharpe_gradient. cov: cov_rows x cov_cols values, row-major.
- */
-WOTAN_API wotan_status wotan_finance_negative_sharpe_gradient(
-    const double *weights,
-    int64_t weights_len,
-    const double *returns,
-    int64_t returns_len,
-    const double *cov,
-    int64_t cov_rows,
-    int64_t cov_cols,
-    double rf,
-    wotan_array_f64 **out_result);
-
-/*
- * Constrained minimum variance portfolio: min wᵀΣw over the feasible set
- *
- * Wraps finance.constrained_min_variance_portfolio. Defaults in Odin: max_iter = 10_000, tol = 1e-12. cov: cov_rows x cov_cols values, row-major; constraints NULL = defaults.
- */
-WOTAN_API wotan_status wotan_finance_constrained_min_variance_portfolio(
-    const double *cov,
-    int64_t cov_rows,
-    int64_t cov_cols,
-    const wotan_finance_portfolioconstraints *constraints,
-    int64_t max_iter,
-    double tol,
-    wotan_array_f64 **out_result);
-
-/*
- * Constrained maximum Sharpe ratio portfolio: max (μᵀw - rf)/σ(w) over the
- * feasible set. Global when some feasible portfolio beats rf
- *
- * Wraps finance.constrained_max_sharpe_portfolio. Defaults in Odin: max_iter = 10_000, tol = 1e-12. cov: cov_rows x cov_cols values, row-major; constraints NULL = defaults.
- */
-WOTAN_API wotan_status wotan_finance_constrained_max_sharpe_portfolio(
-    const double *returns,
-    int64_t returns_len,
-    const double *cov,
-    int64_t cov_rows,
-    int64_t cov_cols,
-    double rf,
-    const wotan_finance_portfolioconstraints *constraints,
-    int64_t max_iter,
-    double tol,
-    wotan_array_f64 **out_result);
-
-/*
- * Constrained mean-variance portfolio: min wᵀΣw over the feasible set with
- * μᵀw = target_return exactly (the target is part of the projection). The
- * target must be attainable under the constraints
- *
- * Wraps finance.constrained_mean_variance_portfolio. Defaults in Odin: max_iter = 10_000, tol = 1e-12. cov: cov_rows x cov_cols values, row-major; constraints NULL = defaults.
- */
-WOTAN_API wotan_status wotan_finance_constrained_mean_variance_portfolio(
-    const double *returns,
-    int64_t returns_len,
-    const double *cov,
-    int64_t cov_rows,
-    int64_t cov_cols,
-    double target_return,
-    const wotan_finance_portfolioconstraints *constraints,
-    int64_t max_iter,
-    double tol,
-    wotan_array_f64 **out_result);
-
-/*
- * Constrained mean-variance utility portfolio: max μᵀw - (γ/2) wᵀΣw over the
- * feasible set (unconstrained: risk_aversion_portfolio)
- *
- * Wraps finance.constrained_risk_aversion_portfolio. Defaults in Odin: max_iter = 10_000, tol = 1e-12. cov: cov_rows x cov_cols values, row-major; constraints NULL = defaults.
- */
-WOTAN_API wotan_status wotan_finance_constrained_risk_aversion_portfolio(
-    const double *returns,
-    int64_t returns_len,
-    const double *cov,
-    int64_t cov_rows,
-    int64_t cov_cols,
-    double gamma,
-    const wotan_finance_portfolioconstraints *constraints,
-    int64_t max_iter,
-    double tol,
-    wotan_array_f64 **out_result);
-
-/*
- * The nearest feasible weights (exact projection, new slice). The optimizers
- * above already return feasible weights; this is for weights from elsewhere
- *
- * Wraps finance.enforce_constraints. constraints NULL = defaults.
- */
-WOTAN_API wotan_status wotan_finance_enforce_constraints(
-    const double *weights,
-    int64_t weights_len,
-    const wotan_finance_portfolioconstraints *constraints,
-    wotan_array_f64 **out_result);
-
-/*
- * Pseudo-observations rank/(n+1); tied values get their average rank
- * (scipy.stats.rankdata(method="average") / (n+1)). O(n log n).
- *
- * Wraps finance.pit_empirical.
- */
-WOTAN_API wotan_status wotan_finance_pit_empirical(const double *data, int64_t data_len, wotan_array_f64 **out_result);
-
-/*
- * Φ(x): for data that is already standard normal
- *
- * Wraps finance.pit_normal.
- */
-WOTAN_API wotan_status wotan_finance_pit_normal(const double *data, int64_t data_len, wotan_array_f64 **out_result);
-
-/* Wraps finance.gaussian_copula_pdf. */
-WOTAN_API wotan_status wotan_finance_gaussian_copula_pdf(double u1, double u2, double rho, double *out_result);
-
-/* Wraps finance.gaussian_copula_loglik. */
-WOTAN_API wotan_status wotan_finance_gaussian_copula_loglik(
-    const double *u1,
-    int64_t u1_len,
-    const double *u2,
-    int64_t u2_len,
-    double rho,
-    double *out_result);
-
-/* Wraps finance.student_t_copula_log_pdf. */
-WOTAN_API wotan_status wotan_finance_student_t_copula_log_pdf(double u1, double u2, double rho, double nu, double *out_result);
-
-/* Wraps finance.student_t_copula_loglik. */
-WOTAN_API wotan_status wotan_finance_student_t_copula_loglik(
-    const double *u1,
-    int64_t u1_len,
-    const double *u2,
-    int64_t u2_len,
-    double rho,
-    double nu,
-    double *out_result);
-
-/*
- * ρ̂ maximizes ℓ(ρ) = -n/2·ln(1-ρ²) - (ρ²S - 2ρP)/(2(1-ρ²)); ℓ'(ρ) has the sign of
- * the cubic g(ρ) = -nρ³ + Pρ² + (n - S)ρ + P, with g(-1) = Σ(x1+x2)² ≥ 0 and
- * g(1) = -Σ(x1-x2)² ≤ 0. Every + → - sign change of g on (-1, 1) is a local
- * maximum; they are bracketed on a grid, bisected, and the best is taken.
- *
- * Wraps finance.fit_gaussian_copula.
- */
-WOTAN_API wotan_status wotan_finance_fit_gaussian_copula(
-    const double *u1,
-    int64_t u1_len,
-    const double *u2,
-    int64_t u2_len,
-    wotan_finance_copularesult **out_result);
-
-/*
- * Profile likelihood: for each ν the scores x = t_ν⁻¹(u) are computed once and
- * ρ̂(ν) is found by a 1-D search on atanh ρ (each step O(n), no quantiles); the
- * outer 1-D search is on ln ν over [1, 200].
- *
- * Wraps finance.fit_student_t_copula.
- */
-WOTAN_API wotan_status wotan_finance_fit_student_t_copula(
-    const double *u1,
-    int64_t u1_len,
-    const double *u2,
-    int64_t u2_len,
-    wotan_finance_copularesult **out_result);
-
-/*
- * Kendall's τ_b (tie-corrected, as scipy.stats.kendalltau): stats.kendall's
- * coefficient, O(n log n). Uses the first min(len(x), len(y)) pairs; 0 for
- * fewer than 2 pairs or a constant series, NaN for a NaN or Inf.
- *
- * Wraps finance.kendall_tau.
- */
-WOTAN_API wotan_status wotan_finance_kendall_tau(
-    const double *x,
-    int64_t x_len,
-    const double *y,
-    int64_t y_len,
-    double *out_result);
-
-/*
- * Spearman's ρ: Pearson correlation of the average ranks (stats.spearman's
- * coefficient). Uses the first min(len(x), len(y)) pairs; 0 for fewer than 2
- * pairs or a constant series, NaN for a NaN or Inf.
- *
- * Wraps finance.spearman_rho.
- */
-WOTAN_API wotan_status wotan_finance_spearman_rho(
-    const double *x,
-    int64_t x_len,
-    const double *y,
-    int64_t y_len,
-    double *out_result);
-
-/*
- * P(U2 < t | U1 < t)
- *
- * Wraps finance.lower_tail_dependence. Defaults in Odin: threshold = 0.05.
- */
-WOTAN_API wotan_status wotan_finance_lower_tail_dependence(
-    const double *u1,
-    int64_t u1_len,
-    const double *u2,
-    int64_t u2_len,
-    double threshold,
-    double *out_result);
-
-/*
- * P(U2 > t | U1 > t)
- *
- * Wraps finance.upper_tail_dependence. Defaults in Odin: threshold = 0.95.
- */
-WOTAN_API wotan_status wotan_finance_upper_tail_dependence(
-    const double *u1,
-    int64_t u1_len,
-    const double *u2,
-    int64_t u2_len,
-    double threshold,
-    double *out_result);
-
-/* Wraps finance.clayton_copula_loglik. */
-WOTAN_API wotan_status wotan_finance_clayton_copula_loglik(
-    const double *u1,
-    int64_t u1_len,
-    const double *u2,
-    int64_t u2_len,
-    double theta,
-    double *out_result);
-
-/*
- * MLE over θ ∈ (0, 200]; requires positive dependence (Kendall τ > 0)
- *
- * Wraps finance.fit_clayton.
- */
-WOTAN_API wotan_status wotan_finance_fit_clayton(
-    const double *u1,
-    int64_t u1_len,
-    const double *u2,
-    int64_t u2_len,
-    wotan_finance_copularesult **out_result);
-
-/* Wraps finance.gumbel_copula_loglik. */
-WOTAN_API wotan_status wotan_finance_gumbel_copula_loglik(
-    const double *u1,
-    int64_t u1_len,
-    const double *u2,
-    int64_t u2_len,
-    double theta,
-    double *out_result);
-
-/*
- * MLE over θ ∈ [1, 200]; requires positive dependence (Kendall τ > 0)
- *
- * Wraps finance.fit_gumbel.
- */
-WOTAN_API wotan_status wotan_finance_fit_gumbel(
-    const double *u1,
-    int64_t u1_len,
-    const double *u2,
-    int64_t u2_len,
-    wotan_finance_copularesult **out_result);
-
-/* Wraps finance.frank_copula_loglik. */
-WOTAN_API wotan_status wotan_finance_frank_copula_loglik(
-    const double *u1,
-    int64_t u1_len,
-    const double *u2,
-    int64_t u2_len,
-    double theta,
-    double *out_result);
-
-/*
- * MLE over θ ∈ [-200, 200]
- *
- * Wraps finance.fit_frank.
- */
-WOTAN_API wotan_status wotan_finance_fit_frank(
-    const double *u1,
-    int64_t u1_len,
-    const double *u2,
-    int64_t u2_len,
-    wotan_finance_copularesult **out_result);
-
-/*
- * Analytical CDS Pricing: PV to the protection buyer, notional × (protection −
- * spread × annuity), constant hazard and rate (premium accrued on default included)
- *
- * Wraps finance.price_cds.
- */
-WOTAN_API wotan_status wotan_finance_price_cds(
-    double notional,
-    double spread,
-    double maturity,
-    double params_lambda,
-    double params_recovery,
-    double params_r,
-    double payment_freq,
-    double *out_result);
-
-/*
- * Single-Factor Gaussian Copula Monte Carlo for CDO Tranche Pricing
- *
- * Wraps finance.price_cdo_tranche_mc. tranche NULL = defaults; params NULL = defaults.
- */
-WOTAN_API wotan_status wotan_finance_price_cdo_tranche_mc(
-    const wotan_finance_cdo_tranche *tranche,
-    const wotan_finance_cdo_params *params,
-    double spread,
-    int64_t n_paths,
-    double *out_tranche_pv,
-    double *out_expected_loss_pct);
-
-/*
- * Student-t CDF (exact, regularized incomplete beta)
- *
- * Wraps finance.student_t_cdf.
- */
-WOTAN_API wotan_status wotan_finance_student_t_cdf(double x, double nu, double *out_result);
-
-/*
- * Student-t Copula Monte Carlo for CDO Tranche Pricing: X_i = (√ρ Z + √(1−ρ) ε_i)/√(W/ν)
- * with one W ~ χ²_ν per path (any real ν > 0), U_i = t_ν(X_i)
- *
- * Wraps finance.price_cdo_tranche_t_copula_mc. tranche NULL = defaults; params NULL = defaults.
- */
-WOTAN_API wotan_status wotan_finance_price_cdo_tranche_t_copula_mc(
-    const wotan_finance_cdo_tranche *tranche,
-    const wotan_finance_cdo_params *params,
-    double nu,
-    double spread,
-    int64_t n_paths,
-    double *out_tranche_pv,
-    double *out_expected_loss_pct);
-
-/*
- * Survival probability e^{−∫_0^t λ} on the piecewise-constant curve (the last
- * hazard extends beyond the last tenor)
- *
- * Wraps finance.get_survival_prob.
- */
-WOTAN_API wotan_status wotan_finance_get_survival_prob(double t, wotan_finance_cds_curve *curve, double *out_result);
-
-/*
- * Bootstrap piecewise constant hazard rates so that each par CDS (running
- * spread = market spread) has zero PV under _cds_legs; tenors ascending
- *
- * Wraps finance.bootstrap_cds_curve.
- */
-WOTAN_API wotan_status wotan_finance_bootstrap_cds_curve(
-    const double *tenors,
-    int64_t tenors_len,
-    const double *market_spreads,
-    int64_t market_spreads_len,
-    double recovery,
-    double r,
-    double payment_freq,
-    wotan_finance_cds_curve **out_result);
-
-/*
- * Price a CDS paying fixed_coupon on a bootstrapped curve
- *
- * Wraps finance.price_cds_full.
- */
-WOTAN_API wotan_status wotan_finance_price_cds_full(
-    double notional,
-    double fixed_coupon,
-    double maturity,
-    wotan_finance_cds_curve *curve,
-    double payment_freq,
-    wotan_finance_cds_price_result *out_result);
-
-/*
- * Values the CDS on a hazard curve and a discount curve sharing the valuation
- * date as reference_date
- *
- * Wraps finance.price_dated_cds.
- */
-WOTAN_API wotan_status wotan_finance_price_dated_cds(
-    wotan_finance_datedcds *cds,
-    wotan_finance_cds_curve *hazard,
-    wotan_finance_yieldcurve *discount,
-    wotan_finance_datedcdsresult *out_result);
-
-/*
- * ============================================================================
- * Closed-form Black-Scholes Price and Greeks
- * ============================================================================
- * Analytic price, delta, gamma, vega, theta and rho (Black-Scholes-Merton with
- * a continuous dividend yield q, passed by name: `q = 0.02`). Vega and rho are
- * per 1% move of σ and r, theta per calendar day (−∂V/∂T / 365). At T ≤ 0 the
- * option is worth its payoff; with σ ≤ 0 the forward is certain and the option
- * is worth the discounted payoff of the forward.
- * ============================================================================
- *
- * Wraps finance.compute_greeks. Defaults in Odin: q = 0.0.
- */
-WOTAN_API wotan_status wotan_finance_compute_greeks(
-    double S,
-    double K,
-    double T,
-    double r,
-    double sigma,
-    wotan_finance_optiontype opt,
-    double q,
-    wotan_finance_greeks *out_result);
-
-/*
- * ============================================================================
- * Implied Volatility
- * ============================================================================
- * Newton steps on the log of the closed-form price, safeguarded by a bracket:
- * the price increases in σ, so every evaluation narrows [lo, hi], and a step
- * that leaves the bracket is replaced by bisection. Starts at the inflection
- * point of the price in σ, √(2|ln(S/(K·e^{-rT}))|/T) (Manaster & Koehler).
- * Converged when the price error is below `tol` and the
- * next step would change σ by less than 1e-10 relative (or the bracket has
- * shrunk to rounding). Prices outside the no-arbitrage bounds (intrinsic value
- * below; S for a call, K·e^{-rT} for a put above) have no implied volatility and
- * return (0, false, 0).
- * q: continuous dividend yield, as in compute_greeks. The Black-Scholes-Merton
- * price with yield q is the q = 0 price on the spot S·e^{-qT}, so the solver
- * works on that spot (the bounds above then hold with S·e^{-qT} for S).
- * ============================================================================
- *
- * Wraps finance.implied_volatility. Defaults in Odin: max_iter = 50, tol = 1e-8, q = 0.0.
- */
-WOTAN_API wotan_status wotan_finance_implied_volatility(
-    double market_price,
-    double S,
-    double K,
-    double T,
-    double r,
-    wotan_finance_optiontype opt,
-    int64_t max_iter,
-    double tol,
-    double q,
-    double *out_sigma,
-    int32_t *out_converged,
-    int64_t *out_iterations);
-
-/*
- * ============================================================================
- * Convenience: Price + Greeks in one call
- * ============================================================================
- * q: continuous dividend yield, as in compute_greeks
- *
- * Wraps finance.price_and_greeks. Defaults in Odin: q = 0.0.
- */
-WOTAN_API wotan_status wotan_finance_price_and_greeks(
-    double S,
-    double K,
-    double T,
-    double r,
-    double sigma,
-    wotan_finance_optiontype opt,
-    double q,
-    double *out_price,
-    wotan_finance_greeks *out_greeks);
-
-/*
- * Average annualised volatility over the next horizon_days days from GARCH(1,1):
- *   v_1 = current_var, v_{h+1} = omega + (alpha + beta) v_h  (E[sigma^2_{t+h}], arch's analytic
- *   forecast; exact for any persistence: IGARCH gives v_h = v_1 + (h - 1) omega, and no
- *   long-run variance omega / (1 - alpha - beta) is needed)
- *   sigma = sqrt(252 mean_h v_h)
- * current_var: the one-step-ahead variance sigma^2_{t+1}. horizon_days <= 0: sqrt(252 current_var).
- *
- * Wraps finance.garch_term_structure_vol.
- */
-WOTAN_API wotan_status wotan_finance_garch_term_structure_vol(
-    double omega,
-    double alpha,
-    double beta,
-    double current_var,
-    int64_t horizon_days,
-    double *out_result);
-
-/*
- * Price an option and compute Greeks using GARCH-forecasted volatility
- *
- * Wraps finance.garch_price_and_greeks.
- */
-WOTAN_API wotan_status wotan_finance_garch_price_and_greeks(
-    double S,
-    double K,
-    double T_years,
-    double r,
-    double omega,
-    double alpha,
-    double beta,
-    double current_var,
-    wotan_finance_optiontype opt,
-    double *out_price,
-    wotan_finance_greeks *out_greeks);
-
-/*
- * Price an arithmetic-average Asian call: max(mean(S_1..S_n) − K, 0)
- *
- * Wraps finance.monte_carlo_asian_option. Defaults in Odin: q = 0.0.
- */
-WOTAN_API wotan_status wotan_finance_monte_carlo_asian_option(
-    double S_0,
-    double K,
-    double T,
-    double r,
-    double sigma,
-    int64_t n_paths,
-    int64_t n_steps,
-    double q,
-    double *out_price,
-    double *out_delta,
-    double *out_vega);
-
-/*
- * Up-and-Out Asian Call: pays max(mean(S_1..S_n) − K, 0) unless some S_i > barrier
- *
- * Wraps finance.monte_carlo_barrier_asian_option. Defaults in Odin: q = 0.0.
- */
-WOTAN_API wotan_status wotan_finance_monte_carlo_barrier_asian_option(
-    double S_0,
-    double K,
-    double T,
-    double r,
-    double sigma,
-    double barrier,
-    int64_t n_paths,
-    int64_t n_steps,
-    double q,
-    double *out_price,
-    double *out_delta,
-    double *out_vega);
-
-/*
- * 2-Asset Basket Call: pays max(w1·mean(S1) + w2·mean(S2) − K, 0)
- *
- * Wraps finance.monte_carlo_basket_option. Defaults in Odin: q1 = 0.0, q2 = 0.0.
- */
-WOTAN_API wotan_status wotan_finance_monte_carlo_basket_option(
-    double S1_0,
-    double S2_0,
-    double K,
-    double T,
-    double r,
-    double sigma1,
-    double sigma2,
-    double corr,
-    double w1,
-    double w2,
-    int64_t n_paths,
-    int64_t n_steps,
-    double q1,
-    double q2,
-    double *out_price,
-    double *out_delta1,
-    double *out_delta2,
-    double *out_vega1,
-    double *out_vega2);
-
-/*
- * Fixed Strike Lookback Call: Pays max(max(S_0, S_1..S_n) − K, 0)
- *
- * Wraps finance.monte_carlo_lookback_call_option. Defaults in Odin: q = 0.0.
- */
-WOTAN_API wotan_status wotan_finance_monte_carlo_lookback_call_option(
-    double S_0,
-    double K,
-    double T,
-    double r,
-    double sigma,
-    int64_t n_paths,
-    int64_t n_steps,
-    double q,
-    double *out_price,
-    double *out_delta,
-    double *out_vega);
-
-/*
- * ============================================================================
- * Black-Scholes Monte Carlo: Up-and-Out Call Option
- * ============================================================================
- * Pays max(S_n − K, 0) unless some S_i ≥ barrier
- *
- * Wraps finance.monte_carlo_barrier_call_bs. Defaults in Odin: q = 0.0.
- */
-WOTAN_API wotan_status wotan_finance_monte_carlo_barrier_call_bs(
-    double S_0,
-    double K,
-    double T,
-    double r,
-    double sigma,
-    double barrier,
-    int64_t n_paths,
-    int64_t n_steps,
-    double q,
-    double *out_price,
-    double *out_delta,
-    double *out_vega);
-
-/*
- * Cholesky factor of the fBm covariance at the given times (t ≥ 0). Build it once
- * and call fbm_path_from_cholesky per path: the factorisation is O(n³), a path O(n²)
- *
- * Wraps finance.fbm_cholesky.
- */
-WOTAN_API wotan_status wotan_finance_fbm_cholesky(
-    const double *times,
-    int64_t times_len,
-    double H,
-    wotan_matrix_f64 **out_result);
-
-/*
- * One fBm path from a factor built by fbm_cholesky (B^H = 0 exactly where t = 0)
- *
- * Wraps finance.fbm_path_from_cholesky. L: L_rows x L_cols values, row-major.
- */
-WOTAN_API wotan_status wotan_finance_fbm_path_from_cholesky(
-    const double *L,
-    int64_t L_rows,
-    int64_t L_cols,
-    wotan_array_f64 **out_result);
-
-/*
- * One fBm path at the given times; caller deletes it. For many paths on the same
- * grid use fbm_cholesky + fbm_path_from_cholesky instead
- *
- * Wraps finance.generate_fbm_path.
- */
-WOTAN_API wotan_status wotan_finance_generate_fbm_path(
-    const double *times,
-    int64_t times_len,
-    double H,
-    wotan_array_f64 **out_result);
-
-/* Wraps finance.fbm_european_call_closed_form. */
-WOTAN_API wotan_status wotan_finance_fbm_european_call_closed_form(
-    double S,
-    double K,
-    double T,
-    double r,
-    double sigma,
-    double H,
-    double *out_result);
-
-/*
- * Monte Carlo of the same model. The payoff depends only on B^H_T ~ N(0, T^{2H}),
- * so that is sampled directly (no path, no time steps)
- *
- * Wraps finance.fbm_european_call_price.
- */
-WOTAN_API wotan_status wotan_finance_fbm_european_call_price(
-    double S,
-    double K,
-    double T,
-    double r,
-    double sigma,
-    double H,
-    int64_t n_paths,
-    double *out_result);
-
-/*
- * Joint covariance of the rBergomi Gaussian drivers on t_i = i T/n:
- *   variables 0 .. n-1:    ΔW_i = W_{t_{i+1}} - W_{t_i}
- *   variables n .. 2n-2:   Ṽ_{t_j}, j = 1 .. n-1   (Ṽ_0 = 0; Ṽ_{t_n} is never used)
- * with Cov(Ṽ_u, Ṽ_v) = 2H ∫₀ᵘ (u-s)^{H-½} (v-s)^{H-½} ds (u ≤ v), so Var(Ṽ_t) = t^{2H}
- *
- * Wraps finance.rbergomi_covariance.
- */
-WOTAN_API wotan_status wotan_finance_rbergomi_covariance(int64_t n_steps, double T, double H, wotan_matrix_f64 **out_result);
-
-/*
- * Price a European call under rBergomi by Monte Carlo
- *
- * Wraps finance.rbergomi_mc_call.
- */
-WOTAN_API wotan_status wotan_finance_rbergomi_mc_call(
-    double S_0,
-    double K,
-    double T,
-    double r,
-    double params_xi_0,
-    double params_eta,
-    double params_H,
-    double params_rho,
-    int64_t n_paths,
-    int64_t n_steps,
-    double *out_result);
-
-/*
- * Calls at several strikes from one set of paths (cheaper than one run per strike,
- * and the prices across strikes are consistent: a smile without strike-to-strike noise)
- *
- * Wraps finance.rbergomi_mc_calls.
- */
-WOTAN_API wotan_status wotan_finance_rbergomi_mc_calls(
-    double S_0,
-    const double *strikes,
-    int64_t strikes_len,
-    double T,
-    double r,
-    double params_xi_0,
-    double params_eta,
-    double params_H,
-    double params_rho,
-    int64_t n_paths,
-    int64_t n_steps,
-    wotan_array_f64 **out_result);
-
-/*
- * ============================================================================
- * Factor Analysis via Principal Axis Method
- * ============================================================================
- * Principal axis factoring of the correlation matrix (psych::fa(fm = "pa")):
- * start from the squared multiple correlations 1 - 1/(R⁻¹)_ii, replace the
- * diagonal of R by the communalities, take the top n_factors eigenpairs
- * (loadings = eigenvector·sqrt(eigenvalue)) and iterate until the communalities
- * change by less than tol. Communalities are clamped to [0, 1] (Heywood cases).
- * loadings[f][v]; eigenvalues are the sums of squared loadings per factor
- * (stats.factanal is the maximum-likelihood method with its test of fit)
- *
- * Wraps finance.factor_analysis. Defaults in Odin: max_iter = 1000, tol = 1e-9.
- */
-WOTAN_API wotan_status wotan_finance_factor_analysis(
-    const double * const *data,
-    const int64_t *data_lens,
-    int64_t data_count,
-    int64_t n_factors,
-    int64_t max_iter,
-    double tol,
-    wotan_finance_factoranalysisresult **out_result);
-
-/*
- * ============================================================================
- * Market Factor Extraction (SIMD Optimized)
- * ============================================================================
- * First principal component of the correlation matrix: scores of the
- * standardised returns on it, signed so that it loads positively on the average
- * asset, and the fraction of the total variance it explains
- *
- * Wraps finance.extract_market_factor.
- */
-WOTAN_API wotan_status wotan_finance_extract_market_factor(
-    const double * const *returns_data,
-    const int64_t *returns_data_lens,
-    int64_t returns_data_count,
-    wotan_array_f64 **out_result0,
-    double *out_result1);
-
-/*
- * Factor decomposition of each asset's STANDARDISED variance (principal axis on
- * the correlation matrix): factor_variance = communality, idiosyncratic_var =
- * uniqueness, total_variance = 1, factor_exposure = loadings. Multiply by an
- * asset's variance for return-variance units
- *
- * Wraps finance.decompose_risk.
- */
-WOTAN_API wotan_status wotan_finance_decompose_risk(
-    const double * const *returns_data,
-    const int64_t *returns_data_lens,
-    int64_t returns_data_count,
-    int64_t n_factors,
-    wotan_finance_riskdecomposition **out_result);
-
-/*
- * ============================================================================
- * DataFrame Integration
- * ============================================================================
- *
- * Wraps finance.factor_analysis_df.
- */
-WOTAN_API wotan_status wotan_finance_factor_analysis_df(
-    wotan_core_dataframe *df,
-    const char * const *cols,
-    int64_t cols_len,
-    int64_t n_factors,
-    wotan_finance_factoranalysisresult **out_result);
-
-/*
- * Garman-Kohlhagen price; σ = 0 gives the discounted forward intrinsic value
- *
- * Wraps finance.fx_gk_price.
- */
-WOTAN_API wotan_status wotan_finance_fx_gk_price(
-    double S,
-    double K,
-    double T,
-    double r_d,
-    double r_f,
-    double sigma,
-    wotan_finance_fxoptiontype opt,
-    double *out_result);
-
-/* Wraps finance.fx_gk_greeks. */
-WOTAN_API wotan_status wotan_finance_fx_gk_greeks(
-    double S,
-    double K,
-    double T,
-    double r_d,
-    double r_f,
-    double sigma,
-    wotan_finance_fxoptiontype opt,
-    wotan_finance_fxgkresult *out_result);
-
-/* Wraps finance.fx_gk_call. */
-WOTAN_API wotan_status wotan_finance_fx_gk_call(
-    double S,
-    double K,
-    double T,
-    double r_d,
-    double r_f,
-    double sigma,
-    wotan_finance_fxgkresult *out_result);
-
-/* Wraps finance.fx_gk_put. */
-WOTAN_API wotan_status wotan_finance_fx_gk_put(
-    double S,
-    double K,
-    double T,
-    double r_d,
-    double r_f,
-    double sigma,
-    wotan_finance_fxgkresult *out_result);
-
-/*
- * Forward of the asset under the domestic measure, the quanto-adjusted forward
- *
- * Wraps finance.quanto_forward.
- */
-WOTAN_API wotan_status wotan_finance_quanto_forward(
-    double S,
-    double T,
-    double r_f,
-    double q,
-    double sigma,
-    double sigma_fx,
-    double rho,
-    double *out_result);
-
-/* Wraps finance.quanto_option. Defaults in Odin: fixed_fx = 1.0. */
-WOTAN_API wotan_status wotan_finance_quanto_option(
-    double S,
-    double K,
-    double T,
-    double r_d,
-    double r_f,
-    double q,
-    double sigma,
-    double sigma_fx,
-    double rho,
-    wotan_finance_optiontype opt,
-    double fixed_fx,
-    wotan_finance_quantoresult *out_result);
-
-/*
- * Strike with the given spot delta (call Δ ∈ (0, e^{−r_f T}), put Δ ∈ (−e^{−r_f T}, 0)),
- * not premium-adjusted
- *
- * Wraps finance.fx_strike_from_delta.
- */
-WOTAN_API wotan_status wotan_finance_fx_strike_from_delta(
-    double S,
-    double delta_target,
-    double T,
-    double r_d,
-    double r_f,
-    double sigma,
-    wotan_finance_fxoptiontype opt,
-    double *out_result);
-
-/* Wraps finance.fx_smile_to_vols. */
-WOTAN_API wotan_status wotan_finance_fx_smile_to_vols(
-    double smile_atm_vol,
-    double smile_risk_reversal_25d,
-    double smile_butterfly_25d,
-    wotan_finance_fxsmilevols *out_result);
-
-/*
- * Vanna-volga smile adjustment (Castagna & Mercurio 2007). The three pillars are
- * the 25Δ put, the ATM-forward call and the 25Δ call, with strikes from their
- * smile vols. Weights w solve Σ w_i (vega, vanna, volga)_i = the exotic's
- * (vega, vanna, volga), all Greeks at the ATM vol, and
- *   price_vv = exotic_bs_price + Σ w_i (market_price_i − GK_i(σ_ATM)).
- * exotic_bs_price and the exotic Greeks must also be at the ATM vol. With the
- * exotic's vega the price of a vanilla at a pillar strike is that pillar's
- * market price; the default exotic_vega = 0 hedges vanna and volga only.
- *
- * Wraps finance.fx_vanna_volga_adjust. Defaults in Odin: exotic_vega = 0.0.
- */
-WOTAN_API wotan_status wotan_finance_fx_vanna_volga_adjust(
-    double S,
-    double T,
-    double r_d,
-    double r_f,
-    double smile_atm_vol,
-    double smile_risk_reversal_25d,
-    double smile_butterfly_25d,
-    double exotic_bs_price,
-    double exotic_vanna,
-    double exotic_volga,
-    double market_price_25d_put,
-    double market_price_atm,
-    double market_price_25d_call,
-    double exotic_vega,
-    wotan_finance_vannavolgaresult *out_result);
-
-/*
- * Cash-or-nothing call: pays 1 (domestic) at T if S_T > K
- *
- * Wraps finance.fx_digital_call_price.
- */
-WOTAN_API wotan_status wotan_finance_fx_digital_call_price(
-    double S,
-    double K,
-    double T,
-    double r_d,
-    double r_f,
-    double sigma,
-    double *out_result);
-
-/*
- * Vanna, volga and vega of the digital call by central differences
- *
- * Wraps finance.fx_digital_call_sensitivities.
- */
-WOTAN_API wotan_status wotan_finance_fx_digital_call_sensitivities(
-    double S,
-    double K,
-    double T,
-    double r_d,
-    double r_f,
-    double sigma,
-    double *out_vanna,
-    double *out_volga,
-    double *out_vega);
-
-/* Wraps finance.fx_down_and_out_digital_call_price. */
-WOTAN_API wotan_status wotan_finance_fx_down_and_out_digital_call_price(
-    double S,
-    double K,
-    double L,
-    double T,
-    double r_d,
-    double r_f,
-    double sigma,
-    double *out_result);
-
-/*
- * Vanna, volga and vega by central differences on the analytical price
- *
- * Wraps finance.fx_down_and_out_digital_call_sensitivities.
- */
-WOTAN_API wotan_status wotan_finance_fx_down_and_out_digital_call_sensitivities(
-    double S,
-    double K,
-    double L,
-    double T,
-    double r_d,
-    double r_f,
-    double sigma,
-    double *out_vanna,
-    double *out_volga,
-    double *out_vega);
-
-/* Wraps finance.fx_dnt_pde_price. Defaults in Odin: n_space = 200, n_time = 1000. */
-WOTAN_API wotan_status wotan_finance_fx_dnt_pde_price(
-    double S,
-    double L,
-    double U,
-    double T,
-    double r_d,
-    double r_f,
-    double sigma,
-    int64_t n_space,
-    int64_t n_time,
-    double *out_result);
-
-/*
- * Vanna, volga and vega by central differences on the PDE price (default grid)
- *
- * Wraps finance.fx_dnt_pde_sensitivities.
- */
-WOTAN_API wotan_status wotan_finance_fx_dnt_pde_sensitivities(
-    double S,
-    double L,
-    double U,
-    double T,
-    double r_d,
-    double r_f,
-    double sigma,
-    double *out_vanna,
-    double *out_volga,
-    double *out_vega);
-
-/*
- * Risk-neutral density and default probability from a call price curve.
- * spot is S e^{-qT} (S without dividends); when given, the expected loss uses
- * put-call parity exactly. With spot = 0 it assumes the put at the lowest
- * strike is worthless, which makes the expected loss a lower bound.
- *
- * Wraps finance.implied_default_probability. Defaults in Odin: spot = 0.0.
- */
-WOTAN_API wotan_status wotan_finance_implied_default_probability(
-    const double *strikes,
-    int64_t strikes_len,
-    const double *call_prices,
-    int64_t call_prices_len,
-    double r,
-    double T,
-    double K_default,
-    double spot,
-    wotan_finance_defaultprobresult **out_result);
-
-/*
- * load_market_data, with ok = false (and the reason on stderr) instead of a
- * panic
- *
- * Wraps finance.try_load_market_data.
- */
-WOTAN_API wotan_status wotan_finance_try_load_market_data(
-    const char *path,
-    wotan_finance_marketdata **out_result0,
-    int32_t *out_result1);
-
-/*
- * GBM Path Generation (Geometric Brownian Motion)
- * Used in: vanilla, asian, barrier, lookback, basket, rbergomi, digital
- * Returns flattened array: [n_paths * (n_steps + 1)]
- * S_paths[path * (n_steps + 1) + step] = S at that path/step
- *
- * Wraps finance.mc_generate_gbm_paths.
- */
-WOTAN_API wotan_status wotan_finance_mc_generate_gbm_paths(
-    double S_0,
-    double r,
-    double sigma,
-    double T,
-    int64_t n_paths,
-    int64_t n_steps,
-    const double *norm_data,
-    int64_t norm_data_len,
-    wotan_array_f64 **out_result);
-
-/*
- * GBM with Antithetic Variates: paths 0 ..< h use the normals, paths h ..< n_paths
- * their negatives, h = ceil(n_paths / 2) (an odd count drops the last mirror)
- *
- * Wraps finance.mc_generate_gbm_paths_antithetic.
- */
-WOTAN_API wotan_status wotan_finance_mc_generate_gbm_paths_antithetic(
-    double S_0,
-    double r,
-    double sigma,
-    double T,
-    int64_t n_paths,
-    int64_t n_steps,
-    const double *norm_data,
-    int64_t norm_data_len,
-    wotan_array_f64 **out_result);
-
-/*
- * Heston Stochastic Volatility Path Generation, full-truncation Euler (Lord,
- * Koekkoek & van Dijk 2010): with v⁺ = max(v, 0) from the start of the step,
- *   v ← v + κ(θ − v⁺)Δt + σ √v⁺ √Δt Z_v
- *   S ← S exp((r − v⁺/2)Δt + √v⁺ √Δt Z_s),  Z_s = ρ Z_v + √(1−ρ²) Z_⊥
- * so the discounted stock is a martingale step by step. V_paths holds v⁺.
- *
- * Wraps finance.mc_generate_heston_paths.
- */
-WOTAN_API wotan_status wotan_finance_mc_generate_heston_paths(
-    double S_0,
-    double r,
-    double T,
-    double params_v0,
-    double params_kappa,
-    double params_theta,
-    double params_sigma,
-    double params_rho,
-    int64_t n_paths,
-    int64_t n_steps,
-    const double *norm_data,
-    int64_t norm_data_len,
-    wotan_array_f64 **out_S_paths,
-    wotan_array_f64 **out_V_paths);
-
-/*
- * Merton Jump Diffusion Path Generation, exact on the grid: per step the
- * number of jumps is Poisson(λΔt) (inverse CDF of the uniform) and their total
- * log size N μ_J + σ_J √N Z_J; the drift r − λκ − σ²/2, κ = e^{μ_J + σ_J²/2} − 1,
- * makes the discounted stock a martingale.
- *
- * Wraps finance.mc_generate_mjd_paths.
- */
-WOTAN_API wotan_status wotan_finance_mc_generate_mjd_paths(
-    double S_0,
-    double r,
-    double T,
-    double params_sigma,
-    double params_lambda,
-    double params_mu_j,
-    double params_sigma_j,
-    int64_t n_paths,
-    int64_t n_steps,
-    const double *norm_data,
-    int64_t norm_data_len,
-    const double *unif_data,
-    int64_t unif_data_len,
-    wotan_array_f64 **out_result);
-
-/*
- * Hull-White 1F short-rate paths fitted to the flat curve e^{−r0 t}, sampled
- * exactly: r(t) = x(t) + α(t), x an OU process from 0,
- *   x_{k+1} = x_k e^{−aΔ} + σ √((1 − e^{−2aΔ})/(2a)) Z,  α(t) = r0 + σ²/(2a²)(1 − e^{−at})²
- *
- * Wraps finance.mc_generate_hw1f_paths.
- */
-WOTAN_API wotan_status wotan_finance_mc_generate_hw1f_paths(
-    double r0,
-    double T,
-    double params_a,
-    double params_sigma,
-    int64_t n_paths,
-    int64_t n_steps,
-    const double *norm_data,
-    int64_t norm_data_len,
-    wotan_array_f64 **out_result);
-
-/*
- * Arithmetic average of S_1 … S_n (discrete monitoring on the grid, S_0 excluded)
- *
- * Wraps finance.mc_compute_asian_average.
- */
-WOTAN_API wotan_status wotan_finance_mc_compute_asian_average(
-    const double *S_paths,
-    int64_t S_paths_len,
-    int64_t path,
-    int64_t n_steps,
-    double *out_result);
-
-/*
- * Running average of S_0 … S_step on a path of n_steps steps (for early exercise)
- *
- * Wraps finance.mc_compute_asian_average_to_step.
- */
-WOTAN_API wotan_status wotan_finance_mc_compute_asian_average_to_step(
-    const double *S_paths,
-    int64_t S_paths_len,
-    int64_t path,
-    int64_t step,
-    int64_t n_steps,
-    double *out_result);
-
-/*
- * Barrier Check: true if the barrier is touched at any grid date 1 … n_steps
- * (discrete monitoring)
- *
- * Wraps finance.mc_check_barrier_breached.
- */
-WOTAN_API wotan_status wotan_finance_mc_check_barrier_breached(
-    const double *S_paths,
-    int64_t S_paths_len,
-    int64_t path,
-    int64_t n_steps,
-    double barrier,
-    int32_t is_up,
-    int32_t *out_result);
-
-/*
- * Double Barrier Check (returns true if EITHER barrier is breached)
- *
- * Wraps finance.mc_check_double_barrier_breached.
- */
-WOTAN_API wotan_status wotan_finance_mc_check_double_barrier_breached(
-    const double *S_paths,
-    int64_t S_paths_len,
-    int64_t path,
-    int64_t n_steps,
-    double lower,
-    double upper,
-    int32_t *out_result);
-
-/*
- * Lookback Running Maximum
- *
- * Wraps finance.mc_compute_lookback_max.
- */
-WOTAN_API wotan_status wotan_finance_mc_compute_lookback_max(
-    const double *S_paths,
-    int64_t S_paths_len,
-    int64_t path,
-    int64_t n_steps,
-    double *out_result);
-
-/*
- * Lookback Running Minimum
- *
- * Wraps finance.mc_compute_lookback_min.
- */
-WOTAN_API wotan_status wotan_finance_mc_compute_lookback_min(
-    const double *S_paths,
-    int64_t S_paths_len,
-    int64_t path,
-    int64_t n_steps,
-    double *out_result);
-
-/*
- * Control Variate Adjustment
- * Returns adjusted price
- *
- * Wraps finance.mc_apply_control_variate.
- */
-WOTAN_API wotan_status wotan_finance_mc_apply_control_variate(
-    const double *payoffs,
-    int64_t payoffs_len,
-    const double *control_payoffs,
-    int64_t control_payoffs_len,
-    double control_analytical,
-    int64_t n_paths,
-    double *out_adjusted_price,
-    double *out_variance_reduction);
-
-/*
- * Generate standard normal random numbers
- *
- * Wraps finance.mc_generate_normals.
- */
-WOTAN_API wotan_status wotan_finance_mc_generate_normals(int64_t n, wotan_array_f64 **out_result);
-
-/*
- * Generate uniform random numbers
- *
- * Wraps finance.mc_generate_uniforms.
- */
-WOTAN_API wotan_status wotan_finance_mc_generate_uniforms(int64_t n, wotan_array_f64 **out_result);
-
-/*
- * Create SDF from power utility: M = β * (C/C0)^(-γ)
- *
- * Wraps finance.sdf_power_utility. Defaults in Odin: discount_factor = 0.99.
- */
-WOTAN_API wotan_status wotan_finance_sdf_power_utility(
-    const double *consumption_growth,
-    int64_t consumption_growth_len,
-    double risk_aversion,
-    double discount_factor,
-    wotan_finance_stochasticdiscountfactor **out_result);
-
-/*
- * Create SDF from exponential utility: M = exp(-γ*C)
- *
- * Wraps finance.sdf_exponential_utility. Defaults in Odin: discount_factor = 0.99.
- */
-WOTAN_API wotan_status wotan_finance_sdf_exponential_utility(
-    const double *consumption,
-    int64_t consumption_len,
-    double risk_aversion,
-    double discount_factor,
-    wotan_finance_stochasticdiscountfactor **out_result);
-
-/*
- * Create SDF from linear factor model: M = a + b R, R = 1 + r the gross market
- * return, with a and b solving E[M] = 1/(1+rf) and E[M R] = 1 (sample moments)
- *
- * Wraps finance.sdf_linear_factor.
- */
-WOTAN_API wotan_status wotan_finance_sdf_linear_factor(
-    const double *market_returns,
-    int64_t market_returns_len,
-    double risk_free_rate,
-    wotan_finance_stochasticdiscountfactor **out_result);
-
-/*
- * Create SDF from quadratic model: M = a + b R + c R², R = 1 + r the gross market
- * return. For the given curvature c, a and b solve E[M] = 1/(1+rf) and
- * E[M R] = 1 (sample moments), so the SDF prices the bond and the market; c = 0
- * is sdf_linear_factor. (Two assets cannot identify c; calibrate_sdf_quadratic
- * fits it to option prices.) parameters = [a, b, c].
- *
- * Wraps finance.sdf_quadratic. Defaults in Odin: c = 0.0.
- */
-WOTAN_API wotan_status wotan_finance_sdf_quadratic(
-    const double *market_returns,
-    int64_t market_returns_len,
-    double risk_free_rate,
-    double c,
-    wotan_finance_stochasticdiscountfactor **out_result);
-
-/*
- * Probability-weighted (population) moments of a payoff: mean, variance,
- * skewness and excess kurtosis. With probabilities = nil the states are
- * equally likely and `probabilities` in the result is nil.
- *
- * Wraps finance.analyze_payoff_distribution.
- */
-WOTAN_API wotan_status wotan_finance_analyze_payoff_distribution(
-    const double *payoffs,
-    int64_t payoffs_len,
-    const double *probabilities,
-    int64_t probabilities_len,
-    wotan_finance_payoffdistribution **out_result);
-
-/*
- * Gaussian-kernel estimates on a uniform grid spanning the observed returns ± 10%
- * of their range: q(s) = (1/n) Σ M_j K_h(s − r_j) and f(s) = (1/n) Σ K_h(s − r_j).
- * q is floored at 0 (a linear SDF can be negative in extreme states).
- *
- * Wraps finance.estimate_state_price_density. Defaults in Odin: bandwidth = 0.01, n_points = 100.
- */
-WOTAN_API wotan_status wotan_finance_estimate_state_price_density(
-    wotan_finance_stochasticdiscountfactor *sdf,
-    const double *market_returns,
-    int64_t market_returns_len,
-    double bandwidth,
-    int64_t n_points,
-    wotan_finance_statepricedensity **out_result);
-
-/*
- * Price a payoff using the stochastic discount factor: P = E[M X] = Σ p_i M_i X_i.
- * risk_premium = P − E[X] E[M] = Cov(M, X) (the price of the payoff's risk),
- * certainty_equivalent = P / E[M] (the risk-neutral expected payoff); all
- * moments under `probabilities` (nil = uniform).
- *
- * Wraps finance.price_payoff.
- */
-WOTAN_API wotan_status wotan_finance_price_payoff(
-    const double *payoff,
-    int64_t payoff_len,
-    wotan_finance_stochasticdiscountfactor *sdf,
-    const double *probabilities,
-    int64_t probabilities_len,
-    wotan_finance_pdpmresult **out_result);
-
-/*
- * Dybvig's (1988) payoff distribution pricing model: with equally likely states
- * the cheapest payoff having the same distribution as X pays its order
- * statistics in the reverse order of the SDF, so the distributional price is
- *   P_D = (1/n) Σ_i X_(i) M_(n+1−i)   (X ascending, M descending)
- * and P − P_D ≥ 0 is the efficiency loss of the actual payoff. Result: price =
- * P_D, certainty_equivalent = P_D / E[M], risk_premium = P_D − E[X] E[M].
- * n_quantiles is unused (kept for compatibility).
- *
- * Wraps finance.dybvig_distributional_price. Defaults in Odin: n_quantiles = 100.
- */
-WOTAN_API wotan_status wotan_finance_dybvig_distributional_price(
-    const double *payoff,
-    int64_t payoff_len,
-    wotan_finance_stochasticdiscountfactor *sdf,
-    int64_t n_quantiles,
-    wotan_finance_pdpmresult **out_result);
-
-/*
- * Price a European call max(S_T − K, 0) by PDPM: price_payoff over the
- * simulated terminal prices, one SDF value per state (the SDF carries the
- * discounting to the payoff date, so spot and maturity enter only through
- * terminal_prices and sdf). Free the result with free_pdpm_result.
- *
- * Wraps finance.price_european_call.
- */
-WOTAN_API wotan_status wotan_finance_price_european_call(
-    double strike_price,
-    wotan_finance_stochasticdiscountfactor *sdf,
-    const double *terminal_prices,
-    int64_t terminal_prices_len,
-    wotan_finance_pdpmresult **out_result);
-
-/*
- * Price a European put max(K − S_T, 0) by PDPM, as price_european_call
- *
- * Wraps finance.price_european_put.
- */
-WOTAN_API wotan_status wotan_finance_price_european_put(
-    double strike_price,
-    wotan_finance_stochasticdiscountfactor *sdf,
-    const double *terminal_prices,
-    int64_t terminal_prices_len,
-    wotan_finance_pdpmresult **out_result);
-
-/*
- * Price a bull spread (long call at strike_low, short call at strike_high) by
- * PDPM, as price_european_call
- *
- * Wraps finance.price_bull_spread.
- */
-WOTAN_API wotan_status wotan_finance_price_bull_spread(
-    double strike_low,
-    double strike_high,
-    wotan_finance_stochasticdiscountfactor *sdf,
-    const double *terminal_prices,
-    int64_t terminal_prices_len,
-    wotan_finance_pdpmresult **out_result);
-
-/*
- * Simulate terminal prices under physical measure
- *
- * Wraps finance.simulate_terminal_prices.
- */
-WOTAN_API wotan_status wotan_finance_simulate_terminal_prices(
-    double spot_price,
-    double drift,
-    double volatility,
-    double time_to_maturity,
-    int64_t n_simulations,
-    wotan_array_f64 **out_result);
-
-/*
- * Sample distribution metrics: mean, unbiased variance (n − 1), population
- * skewness m3/m2^1.5 and excess kurtosis m4/m2² − 3 (scipy.stats defaults),
- * VaR_α as minus the lower empirical α-quantile, -x_(⌈αn⌉), and ES_95 as minus
- * the mean of the ⌈0.05 n⌉ smallest values: positive loss magnitudes in the
- * units of `values`, as everywhere in the package.
- *
- * Wraps finance.compute_distribution_metrics.
- */
-WOTAN_API wotan_status wotan_finance_compute_distribution_metrics(
-    const double *values,
-    int64_t values_len,
-    wotan_finance_distributionmetrics *out_result);
-
-/*
- * Plot the complete PDPM analysis: payoff distribution, SDF, and state prices
- *
- * Wraps finance.plot_pdpm_analysis.
- */
-WOTAN_API wotan_status wotan_finance_plot_pdpm_analysis(
-    const double *payoffs,
-    int64_t payoffs_len,
-    wotan_finance_stochasticdiscountfactor *sdf,
-    const double *market_returns,
-    int64_t market_returns_len,
-    const char *title,
-    const char *output_path,
-    int32_t *out_result);
-
-/* Wraps finance.plot_option_payoff_profile. */
-WOTAN_API wotan_status wotan_finance_plot_option_payoff_profile(
-    const double *terminal_prices,
-    int64_t terminal_prices_len,
-    double strike,
-    const char *option_type,
-    wotan_finance_stochasticdiscountfactor *sdf,
-    const char *output_path,
-    int32_t *out_result);
-
-/* Wraps finance.compare_to_black_scholes. */
-WOTAN_API wotan_status wotan_finance_compare_to_black_scholes(
-    double spot_price,
-    double strike,
-    double time_to_expiry,
-    double risk_free_rate,
-    double volatility,
-    wotan_finance_stochasticdiscountfactor *sdf,
-    const double *terminal_prices,
-    int64_t terminal_prices_len,
-    double *out_result0,
-    double *out_result1);
-
-/*
- * Map one-period net returns to horizon T by square-root-of-time scaling of the
- * log returns around their mean: ln R_T = h m + (ln R - m) sqrt(h), h = T / period.
- * Preserves the empirical shape of the shocks; the drift scales with h.
- *
- * Wraps finance.pdpm_horizon_returns.
- */
-WOTAN_API wotan_status wotan_finance_pdpm_horizon_returns(
-    const double *returns,
-    int64_t returns_len,
-    double returns_period,
-    double T,
-    wotan_array_f64 **out_result);
-
-/*
- * 1D Grid Search for PDPM calibration
- *
- * Wraps finance.pdpm_grid_search. Defaults in Odin: b_min = -10.0, b_max = 0.0, n_grid = 100, horizon = PDPM_Horizon{}.
- */
-WOTAN_API wotan_status wotan_finance_pdpm_grid_search(
-    double mean_R,
-    double rf_discount,
-    const double *market_returns,
-    int64_t market_returns_len,
-    wotan_finance_optionchain *option_chain,
-    double spot_price,
-    double b_min,
-    double b_max,
-    int64_t n_grid,
-    double horizon_returns_period,
-    double horizon_risk_free_rate,
-    double *out_best_b,
-    double *out_best_rmse);
-
-/*
- * Grid search for power utility parameter γ
- *
- * Wraps finance.pdpm_grid_search_power_utility. Defaults in Odin: gamma_min = 0.5, gamma_max = 10.0, n_grid = 100, horizon = PDPM_Horizon{}.
- */
-WOTAN_API wotan_status wotan_finance_pdpm_grid_search_power_utility(
-    double rf_discount,
-    const double *market_returns,
-    int64_t market_returns_len,
-    wotan_finance_optionchain *option_chain,
-    double spot_price,
-    double gamma_min,
-    double gamma_max,
-    int64_t n_grid,
-    double horizon_returns_period,
-    double horizon_risk_free_rate,
-    double *out_best_gamma,
-    double *out_best_rmse);
-
-/*
- * 2D Grid search for quadratic SDF parameters (b, c)
- *
- * Wraps finance.pdpm_grid_search_quadratic. Defaults in Odin: b_range = 20.0, c_range = 10.0, n_grid = 20, horizon = PDPM_Horizon{}.
- */
-WOTAN_API wotan_status wotan_finance_pdpm_grid_search_quadratic(
-    double mean_R,
-    double mean_R2,
-    double rf_discount,
-    const double *market_returns,
-    int64_t market_returns_len,
-    wotan_finance_optionchain *option_chain,
-    double spot_price,
-    double b_range,
-    double c_range,
-    int64_t n_grid,
-    double horizon_returns_period,
-    double horizon_risk_free_rate,
-    double *out_best_b,
-    double *out_best_c,
-    double *out_best_rmse);
-
-/*
- * 1D Grid search for Exponential SDF parameter γ
- *
- * Wraps finance.pdpm_grid_search_exponential. Defaults in Odin: gamma_min = -5.0, gamma_max = 5.0, n_grid = 100, horizon = PDPM_Horizon{}.
- */
-WOTAN_API wotan_status wotan_finance_pdpm_grid_search_exponential(
-    double rf_discount,
-    const double *market_returns,
-    int64_t market_returns_len,
-    wotan_finance_optionchain *option_chain,
-    double spot_price,
-    double gamma_min,
-    double gamma_max,
-    int64_t n_grid,
-    double horizon_returns_period,
-    double horizon_risk_free_rate,
-    double *out_best_gamma,
-    double *out_best_rmse);
-
-/*
- * 2D Grid search for 2-factor exponential model
- *
- * Wraps finance.pdpm_grid_search_multifactor_2d. Defaults in Odin: range1 = 5.0, range2 = 5.0, n_grid = 20, horizon = PDPM_Horizon{}.
- */
-WOTAN_API wotan_status wotan_finance_pdpm_grid_search_multifactor_2d(
-    const double * const *factors,
-    const int64_t *factors_lens,
-    int64_t factors_count,
-    double rf_discount,
-    wotan_finance_optionchain *option_chain,
-    double spot_price,
-    double range1,
-    double range2,
-    int64_t n_grid,
-    double horizon_returns_period,
-    double horizon_risk_free_rate,
-    wotan_array_f64 **out_best_weights,
-    double *out_best_rmse);
-
-/*
- * Calculate momentum factor (12-month rolling return)
- *
- * Wraps finance.calculate_momentum. Defaults in Odin: window = 252.
- */
-WOTAN_API wotan_status wotan_finance_calculate_momentum(
-    const double *returns,
-    int64_t returns_len,
-    int64_t window,
-    wotan_array_f64 **out_result);
-
-/*
- * Calculate macro factor (6-month rolling average of returns)
- *
- * Wraps finance.calculate_macro_factor. Defaults in Odin: window = 126.
- */
-WOTAN_API wotan_status wotan_finance_calculate_macro_factor(
-    const double *returns,
-    int64_t returns_len,
-    int64_t window,
-    wotan_array_f64 **out_result);
-
-/*
- * 4D Grid search (coarse then fine)
- *
- * Wraps finance.pdpm_grid_search_multifactor_4d. Defaults in Odin: range = 5.0, n_grid = 10, horizon = PDPM_Horizon{}.
- */
-WOTAN_API wotan_status wotan_finance_pdpm_grid_search_multifactor_4d(
-    const double * const *factors,
-    const int64_t *factors_lens,
-    int64_t factors_count,
-    double rf_discount,
-    wotan_finance_optionchain *option_chain,
-    double spot_price,
-    double range,
-    int64_t n_grid,
-    double horizon_returns_period,
-    double horizon_risk_free_rate,
-    wotan_array_f64 **out_best_weights,
-    double *out_best_rmse);
-
-/*
- * Calculate portfolio expected return: w^T * mu
- *
- * Wraps finance.portfolio_return.
- */
-WOTAN_API wotan_status wotan_finance_portfolio_return(
-    const double *weights,
-    int64_t weights_len,
-    const double *expected_returns,
-    int64_t expected_returns_len,
-    double *out_result);
-
-/*
- * Calculate portfolio volatility: sqrt(w^T * Sigma * w)
- *
- * Wraps finance.portfolio_volatility. cov_matrix: cov_matrix_rows x cov_matrix_cols values, row-major.
- */
-WOTAN_API wotan_status wotan_finance_portfolio_volatility(
-    const double *weights,
-    int64_t weights_len,
-    const double *cov_matrix,
-    int64_t cov_matrix_rows,
-    int64_t cov_matrix_cols,
-    double *out_result);
-
-/*
- * Calculate Sharpe ratio: (return - risk_free) / volatility
- *
- * Wraps finance.sharpe_ratio.
- */
-WOTAN_API wotan_status wotan_finance_sharpe_ratio(
-    double expected_return,
-    double volatility,
-    double risk_free_rate,
-    double *out_result);
-
-/*
- * Solve: min w^T * Sigma * w  subject to: sum(w) = 1
- * Solution: w = Sigma^{-1} * 1 / (1^T * Sigma^{-1} * 1)
- * Panics if the covariance is not positive definite
- *
- * Wraps finance.min_variance_portfolio. cov_matrix: cov_matrix_rows x cov_matrix_cols values, row-major.
- */
-WOTAN_API wotan_status wotan_finance_min_variance_portfolio(
-    const double *cov_matrix,
-    int64_t cov_matrix_rows,
-    int64_t cov_matrix_cols,
-    wotan_array_f64 **out_result);
-
-/*
- * Solve: max (w^T * mu - rf) / sqrt(w^T * Sigma * w)  subject to: sum(w) = 1
- * Solution: w = Sigma^{-1} (mu - rf 1) / (1^T Sigma^{-1} (mu - rf 1)).
- * That is the maximum only when the minimum-variance portfolio earns more than
- * rf (the denominator is then positive). Otherwise the formula gives the
- * portfolio with the LOWEST Sharpe ratio and no finite maximum exists, so the
- * weights are NaN
- *
- * Wraps finance.max_sharpe_portfolio. Defaults in Odin: risk_free_rate = 0.0. cov_matrix: cov_matrix_rows x cov_matrix_cols values, row-major.
- */
-WOTAN_API wotan_status wotan_finance_max_sharpe_portfolio(
-    const double *expected_returns,
-    int64_t expected_returns_len,
-    const double *cov_matrix,
-    int64_t cov_matrix_rows,
-    int64_t cov_matrix_cols,
-    double risk_free_rate,
-    wotan_array_f64 **out_result);
-
-/*
- * Solve: max wᵀμ - (γ/2) wᵀΣw  subject to: sum(w) = 1 (short sales allowed)
- * Solution (Das, Markowitz, Scheid & Statman 2010, eq. 3):
- *   w = (1/γ) Σ⁻¹ [μ - ((1ᵀΣ⁻¹μ - γ) / 1ᵀΣ⁻¹1) 1]
- * γ → ∞ gives the minimum variance portfolio
- *
- * Wraps finance.risk_aversion_portfolio. cov_matrix: cov_matrix_rows x cov_matrix_cols values, row-major.
- */
-WOTAN_API wotan_status wotan_finance_risk_aversion_portfolio(
-    const double *expected_returns,
-    int64_t expected_returns_len,
-    const double *cov_matrix,
-    int64_t cov_matrix_rows,
-    int64_t cov_matrix_cols,
-    double gamma,
-    wotan_array_f64 **out_result);
-
-/*
- * Sample covariance matrix (n - 1) of returns data: rows = time periods, cols = assets
- *
- * Wraps finance.covariance_matrix. returns_data: returns_data_rows x returns_data_cols values, row-major.
- */
-WOTAN_API wotan_status wotan_finance_covariance_matrix(
-    const double *returns_data,
-    int64_t returns_data_rows,
-    int64_t returns_data_cols,
-    wotan_matrix_f64 **out_result);
-
-/*
- * Arithmetic mean return of each asset (column)
- *
- * Wraps finance.expected_returns_from_history. returns_data: returns_data_rows x returns_data_cols values, row-major.
- */
-WOTAN_API wotan_status wotan_finance_expected_returns_from_history(
-    const double *returns_data,
-    int64_t returns_data_rows,
-    int64_t returns_data_cols,
-    wotan_array_f64 **out_result);
-
-/*
- * Annualize an arithmetic mean daily return (simple scaling, not compounding)
- *
- * Wraps finance.annualize_return. Defaults in Odin: trading_days = 252.
- */
-WOTAN_API wotan_status wotan_finance_annualize_return(double daily_return, int64_t trading_days, double *out_result);
-
-/*
- * Annualize volatility (square-root-of-time scaling)
- *
- * Wraps finance.annualize_volatility. Defaults in Odin: trading_days = 252.
- */
-WOTAN_API wotan_status wotan_finance_annualize_volatility(double daily_volatility, int64_t trading_days, double *out_result);
-
-/*
- * ============================================================================
- * OAS SOLVER FOR PUTTABLE BONDS
- * ============================================================================
- * Constant spread over the Hull-White short rate (a parallel shift of the
- * initial curve) at which the model's clean price equals market_price (a clean
- * price, as quoted); NaN if no spread in [−100%, 100%] matches. user_data is
- * passed to P0T_func.
- *
- * Wraps finance.puttable_bond_oas. Defaults in Odin: n_paths = 5000, poly_degree = 3, user_data = nil. bond NULL = defaults.
- */
-WOTAN_API wotan_status wotan_finance_puttable_bond_oas(
-    const wotan_finance_puttablebond *bond,
-    double a,
-    double sigma,
-    double r0,
-    wotan_finance_discount_fn P0T_func,
-    double market_price,
-    int64_t n_paths,
-    int64_t poly_degree,
-    void *user_data,
-    double *out_result);
-
-/*
- * ============================================================================
- * MAIN API: LSM FOR PUTTABLE BONDS (HULL-WHITE 1F)
- * ============================================================================
- * See callable_bond_lsm_hw1f; the investor puts when the put price exceeds the
- * continuation value.
- *
- * Wraps finance.puttable_bond_lsm_hw1f. Defaults in Odin: n_paths = 10000, poly_degree = 3, user_data = nil. bond NULL = defaults.
- */
-WOTAN_API wotan_status wotan_finance_puttable_bond_lsm_hw1f(
-    const wotan_finance_puttablebond *bond,
-    double a,
-    double sigma,
-    double r0,
-    wotan_finance_discount_fn P0T_func,
-    int64_t n_paths,
-    int64_t poly_degree,
-    void *user_data,
-    wotan_finance_puttablebondresult *out_result);
-
-/*
- * Next point in [0, 1)^dims
- *
- * Wraps finance.sobol_next.
- */
-WOTAN_API wotan_status wotan_finance_sobol_next(wotan_finance_sobolsequence *s, double *out, int64_t out_len);
-
-/*
- * Bridge on the grid t_i = i (equal steps), i = 1 … n_steps
- *
- * Wraps finance.make_brownian_bridge.
- */
-WOTAN_API wotan_status wotan_finance_make_brownian_bridge(int64_t n_steps, wotan_finance_brownianbridge **out_result);
-
-/*
- * Bridge on the increasing times t_0 < … < t_{n−1} (t_0 > 0)
- *
- * Wraps finance.make_brownian_bridge_times.
- */
-WOTAN_API wotan_status wotan_finance_make_brownian_bridge_times(
-    const double *times,
-    int64_t times_len,
-    wotan_finance_brownianbridge **out_result);
-
-/*
- * Standardized path increments from the variates z (both of length size)
- *
- * Wraps finance.brownian_bridge_transform.
- */
-WOTAN_API wotan_status wotan_finance_brownian_bridge_transform(
-    wotan_finance_brownianbridge *b,
-    const double *z,
-    int64_t z_len,
-    double *out,
-    int64_t out_len);
-
-/* Wraps finance.gpd_pdf. */
-WOTAN_API wotan_status wotan_finance_gpd_pdf(double y, double xi, double beta, double *out_result);
-
-/* Wraps finance.gpd_cdf. */
-WOTAN_API wotan_status wotan_finance_gpd_cdf(double y, double xi, double beta, double *out_result);
-
-/* Wraps finance.gpd_quantile. */
-WOTAN_API wotan_status wotan_finance_gpd_quantile(double p, double xi, double beta, double *out_result);
-
-/*
- * GPD maximum likelihood by the profile in θ = ξ/β (Grimshaw 1993): for fixed θ
- * the likelihood is maximized by ξ(θ) = mean ln(1 + θy), β = ξ/θ, leaving
- *   ℓ(θ)/n = -ln(ξ(θ)/θ) - 1 - ξ(θ)
- * to a 1-D search over θ ∈ (-1/y_max, ∞), written θ = (e^s - 1)/y_max. The
- * MLE does not exist for ξ < -1 (the likelihood is unbounded there), so the
- * search is restricted to ξ ≥ -1. `converged` is false for fewer than 10
- * exceedances, negative data, or an optimum on the boundary.
- *
- * Wraps finance.gpd_fit.
- */
-WOTAN_API wotan_status wotan_finance_gpd_fit(
-    const double *exceedances,
-    int64_t exceedances_len,
-    double *out_xi,
-    double *out_beta,
-    int32_t *out_converged);
-
-/*
- * EVT (peaks over threshold) for the left tail: the threshold u (a return
- * level) is the ⌊(1-pct)·n⌋+1-th smallest return, the exceedances u - r over the
- * returns below it are fitted with a GPD. 95% / 99% VaR and ES (positive loss
- * magnitudes) come from the GPD tail, or empirically (inverse ECDF,
- * Acerbi-Tasche) when the level lies more than one observation inside the body.
- *
- * Wraps finance.evt_fit. Defaults in Odin: threshold_percentile = 0.95.
- */
-WOTAN_API wotan_status wotan_finance_evt_fit(
-    const double *returns,
-    int64_t returns_len,
-    double threshold_percentile,
-    wotan_finance_evt_result *out_result);
-
-/*
- * Standard normal quantile to full double precision (stats.normal_ppf).
- * -Inf / +Inf for p <= 0 / p >= 1.
- *
- * Wraps finance.norm_inv.
- */
-WOTAN_API wotan_status wotan_finance_norm_inv(double p, double *out_result);
-
-/*
- * Student-t quantile (inverse CDF) for nu ≥ 1: Hill's approximation (CACM
- * algorithm 396, as in R's qt), refined by Halley steps on the exact upper tail
- * (regularized incomplete beta). ~1e-14 relative also deep in the tails.
- *
- * Wraps finance.t_quantile.
- */
-WOTAN_API wotan_status wotan_finance_t_quantile(double p, double nu, double *out_result);
-
-/*
- * Empirical VaR: minus the inverse-ECDF α-quantile of the returns
- *
- * Wraps finance.var_historical. Defaults in Odin: confidence = 0.95.
- */
-WOTAN_API wotan_status wotan_finance_var_historical(
-    const double *returns,
-    int64_t returns_len,
-    double confidence,
-    double *out_result);
-
-/*
- * Normal VaR: z_c·s - μ (sample mean μ and standard deviation s)
- *
- * Wraps finance.var_parametric. Defaults in Odin: confidence = 0.95.
- */
-WOTAN_API wotan_status wotan_finance_var_parametric(
-    const double *returns,
-    int64_t returns_len,
-    double confidence,
-    double *out_result);
-
-/*
- * Simulated normal VaR of the `horizon`-period sum of returns (minus the
- * inverse-ECDF α-quantile of the simulated sums)
- *
- * Wraps finance.var_monte_carlo. Defaults in Odin: confidence = 0.95, n_simulations = 10000, horizon = 1.
- */
-WOTAN_API wotan_status wotan_finance_var_monte_carlo(
-    const double *returns,
-    int64_t returns_len,
-    double confidence,
-    int64_t n_simulations,
-    int64_t horizon,
-    double *out_result);
-
-/*
- * Zero-mean normal VaR z_c·σ for one conditional variance σ²
- *
- * Wraps finance.var_garch_single. Defaults in Odin: confidence = 0.95.
- */
-WOTAN_API wotan_status wotan_finance_var_garch_single(double cond_variance, double confidence, double *out_result);
-
-/*
- * VaR of the next period by `method` (positive loss magnitude):
- *  - Historical, Parametric, MonteCarlo: var_historical, var_parametric,
- *    var_monte_carlo (n_simulations, horizon);
- *  - GARCH: a normal GARCH(1,1) fitted to the returns minus their sample mean
- *    μ, then z_c·σ_{n+1} - μ with the one-step-ahead forecast σ_{n+1}
- *    (horizon is ignored; at least 10 returns, else 0).
- *
- * Wraps finance.value_at_risk. Defaults in Odin: confidence = 0.95, method = WOTAN_FINANCE_VARMETHOD_HISTORICAL, n_simulations = 10000, horizon = 1.
- */
-WOTAN_API wotan_status wotan_finance_value_at_risk(
-    const double *returns,
-    int64_t returns_len,
-    double confidence,
-    wotan_finance_varmethod method,
-    int64_t n_simulations,
-    int64_t horizon,
-    double *out_result);
-
-/*
- * Empirical ES (Acerbi-Tasche): minus the mean of the worst α·n returns
- *
- * Wraps finance.conditional_var. Defaults in Odin: confidence = 0.95.
- */
-WOTAN_API wotan_status wotan_finance_conditional_var(
-    const double *returns,
-    int64_t returns_len,
-    double confidence,
-    double *out_result);
-
-/* Wraps finance.expected_shortfall. Defaults in Odin: confidence = 0.95. */
-WOTAN_API wotan_status wotan_finance_expected_shortfall(
-    const double *returns,
-    int64_t returns_len,
-    double confidence,
-    double *out_result);
-
-/*
- * Normal ES series σ_t·φ(z_c)/(1-c); see cvar_garch_series for Student-t /
- * GED errors
- *
- * Wraps finance.cvar_garch. Defaults in Odin: confidence = 0.95.
- */
-WOTAN_API wotan_status wotan_finance_cvar_garch(
-    const double *cond_var,
-    int64_t cond_var_len,
-    double confidence,
-    wotan_array_f64 **out_result);
-
-/*
- * ============================================================================
- * VaR Backtesting (Kupiec POF Test)
- * ============================================================================
- * A breach is a return below -VaR (var_series holds positive loss magnitudes)
- *
- * Wraps finance.backtest_var. Defaults in Odin: confidence = 0.95.
- */
-WOTAN_API wotan_status wotan_finance_backtest_var(
-    const double *returns,
-    int64_t returns_len,
-    const double *var_series,
-    int64_t var_series_len,
-    double confidence,
-    wotan_finance_var_backtestresult *out_result);
-
-/*
- * Annualized sample standard deviation (n - 1)
- *
- * Wraps finance.historical_volatility. Defaults in Odin: periods_per_year = 252.0.
- */
-WOTAN_API wotan_status wotan_finance_historical_volatility(
-    const double *returns,
-    int64_t returns_len,
-    double periods_per_year,
-    double *out_result);
-
-/*
- * RiskMetrics EWMA volatility (zero mean, σ²_0 = r_0²): σ²_t = λσ²_{t-1} + (1-λ)r_t²,
- * annualized. ewma_volatility_df instead gives the demeaned (pandas ewm) variance.
- *
- * Wraps finance.ewma_volatility. Defaults in Odin: lambda = 0.94, periods_per_year = 252.0.
- */
-WOTAN_API wotan_status wotan_finance_ewma_volatility(
-    const double *returns,
-    int64_t returns_len,
-    double lambda,
-    double periods_per_year,
-    double *out_result);
-
-/*
- * Drawdown after each return (allocated with `allocator`, the temp allocator by default)
- *
- * Wraps finance.drawdown_series.
- */
-WOTAN_API wotan_status wotan_finance_drawdown_series(
-    const double *returns,
-    int64_t returns_len,
-    wotan_array_f64 **out_result);
-
-/*
- * Largest drawdown (≤ 0)
- *
- * Wraps finance.max_drawdown.
- */
-WOTAN_API wotan_status wotan_finance_max_drawdown(const double *returns, int64_t returns_len, double *out_result);
-
-/*
- * Mean drawdown over the periods spent below the running peak (≤ 0)
- *
- * Wraps finance.avg_drawdown.
- */
-WOTAN_API wotan_status wotan_finance_avg_drawdown(const double *returns, int64_t returns_len, double *out_result);
-
-/*
- * mean(excess) / std(excess, n - 1) · sqrt(periods_per_year)
- *
- * Wraps finance.sharpe_ratio_from_returns. Defaults in Odin: risk_free_rate = 0.0, periods_per_year = 252.0.
- */
-WOTAN_API wotan_status wotan_finance_sharpe_ratio_from_returns(
-    const double *returns,
-    int64_t returns_len,
-    double risk_free_rate,
-    double periods_per_year,
-    double *out_result);
-
-/*
- * mean(excess) / DD · sqrt(periods_per_year), downside deviation
- * DD = sqrt((1/n) Σ min(excess, 0)²) over all n periods (Sortino & Price; the
- * periods without a shortfall count as zero, they are not dropped)
- *
- * Wraps finance.sortino_ratio_from_returns. Defaults in Odin: risk_free_rate = 0.0, periods_per_year = 252.0.
- */
-WOTAN_API wotan_status wotan_finance_sortino_ratio_from_returns(
-    const double *returns,
-    int64_t returns_len,
-    double risk_free_rate,
-    double periods_per_year,
-    double *out_result);
-
-/*
- * Compound annual growth rate / |max drawdown|
- *
- * Wraps finance.calmar_ratio. Defaults in Odin: periods_per_year = 252.0.
- */
-WOTAN_API wotan_status wotan_finance_calmar_ratio(
-    const double *returns,
-    int64_t returns_len,
-    double periods_per_year,
-    double *out_result);
-
-/*
- * cov(r, b) / var(b)
- *
- * Wraps finance.beta.
- */
-WOTAN_API wotan_status wotan_finance_beta(
-    const double *returns,
-    int64_t returns_len,
-    const double *benchmark_returns,
-    int64_t benchmark_returns_len,
-    double *out_result);
-
-/*
- * Pearson correlation
- *
- * Wraps finance.correlation.
- */
-WOTAN_API wotan_status wotan_finance_correlation(
-    const double *returns,
-    int64_t returns_len,
-    const double *benchmark_returns,
-    int64_t benchmark_returns_len,
-    double *out_result);
-
-/*
- * Per-period (not annualized) standard deviation (n - 1) of the active returns
- * r - b; multiply by sqrt(periods_per_year) for the annual figure
- *
- * Wraps finance.tracking_error.
- */
-WOTAN_API wotan_status wotan_finance_tracking_error(
-    const double *returns,
-    int64_t returns_len,
-    const double *benchmark_returns,
-    int64_t benchmark_returns_len,
-    double *out_result);
-
-/* Wraps finance.win_rate. */
-WOTAN_API wotan_status wotan_finance_win_rate(const double *returns, int64_t returns_len, double *out_result);
-
-/*
- * Gross profit / gross loss; 0 when there are no losses
- *
- * Wraps finance.profit_factor.
- */
-WOTAN_API wotan_status wotan_finance_profit_factor(const double *returns, int64_t returns_len, double *out_result);
-
-/* Wraps finance.avg_win. */
-WOTAN_API wotan_status wotan_finance_avg_win(const double *returns, int64_t returns_len, double *out_result);
-
-/* Wraps finance.avg_loss. */
-WOTAN_API wotan_status wotan_finance_avg_loss(const double *returns, int64_t returns_len, double *out_result);
-
-/* Wraps finance.calculate_risk_metrics. Defaults in Odin: risk_free_rate = 0.02. */
-WOTAN_API wotan_status wotan_finance_calculate_risk_metrics(
-    const double *returns,
-    int64_t returns_len,
-    const double *benchmark_returns,
-    int64_t benchmark_returns_len,
-    double risk_free_rate,
-    wotan_finance_riskmetrics *out_result);
-
-/*
- * Risk metrics of a returns column; with a benchmark column, rows where either
- * value is null are dropped from both, so the pairs stay aligned
- *
- * Wraps finance.risk_metrics_from_df. Defaults in Odin: benchmark_column = NULL, risk_free_rate = 0.02.
- */
-WOTAN_API wotan_status wotan_finance_risk_metrics_from_df(
-    wotan_core_dataframe *df,
-    const char *column_name,
-    const char *benchmark_column,
-    double risk_free_rate,
-    wotan_finance_riskmetrics *out_result);
-
-/* Wraps finance.rolling_risk_metrics_df. Defaults in Odin: benchmark_col = NULL, window = 252, min_periods = 60, risk_free_rate = 0.02. */
-WOTAN_API wotan_status wotan_finance_rolling_risk_metrics_df(
-    wotan_core_dataframe *df,
-    const char *returns_col,
-    const char *benchmark_col,
-    int64_t window,
-    int64_t min_periods,
-    double risk_free_rate,
-    wotan_core_dataframe **out_result);
-
-/* Wraps finance.returns_normality_test. */
-WOTAN_API wotan_status wotan_finance_returns_normality_test(
-    const double *returns,
-    int64_t returns_len,
-    double *out_jb_stat,
-    double *out_p_value);
-
-/* Wraps finance.returns_autocorrelation_test. Defaults in Odin: max_lag = 10. */
-WOTAN_API wotan_status wotan_finance_returns_autocorrelation_test(
-    const double *returns,
-    int64_t returns_len,
-    int64_t max_lag,
-    double *out_q_stat,
-    double *out_p_value);
-
-/* Wraps finance.returns_stationarity_test. */
-WOTAN_API wotan_status wotan_finance_returns_stationarity_test(
-    const double *returns,
-    int64_t returns_len,
-    double *out_stat,
-    double *out_p_value,
-    int32_t *out_is_stationary);
-
-/*
- * Rolling historical VaR as a positive loss magnitude: entry i uses the
- * `window` returns before i (returns[i-window:i]); the first `window` entries are 0
- *
- * Wraps finance.historical_var_rolling. Defaults in Odin: confidence = 0.95, window = 252.
- */
-WOTAN_API wotan_status wotan_finance_historical_var_rolling(
-    const double *returns,
-    int64_t returns_len,
-    double confidence,
-    int64_t window,
-    wotan_array_f64 **out_result);
-
-/*
- * Rolling historical ES (Acerbi-Tasche) as a positive loss magnitude, same
- * windows as historical_var_rolling
- *
- * Wraps finance.historical_cvar_rolling. Defaults in Odin: confidence = 0.95, window = 252.
- */
-WOTAN_API wotan_status wotan_finance_historical_cvar_rolling(
-    const double *returns,
-    int64_t returns_len,
-    double confidence,
-    int64_t window,
-    wotan_array_f64 **out_result);
-
-/* Wraps finance.ged_pdf. */
-WOTAN_API wotan_status wotan_finance_ged_pdf(double z, double shape, double *out_result);
-
-/* Wraps finance.ged_cdf. */
-WOTAN_API wotan_status wotan_finance_ged_cdf(double z, double shape, double *out_result);
-
-/* Wraps finance.ged_quantile. */
-WOTAN_API wotan_status wotan_finance_ged_quantile(double prob, double shape, double *out_result);
-
-/*
- * ES of the unit-variance GED as a positive loss magnitude: E[-Z | Z < z_{1-c}]
- *
- * Wraps finance.ged_cvar.
- */
-WOTAN_API wotan_status wotan_finance_ged_cvar(double confidence, double shape, double *out_result);
-
-/*
- * GARCH-EVT (McNeil & Frey 2000): GARCH(1,1)-t on the training returns
- * returns[:n_train] minus their mean μ, n_train = round(train_fraction·n), then
- * a GPD on the largest standardized training losses -z_t beyond the
- * ⌊(1-pct)·n_train⌋+1-th largest. q_p is the standardized loss quantile
- * (empirical when the level lies more than one observation inside the body)
- * and es_q_p the standardized ES. The variance is filtered forward with the
- * training parameters over all returns, σ_t using returns up to t-1, and
- * VaR_t = σ_t·q_p - μ is a positive loss magnitude (the ES series is
- * σ_t·es_q_p - μ). The backtests cover the test returns returns[n_train:]
- * (backtest_start = n_train), so they are out of sample. train_fraction = 1
- * fits all returns and leaves the backtests empty (backtest_start = n). Needs
- * at least GARCH_MIN_TRAIN training returns, else the result is empty.
- * refit_every > 0 re-estimates the GARCH model, μ and the GPD tail every
- * refit_every test returns on all returns before them (garch_out_of_sample);
- * VaR_t then uses the fit in force on day t. The reported parameters, threshold
- * and quantiles are those of the training fit.
- *
- * Wraps finance.garch_evt_fit. Defaults in Odin: threshold_percentile = 0.90, train_fraction = 0.5, refit_every = 0.
- */
-WOTAN_API wotan_status wotan_finance_garch_evt_fit(
-    const double *returns,
-    int64_t returns_len,
-    double threshold_percentile,
-    double train_fraction,
-    int64_t refit_every,
-    wotan_finance_garch_evt_result **out_result);
-
-/*
- * Expected Shortfall backtest. Losses L_t = -r_t; var_series / es_series hold
- * positive loss magnitudes and a violation is L_t > VaR_t.
- *  - Exceedance residuals e_t = L_t - ES_t over the k violations have mean 0
- *    under a correct ES; z = ē / (s/√k) with the sample standard deviation s,
- *    one-sided normal p-value (needs k ≥ 2, else z = 0).
- *  - Z2 = 1 - Σ_t L_t·1[violation] / (T·α·ES_t), α = 1 - confidence: negative
- *    when ES is underestimated or violations are too frequent. Its critical
- *    values depend only weakly on the distribution (≈ -0.70 at 5%, ≈ -1.8 at 0.01%).
- *
- * Wraps finance.backtest_es. Defaults in Odin: confidence = 0.95.
- */
-WOTAN_API wotan_status wotan_finance_backtest_es(
-    const double *returns,
-    int64_t returns_len,
-    const double *var_series,
-    int64_t var_series_len,
-    const double *es_series,
-    int64_t es_series_len,
-    double confidence,
-    wotan_finance_es_backtestresult *out_result);
-
-/*
- * RiskMetrics EWMA covariance (zero mean): Σ_t λ^{T-1-t} r_t r_tᵀ / Σ_t λ^{T-1-t},
- * the most recent row weighted 1 (the IGARCH(1,1) special case with a fixed λ)
- *
- * Wraps finance.ewma_covariance. Defaults in Odin: lambda = 0.94. returns_data: returns_data_rows x returns_data_cols values, row-major.
- */
-WOTAN_API wotan_status wotan_finance_ewma_covariance(
-    const double *returns_data,
-    int64_t returns_data_rows,
-    int64_t returns_data_cols,
-    double lambda,
-    wotan_matrix_f64 **out_result);
-
-/*
- * Compute portfolio returns from asset returns
- *
- * Wraps finance.portfolio_returns. returns_data: returns_data_rows x returns_data_cols values, row-major.
- */
-WOTAN_API wotan_status wotan_finance_portfolio_returns(
-    const double *weights,
-    int64_t weights_len,
-    const double *returns_data,
-    int64_t returns_data_rows,
-    int64_t returns_data_cols,
-    wotan_array_f64 **out_result);
-
-/*
- * Historical CVaR as a positive loss: the Acerbi-Tasche mean of the worst
- * (1 - confidence)·n returns, the boundary return weighted by the fractional part
- * (same estimator as conditional_var / expected_shortfall)
- *
- * Wraps finance.portfolio_cvar_historical. Defaults in Odin: confidence = 0.95.
- */
-WOTAN_API wotan_status wotan_finance_portfolio_cvar_historical(
-    const double *portfolio_returns,
-    int64_t portfolio_returns_len,
-    double confidence,
-    double *out_result);
-
-/*
- * Compute CVaR using EVT (Peak-over-Threshold)
- *
- * Wraps finance.portfolio_cvar_evt. Defaults in Odin: confidence = 0.95.
- */
-WOTAN_API wotan_status wotan_finance_portfolio_cvar_evt(
-    const double *portfolio_returns,
-    int64_t portfolio_returns_len,
-    double confidence,
-    double *out_result);
-
-/*
- * Gradient of the historical CVaR (positive loss) with respect to the weights:
- * minus the Acerbi-Tasche tail average of each asset's returns over the worst
- * portfolio scenarios. CVaR is homogeneous of degree 1, so w_i · grad_i are the
- * Euler (component) CVaR contributions and sum to the CVaR. Exact where the
- * ordering of the scenarios has no ties
- *
- * Wraps finance.cvar_gradient. returns_data: returns_data_rows x returns_data_cols values, row-major.
- */
-WOTAN_API wotan_status wotan_finance_cvar_gradient(
-    const double *weights,
-    int64_t weights_len,
-    const double *returns_data,
-    int64_t returns_data_rows,
-    int64_t returns_data_cols,
-    double confidence,
-    wotan_array_f64 **out_result);
-
-/*
- * Weight of each scenario in the historical CVaR (Acerbi-Tasche): the worst
- * (1 - confidence)·n returns weigh 1 / ((1 - confidence)·n) each, the boundary
- * return the fractional rest, all others 0, so the weights sum to 1 and
- * -Σ weight_s·returns_s = portfolio_cvar_historical(returns, confidence). They are
- * the CVaR's gradient with respect to the returns (exact where they have no ties)
- *
- * Wraps finance.cvar_scenario_weights.
- */
-WOTAN_API wotan_status wotan_finance_cvar_scenario_weights(
-    const double *returns,
-    int64_t returns_len,
-    double confidence,
-    wotan_array_f64 **out_result);
-
-/*
- * Minimum historical CVaR portfolio under the given constraints.
- *
- * Rockafellar & Uryasev: CVaR(w) = min_ζ ζ + E[(L(w) - ζ)^+] / α with losses
- * L_t = -r_tᵀw and α = 1 - confidence, a convex problem in (w, ζ). The kink is
- * smoothed with μ·softplus(·/μ) (error ≤ μ·ln 2 / α) and minimised by accelerated
- * projected gradient (FISTA with backtracking and restarts) onto the exact
- * constraint projection, for a decreasing sequence of μ down to 1e-9 of the
- * return scale. tol is the stopping tolerance on the weights per stage
- *
- * Wraps finance.min_cvar_portfolio. Defaults in Odin: confidence = 0.95, max_iter = 5000, tol = 1e-10. returns_data: returns_data_rows x returns_data_cols values, row-major; constraints NULL = defaults.
- */
-WOTAN_API wotan_status wotan_finance_min_cvar_portfolio(
-    const double *returns_data,
-    int64_t returns_data_rows,
-    int64_t returns_data_cols,
-    const wotan_finance_portfolioconstraints *constraints,
-    double confidence,
-    int64_t max_iter,
-    double tol,
-    wotan_array_f64 **out_result);
-
-/*
- * Risk contributions w_i (Σw)_i / sqrt(w'Σw); they sum to the portfolio volatility
- * (all 0 when the portfolio variance is 0)
- *
- * Wraps finance.risk_contributions. cov_matrix: cov_matrix_rows x cov_matrix_cols values, row-major.
- */
-WOTAN_API wotan_status wotan_finance_risk_contributions(
-    const double *weights,
-    int64_t weights_len,
-    const double *cov_matrix,
-    int64_t cov_matrix_rows,
-    int64_t cov_matrix_cols,
-    wotan_array_f64 **out_result);
-
-/*
- * Long-only risk parity (equal risk contribution, or the given risk budgets b,
- * Σb = 1): every asset's share of the portfolio volatility equals b_i.
- * Cyclical coordinate descent on ½yᵀΣy - Σ b_i ln y_i (Griveau-Billion, Richard &
- * Roncalli 2013), which converges for any positive definite Σ; w = y / Σy.
- * The constraints are applied afterwards by exact projection: with binding
- * bounds or group limits the contributions are then no longer equal
- *
- * Wraps finance.risk_parity_portfolio. Defaults in Odin: max_iter = 1000, tol = 1e-12. cov_matrix: cov_matrix_rows x cov_matrix_cols values, row-major; constraints NULL = defaults.
- */
-WOTAN_API wotan_status wotan_finance_risk_parity_portfolio(
-    const double *cov_matrix,
-    int64_t cov_matrix_rows,
-    int64_t cov_matrix_cols,
-    const wotan_finance_portfolioconstraints *constraints,
-    int64_t max_iter,
-    double tol,
-    const double *budgets,
-    int64_t budgets_len,
-    wotan_array_f64 **out_result);
-
-/*
- * Times are ACT/365 year fractions, so ACT/360 scales them by 365/360 and the
- * other conventions use them as they are (see year_fraction for the exact
- * conventions on dates)
- *
- * Wraps finance.day_count_fraction.
- */
-WOTAN_API wotan_status wotan_finance_day_count_fraction(
-    double t1,
-    double t2,
-    wotan_finance_daycountconvention convention,
-    double *out_result);
-
-/*
- * Values both legs on the curve. The par rate and the PV01 use the fixed leg's
- * schedule and day count (the payer leg if both legs are of the same type).
- *
- * Wraps finance.price_swap. swap NULL = defaults.
- */
-WOTAN_API wotan_status wotan_finance_price_swap(
-    const wotan_finance_interestrateswap *swap,
-    wotan_finance_yieldcurve *curve,
-    wotan_finance_swapvaluationresult *out_result);
-
-/*
- * Leg values, NPV for the direction, par rate, PV01 and fixed-leg duration /
- * convexity as price_swap. Cash flows are discounted on `discount`; floating
- * coupons are projected on `forecast` (the discount curve when nil). Both
- * curves must share the reference_date.
- *
- * Wraps finance.price_dated_swap. Defaults in Odin: forecast = nil.
- */
-WOTAN_API wotan_status wotan_finance_price_dated_swap(
-    wotan_finance_datedswap *swap,
-    wotan_finance_yieldcurve *discount,
-    wotan_finance_yieldcurve *forecast,
-    wotan_finance_swapvaluationresult *out_result);
-
-/*
- * Par rate (1 − DF(T)) / A of a spot-starting swap
- *
- * Wraps finance.compute_par_swap_rate. Defaults in Odin: payment_frequency = 0.25, day_count = WOTAN_FINANCE_DAYCOUNTCONVENTION_ACT_360.
- */
-WOTAN_API wotan_status wotan_finance_compute_par_swap_rate(
-    double maturity,
-    wotan_finance_yieldcurve *curve,
-    double payment_frequency,
-    wotan_finance_daycountconvention day_count,
-    double *out_result);
-
-/* Wraps finance.compute_swap_pv01. Defaults in Odin: payment_frequency = 0.25, day_count = WOTAN_FINANCE_DAYCOUNTCONVENTION_ACT_360. */
-WOTAN_API wotan_status wotan_finance_compute_swap_pv01(
-    double maturity,
-    double notional,
-    wotan_finance_yieldcurve *curve,
-    double payment_frequency,
-    wotan_finance_daycountconvention day_count,
-    double *out_result);
-
-/*
- * Duration of the fixed side of a spot-starting par swap seen as a par bond
- * (coupons at the par rate plus the notional at maturity, worth 1):
- *   D = S Σ t_k dcf_k DF(t_k) + T DF(T),  the parallel-zero-shift duration
- *
- * Wraps finance.compute_swap_duration. Defaults in Odin: payment_frequency = 0.25, day_count = WOTAN_FINANCE_DAYCOUNTCONVENTION_ACT_360.
- */
-WOTAN_API wotan_status wotan_finance_compute_swap_duration(
-    double maturity,
-    wotan_finance_yieldcurve *curve,
-    double payment_frequency,
-    wotan_finance_daycountconvention day_count,
-    double *out_result);
-
-/*
- * Fair variance from a finite strip of calls (strikes ≥ the boundary S*, the
- * lowest call strike) and puts (≤ S*, the highest put strike), as QuantLib's
- * ReplicatingVarianceSwapEngine: the log payoff (2/T)((K − S*)/S* − ln(K/S*))
- * is matched piecewise linearly between strikes (one extra strike dk beyond
- * each end), and
- *   K_var = 2/T [(r − q)T − (F/S* − 1) − ln(S* /S)] + e^{rT} Σ w_i O_i,
- * F = S e^{(r−q)T} (QuantLib omits q).
- *
- * Wraps finance.variance_swap_replication. Defaults in Odin: dk = 5.0.
- */
-WOTAN_API wotan_status wotan_finance_variance_swap_replication(
-    double S,
-    double T,
-    double r,
-    double q,
-    const double *call_strikes,
-    int64_t call_strikes_len,
-    const double *put_strikes,
-    int64_t put_strikes_len,
-    wotan_finance_optionpricefn price,
-    void *data,
-    double dk,
-    double *out_result);
-
-/*
- * Fair variance from a continuum of strikes (the exact limit of the strip):
- *   K_var = (2 e^{rT} / T) [∫_0^F P(K)/K² dK + ∫_F^∞ C(K)/K² dK],
- * integrated in log-strike x = ln(K/F) by 10-point Gauss-Legendre on
- * n_panels panels per side of the forward (where the integrand has a kink),
- * over a range widened until the out-of-the-money prices are negligible
- *
- * Wraps finance.variance_swap_fair_variance. Defaults in Odin: n_panels = 40.
- */
-WOTAN_API wotan_status wotan_finance_variance_swap_fair_variance(
-    double S,
-    double T,
-    double r,
-    double q,
-    wotan_finance_optionpricefn price,
-    void *data,
-    int64_t n_panels,
-    double *out_result);
-
-/*
- * Annualized realized variance of a price series, (A/n) Σ ln²(S_i/S_{i−1})
- * (zero-mean convention of variance-swap term sheets; A observations a year)
- *
- * Wraps finance.realized_variance. Defaults in Odin: periods_per_year = 252.0.
- */
-WOTAN_API wotan_status wotan_finance_realized_variance(
-    const double *prices,
-    int64_t prices_len,
-    double periods_per_year,
-    double *out_result);
-
-/*
- * Value to the long side of a variance swap at time t into its life:
- *   N_var · DF(T) · [(t/T) σ²_realized + ((T − t)/T) K_var(t, T) − K]
- * with the fair variance K_var(t, T) of the remaining period
- *
- * Wraps finance.variance_swap_value.
- */
-WOTAN_API wotan_status wotan_finance_variance_swap_value(
-    double notional_var,
-    double strike_var,
-    double realized_var,
-    double elapsed,
-    double T,
-    double remaining_fair_var,
-    double discount,
-    double *out_result);
-
-/*
- * Variance notional of a vega notional (P&L per volatility point at the strike)
- *
- * Wraps finance.variance_notional_from_vega.
- */
-WOTAN_API wotan_status wotan_finance_variance_notional_from_vega(double vega_notional, double strike_vol, double *out_result);
-
-/*
- * E[(1/T) ∫_0^T v dt] = θ + (v0 − θ)(1 − e^{−κT})/(κT), the fair variance
- *
- * Wraps finance.heston_fair_variance.
- */
-WOTAN_API wotan_status wotan_finance_heston_fair_variance(
-    double T,
-    double p_v0,
-    double p_kappa,
-    double p_theta,
-    double p_sigma,
-    double p_rho,
-    double *out_result);
-
-/*
- * Laplace transform E[exp(−s ∫_0^T v dt)] = exp(ln A − B v0) of the integrated
- * variance (the CIR bond price with rate s·v), written without the 1/σ²
- * cancellation of the textbook form (γ − κ = 2σ²s/(γ + κ)):
- *   γ = √(κ² + 2σ²s),  e = e^{−γT},  den = (γ + κ)(1 − e) + 2γ e,
- *   B = 2s(1 − e)/den,
- *   ln A = 2κθ [−sT/(γ + κ) − ln(1 + y)/σ²],  y = −σ² s(1 − e)/(γ(γ + κ)),
- * so σ → 0 is exact (deterministic variance)
- *
- * Wraps finance.heston_integrated_variance_laplace.
- */
-WOTAN_API wotan_status wotan_finance_heston_integrated_variance_laplace(
-    double s,
-    double T,
-    double p_v0,
-    double p_kappa,
-    double p_theta,
-    double p_sigma,
-    double p_rho,
-    double *out_result);
-
-/*
- * Fair volatility-swap strike E[√((1/T) ∫_0^T v dt)] by
- *   E[√I] = (1/(2√π)) ∫_0^∞ (1 − E[e^{−sI}]) s^{−3/2} ds,
- * with s = u²: ∫_0^∞ 2(1 − L(u²))/u² du on [0, u_max] (Gauss-Legendre panels)
- * plus the tail 2/u_max where L has vanished
- *
- * Wraps finance.heston_fair_volatility.
- */
-WOTAN_API wotan_status wotan_finance_heston_fair_volatility(
-    double T,
-    double p_v0,
-    double p_kappa,
-    double p_theta,
-    double p_sigma,
-    double p_rho,
-    double *out_result);
-
-/*
- * Hagan's lognormal implied volatility:
- *   σ_B = α / [(FK)^{(1−β)/2}·(1 + (1−β)²/24·ℓ² + (1−β)⁴/1920·ℓ⁴)] · z/x(z)
- *         · (1 + [(1−β)²/24·α²/(FK)^{1−β} + ρβνα/(4(FK)^{(1−β)/2}) + (2−3ρ²)/24·ν²]·T)
- * with ℓ = ln(F/K), z = ν/α·(FK)^{(1−β)/2}·ℓ, x(z) = ln((√(1−2ρz+z²) + z − ρ)/(1−ρ)).
- * One expression covers the money too: z/x(z) → 1 as z → 0.
- *
- * Wraps finance.sabr_implied_vol.
- */
-WOTAN_API wotan_status wotan_finance_sabr_implied_vol(
-    double F,
-    double K,
-    double T,
-    double params_alpha,
-    double params_beta,
-    double params_rho,
-    double params_nu,
-    double *out_result);
-
-/*
- * Black-Scholes call at full precision (also deep out of the money)
- *
- * Wraps finance.black_scholes_call.
- */
-WOTAN_API wotan_status wotan_finance_black_scholes_call(
-    double S,
-    double K,
-    double T,
-    double r,
-    double sigma,
-    double *out_result);
-
-/* Wraps finance.heston_price. Defaults in Odin: n_points = 64, q = 0.0. */
-WOTAN_API wotan_status wotan_finance_heston_price(
-    double S,
-    double K,
-    double T,
-    double r,
-    double params_v0,
-    double params_kappa,
-    double params_theta,
-    double params_sigma,
-    double params_rho,
-    wotan_finance_optiontype opt,
-    int64_t n_points,
-    double q,
-    double *out_result);
-
-/*
- * The chain of one expiration ~30-90 days out (else the first future one); expiries in
- * years from the market time. ok is false when Yahoo cannot be reached or returns
- * no options (it rate-limits heavy use); the chain is then empty
- *
- * Wraps finance.fetch_yahoo_options.
- */
-WOTAN_API wotan_status wotan_finance_fetch_yahoo_options(const char *symbol, wotan_finance_optionchain **out_chain);
-
-/*
- * The chains of every expiration between min_days and max_days ahead (at most
- * max_expiries of them, spread evenly over the range): a volatility surface. ok is
- * false when Yahoo cannot be reached or returns no options; the chain is then empty
- *
- * Wraps finance.fetch_yahoo_option_surface. Defaults in Odin: min_days = 7, max_days = 800, max_expiries = 12.
- */
-WOTAN_API wotan_status wotan_finance_fetch_yahoo_option_surface(
-    const char *symbol,
-    double min_days,
-    double max_days,
-    int64_t max_expiries,
-    wotan_finance_optionchain **out_chain);
-
-/*
- * Bootstrap a yield curve from market par swap rates (spot-starting swaps paying
- * fixed every payment_frequency years, coupon dates backwards from each tenor
- * with a short first period, floating leg worth 1 − DF(T)). Tenor by tenor the
- * zero rate z_i is solved so that the par swap reprices exactly on the final
- * curve, i.e. with the linear zero-rate interpolation between z_{i−1} and z_i
- * used for its intermediate coupons; a tenor shorter than one period is a
- * deposit, DF(T) = 1 / (1 + S · dcf(0, T)). Tenors must be increasing.
- *
- * Wraps finance.bootstrap_yield_curve_from_swaps. Defaults in Odin: payment_frequency = 0.25, day_count = WOTAN_FINANCE_DAYCOUNTCONVENTION_ACT_360.
- */
-WOTAN_API wotan_status wotan_finance_bootstrap_yield_curve_from_swaps(
-    const double *tenors,
-    int64_t tenors_len,
-    const double *par_swap_rates,
-    int64_t par_swap_rates_len,
-    double payment_frequency,
-    wotan_finance_daycountconvention day_count,
-    wotan_finance_yieldcurve **out_result);
-
-/*
- * Get discount factor for a given time t
- *
- * Wraps finance.yield_curve_discount_factor.
- */
-WOTAN_API wotan_status wotan_finance_yield_curve_discount_factor(wotan_finance_yieldcurve *curve, double t, double *out_result);
-
-/*
- * Get zero rate for a given time t
- *
- * Wraps finance.yield_curve_zero_rate.
- */
-WOTAN_API wotan_status wotan_finance_yield_curve_zero_rate(wotan_finance_yieldcurve *curve, double t, double *out_result);
-
-/*
- * Get forward rate between t1 and t2 (continuously compounded)
- *
- * Wraps finance.yield_curve_forward_rate.
- */
-WOTAN_API wotan_status wotan_finance_yield_curve_forward_rate(
-    wotan_finance_yieldcurve *curve,
-    double t1,
-    double t2,
-    double *out_result);
-
-/* ---- linalg (generated from the package's procedures) ---- */
-
-typedef int32_t wotan_linalg_cholesky_mode;
-enum {
-    WOTAN_LINALG_CHOLESKY_MODE_UNBLOCKED = 0,
-    WOTAN_LINALG_CHOLESKY_MODE_BLOCKED = 1,
-};
-
-typedef int32_t wotan_linalg_eighorder;
-enum {
-    WOTAN_LINALG_EIGHORDER_ASCENDING = 0,
-    WOTAN_LINALG_EIGHORDER_DESCENDING = 1,
-};
-
-typedef int32_t wotan_linalg_qr_mode;
-enum {
-    WOTAN_LINALG_QR_MODE_UNBLOCKED = 0,
-    WOTAN_LINALG_QR_MODE_BLOCKED = 1,
-};
-
-typedef int32_t wotan_linalg_svdmethod;
-enum {
-    WOTAN_LINALG_SVDMETHOD_JACOBI = 0,
-    WOTAN_LINALG_SVDMETHOD_GOLUBREINSCH = 1,
-};
-
-/*
- * Least squares by Givens rotations, one row at a time: after rows x_i, y_i
- * the upper triangular R (k x k, row-major) and z = Qᵀy satisfy
- * XᵀX = RᵀR and Xᵀy = Rᵀz, and rss is the residual sum of squares of the
- * rows so far, exact for every prefix (compensated sum). Nothing squares
- * the condition number of X, unlike the normal equations. A row that meets
- * an empty pivot fills it, so R is singular until k independent rows.
- * A handle: read it with the wotan_linalg_givens_lsq_get_... functions, free it with wotan_linalg_givens_lsq_free.
- */
-typedef struct wotan_linalg_givens_lsq wotan_linalg_givens_lsq;
-
-/* Frees the handle (NULL is ignored). */
-WOTAN_API void wotan_linalg_givens_lsq_free(wotan_linalg_givens_lsq *h);
-
-WOTAN_API const double *wotan_linalg_givens_lsq_get_R(wotan_linalg_givens_lsq *h, int64_t *out_len);
-
-WOTAN_API const double *wotan_linalg_givens_lsq_get_z(wotan_linalg_givens_lsq *h, int64_t *out_len);
-
-WOTAN_API const double *wotan_linalg_givens_lsq_get_row(wotan_linalg_givens_lsq *h, int64_t *out_len);
-
-WOTAN_API int64_t wotan_linalg_givens_lsq_get_k(wotan_linalg_givens_lsq *h);
-
-/* the residual sum of squares and its compensation; use givens_lsq_rss */
-WOTAN_API double wotan_linalg_givens_lsq_get_rss(wotan_linalg_givens_lsq *h);
-
-/* the residual sum of squares and its compensation; use givens_lsq_rss */
-WOTAN_API double wotan_linalg_givens_lsq_get_comp(wotan_linalg_givens_lsq *h);
-
-/*
- * In-place Cholesky (lower triangle, upper zeroed) without panicking:
- * returns false if A is not (numerically) positive definite; A is then partial
- *
- * Wraps linalg.cholesky_try. out_A: out_A_rows x out_A_cols values, row-major.
- */
-WOTAN_API wotan_status wotan_linalg_cholesky_try(
-    double *out_A,
-    int64_t out_A_rows,
-    int64_t out_A_cols,
-    int32_t *out_result);
-
-/*
- * Forward solve: L z = b, L lower-triangular (from Cholesky)
- *
- * Wraps linalg.forward_substitute_simd. L: L_rows x L_cols values, row-major.
- */
-WOTAN_API wotan_status wotan_linalg_forward_substitute_simd(
-    const double *L,
-    int64_t L_rows,
-    int64_t L_cols,
-    const double *b,
-    int64_t b_len,
-    wotan_array_f64 **out_result);
-
-/*
- * Backward solve: Lᵀ x = z, L lower-triangular
- *
- * Wraps linalg.backward_substitute_simd. L: L_rows x L_cols values, row-major.
- */
-WOTAN_API wotan_status wotan_linalg_backward_substitute_simd(
-    const double *L,
-    int64_t L_rows,
-    int64_t L_cols,
-    const double *z,
-    int64_t z_len,
-    wotan_array_f64 **out_result);
-
-/*
- * Solve (A) x = b where A is SPD, via Cholesky
- *
- * Wraps linalg.solve_spd_cholesky. Defaults in Odin: mode = WOTAN_LINALG_CHOLESKY_MODE_BLOCKED. A: A_rows x A_cols values, row-major.
- */
-WOTAN_API wotan_status wotan_linalg_solve_spd_cholesky(
-    const double *A,
-    int64_t A_rows,
-    int64_t A_cols,
-    const double *b,
-    int64_t b_len,
-    wotan_linalg_cholesky_mode mode,
-    wotan_array_f64 **out_result);
-
-/* Wraps linalg.spd_inverse. Defaults in Odin: mode = WOTAN_LINALG_CHOLESKY_MODE_BLOCKED. A: A_rows x A_cols values, row-major. */
-WOTAN_API wotan_status wotan_linalg_spd_inverse(
-    const double *A,
-    int64_t A_rows,
-    int64_t A_cols,
-    wotan_linalg_cholesky_mode mode,
-    wotan_matrix_f64 **out_result);
-
-/* Wraps linalg.eigh. Defaults in Odin: order = WOTAN_LINALG_EIGHORDER_ASCENDING. A: A_rows x A_cols values, row-major. */
-WOTAN_API wotan_status wotan_linalg_eigh(
-    const double *A,
-    int64_t A_rows,
-    int64_t A_cols,
-    wotan_linalg_eighorder order,
-    wotan_array_f64 **out_W,
-    wotan_matrix_f64 **out_V);
-
-/*
- * κ₂(A) = σ_max / σ_min (non-zero σ_min), returns +Inf if rank-deficient
- *
- * Wraps linalg.cond2_svd. A: A_rows x A_cols values, row-major.
- */
-WOTAN_API wotan_status wotan_linalg_cond2_svd(const double *A, int64_t A_rows, int64_t A_cols, double *out_result);
-
-/* Wraps linalg.cond2_svd_thin. A: A_rows x A_cols values, row-major. */
-WOTAN_API wotan_status wotan_linalg_cond2_svd_thin(const double *A, int64_t A_rows, int64_t A_cols, double *out_result);
-
-/*
- * κ₂(A) for symmetric (ideally SPD) matrix via eigenvalues
- *
- * Wraps linalg.cond2_sym. A: A_rows x A_cols values, row-major.
- */
-WOTAN_API wotan_status wotan_linalg_cond2_sym(const double *A, int64_t A_rows, int64_t A_cols, double *out_result);
-
-/*
- * Reciprocal condition number (useful for quick diagnostics)
- *
- * Wraps linalg.rcond2_svd. A: A_rows x A_cols values, row-major.
- */
-WOTAN_API wotan_status wotan_linalg_rcond2_svd(const double *A, int64_t A_rows, int64_t A_cols, double *out_result);
-
-/* Wraps linalg.rcond2_sym. A: A_rows x A_cols values, row-major. */
-WOTAN_API wotan_status wotan_linalg_rcond2_sym(const double *A, int64_t A_rows, int64_t A_cols, double *out_result);
-
-/*
- * Eigenvalues of a general (non-symmetric) real square matrix, as complex pairs
- * (re[i], im[i]); complex eigenvalues come in conjugate pairs. Reduction to
- * upper Hessenberg form by stabilised elementary similarity transformations,
- * then the Francis double-shift QR iteration (EISPACK elmhes / hqr, as in
- * Numerical Recipes 11.5–11.6). A is not modified. ok = false if an eigenvalue
- * did not converge within 30 iterations (re / im are then NaN).
- * Order: as found by the deflation (use eigvals_modulus_max for the spectral radius).
- *
- * Wraps linalg.eigvals_general. A: A_rows x A_cols values, row-major.
- */
-WOTAN_API wotan_status wotan_linalg_eigvals_general(
-    const double *A,
-    int64_t A_rows,
-    int64_t A_cols,
-    wotan_array_f64 **out_re,
-    wotan_array_f64 **out_im);
-
-/*
- * Largest |λ| (spectral radius) of a general square matrix; NaN if the QR iteration failed
- *
- * Wraps linalg.eigvals_modulus_max. A: A_rows x A_cols values, row-major.
- */
-WOTAN_API wotan_status wotan_linalg_eigvals_modulus_max(const double *A, int64_t A_rows, int64_t A_cols, double *out_result);
-
-/* Wraps linalg.givens_lsq_init. */
-WOTAN_API wotan_status wotan_linalg_givens_lsq_init(int64_t k, wotan_linalg_givens_lsq **out_result);
-
-/*
- * Adds the row x (k values) with response y
- *
- * Wraps linalg.givens_lsq_add.
- */
-WOTAN_API wotan_status wotan_linalg_givens_lsq_add(wotan_linalg_givens_lsq *g, const double *x, int64_t x_len, double y);
-
-/*
- * The residual sum of squares of the rows added so far
- *
- * Wraps linalg.givens_lsq_rss.
- */
-WOTAN_API wotan_status wotan_linalg_givens_lsq_rss(wotan_linalg_givens_lsq *g, double *out_result);
-
-/*
- * The coefficients R⁻¹ z into beta (k); false when R is singular
- *
- * Wraps linalg.givens_lsq_solve.
- */
-WOTAN_API wotan_status wotan_linalg_givens_lsq_solve(
-    wotan_linalg_givens_lsq *g,
-    const double *beta,
-    int64_t beta_len,
-    int32_t *out_result);
-
-/*
- * A = L Lᵀ in place: L in the lower triangle, the upper triangle zeroed.
- * False (a left partly factored) unless every pivot d is positive and
- * d > rel_tol * a_jj, the diagonal entry before factoring. From n =
- * CHOL_BLOCKED_MIN on it works in blocks of CHOL_BLOCK columns, with the
- * panels and the trailing updates spread over the threads (see
- * _chol_blocked); below that, and within each diagonal block, column by
- * column. The results do not depend on the number of threads.
- *
- * Wraps linalg.chol_factor. Defaults in Odin: rel_tol = 0.0.
- */
-WOTAN_API wotan_status wotan_linalg_chol_factor(
-    double *out_a,
-    int64_t out_a_len,
-    int64_t n,
-    double rel_tol,
-    int32_t *out_result);
-
-/*
- * P A = L U in place: the multipliers of L below the diagonal, U on and above
- * it, piv[c] the row swapped with row c at step c. False when a pivot is not
- * above rel_tol * max|a| (rel_tol = 0: when it is zero).
- *
- * Wraps linalg.lu_factor. Defaults in Odin: rel_tol = 0.0.
- */
-WOTAN_API wotan_status wotan_linalg_lu_factor(
-    double *out_a,
-    int64_t out_a_len,
-    int64_t n,
-    int64_t *out_piv,
-    int64_t out_piv_len,
-    double rel_tol,
-    int32_t *out_result);
-
-/*
- * A⁻¹ into inv by Gauss-Jordan elimination with partial pivoting; a is
- * overwritten. False when a pivot is zero.
- *
- * Wraps linalg.gauss_jordan_inverse.
- */
-WOTAN_API wotan_status wotan_linalg_gauss_jordan_inverse(
-    double *out_a,
-    int64_t out_a_len,
-    int64_t n,
-    double *out_inv,
-    int64_t out_inv_len,
-    int32_t *out_result);
-
-/*
- * LU factorization with partial pivoting, blocked and SIMD-updated trailing part.
- * A: n×n (square), returns LU (combined L,U), piv (permutation), sign (det sign), ok (non-singular)
- *
- * Wraps linalg.lu_decompose. A: A_rows x A_cols values, row-major.
- */
-WOTAN_API wotan_status wotan_linalg_lu_decompose(
-    const double *A,
-    int64_t A_rows,
-    int64_t A_cols,
-    wotan_matrix_f64 **out_LU,
-    wotan_array_i64 **out_piv,
-    int64_t *out_sign);
-
-/*
- * Apply permutation P to b: Pb (new slice from `allocator`)
- *
- * Wraps linalg.apply_pivots_vec.
- */
-WOTAN_API wotan_status wotan_linalg_apply_pivots_vec(
-    const int64_t *piv,
-    int64_t piv_len,
-    const double *b,
-    int64_t b_len,
-    wotan_array_f64 **out_result);
-
-/*
- * Solve LU x = Pb (LU from lu_decompose, piv permutation)
- *
- * Wraps linalg.lu_solve. LU: LU_rows x LU_cols values, row-major.
- */
-WOTAN_API wotan_status wotan_linalg_lu_solve(
-    const double *LU,
-    int64_t LU_rows,
-    int64_t LU_cols,
-    const int64_t *piv,
-    int64_t piv_len,
-    const double *b,
-    int64_t b_len,
-    wotan_array_f64 **out_result);
-
-/* Wraps linalg.lu_det. LU: LU_rows x LU_cols values, row-major. */
-WOTAN_API wotan_status wotan_linalg_lu_det(
-    const double *LU,
-    int64_t LU_rows,
-    int64_t LU_cols,
-    int64_t sign,
-    double *out_result);
-
-/* Wraps linalg.lu_extract_LU. LU: LU_rows x LU_cols values, row-major. */
-WOTAN_API wotan_status wotan_linalg_lu_extract_LU(
-    const double *LU,
-    int64_t LU_rows,
-    int64_t LU_cols,
-    wotan_matrix_f64 **out_L,
-    wotan_matrix_f64 **out_U);
-
-/* Wraps linalg.mat_inverse_lu. A: A_rows x A_cols values, row-major. */
-WOTAN_API wotan_status wotan_linalg_mat_inverse_lu(
-    const double *A,
-    int64_t A_rows,
-    int64_t A_cols,
-    wotan_matrix_f64 **out_Ainv);
-
-/*
- * rcond1 returns the reciprocal 1-norm condition number 1 / (‖A‖₁·‖A⁻¹‖₁), given A
- * and its inverse (0 if either norm is 0 or not finite). LAPACK's dgecon estimates
- * the same number from the LU factors; with the inverse at hand it is exact.
- *
- * Wraps linalg.rcond1. A: A_rows x A_cols values, row-major; Ainv: Ainv_rows x Ainv_cols values, row-major.
- */
-WOTAN_API wotan_status wotan_linalg_rcond1(
-    const double *A,
-    int64_t A_rows,
-    int64_t A_cols,
-    const double *Ainv,
-    int64_t Ainv_rows,
-    int64_t Ainv_cols,
-    double *out_result);
-
-/* Wraps linalg.dot. */
-WOTAN_API wotan_status wotan_linalg_dot(
-    const double *a,
-    int64_t a_len,
-    const double *b,
-    int64_t b_len,
-    double *out_result);
-
-/* Wraps linalg.matvec_dyn. m: m_rows x m_cols values, row-major. */
-WOTAN_API wotan_status wotan_linalg_matvec_dyn(
-    const double *m,
-    int64_t m_rows,
-    int64_t m_cols,
-    const double *x,
-    int64_t x_len,
-    wotan_array_f64 **out_result);
-
-/* Wraps linalg.matmul_dyn. a: a_rows x a_cols values, row-major; b: b_rows x b_cols values, row-major. */
-WOTAN_API wotan_status wotan_linalg_matmul_dyn(
-    const double *a,
-    int64_t a_rows,
-    int64_t a_cols,
-    const double *b,
-    int64_t b_rows,
-    int64_t b_cols,
-    wotan_matrix_f64 **out_result);
-
-/*
- * Named Int / Float columns of df as an n × len(cols) matrix (row-major, in
- * the order given). A null cell becomes NaN, like pandas' df.to_numpy().
- *
- * Wraps linalg.matrix_from_df.
- */
-WOTAN_API wotan_status wotan_linalg_matrix_from_df(
-    wotan_core_dataframe *df,
-    const char * const *cols,
-    int64_t cols_len,
-    wotan_matrix_f64 **out_result);
-
-/*
- * One Int / Float column of df as a []f64; a null cell becomes NaN
- *
- * Wraps linalg.vector_from_df.
- */
-WOTAN_API wotan_status wotan_linalg_vector_from_df(
-    wotan_core_dataframe *df,
-    const char *colname,
-    wotan_array_f64 **out_result);
-
-/* Wraps linalg.covariance. X: X_rows x X_cols values, row-major. */
-WOTAN_API wotan_status wotan_linalg_covariance(
-    const double *X,
-    int64_t X_rows,
-    int64_t X_cols,
-    wotan_matrix_f64 **out_result);
-
-/* Wraps linalg.xtx. X: X_rows x X_cols values, row-major. */
-WOTAN_API wotan_status wotan_linalg_xtx(
-    const double *X,
-    int64_t X_rows,
-    int64_t X_cols,
-    wotan_matrix_f64 **out_result);
-
-/* Wraps linalg.xty. X: X_rows x X_cols values, row-major. */
-WOTAN_API wotan_status wotan_linalg_xty(
-    const double *X,
-    int64_t X_rows,
-    int64_t X_cols,
-    const double *y,
-    int64_t y_len,
-    wotan_array_f64 **out_result);
-
-/* Wraps linalg.correlation. X: X_rows x X_cols values, row-major. */
-WOTAN_API wotan_status wotan_linalg_correlation(
-    const double *X,
-    int64_t X_rows,
-    int64_t X_cols,
-    wotan_matrix_f64 **out_result);
-
-/*
- * ============================================================================
- * Kronecker Product: C = A ⊗ B
- * If A is (m×n) and B is (p×q), then C is (m*p × n*q)
- * C[i*p + ii, j*q + jj] = A[i,j] * B[ii,jj]
- * ============================================================================
- *
- * Wraps linalg.kron. A: A_rows x A_cols values, row-major; B: B_rows x B_cols values, row-major.
- */
-WOTAN_API wotan_status wotan_linalg_kron(
-    const double *A,
-    int64_t A_rows,
-    int64_t A_cols,
-    const double *B,
-    int64_t B_rows,
-    int64_t B_cols,
-    wotan_matrix_f64 **out_result);
-
-/*
- * ============================================================================
- * Matrix Transpose: out = inᵀ
- * out[i,j] = in[j,i]
- * ============================================================================
- *
- * Wraps linalg.matrix_transpose. input: input_rows x input_cols values, row-major.
- */
-WOTAN_API wotan_status wotan_linalg_matrix_transpose(
-    const double *input,
-    int64_t input_rows,
-    int64_t input_cols,
-    wotan_matrix_f64 **out_result);
-
-/*
- * ============================================================================
- * Matrix Transpose (blocked version for better cache performance)
- * Uses TILE_BASE/TILE_AVX blocking for cache efficiency
- * ============================================================================
- *
- * Wraps linalg.matrix_transpose_blocked. input: input_rows x input_cols values, row-major.
- */
-WOTAN_API wotan_status wotan_linalg_matrix_transpose_blocked(
-    const double *input,
-    int64_t input_rows,
-    int64_t input_cols,
-    wotan_matrix_f64 **out_result);
-
-/* Wraps linalg.matrix_from_flat. */
-WOTAN_API wotan_status wotan_linalg_matrix_from_flat(
-    const double *data,
-    int64_t data_len,
-    int64_t rows,
-    int64_t cols,
-    wotan_matrix_f64 **out_result);
-
-/*
- * ============================================================================
- * SIMD-Optimized Matrix Inversion
- * Computes A^-1 by solving A * x_i = e_i using LU decomposition.
- * A must be square and non-empty (panics otherwise). A singular or numerically
- * singular matrix (an exactly zero pivot, or rcond1 < ε) gives ok = false and an
- * empty 0 × 0 matrix, which is safe to free. Same contract as mat_inverse_lu.
- * ============================================================================
- *
- * Wraps linalg.matrix_inverse. A: A_rows x A_cols values, row-major.
- */
-WOTAN_API wotan_status wotan_linalg_matrix_inverse(
-    const double *A,
-    int64_t A_rows,
-    int64_t A_cols,
-    wotan_matrix_f64 **out_Ainv);
-
-/*
- * R factor only (m×n, upper triangular), via Householder reflections; Q is not
- * formed. Tall matrices (m > 2n) go through the column-major kernel
- * (qr_factor), whose reflections run on contiguous columns.
- *
- * Wraps linalg.qr_decompose_thin. Defaults in Odin: mode = WOTAN_LINALG_QR_MODE_BLOCKED. A: A_rows x A_cols values, row-major.
- */
-WOTAN_API wotan_status wotan_linalg_qr_decompose_thin(
-    const double *A,
-    int64_t A_rows,
-    int64_t A_cols,
-    wotan_linalg_qr_mode mode,
-    wotan_matrix_f64 **out_result);
-
-/*
- * A = Q·R with Q m×m orthogonal and R m×n upper triangular
- *
- * Wraps linalg.qr_decompose. Defaults in Odin: mode = WOTAN_LINALG_QR_MODE_BLOCKED. A: A_rows x A_cols values, row-major.
- */
-WOTAN_API wotan_status wotan_linalg_qr_decompose(
-    const double *A,
-    int64_t A_rows,
-    int64_t A_cols,
-    wotan_linalg_qr_mode mode,
-    wotan_matrix_f64 **out_Q,
-    wotan_matrix_f64 **out_R);
-
-/*
- * qr_decompose(A, .Unblocked)
- *
- * Wraps linalg.qr_decompose_unblocked. A: A_rows x A_cols values, row-major.
- */
-WOTAN_API wotan_status wotan_linalg_qr_decompose_unblocked(
-    const double *A,
-    int64_t A_rows,
-    int64_t A_cols,
-    wotan_matrix_f64 **out_Q,
-    wotan_matrix_f64 **out_R);
-
-/*
- * ============================================================================
- * Upper triangular solve (unchanged)
- * ============================================================================
- *
- * Wraps linalg.upper_tri_solve. R: R_rows x R_cols values, row-major.
- */
-WOTAN_API wotan_status wotan_linalg_upper_tri_solve(
-    const double *R,
-    int64_t R_rows,
-    int64_t R_cols,
-    const double *b,
-    int64_t b_len,
-    wotan_array_f64 **out_result);
-
-/*
- * SIMD dot product for f64
- *
- * Wraps linalg.dot_simd.
- */
-WOTAN_API wotan_status wotan_linalg_dot_simd(
-    const double *a,
-    int64_t a_len,
-    const double *b,
-    int64_t b_len,
-    double *out_result);
-
-/* Wraps linalg.matmul_dyn_simd. a: a_rows x a_cols values, row-major; b: b_rows x b_cols values, row-major. */
-WOTAN_API wotan_status wotan_linalg_matmul_dyn_simd(
-    const double *a,
-    int64_t a_rows,
-    int64_t a_cols,
-    const double *b,
-    int64_t b_rows,
-    int64_t b_cols,
-    wotan_matrix_f64 **out_result);
-
-/* Wraps linalg.matvec_dyn_simd. m: m_rows x m_cols values, row-major. */
-WOTAN_API wotan_status wotan_linalg_matvec_dyn_simd(
-    const double *m,
-    int64_t m_rows,
-    int64_t m_cols,
-    const double *x,
-    int64_t x_len,
-    wotan_array_f64 **out_result);
-
-/* Wraps linalg.forward_subst_unit_lower_simd. L: L_rows x L_cols values, row-major. */
-WOTAN_API wotan_status wotan_linalg_forward_subst_unit_lower_simd(
-    const double *L,
-    int64_t L_rows,
-    int64_t L_cols,
-    const double *b,
-    int64_t b_len,
-    wotan_array_f64 **out_result);
-
-/*
- * Solve U x = y, U upper-triangular with non-unit diagonal
- * Uses SIMD dot on the trailing part of x.
- *
- * Wraps linalg.back_subst_upper_simd. U: U_rows x U_cols values, row-major.
- */
-WOTAN_API wotan_status wotan_linalg_back_subst_upper_simd(
-    const double *U,
-    int64_t U_rows,
-    int64_t U_cols,
-    const double *y,
-    int64_t y_len,
-    wotan_array_f64 **out_result);
-
-/*
- * Solve LU x = Pb using SIMD triangular solves
- * Solve LU x = Pb using SIMD triangular solves
- *
- * Wraps linalg.lu_solve_simd. LU: LU_rows x LU_cols values, row-major.
- */
-WOTAN_API wotan_status wotan_linalg_lu_solve_simd(
-    const double *LU,
-    int64_t LU_rows,
-    int64_t LU_cols,
-    const int64_t *piv,
-    int64_t piv_len,
-    const double *b,
-    int64_t b_len,
-    wotan_array_f64 **out_result);
-
-/* Wraps linalg.xtx_simd. A: A_rows x A_cols values, row-major. */
-WOTAN_API wotan_status wotan_linalg_xtx_simd(
-    const double *A,
-    int64_t A_rows,
-    int64_t A_cols,
-    wotan_matrix_f64 **out_result);
-
-/*
- * Optional: Add this for large-m matrices
- *
- * Wraps linalg.xtx_blocked_simd. A: A_rows x A_cols values, row-major.
- */
-WOTAN_API wotan_status wotan_linalg_xtx_blocked_simd(
-    const double *A,
-    int64_t A_rows,
-    int64_t A_cols,
-    wotan_matrix_f64 **out_result);
-
-/*
- * ============================================================================
- * Kronecker Product (SIMD-optimized version)
- * Uses axpy_simd for scaling B rows by A[i,j]
- * ============================================================================
- *
- * Wraps linalg.kron_simd. A: A_rows x A_cols values, row-major; B: B_rows x B_cols values, row-major.
- */
-WOTAN_API wotan_status wotan_linalg_kron_simd(
-    const double *A,
-    int64_t A_rows,
-    int64_t A_cols,
-    const double *B,
-    int64_t B_rows,
-    int64_t B_cols,
-    wotan_matrix_f64 **out_result);
-
-/*
- * ============================================================================
- * SIMD Vector Sum: returns sum of all elements in a (f64)
- * ============================================================================
- *
- * Wraps linalg.sum_simd.
- */
-WOTAN_API wotan_status wotan_linalg_sum_simd(const double *a, int64_t a_len, double *out_result);
-
-/*
- * ============================================================================
- * SVD (Jacobi) - Optimized: dot_simd + workspace reuse (SAFE)
- * ============================================================================
- *
- * Wraps linalg.svd_jacobi. A: A_rows x A_cols values, row-major.
- */
-WOTAN_API wotan_status wotan_linalg_svd_jacobi(
-    const double *A,
-    int64_t A_rows,
-    int64_t A_cols,
-    wotan_matrix_f64 **out_U,
-    wotan_array_f64 **out_S,
-    wotan_matrix_f64 **out_V);
-
-/*
- * ============================================================================
- * Symmetric Jacobi eigen (cyclic Jacobi, SIMD rotations of the eigenvectors)
- * ============================================================================
- * Eigenvalues (unsorted, in diagonal order) and eigenvectors (columns) of a
- * symmetric matrix. Works on a copy: A is not modified. A is assumed symmetric
- * (not checked); use eigh for a checked, sorted decomposition.
- *
- * Wraps linalg.jacobi_eigen_symmetric. A: A_rows x A_cols values, row-major.
- */
-WOTAN_API wotan_status wotan_linalg_jacobi_eigen_symmetric(
-    const double *A,
-    int64_t A_rows,
-    int64_t A_cols,
-    wotan_array_f64 **out_eigenvalues,
-    wotan_matrix_f64 **out_eigenvectors);
-
-/*
- * ============================================================================
- * Golub-Kahan-Reinsch SVD
- * ============================================================================
- * Householder bidiagonalization followed by implicitly shifted QR sweeps on the
- * bidiagonal (Golub & Reinsch 1970, the EISPACK / LINPACK algorithm). Same
- * shapes and ordering as svd_jacobi. Faster than the Jacobi SVD for larger
- * matrices; singular values are accurate to about ε·σ_max (absolute), while
- * svd_jacobi also gets small singular values to high relative accuracy.
- *
- * Wraps linalg.svd_golub_reinsch. A: A_rows x A_cols values, row-major.
- */
-WOTAN_API wotan_status wotan_linalg_svd_golub_reinsch(
-    const double *A,
-    int64_t A_rows,
-    int64_t A_cols,
-    wotan_matrix_f64 **out_U,
-    wotan_array_f64 **out_S,
-    wotan_matrix_f64 **out_V);
-
-/*
- * ============================================================================
- * Thin SVD
- * ============================================================================
- *
- * Wraps linalg.svd_thin. Defaults in Odin: method = WOTAN_LINALG_SVDMETHOD_JACOBI. A: A_rows x A_cols values, row-major.
- */
-WOTAN_API wotan_status wotan_linalg_svd_thin(
-    const double *A,
-    int64_t A_rows,
-    int64_t A_cols,
-    wotan_linalg_svdmethod method,
-    wotan_matrix_f64 **out_U_t,
-    wotan_array_f64 **out_S_t,
-    wotan_matrix_f64 **out_V_t);
-
-/*
- * ============================================================================
- * Dispatcher
- * ============================================================================
- *
- * Wraps linalg.svd. Defaults in Odin: method = WOTAN_LINALG_SVDMETHOD_JACOBI. A: A_rows x A_cols values, row-major.
- */
-WOTAN_API wotan_status wotan_linalg_svd(
-    const double *A,
-    int64_t A_rows,
-    int64_t A_cols,
-    wotan_linalg_svdmethod method,
-    wotan_matrix_f64 **out_U,
-    wotan_array_f64 **out_S,
-    wotan_matrix_f64 **out_V);
-
-/*
- * Moore-Penrose pseudo-inverse A⁺ (n × m for an m × n A) from the Jacobi SVD:
- * A⁺ = V diag(1/σ) Uᵀ over the singular values σ > rtol · σ_max; the others
- * count as zero. rtol < 0 (default) uses max(m, n) · 1e-12, the cutoff of
- * lstsq(.SVD). For a non-singular square A this is A⁻¹. An empty A gives an
- * empty n × m result.
- *
- * Wraps linalg.pinv. Defaults in Odin: rtol = -1. A: A_rows x A_cols values, row-major.
- */
-WOTAN_API wotan_status wotan_linalg_pinv(
-    const double *A,
-    int64_t A_rows,
-    int64_t A_cols,
-    double rtol,
-    wotan_matrix_f64 **out_result);
-
 /* ---- optimize (generated from the package's procedures) ---- */
 
 typedef int32_t wotan_optimize_calibration_method;
@@ -12417,6 +11668,755 @@ WOTAN_API wotan_status wotan_optimize_optimizer_sgd_step_row(
     int64_t gradient_rows,
     int64_t gradient_cols,
     int64_t row);
+
+/* ---- linalg (generated from the package's procedures) ---- */
+
+typedef int32_t wotan_linalg_cholesky_mode;
+enum {
+    WOTAN_LINALG_CHOLESKY_MODE_UNBLOCKED = 0,
+    WOTAN_LINALG_CHOLESKY_MODE_BLOCKED = 1,
+};
+
+typedef int32_t wotan_linalg_eighorder;
+enum {
+    WOTAN_LINALG_EIGHORDER_ASCENDING = 0,
+    WOTAN_LINALG_EIGHORDER_DESCENDING = 1,
+};
+
+typedef int32_t wotan_linalg_qr_mode;
+enum {
+    WOTAN_LINALG_QR_MODE_UNBLOCKED = 0,
+    WOTAN_LINALG_QR_MODE_BLOCKED = 1,
+};
+
+typedef int32_t wotan_linalg_svdmethod;
+enum {
+    WOTAN_LINALG_SVDMETHOD_JACOBI = 0,
+    WOTAN_LINALG_SVDMETHOD_GOLUBREINSCH = 1,
+};
+
+/*
+ * Least squares by Givens rotations, one row at a time: after rows x_i, y_i
+ * the upper triangular R (k x k, row-major) and z = Qᵀy satisfy
+ * XᵀX = RᵀR and Xᵀy = Rᵀz, and rss is the residual sum of squares of the
+ * rows so far, exact for every prefix (compensated sum). Nothing squares
+ * the condition number of X, unlike the normal equations. A row that meets
+ * an empty pivot fills it, so R is singular until k independent rows.
+ * A handle: read it with the wotan_linalg_givens_lsq_get_... functions, free it with wotan_linalg_givens_lsq_free.
+ */
+typedef struct wotan_linalg_givens_lsq wotan_linalg_givens_lsq;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_linalg_givens_lsq_free(wotan_linalg_givens_lsq *h);
+
+WOTAN_API const double *wotan_linalg_givens_lsq_get_R(wotan_linalg_givens_lsq *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_linalg_givens_lsq_get_z(wotan_linalg_givens_lsq *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_linalg_givens_lsq_get_row(wotan_linalg_givens_lsq *h, int64_t *out_len);
+
+WOTAN_API int64_t wotan_linalg_givens_lsq_get_k(wotan_linalg_givens_lsq *h);
+
+/* the residual sum of squares and its compensation; use givens_lsq_rss */
+WOTAN_API double wotan_linalg_givens_lsq_get_rss(wotan_linalg_givens_lsq *h);
+
+/* the residual sum of squares and its compensation; use givens_lsq_rss */
+WOTAN_API double wotan_linalg_givens_lsq_get_comp(wotan_linalg_givens_lsq *h);
+
+/*
+ * In-place Cholesky (lower triangle, upper zeroed) without panicking:
+ * returns false if A is not (numerically) positive definite; A is then partial
+ *
+ * Wraps linalg.cholesky_try. out_A: out_A_rows x out_A_cols values, row-major.
+ */
+WOTAN_API wotan_status wotan_linalg_cholesky_try(
+    double *out_A,
+    int64_t out_A_rows,
+    int64_t out_A_cols,
+    int32_t *out_result);
+
+/*
+ * Forward solve: L z = b, L lower-triangular (from Cholesky)
+ *
+ * Wraps linalg.forward_substitute_simd. L: L_rows x L_cols values, row-major.
+ */
+WOTAN_API wotan_status wotan_linalg_forward_substitute_simd(
+    const double *L,
+    int64_t L_rows,
+    int64_t L_cols,
+    const double *b,
+    int64_t b_len,
+    wotan_array_f64 **out_result);
+
+/*
+ * Backward solve: Lᵀ x = z, L lower-triangular
+ *
+ * Wraps linalg.backward_substitute_simd. L: L_rows x L_cols values, row-major.
+ */
+WOTAN_API wotan_status wotan_linalg_backward_substitute_simd(
+    const double *L,
+    int64_t L_rows,
+    int64_t L_cols,
+    const double *z,
+    int64_t z_len,
+    wotan_array_f64 **out_result);
+
+/*
+ * Solve (A) x = b where A is SPD, via Cholesky
+ *
+ * Wraps linalg.solve_spd_cholesky. Defaults in Odin: mode = WOTAN_LINALG_CHOLESKY_MODE_BLOCKED. A: A_rows x A_cols values, row-major.
+ */
+WOTAN_API wotan_status wotan_linalg_solve_spd_cholesky(
+    const double *A,
+    int64_t A_rows,
+    int64_t A_cols,
+    const double *b,
+    int64_t b_len,
+    wotan_linalg_cholesky_mode mode,
+    wotan_array_f64 **out_result);
+
+/* Wraps linalg.spd_inverse. Defaults in Odin: mode = WOTAN_LINALG_CHOLESKY_MODE_BLOCKED. A: A_rows x A_cols values, row-major. */
+WOTAN_API wotan_status wotan_linalg_spd_inverse(
+    const double *A,
+    int64_t A_rows,
+    int64_t A_cols,
+    wotan_linalg_cholesky_mode mode,
+    wotan_matrix_f64 **out_result);
+
+/* Wraps linalg.eigh. Defaults in Odin: order = WOTAN_LINALG_EIGHORDER_ASCENDING. A: A_rows x A_cols values, row-major. */
+WOTAN_API wotan_status wotan_linalg_eigh(
+    const double *A,
+    int64_t A_rows,
+    int64_t A_cols,
+    wotan_linalg_eighorder order,
+    wotan_array_f64 **out_W,
+    wotan_matrix_f64 **out_V);
+
+/*
+ * κ₂(A) = σ_max / σ_min (non-zero σ_min), returns +Inf if rank-deficient
+ *
+ * Wraps linalg.cond2_svd. A: A_rows x A_cols values, row-major.
+ */
+WOTAN_API wotan_status wotan_linalg_cond2_svd(const double *A, int64_t A_rows, int64_t A_cols, double *out_result);
+
+/* Wraps linalg.cond2_svd_thin. A: A_rows x A_cols values, row-major. */
+WOTAN_API wotan_status wotan_linalg_cond2_svd_thin(const double *A, int64_t A_rows, int64_t A_cols, double *out_result);
+
+/*
+ * κ₂(A) for symmetric (ideally SPD) matrix via eigenvalues
+ *
+ * Wraps linalg.cond2_sym. A: A_rows x A_cols values, row-major.
+ */
+WOTAN_API wotan_status wotan_linalg_cond2_sym(const double *A, int64_t A_rows, int64_t A_cols, double *out_result);
+
+/*
+ * Reciprocal condition number (useful for quick diagnostics)
+ *
+ * Wraps linalg.rcond2_svd. A: A_rows x A_cols values, row-major.
+ */
+WOTAN_API wotan_status wotan_linalg_rcond2_svd(const double *A, int64_t A_rows, int64_t A_cols, double *out_result);
+
+/* Wraps linalg.rcond2_sym. A: A_rows x A_cols values, row-major. */
+WOTAN_API wotan_status wotan_linalg_rcond2_sym(const double *A, int64_t A_rows, int64_t A_cols, double *out_result);
+
+/*
+ * Eigenvalues of a general (non-symmetric) real square matrix, as complex pairs
+ * (re[i], im[i]); complex eigenvalues come in conjugate pairs. Reduction to
+ * upper Hessenberg form by stabilised elementary similarity transformations,
+ * then the Francis double-shift QR iteration (EISPACK elmhes / hqr, as in
+ * Numerical Recipes 11.5–11.6). A is not modified. ok = false if an eigenvalue
+ * did not converge within 30 iterations (re / im are then NaN).
+ * Order: as found by the deflation (use eigvals_modulus_max for the spectral radius).
+ *
+ * Wraps linalg.eigvals_general. A: A_rows x A_cols values, row-major.
+ */
+WOTAN_API wotan_status wotan_linalg_eigvals_general(
+    const double *A,
+    int64_t A_rows,
+    int64_t A_cols,
+    wotan_array_f64 **out_re,
+    wotan_array_f64 **out_im);
+
+/*
+ * Largest |λ| (spectral radius) of a general square matrix; NaN if the QR iteration failed
+ *
+ * Wraps linalg.eigvals_modulus_max. A: A_rows x A_cols values, row-major.
+ */
+WOTAN_API wotan_status wotan_linalg_eigvals_modulus_max(const double *A, int64_t A_rows, int64_t A_cols, double *out_result);
+
+/* Wraps linalg.givens_lsq_init. */
+WOTAN_API wotan_status wotan_linalg_givens_lsq_init(int64_t k, wotan_linalg_givens_lsq **out_result);
+
+/*
+ * Adds the row x (k values) with response y
+ *
+ * Wraps linalg.givens_lsq_add.
+ */
+WOTAN_API wotan_status wotan_linalg_givens_lsq_add(wotan_linalg_givens_lsq *g, const double *x, int64_t x_len, double y);
+
+/*
+ * The residual sum of squares of the rows added so far
+ *
+ * Wraps linalg.givens_lsq_rss.
+ */
+WOTAN_API wotan_status wotan_linalg_givens_lsq_rss(wotan_linalg_givens_lsq *g, double *out_result);
+
+/*
+ * The coefficients R⁻¹ z into beta (k); false when R is singular
+ *
+ * Wraps linalg.givens_lsq_solve.
+ */
+WOTAN_API wotan_status wotan_linalg_givens_lsq_solve(
+    wotan_linalg_givens_lsq *g,
+    const double *beta,
+    int64_t beta_len,
+    int32_t *out_result);
+
+/*
+ * A = L Lᵀ in place: L in the lower triangle, the upper triangle zeroed.
+ * False (a left partly factored) unless every pivot d is positive and
+ * d > rel_tol * a_jj, the diagonal entry before factoring. From n =
+ * CHOL_BLOCKED_MIN on it works in blocks of CHOL_BLOCK columns, with the
+ * panels and the trailing updates spread over the threads (see
+ * _chol_blocked); below that, and within each diagonal block, column by
+ * column. The results do not depend on the number of threads.
+ *
+ * Wraps linalg.chol_factor. Defaults in Odin: rel_tol = 0.0.
+ */
+WOTAN_API wotan_status wotan_linalg_chol_factor(
+    double *out_a,
+    int64_t out_a_len,
+    int64_t n,
+    double rel_tol,
+    int32_t *out_result);
+
+/*
+ * P A = L U in place: the multipliers of L below the diagonal, U on and above
+ * it, piv[c] the row swapped with row c at step c. False when a pivot is not
+ * above rel_tol * max|a| (rel_tol = 0: when it is zero).
+ *
+ * Wraps linalg.lu_factor. Defaults in Odin: rel_tol = 0.0.
+ */
+WOTAN_API wotan_status wotan_linalg_lu_factor(
+    double *out_a,
+    int64_t out_a_len,
+    int64_t n,
+    int64_t *out_piv,
+    int64_t out_piv_len,
+    double rel_tol,
+    int32_t *out_result);
+
+/*
+ * A⁻¹ into inv by Gauss-Jordan elimination with partial pivoting; a is
+ * overwritten. False when a pivot is zero.
+ *
+ * Wraps linalg.gauss_jordan_inverse.
+ */
+WOTAN_API wotan_status wotan_linalg_gauss_jordan_inverse(
+    double *out_a,
+    int64_t out_a_len,
+    int64_t n,
+    double *out_inv,
+    int64_t out_inv_len,
+    int32_t *out_result);
+
+/*
+ * LU factorization with partial pivoting, blocked and SIMD-updated trailing part.
+ * A: n×n (square), returns LU (combined L,U), piv (permutation), sign (det sign), ok (non-singular)
+ *
+ * Wraps linalg.lu_decompose. A: A_rows x A_cols values, row-major.
+ */
+WOTAN_API wotan_status wotan_linalg_lu_decompose(
+    const double *A,
+    int64_t A_rows,
+    int64_t A_cols,
+    wotan_matrix_f64 **out_LU,
+    wotan_array_i64 **out_piv,
+    int64_t *out_sign);
+
+/*
+ * Apply permutation P to b: Pb (new slice from `allocator`)
+ *
+ * Wraps linalg.apply_pivots_vec.
+ */
+WOTAN_API wotan_status wotan_linalg_apply_pivots_vec(
+    const int64_t *piv,
+    int64_t piv_len,
+    const double *b,
+    int64_t b_len,
+    wotan_array_f64 **out_result);
+
+/*
+ * Solve LU x = Pb (LU from lu_decompose, piv permutation)
+ *
+ * Wraps linalg.lu_solve. LU: LU_rows x LU_cols values, row-major.
+ */
+WOTAN_API wotan_status wotan_linalg_lu_solve(
+    const double *LU,
+    int64_t LU_rows,
+    int64_t LU_cols,
+    const int64_t *piv,
+    int64_t piv_len,
+    const double *b,
+    int64_t b_len,
+    wotan_array_f64 **out_result);
+
+/* Wraps linalg.lu_det. LU: LU_rows x LU_cols values, row-major. */
+WOTAN_API wotan_status wotan_linalg_lu_det(
+    const double *LU,
+    int64_t LU_rows,
+    int64_t LU_cols,
+    int64_t sign,
+    double *out_result);
+
+/* Wraps linalg.lu_extract_LU. LU: LU_rows x LU_cols values, row-major. */
+WOTAN_API wotan_status wotan_linalg_lu_extract_LU(
+    const double *LU,
+    int64_t LU_rows,
+    int64_t LU_cols,
+    wotan_matrix_f64 **out_L,
+    wotan_matrix_f64 **out_U);
+
+/* Wraps linalg.mat_inverse_lu. A: A_rows x A_cols values, row-major. */
+WOTAN_API wotan_status wotan_linalg_mat_inverse_lu(
+    const double *A,
+    int64_t A_rows,
+    int64_t A_cols,
+    wotan_matrix_f64 **out_Ainv);
+
+/*
+ * rcond1 returns the reciprocal 1-norm condition number 1 / (‖A‖₁·‖A⁻¹‖₁), given A
+ * and its inverse (0 if either norm is 0 or not finite). LAPACK's dgecon estimates
+ * the same number from the LU factors; with the inverse at hand it is exact.
+ *
+ * Wraps linalg.rcond1. A: A_rows x A_cols values, row-major; Ainv: Ainv_rows x Ainv_cols values, row-major.
+ */
+WOTAN_API wotan_status wotan_linalg_rcond1(
+    const double *A,
+    int64_t A_rows,
+    int64_t A_cols,
+    const double *Ainv,
+    int64_t Ainv_rows,
+    int64_t Ainv_cols,
+    double *out_result);
+
+/* Wraps linalg.dot. */
+WOTAN_API wotan_status wotan_linalg_dot(
+    const double *a,
+    int64_t a_len,
+    const double *b,
+    int64_t b_len,
+    double *out_result);
+
+/* Wraps linalg.matvec_dyn. m: m_rows x m_cols values, row-major. */
+WOTAN_API wotan_status wotan_linalg_matvec_dyn(
+    const double *m,
+    int64_t m_rows,
+    int64_t m_cols,
+    const double *x,
+    int64_t x_len,
+    wotan_array_f64 **out_result);
+
+/* Wraps linalg.matmul_dyn. a: a_rows x a_cols values, row-major; b: b_rows x b_cols values, row-major. */
+WOTAN_API wotan_status wotan_linalg_matmul_dyn(
+    const double *a,
+    int64_t a_rows,
+    int64_t a_cols,
+    const double *b,
+    int64_t b_rows,
+    int64_t b_cols,
+    wotan_matrix_f64 **out_result);
+
+/*
+ * Named Int / Float columns of df as an n × len(cols) matrix (row-major, in
+ * the order given). A null cell becomes NaN, like pandas' df.to_numpy().
+ *
+ * Wraps linalg.matrix_from_df.
+ */
+WOTAN_API wotan_status wotan_linalg_matrix_from_df(
+    wotan_core_dataframe *df,
+    const char * const *cols,
+    int64_t cols_len,
+    wotan_matrix_f64 **out_result);
+
+/*
+ * One Int / Float column of df as a []f64; a null cell becomes NaN
+ *
+ * Wraps linalg.vector_from_df.
+ */
+WOTAN_API wotan_status wotan_linalg_vector_from_df(
+    wotan_core_dataframe *df,
+    const char *colname,
+    wotan_array_f64 **out_result);
+
+/* Wraps linalg.covariance. X: X_rows x X_cols values, row-major. */
+WOTAN_API wotan_status wotan_linalg_covariance(
+    const double *X,
+    int64_t X_rows,
+    int64_t X_cols,
+    wotan_matrix_f64 **out_result);
+
+/* Wraps linalg.xtx. X: X_rows x X_cols values, row-major. */
+WOTAN_API wotan_status wotan_linalg_xtx(
+    const double *X,
+    int64_t X_rows,
+    int64_t X_cols,
+    wotan_matrix_f64 **out_result);
+
+/* Wraps linalg.xty. X: X_rows x X_cols values, row-major. */
+WOTAN_API wotan_status wotan_linalg_xty(
+    const double *X,
+    int64_t X_rows,
+    int64_t X_cols,
+    const double *y,
+    int64_t y_len,
+    wotan_array_f64 **out_result);
+
+/* Wraps linalg.correlation. X: X_rows x X_cols values, row-major. */
+WOTAN_API wotan_status wotan_linalg_correlation(
+    const double *X,
+    int64_t X_rows,
+    int64_t X_cols,
+    wotan_matrix_f64 **out_result);
+
+/*
+ * ============================================================================
+ * Kronecker Product: C = A ⊗ B
+ * If A is (m×n) and B is (p×q), then C is (m*p × n*q)
+ * C[i*p + ii, j*q + jj] = A[i,j] * B[ii,jj]
+ * ============================================================================
+ *
+ * Wraps linalg.kron. A: A_rows x A_cols values, row-major; B: B_rows x B_cols values, row-major.
+ */
+WOTAN_API wotan_status wotan_linalg_kron(
+    const double *A,
+    int64_t A_rows,
+    int64_t A_cols,
+    const double *B,
+    int64_t B_rows,
+    int64_t B_cols,
+    wotan_matrix_f64 **out_result);
+
+/*
+ * ============================================================================
+ * Matrix Transpose: out = inᵀ
+ * out[i,j] = in[j,i]
+ * ============================================================================
+ *
+ * Wraps linalg.matrix_transpose. input: input_rows x input_cols values, row-major.
+ */
+WOTAN_API wotan_status wotan_linalg_matrix_transpose(
+    const double *input,
+    int64_t input_rows,
+    int64_t input_cols,
+    wotan_matrix_f64 **out_result);
+
+/*
+ * ============================================================================
+ * Matrix Transpose (blocked version for better cache performance)
+ * Uses TILE_BASE/TILE_AVX blocking for cache efficiency
+ * ============================================================================
+ *
+ * Wraps linalg.matrix_transpose_blocked. input: input_rows x input_cols values, row-major.
+ */
+WOTAN_API wotan_status wotan_linalg_matrix_transpose_blocked(
+    const double *input,
+    int64_t input_rows,
+    int64_t input_cols,
+    wotan_matrix_f64 **out_result);
+
+/* Wraps linalg.matrix_from_flat. */
+WOTAN_API wotan_status wotan_linalg_matrix_from_flat(
+    const double *data,
+    int64_t data_len,
+    int64_t rows,
+    int64_t cols,
+    wotan_matrix_f64 **out_result);
+
+/*
+ * ============================================================================
+ * SIMD-Optimized Matrix Inversion
+ * Computes A^-1 by solving A * x_i = e_i using LU decomposition.
+ * A must be square and non-empty (panics otherwise). A singular or numerically
+ * singular matrix (an exactly zero pivot, or rcond1 < ε) gives ok = false and an
+ * empty 0 × 0 matrix, which is safe to free. Same contract as mat_inverse_lu.
+ * ============================================================================
+ *
+ * Wraps linalg.matrix_inverse. A: A_rows x A_cols values, row-major.
+ */
+WOTAN_API wotan_status wotan_linalg_matrix_inverse(
+    const double *A,
+    int64_t A_rows,
+    int64_t A_cols,
+    wotan_matrix_f64 **out_Ainv);
+
+/*
+ * R factor only (m×n, upper triangular), via Householder reflections; Q is not
+ * formed. Tall matrices (m > 2n) go through the column-major kernel
+ * (qr_factor), whose reflections run on contiguous columns.
+ *
+ * Wraps linalg.qr_decompose_thin. Defaults in Odin: mode = WOTAN_LINALG_QR_MODE_BLOCKED. A: A_rows x A_cols values, row-major.
+ */
+WOTAN_API wotan_status wotan_linalg_qr_decompose_thin(
+    const double *A,
+    int64_t A_rows,
+    int64_t A_cols,
+    wotan_linalg_qr_mode mode,
+    wotan_matrix_f64 **out_result);
+
+/*
+ * A = Q·R with Q m×m orthogonal and R m×n upper triangular
+ *
+ * Wraps linalg.qr_decompose. Defaults in Odin: mode = WOTAN_LINALG_QR_MODE_BLOCKED. A: A_rows x A_cols values, row-major.
+ */
+WOTAN_API wotan_status wotan_linalg_qr_decompose(
+    const double *A,
+    int64_t A_rows,
+    int64_t A_cols,
+    wotan_linalg_qr_mode mode,
+    wotan_matrix_f64 **out_Q,
+    wotan_matrix_f64 **out_R);
+
+/*
+ * qr_decompose(A, .Unblocked)
+ *
+ * Wraps linalg.qr_decompose_unblocked. A: A_rows x A_cols values, row-major.
+ */
+WOTAN_API wotan_status wotan_linalg_qr_decompose_unblocked(
+    const double *A,
+    int64_t A_rows,
+    int64_t A_cols,
+    wotan_matrix_f64 **out_Q,
+    wotan_matrix_f64 **out_R);
+
+/*
+ * ============================================================================
+ * Upper triangular solve (unchanged)
+ * ============================================================================
+ *
+ * Wraps linalg.upper_tri_solve. R: R_rows x R_cols values, row-major.
+ */
+WOTAN_API wotan_status wotan_linalg_upper_tri_solve(
+    const double *R,
+    int64_t R_rows,
+    int64_t R_cols,
+    const double *b,
+    int64_t b_len,
+    wotan_array_f64 **out_result);
+
+/*
+ * SIMD dot product for f64
+ *
+ * Wraps linalg.dot_simd.
+ */
+WOTAN_API wotan_status wotan_linalg_dot_simd(
+    const double *a,
+    int64_t a_len,
+    const double *b,
+    int64_t b_len,
+    double *out_result);
+
+/* Wraps linalg.matmul_dyn_simd. a: a_rows x a_cols values, row-major; b: b_rows x b_cols values, row-major. */
+WOTAN_API wotan_status wotan_linalg_matmul_dyn_simd(
+    const double *a,
+    int64_t a_rows,
+    int64_t a_cols,
+    const double *b,
+    int64_t b_rows,
+    int64_t b_cols,
+    wotan_matrix_f64 **out_result);
+
+/* Wraps linalg.matvec_dyn_simd. m: m_rows x m_cols values, row-major. */
+WOTAN_API wotan_status wotan_linalg_matvec_dyn_simd(
+    const double *m,
+    int64_t m_rows,
+    int64_t m_cols,
+    const double *x,
+    int64_t x_len,
+    wotan_array_f64 **out_result);
+
+/* Wraps linalg.forward_subst_unit_lower_simd. L: L_rows x L_cols values, row-major. */
+WOTAN_API wotan_status wotan_linalg_forward_subst_unit_lower_simd(
+    const double *L,
+    int64_t L_rows,
+    int64_t L_cols,
+    const double *b,
+    int64_t b_len,
+    wotan_array_f64 **out_result);
+
+/*
+ * Solve U x = y, U upper-triangular with non-unit diagonal
+ * Uses SIMD dot on the trailing part of x.
+ *
+ * Wraps linalg.back_subst_upper_simd. U: U_rows x U_cols values, row-major.
+ */
+WOTAN_API wotan_status wotan_linalg_back_subst_upper_simd(
+    const double *U,
+    int64_t U_rows,
+    int64_t U_cols,
+    const double *y,
+    int64_t y_len,
+    wotan_array_f64 **out_result);
+
+/*
+ * Solve LU x = Pb using SIMD triangular solves
+ * Solve LU x = Pb using SIMD triangular solves
+ *
+ * Wraps linalg.lu_solve_simd. LU: LU_rows x LU_cols values, row-major.
+ */
+WOTAN_API wotan_status wotan_linalg_lu_solve_simd(
+    const double *LU,
+    int64_t LU_rows,
+    int64_t LU_cols,
+    const int64_t *piv,
+    int64_t piv_len,
+    const double *b,
+    int64_t b_len,
+    wotan_array_f64 **out_result);
+
+/* Wraps linalg.xtx_simd. A: A_rows x A_cols values, row-major. */
+WOTAN_API wotan_status wotan_linalg_xtx_simd(
+    const double *A,
+    int64_t A_rows,
+    int64_t A_cols,
+    wotan_matrix_f64 **out_result);
+
+/*
+ * Optional: Add this for large-m matrices
+ *
+ * Wraps linalg.xtx_blocked_simd. A: A_rows x A_cols values, row-major.
+ */
+WOTAN_API wotan_status wotan_linalg_xtx_blocked_simd(
+    const double *A,
+    int64_t A_rows,
+    int64_t A_cols,
+    wotan_matrix_f64 **out_result);
+
+/*
+ * ============================================================================
+ * Kronecker Product (SIMD-optimized version)
+ * Uses axpy_simd for scaling B rows by A[i,j]
+ * ============================================================================
+ *
+ * Wraps linalg.kron_simd. A: A_rows x A_cols values, row-major; B: B_rows x B_cols values, row-major.
+ */
+WOTAN_API wotan_status wotan_linalg_kron_simd(
+    const double *A,
+    int64_t A_rows,
+    int64_t A_cols,
+    const double *B,
+    int64_t B_rows,
+    int64_t B_cols,
+    wotan_matrix_f64 **out_result);
+
+/*
+ * ============================================================================
+ * SIMD Vector Sum: returns sum of all elements in a (f64)
+ * ============================================================================
+ *
+ * Wraps linalg.sum_simd.
+ */
+WOTAN_API wotan_status wotan_linalg_sum_simd(const double *a, int64_t a_len, double *out_result);
+
+/*
+ * ============================================================================
+ * SVD (Jacobi) - Optimized: dot_simd + workspace reuse (SAFE)
+ * ============================================================================
+ *
+ * Wraps linalg.svd_jacobi. A: A_rows x A_cols values, row-major.
+ */
+WOTAN_API wotan_status wotan_linalg_svd_jacobi(
+    const double *A,
+    int64_t A_rows,
+    int64_t A_cols,
+    wotan_matrix_f64 **out_U,
+    wotan_array_f64 **out_S,
+    wotan_matrix_f64 **out_V);
+
+/*
+ * ============================================================================
+ * Symmetric Jacobi eigen (cyclic Jacobi, SIMD rotations of the eigenvectors)
+ * ============================================================================
+ * Eigenvalues (unsorted, in diagonal order) and eigenvectors (columns) of a
+ * symmetric matrix. Works on a copy: A is not modified. A is assumed symmetric
+ * (not checked); use eigh for a checked, sorted decomposition.
+ *
+ * Wraps linalg.jacobi_eigen_symmetric. A: A_rows x A_cols values, row-major.
+ */
+WOTAN_API wotan_status wotan_linalg_jacobi_eigen_symmetric(
+    const double *A,
+    int64_t A_rows,
+    int64_t A_cols,
+    wotan_array_f64 **out_eigenvalues,
+    wotan_matrix_f64 **out_eigenvectors);
+
+/*
+ * ============================================================================
+ * Golub-Kahan-Reinsch SVD
+ * ============================================================================
+ * Householder bidiagonalization followed by implicitly shifted QR sweeps on the
+ * bidiagonal (Golub & Reinsch 1970, the EISPACK / LINPACK algorithm). Same
+ * shapes and ordering as svd_jacobi. Faster than the Jacobi SVD for larger
+ * matrices; singular values are accurate to about ε·σ_max (absolute), while
+ * svd_jacobi also gets small singular values to high relative accuracy.
+ *
+ * Wraps linalg.svd_golub_reinsch. A: A_rows x A_cols values, row-major.
+ */
+WOTAN_API wotan_status wotan_linalg_svd_golub_reinsch(
+    const double *A,
+    int64_t A_rows,
+    int64_t A_cols,
+    wotan_matrix_f64 **out_U,
+    wotan_array_f64 **out_S,
+    wotan_matrix_f64 **out_V);
+
+/*
+ * ============================================================================
+ * Thin SVD
+ * ============================================================================
+ *
+ * Wraps linalg.svd_thin. Defaults in Odin: method = WOTAN_LINALG_SVDMETHOD_JACOBI. A: A_rows x A_cols values, row-major.
+ */
+WOTAN_API wotan_status wotan_linalg_svd_thin(
+    const double *A,
+    int64_t A_rows,
+    int64_t A_cols,
+    wotan_linalg_svdmethod method,
+    wotan_matrix_f64 **out_U_t,
+    wotan_array_f64 **out_S_t,
+    wotan_matrix_f64 **out_V_t);
+
+/*
+ * ============================================================================
+ * Dispatcher
+ * ============================================================================
+ *
+ * Wraps linalg.svd. Defaults in Odin: method = WOTAN_LINALG_SVDMETHOD_JACOBI. A: A_rows x A_cols values, row-major.
+ */
+WOTAN_API wotan_status wotan_linalg_svd(
+    const double *A,
+    int64_t A_rows,
+    int64_t A_cols,
+    wotan_linalg_svdmethod method,
+    wotan_matrix_f64 **out_U,
+    wotan_array_f64 **out_S,
+    wotan_matrix_f64 **out_V);
+
+/*
+ * Moore-Penrose pseudo-inverse A⁺ (n × m for an m × n A) from the Jacobi SVD:
+ * A⁺ = V diag(1/σ) Uᵀ over the singular values σ > rtol · σ_max; the others
+ * count as zero. rtol < 0 (default) uses max(m, n) · 1e-12, the cutoff of
+ * lstsq(.SVD). For a non-singular square A this is A⁻¹. An empty A gives an
+ * empty n × m result.
+ *
+ * Wraps linalg.pinv. Defaults in Odin: rtol = -1. A: A_rows x A_cols values, row-major.
+ */
+WOTAN_API wotan_status wotan_linalg_pinv(
+    const double *A,
+    int64_t A_rows,
+    int64_t A_cols,
+    double rtol,
+    wotan_matrix_f64 **out_result);
 
 /* ---- stats (generated from the package's procedures) ---- */
 
@@ -24354,6 +24354,2268 @@ WOTAN_API wotan_status wotan_stats_zero_count_predict(
     int64_t zero_offset_len,
     wotan_array_f64 **out_mean,
     wotan_array_f64 **out_zero_prob);
+
+/* ---- ml (generated from the package's procedures) ---- */
+
+typedef int32_t wotan_ml_activation;
+enum {
+    WOTAN_ML_ACTIVATION_RELU = 0,
+    WOTAN_ML_ACTIVATION_SIGMOID = 1,
+    WOTAN_ML_ACTIVATION_TANH = 2,
+    WOTAN_ML_ACTIVATION_LINEAR = 3,
+};
+
+typedef int32_t wotan_ml_classweight;
+enum {
+    WOTAN_ML_CLASSWEIGHT_NONE = 0,
+    WOTAN_ML_CLASSWEIGHT_BALANCED = 1,
+};
+
+typedef int32_t wotan_ml_covtype;
+enum {
+    WOTAN_ML_COVTYPE_NONROBUST = 0,
+    WOTAN_ML_COVTYPE_HC0 = 1,
+    WOTAN_ML_COVTYPE_HC1 = 2,
+    WOTAN_ML_COVTYPE_HC2 = 3,
+    WOTAN_ML_COVTYPE_HC3 = 4,
+    WOTAN_ML_COVTYPE_HAC = 5,
+    WOTAN_ML_COVTYPE_CLUSTER = 6,
+};
+
+typedef int32_t wotan_ml_gbloss;
+enum {
+    WOTAN_ML_GBLOSS_SQUARED_ERROR = 0,
+    WOTAN_ML_GBLOSS_LOG_LOSS = 1,
+};
+
+typedef int32_t wotan_ml_gmm_covariance;
+enum {
+    WOTAN_ML_GMM_COVARIANCE_FULL = 0,
+    WOTAN_ML_GMM_COVARIANCE_TIED = 1,
+    WOTAN_ML_GMM_COVARIANCE_DIAG = 2,
+    WOTAN_ML_GMM_COVARIANCE_SPHERICAL = 3,
+};
+
+typedef int32_t wotan_ml_gmm_init;
+enum {
+    WOTAN_ML_GMM_INIT_KMEANS = 0,
+    WOTAN_ML_GMM_INIT_KMEANS_PLUS_PLUS = 1,
+    WOTAN_ML_GMM_INIT_RANDOM = 2,
+    WOTAN_ML_GMM_INIT_RANDOM_FROM_DATA = 3,
+};
+
+typedef int32_t wotan_ml_kminit;
+enum {
+    WOTAN_ML_KMINIT_RANDOM = 0,
+    WOTAN_ML_KMINIT_KMEANSPLUSPLUS = 1,
+};
+
+typedef int32_t wotan_ml_knnweights;
+enum {
+    WOTAN_ML_KNNWEIGHTS_UNIFORM = 0,
+    WOTAN_ML_KNNWEIGHTS_DISTANCE = 1,
+};
+
+typedef int32_t wotan_ml_mlptask;
+enum {
+    WOTAN_ML_MLPTASK_REGRESSION = 0,
+    WOTAN_ML_MLPTASK_BINARYCLASSIFICATION = 1,
+};
+
+typedef int32_t wotan_ml_olsmethod;
+enum {
+    WOTAN_ML_OLSMETHOD_CHOLESKY = 0,
+    WOTAN_ML_OLSMETHOD_QR = 1,
+};
+
+typedef int32_t wotan_ml_svmkerneltype;
+enum {
+    WOTAN_ML_SVMKERNELTYPE_LINEAR = 0,
+    WOTAN_ML_SVMKERNELTYPE_RBF = 1,
+    WOTAN_ML_SVMKERNELTYPE_POLYNOMIAL = 2,
+};
+
+typedef int32_t wotan_ml_treecriterion;
+enum {
+    WOTAN_ML_TREECRITERION_MSE = 0,
+    WOTAN_ML_TREECRITERION_GINI = 1,
+    WOTAN_ML_TREECRITERION_ENTROPY = 2,
+};
+
+/* Options: zero the struct and set struct_size (or call wotan_ml_gmm_params_init); a zero field is the default. */
+typedef struct wotan_ml_gmm_params {
+    int64_t struct_size;
+    int64_t n_components;
+    wotan_ml_gmm_covariance covariance;
+    double tol; /* 0 → 1e-3: stop when the mean log-likelihood per point changes by less */
+    double reg_covar; /* 0 → 1e-6 added to every covariance diagonal; < 0 → none */
+    int64_t max_iter; /* 0 → 100 EM iterations per start */
+    int64_t n_init; /* ≤ 0 → 1; the start with the highest final bound is kept */
+    wotan_ml_gmm_init init;
+    int64_t random_state; /* ≠ 0: reproducible runs from this seed; 0: global RNG */
+    const double *weights_init; /* K, non-negative, summing to 1 */
+    int64_t weights_init_len;
+    const double *means_init; /* K x p */
+    int64_t means_init_len;
+    const double *covariances_init; /* the layout of Gmm.covariances */
+    int64_t covariances_init_len;
+} wotan_ml_gmm_params;
+
+/* Sets the options to their defaults (zero) and struct_size. */
+WOTAN_API void wotan_ml_gmm_params_init(wotan_ml_gmm_params *out);
+
+/* Options: zero the struct and set struct_size (or call wotan_ml_kmparams_init); a zero field is the default. */
+typedef struct wotan_ml_kmparams {
+    int64_t struct_size;
+    int64_t n_clusters;
+    int64_t max_iter;
+    double tol;
+    wotan_ml_kminit init;
+    int64_t n_init; /* ≤ 0 → 1 */
+    int64_t random_state; /* ≠ 0: reproducible runs from this seed; 0: global RNG */
+    const double *init_centers; /* optional k×p starting centres (sklearn init=array) */
+    int64_t init_centers_len;
+} wotan_ml_kmparams;
+
+/* Sets the options to their defaults (zero) and struct_size. */
+WOTAN_API void wotan_ml_kmparams_init(wotan_ml_kmparams *out);
+
+/* Options: zero the struct and set struct_size (or call wotan_ml_mlpparams_init); a zero field is the default. */
+typedef struct wotan_ml_mlpparams {
+    int64_t struct_size;
+    const int64_t *hidden_layers;
+    int64_t hidden_layers_len;
+    wotan_ml_activation activation;
+    wotan_ml_activation output_activation;
+    wotan_ml_mlptask task;
+    double learning_rate;
+    int64_t max_iter;
+    int64_t batch_size;
+    wotan_optimize_optimizertype optimizer_type; /* .Adam, anything else = plain SGD */
+    int32_t verbose; /* print the epoch loss every 100 iterations */
+    int32_t early_stopping;
+    double validation_fraction; /* ≤ 0: 0.1 */
+    int64_t n_iter_no_change; /* ≤ 0: 10 */
+    double tol; /* ≤ 0: 1e-4 */
+    int64_t random_state; /* seed of the validation split */
+} wotan_ml_mlpparams;
+
+/* Sets the options to their defaults (zero) and struct_size. */
+WOTAN_API void wotan_ml_mlpparams_init(wotan_ml_mlpparams *out);
+
+/* Options: zero the struct and set struct_size (or call wotan_ml_robustcovspec_init); a zero field is the default. */
+typedef struct wotan_ml_robustcovspec {
+    int64_t struct_size;
+    wotan_ml_covtype type;
+    int64_t maxlags; /* HAC lags L (< 0: ⌊4 (n/100)^(2/9)⌋, statsmodels' default rule) */
+    int32_t hac_correction; /* HAC: multiply by n/(n-k) (statsmodels use_correction, default off) */
+    const int64_t *groups; /* Cluster: group label of every observation */
+    int64_t groups_len;
+    int32_t cluster_no_correction; /* Cluster: skip G/(G-1)·(n-1)/(n-k) (statsmodels use_correction=False) */
+    int32_t use_t; /* t / F with finite df instead of normal (statsmodels use_t) */
+} wotan_ml_robustcovspec;
+
+/* Sets the options to their defaults (zero) and struct_size. */
+WOTAN_API void wotan_ml_robustcovspec_init(wotan_ml_robustcovspec *out);
+
+/* A handle: read it with the wotan_ml_mldataset_get_... functions, free it with wotan_ml_mldataset_free. */
+typedef struct wotan_ml_mldataset wotan_ml_mldataset;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_ml_mldataset_free(wotan_ml_mldataset *h);
+
+WOTAN_API const double *wotan_ml_mldataset_get_X(wotan_ml_mldataset *h, int64_t *out_rows, int64_t *out_cols);
+
+WOTAN_API const double *wotan_ml_mldataset_get_y(wotan_ml_mldataset *h, int64_t *out_len);
+
+/* The number of elements of feature_names. */
+WOTAN_API int64_t wotan_ml_mldataset_count_feature_names(wotan_ml_mldataset *h);
+
+/* Ordered list of feature column names (crucial for test alignment) */
+WOTAN_API int64_t wotan_ml_mldataset_get_feature_names(wotan_ml_mldataset *h, int64_t i, char *out_buf, int64_t buf_len);
+
+/* A handle: read it with the wotan_ml_decisiontree_get_... functions, free it with wotan_ml_decisiontree_free. */
+typedef struct wotan_ml_decisiontree wotan_ml_decisiontree;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_ml_decisiontree_free(wotan_ml_decisiontree *h);
+
+WOTAN_API int64_t wotan_ml_decisiontree_get_root_idx(wotan_ml_decisiontree *h);
+
+/* sorted class labels (classification trees only, else nil) */
+WOTAN_API const double *wotan_ml_decisiontree_get_classes(wotan_ml_decisiontree *h, int64_t *out_len);
+
+/* A handle: read it with the wotan_ml_olsresult_get_... functions, free it with wotan_ml_olsresult_free. */
+typedef struct wotan_ml_olsresult wotan_ml_olsresult;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_ml_olsresult_free(wotan_ml_olsresult *h);
+
+WOTAN_API const double *wotan_ml_olsresult_get_beta(wotan_ml_olsresult *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_ml_olsresult_get_vcov(wotan_ml_olsresult *h, int64_t *out_rows, int64_t *out_cols);
+
+WOTAN_API const double *wotan_ml_olsresult_get_stderr(wotan_ml_olsresult *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_ml_olsresult_get_tvalues(wotan_ml_olsresult *h, int64_t *out_len);
+
+/* two-sided, t(df_resid) */
+WOTAN_API const double *wotan_ml_olsresult_get_pvalues(wotan_ml_olsresult *h, int64_t *out_len);
+
+WOTAN_API double wotan_ml_olsresult_get_sigma2(wotan_ml_olsresult *h);
+
+WOTAN_API const double *wotan_ml_olsresult_get_residuals(wotan_ml_olsresult *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_ml_olsresult_get_fitted(wotan_ml_olsresult *h, int64_t *out_len);
+
+WOTAN_API double wotan_ml_olsresult_get_r2(wotan_ml_olsresult *h);
+
+WOTAN_API double wotan_ml_olsresult_get_r2_adj(wotan_ml_olsresult *h);
+
+WOTAN_API double wotan_ml_olsresult_get_fstat(wotan_ml_olsresult *h);
+
+/* P(F > fstat) */
+WOTAN_API double wotan_ml_olsresult_get_f_pvalue(wotan_ml_olsresult *h);
+
+WOTAN_API const double *wotan_ml_olsresult_get_ci_low(wotan_ml_olsresult *h, int64_t *out_len);
+
+/* 95% t-interval (z-interval for robust cov_type without use_t) */
+WOTAN_API const double *wotan_ml_olsresult_get_ci_high(wotan_ml_olsresult *h, int64_t *out_len);
+
+/* n - rank */
+WOTAN_API int64_t wotan_ml_olsresult_get_df_resid(wotan_ml_olsresult *h);
+
+WOTAN_API int64_t wotan_ml_olsresult_get_rank(wotan_ml_olsresult *h);
+
+/* .NonRobust unless ols_set_robust_cov was applied */
+WOTAN_API wotan_ml_covtype wotan_ml_olsresult_get_cov_type(wotan_ml_olsresult *h);
+
+/* A handle: read it with the wotan_ml_gmm_get_... functions, free it with wotan_ml_gmm_free. */
+typedef struct wotan_ml_gmm wotan_ml_gmm;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_ml_gmm_free(wotan_ml_gmm *h);
+
+WOTAN_API int64_t wotan_ml_gmm_get_n_components(wotan_ml_gmm *h);
+
+WOTAN_API int64_t wotan_ml_gmm_get_n_features(wotan_ml_gmm *h);
+
+WOTAN_API wotan_ml_gmm_covariance wotan_ml_gmm_get_covariance(wotan_ml_gmm *h);
+
+/* K mixing proportions */
+WOTAN_API const double *wotan_ml_gmm_get_weights(wotan_ml_gmm *h, int64_t *out_len);
+
+/* K x p */
+WOTAN_API const double *wotan_ml_gmm_get_means(wotan_ml_gmm *h, int64_t *out_rows, int64_t *out_cols);
+
+/* layout by covariance type (see Gmm_Covariance) */
+WOTAN_API const double *wotan_ml_gmm_get_covariances(wotan_ml_gmm *h, int64_t *out_len);
+
+/* Σ_i log p(x_i) at the final parameters */
+WOTAN_API double wotan_ml_gmm_get_log_likelihood(wotan_ml_gmm *h);
+
+/* the kept start's mean log-likelihood before its last M-step (scikit-learn's lower_bound_) */
+WOTAN_API double wotan_ml_gmm_get_lower_bound(wotan_ml_gmm *h);
+
+/* EM iterations of the kept start */
+WOTAN_API int64_t wotan_ml_gmm_get_n_iter(wotan_ml_gmm *h);
+
+/* whether the kept start met tol */
+WOTAN_API int32_t wotan_ml_gmm_get_converged(wotan_ml_gmm *h);
+
+/* most probable component of every training point */
+WOTAN_API const int64_t *wotan_ml_gmm_get_labels(wotan_ml_gmm *h, int64_t *out_len);
+
+/* Cholesky factors (Full, Tied) or standard deviations (Diag, Spherical) */
+WOTAN_API const double *wotan_ml_gmm_get_chol(wotan_ml_gmm *h, int64_t *out_len);
+
+/* A handle: read it with the wotan_ml_gradientboosting_get_... functions, free it with wotan_ml_gradientboosting_free. */
+typedef struct wotan_ml_gradientboosting wotan_ml_gradientboosting;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_ml_gradientboosting_free(wotan_ml_gradientboosting *h);
+
+/* stages fitted (< params.n_estimators after early stopping) */
+WOTAN_API int64_t wotan_ml_gradientboosting_get_n_estimators(wotan_ml_gradientboosting *h);
+
+WOTAN_API double wotan_ml_gradientboosting_get_learning_rate(wotan_ml_gradientboosting *h);
+
+/* F₀ (Squared_Error) */
+WOTAN_API double wotan_ml_gradientboosting_get_initial_pred(wotan_ml_gradientboosting *h);
+
+WOTAN_API int64_t wotan_ml_gradientboosting_get_max_depth(wotan_ml_gradientboosting *h);
+
+WOTAN_API int64_t wotan_ml_gradientboosting_get_min_samples(wotan_ml_gradientboosting *h);
+
+WOTAN_API wotan_ml_gbloss wotan_ml_gradientboosting_get_loss(wotan_ml_gradientboosting *h);
+
+/* sorted class labels (Log_Loss) */
+WOTAN_API const double *wotan_ml_gradientboosting_get_classes(wotan_ml_gradientboosting *h, int64_t *out_len);
+
+/* F₀ per raw-score column (Log_Loss) */
+WOTAN_API const double *wotan_ml_gradientboosting_get_init_raw(wotan_ml_gradientboosting *h, int64_t *out_len);
+
+/* raw-score columns: 1 (regression, binary) or n_classes (multiclass) */
+WOTAN_API int64_t wotan_ml_gradientboosting_get_trees_per_stage(wotan_ml_gradientboosting *h);
+
+/* A handle: read it with the wotan_ml_kmeans_get_... functions, free it with wotan_ml_kmeans_free. */
+typedef struct wotan_ml_kmeans wotan_ml_kmeans;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_ml_kmeans_free(wotan_ml_kmeans *h);
+
+WOTAN_API const double *wotan_ml_kmeans_get_centroids(wotan_ml_kmeans *h, int64_t *out_rows, int64_t *out_cols);
+
+WOTAN_API const int64_t *wotan_ml_kmeans_get_labels(wotan_ml_kmeans *h, int64_t *out_len);
+
+WOTAN_API double wotan_ml_kmeans_get_inertia(wotan_ml_kmeans *h);
+
+WOTAN_API int64_t wotan_ml_kmeans_get_n_iter(wotan_ml_kmeans *h);
+
+WOTAN_API int32_t wotan_ml_kmeans_get_converged(wotan_ml_kmeans *h);
+
+/* A handle: read it with the wotan_ml_knn_get_... functions, free it with wotan_ml_knn_free. */
+typedef struct wotan_ml_knn wotan_ml_knn;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_ml_knn_free(wotan_ml_knn *h);
+
+WOTAN_API const double *wotan_ml_knn_get_X_train(wotan_ml_knn *h, int64_t *out_rows, int64_t *out_cols);
+
+WOTAN_API const double *wotan_ml_knn_get_y_train(wotan_ml_knn *h, int64_t *out_len);
+
+/* sorted distinct labels (columns of knn_predict_proba) */
+WOTAN_API const double *wotan_ml_knn_get_classes(wotan_ml_knn *h, int64_t *out_len);
+
+WOTAN_API int64_t wotan_ml_knn_get_k(wotan_ml_knn *h);
+
+WOTAN_API wotan_ml_knnweights wotan_ml_knn_get_weights(wotan_ml_knn *h);
+
+/* A handle: read it with the wotan_ml_logisticregression_get_... functions, free it with wotan_ml_logisticregression_free. */
+typedef struct wotan_ml_logisticregression wotan_ml_logisticregression;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_ml_logisticregression_free(wotan_ml_logisticregression *h);
+
+/* Feature weights */
+WOTAN_API const double *wotan_ml_logisticregression_get_weights(wotan_ml_logisticregression *h, int64_t *out_len);
+
+/* Intercept */
+WOTAN_API double wotan_ml_logisticregression_get_bias(wotan_ml_logisticregression *h);
+
+WOTAN_API int64_t wotan_ml_logisticregression_get_n_iter(wotan_ml_logisticregression *h);
+
+WOTAN_API int32_t wotan_ml_logisticregression_get_converged(wotan_ml_logisticregression *h);
+
+/*
+ * ROC curve (sklearn roc_curve): false / true positive rates at every distinct
+ * score threshold, highest threshold first; the first point is (0, 0) with
+ * threshold +Inf (sklearn >= 1.3; 1.2 used max score + 1). drop_intermediate
+ * removes collinear points, as the sklearn default does.
+ * A handle: read it with the wotan_ml_roccurve_get_... functions, free it with wotan_ml_roccurve_free.
+ */
+typedef struct wotan_ml_roccurve wotan_ml_roccurve;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_ml_roccurve_free(wotan_ml_roccurve *h);
+
+WOTAN_API const double *wotan_ml_roccurve_get_fpr(wotan_ml_roccurve *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_ml_roccurve_get_tpr(wotan_ml_roccurve *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_ml_roccurve_get_thresholds(wotan_ml_roccurve *h, int64_t *out_len);
+
+/* A handle: read it with the wotan_ml_mlp_get_... functions, free it with wotan_ml_mlp_free. */
+typedef struct wotan_ml_mlp wotan_ml_mlp;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_ml_mlp_free(wotan_ml_mlp *h);
+
+/* The number of elements of biases. */
+WOTAN_API int64_t wotan_ml_mlp_count_biases(wotan_ml_mlp *h);
+
+WOTAN_API const double *wotan_ml_mlp_get_biases(wotan_ml_mlp *h, int64_t i, int64_t *out_len);
+
+WOTAN_API int64_t wotan_ml_mlp_get_n_layers(wotan_ml_mlp *h);
+
+/* epochs run */
+WOTAN_API int64_t wotan_ml_mlp_get_n_iter(wotan_ml_mlp *h);
+
+/* early stopping: validation score of the returned weights (else NaN) */
+WOTAN_API double wotan_ml_mlp_get_best_validation_score(wotan_ml_mlp *h);
+
+/* A handle: read it with the wotan_ml_ovrclassifier_get_... functions, free it with wotan_ml_ovrclassifier_free. */
+typedef struct wotan_ml_ovrclassifier wotan_ml_ovrclassifier;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_ml_ovrclassifier_free(wotan_ml_ovrclassifier *h);
+
+/* Unique class labels (e.g., 0.0, 1.0, 2.0) */
+WOTAN_API const double *wotan_ml_ovrclassifier_get_classes(wotan_ml_ovrclassifier *h, int64_t *out_len);
+
+/* A handle: read it with the wotan_ml_gaussiannb_get_... functions, free it with wotan_ml_gaussiannb_free. */
+typedef struct wotan_ml_gaussiannb wotan_ml_gaussiannb;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_ml_gaussiannb_free(wotan_ml_gaussiannb *h);
+
+/* Unique class labels [n_classes] */
+WOTAN_API const double *wotan_ml_gaussiannb_get_classes(wotan_ml_gaussiannb *h, int64_t *out_len);
+
+/* Means [n_classes, n_features] */
+WOTAN_API const double *wotan_ml_gaussiannb_get_theta(wotan_ml_gaussiannb *h, int64_t *out_rows, int64_t *out_cols);
+
+/* 1 / (2 * variance) [n_classes, n_features] */
+WOTAN_API const double *wotan_ml_gaussiannb_get_inv_sigma(wotan_ml_gaussiannb *h, int64_t *out_rows, int64_t *out_cols);
+
+/* log(prior) - 0.5 * sum(log(2*pi*var)) [n_classes] */
+WOTAN_API const double *wotan_ml_gaussiannb_get_joint_bias(wotan_ml_gaussiannb *h, int64_t *out_len);
+
+/* A handle: read it with the wotan_ml_pcregression_get_... functions, free it with wotan_ml_pcregression_free. */
+typedef struct wotan_ml_pcregression wotan_ml_pcregression;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_ml_pcregression_free(wotan_ml_pcregression *h);
+
+/* [n_components, n_features] (Top K eigenvectors) */
+WOTAN_API const double *wotan_ml_pcregression_get_components(wotan_ml_pcregression *h, int64_t *out_rows, int64_t *out_cols);
+
+/* [n_features] (Training feature means for centering) */
+WOTAN_API const double *wotan_ml_pcregression_get_means(wotan_ml_pcregression *h, int64_t *out_len);
+
+/* [n_components] (OLS coefficients on components) */
+WOTAN_API const double *wotan_ml_pcregression_get_betas(wotan_ml_pcregression *h, int64_t *out_len);
+
+/* Intercept (mean of y) */
+WOTAN_API double wotan_ml_pcregression_get_bias(wotan_ml_pcregression *h);
+
+WOTAN_API int64_t wotan_ml_pcregression_get_n_components(wotan_ml_pcregression *h);
+
+/* A handle: read it with the wotan_ml_pipeline_get_... functions, free it with wotan_ml_pipeline_free. */
+typedef struct wotan_ml_pipeline wotan_ml_pipeline;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_ml_pipeline_free(wotan_ml_pipeline *h);
+
+WOTAN_API int32_t wotan_ml_pipeline_get_is_fitted(wotan_ml_pipeline *h);
+
+WOTAN_API const int64_t *wotan_ml_pipeline_get_loaded_hidden_layers(wotan_ml_pipeline *h, int64_t *out_len);
+
+/* A handle: read it with the wotan_ml_onehotencoder_get_... functions, free it with wotan_ml_onehotencoder_free. */
+typedef struct wotan_ml_onehotencoder wotan_ml_onehotencoder;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_ml_onehotencoder_free(wotan_ml_onehotencoder *h);
+
+/* The number of elements of categories. */
+WOTAN_API int64_t wotan_ml_onehotencoder_count_categories(wotan_ml_onehotencoder *h);
+
+/* Sorted unique categories learned during fit */
+WOTAN_API int64_t wotan_ml_onehotencoder_get_categories(wotan_ml_onehotencoder *h, int64_t i, char *out_buf, int64_t buf_len);
+
+/* Drop first category to avoid multicollinearity */
+WOTAN_API int32_t wotan_ml_onehotencoder_get_drop_first(wotan_ml_onehotencoder *h);
+
+/* A handle: read it with the wotan_ml_labelencoder_get_... functions, free it with wotan_ml_labelencoder_free. */
+typedef struct wotan_ml_labelencoder wotan_ml_labelencoder;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_ml_labelencoder_free(wotan_ml_labelencoder *h);
+
+/* The number of elements of classes. */
+WOTAN_API int64_t wotan_ml_labelencoder_count_classes(wotan_ml_labelencoder *h);
+
+WOTAN_API int64_t wotan_ml_labelencoder_get_classes(wotan_ml_labelencoder *h, int64_t i, char *out_buf, int64_t buf_len);
+
+/* A handle: read it with the wotan_ml_randomforest_get_... functions, free it with wotan_ml_randomforest_free. */
+typedef struct wotan_ml_randomforest wotan_ml_randomforest;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_ml_randomforest_free(wotan_ml_randomforest *h);
+
+WOTAN_API int64_t wotan_ml_randomforest_get_n_trees(wotan_ml_randomforest *h);
+
+WOTAN_API int64_t wotan_ml_randomforest_get_max_features(wotan_ml_randomforest *h);
+
+WOTAN_API int32_t wotan_ml_randomforest_get_bootstrap(wotan_ml_randomforest *h);
+
+WOTAN_API double wotan_ml_randomforest_get_oob_score(wotan_ml_randomforest *h);
+
+/* sorted class labels (classification forests only, else nil) */
+WOTAN_API const double *wotan_ml_randomforest_get_classes(wotan_ml_randomforest *h, int64_t *out_len);
+
+/* A handle: read it with the wotan_ml_standardscaler_get_... functions, free it with wotan_ml_standardscaler_free. */
+typedef struct wotan_ml_standardscaler wotan_ml_standardscaler;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_ml_standardscaler_free(wotan_ml_standardscaler *h);
+
+WOTAN_API const double *wotan_ml_standardscaler_get_mean(wotan_ml_standardscaler *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_ml_standardscaler_get_std(wotan_ml_standardscaler *h, int64_t *out_len);
+
+/* ✅ Precomputed 1.0 / std to avoid division in hot loops */
+WOTAN_API const double *wotan_ml_standardscaler_get_inv_std(wotan_ml_standardscaler *h, int64_t *out_len);
+
+WOTAN_API int64_t wotan_ml_standardscaler_get_n_features(wotan_ml_standardscaler *h);
+
+/* A handle: read it with the wotan_ml_minmaxscaler_get_... functions, free it with wotan_ml_minmaxscaler_free. */
+typedef struct wotan_ml_minmaxscaler wotan_ml_minmaxscaler;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_ml_minmaxscaler_free(wotan_ml_minmaxscaler *h);
+
+WOTAN_API const double *wotan_ml_minmaxscaler_get_data_min(wotan_ml_minmaxscaler *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_ml_minmaxscaler_get_data_max(wotan_ml_minmaxscaler *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_ml_minmaxscaler_get_scale(wotan_ml_minmaxscaler *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_ml_minmaxscaler_get_min_val(wotan_ml_minmaxscaler *h, int64_t *out_len);
+
+WOTAN_API int64_t wotan_ml_minmaxscaler_get_n_features(wotan_ml_minmaxscaler *h);
+
+/* A handle: read it with the wotan_ml_robustscaler_get_... functions, free it with wotan_ml_robustscaler_free. */
+typedef struct wotan_ml_robustscaler wotan_ml_robustscaler;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_ml_robustscaler_free(wotan_ml_robustscaler *h);
+
+/* per-feature median */
+WOTAN_API const double *wotan_ml_robustscaler_get_center(wotan_ml_robustscaler *h, int64_t *out_len);
+
+/* per-feature q_hi - q_lo (1 where that is 0) */
+WOTAN_API const double *wotan_ml_robustscaler_get_scale(wotan_ml_robustscaler *h, int64_t *out_len);
+
+WOTAN_API int64_t wotan_ml_robustscaler_get_n_features(wotan_ml_robustscaler *h);
+
+/* A handle: read it with the wotan_ml_linearsvm_get_... functions, free it with wotan_ml_linearsvm_free. */
+typedef struct wotan_ml_linearsvm wotan_ml_linearsvm;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_ml_linearsvm_free(wotan_ml_linearsvm *h);
+
+WOTAN_API const double *wotan_ml_linearsvm_get_weights(wotan_ml_linearsvm *h, int64_t *out_len);
+
+WOTAN_API double wotan_ml_linearsvm_get_bias(wotan_ml_linearsvm *h);
+
+WOTAN_API const int64_t *wotan_ml_linearsvm_get_support_vectors(wotan_ml_linearsvm *h, int64_t *out_len);
+
+WOTAN_API int64_t wotan_ml_linearsvm_get_n_iter(wotan_ml_linearsvm *h);
+
+WOTAN_API int32_t wotan_ml_linearsvm_get_converged(wotan_ml_linearsvm *h);
+
+/* A handle: read it with the wotan_ml_kernelsvm_get_... functions, free it with wotan_ml_kernelsvm_free. */
+typedef struct wotan_ml_kernelsvm wotan_ml_kernelsvm;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_ml_kernelsvm_free(wotan_ml_kernelsvm *h);
+
+WOTAN_API const int64_t *wotan_ml_kernelsvm_get_support_vectors(wotan_ml_kernelsvm *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_ml_kernelsvm_get_sv_data(wotan_ml_kernelsvm *h, int64_t *out_rows, int64_t *out_cols);
+
+WOTAN_API const double *wotan_ml_kernelsvm_get_alpha(wotan_ml_kernelsvm *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_ml_kernelsvm_get_sv_labels(wotan_ml_kernelsvm *h, int64_t *out_len);
+
+WOTAN_API double wotan_ml_kernelsvm_get_bias(wotan_ml_kernelsvm *h);
+
+WOTAN_API wotan_ml_svmkerneltype wotan_ml_kernelsvm_get_kernel_type(wotan_ml_kernelsvm *h);
+
+WOTAN_API double wotan_ml_kernelsvm_get_gamma(wotan_ml_kernelsvm *h);
+
+WOTAN_API int64_t wotan_ml_kernelsvm_get_degree(wotan_ml_kernelsvm *h);
+
+WOTAN_API double wotan_ml_kernelsvm_get_coef0(wotan_ml_kernelsvm *h);
+
+WOTAN_API double wotan_ml_kernelsvm_get_C(wotan_ml_kernelsvm *h);
+
+/* A handle: read it with the wotan_ml_supportvectorregression_get_... functions, free it with wotan_ml_supportvectorregression_free. */
+typedef struct wotan_ml_supportvectorregression wotan_ml_supportvectorregression;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_ml_supportvectorregression_free(wotan_ml_supportvectorregression *h);
+
+WOTAN_API const int64_t *wotan_ml_supportvectorregression_get_support_vectors(wotan_ml_supportvectorregression *h, int64_t *out_len);
+
+/* ✅ NEW */
+WOTAN_API const double *wotan_ml_supportvectorregression_get_sv_data(
+    wotan_ml_supportvectorregression *h,
+    int64_t *out_rows,
+    int64_t *out_cols);
+
+WOTAN_API const double *wotan_ml_supportvectorregression_get_alpha_diff(wotan_ml_supportvectorregression *h, int64_t *out_len);
+
+WOTAN_API double wotan_ml_supportvectorregression_get_bias(wotan_ml_supportvectorregression *h);
+
+WOTAN_API wotan_ml_svmkerneltype wotan_ml_supportvectorregression_get_kernel_type(wotan_ml_supportvectorregression *h);
+
+WOTAN_API double wotan_ml_supportvectorregression_get_gamma(wotan_ml_supportvectorregression *h);
+
+WOTAN_API int64_t wotan_ml_supportvectorregression_get_degree(wotan_ml_supportvectorregression *h);
+
+WOTAN_API double wotan_ml_supportvectorregression_get_coef0(wotan_ml_supportvectorregression *h);
+
+WOTAN_API double wotan_ml_supportvectorregression_get_C(wotan_ml_supportvectorregression *h);
+
+WOTAN_API double wotan_ml_supportvectorregression_get_epsilon(wotan_ml_supportvectorregression *h);
+
+WOTAN_API int32_t wotan_ml_supportvectorregression_get_converged(wotan_ml_supportvectorregression *h);
+
+WOTAN_API int64_t wotan_ml_supportvectorregression_get_n_iter(wotan_ml_supportvectorregression *h);
+
+/* Wraps ml.prepare_dataset. */
+WOTAN_API wotan_status wotan_ml_prepare_dataset(
+    wotan_core_dataframe *df,
+    const char *target_col,
+    wotan_ml_mldataset **out_result0,
+    int32_t *out_result1);
+
+/* Wraps ml.transform_dataset. Defaults in Odin: target_col = NULL. */
+WOTAN_API wotan_status wotan_ml_transform_dataset(
+    wotan_core_dataframe *df,
+    wotan_ml_mldataset *dataset,
+    const char *target_col,
+    wotan_matrix_f64 **out_result0,
+    wotan_array_f64 **out_result1,
+    int32_t *out_result2);
+
+/*
+ * ============================================================================
+ * Split data into train/val indices given fold assignments
+ * ============================================================================
+ *
+ * Wraps ml.cv_split.
+ */
+WOTAN_API wotan_status wotan_ml_cv_split(
+    const int64_t *folds,
+    int64_t folds_len,
+    int64_t val_fold,
+    wotan_array_i64 **out_train_idx,
+    wotan_array_i64 **out_val_idx);
+
+/*
+ * ============================================================================
+ * Extract submatrix X[train_idx, :] and subvector y[train_idx]
+ * ============================================================================
+ *
+ * Wraps ml.cv_subset. X: X_rows x X_cols values, row-major.
+ */
+WOTAN_API wotan_status wotan_ml_cv_subset(
+    const double *X,
+    int64_t X_rows,
+    int64_t X_cols,
+    const double *y,
+    int64_t y_len,
+    const int64_t *idx,
+    int64_t idx_len,
+    wotan_matrix_f64 **out_X_sub,
+    wotan_array_f64 **out_y_sub);
+
+/*
+ * Boundaries of k contiguous blocks of n samples, as numpy.array_split / KFold: block b
+ * is [starts[b], starts[b + 1]), the first n % k blocks one sample longer (k + 1 entries)
+ *
+ * Wraps ml.cv_block_starts.
+ */
+WOTAN_API wotan_status wotan_ml_cv_block_starts(int64_t n, int64_t k, wotan_array_i64 **out_result);
+
+/*
+ * Number of k-element subsets of n elements
+ *
+ * Wraps ml.binomial.
+ */
+WOTAN_API wotan_status wotan_ml_binomial(int64_t n, int64_t k, int64_t *out_result);
+
+/*
+ * CPCV backtest paths: every group is a test group in C(N-1, k-1) of the C(N, k) splits;
+ * path p takes, for each group g, the p-th of those splits (in split order). Returns
+ * paths[p * N + g] = the split whose out-of-sample values form group g of path p, and the
+ * number of paths, C(N-1, k-1) (López de Prado 2018, ch. 12.4).
+ *
+ * Wraps ml.cv_cpcv_paths.
+ */
+WOTAN_API wotan_status wotan_ml_cv_cpcv_paths(
+    int64_t n_groups,
+    int64_t n_test_groups,
+    wotan_array_i64 **out_paths,
+    int64_t *out_n_paths);
+
+/*
+ * One CPCV backtest path: split_values[s] holds split s's out-of-sample values at its test
+ * indices (length n_samples, other entries ignored); the path takes group g from split
+ * paths[path * N + g]
+ *
+ * Wraps ml.cv_cpcv_path.
+ */
+WOTAN_API wotan_status wotan_ml_cv_cpcv_path(
+    const double * const *split_values,
+    const int64_t *split_values_lens,
+    int64_t split_values_count,
+    const int64_t *paths,
+    int64_t paths_len,
+    int64_t n_groups,
+    int64_t path,
+    wotan_array_f64 **out_result);
+
+/* Wraps ml.dt_fit. X: X_rows x X_cols values, row-major. */
+WOTAN_API wotan_status wotan_ml_dt_fit(
+    const double *X,
+    int64_t X_rows,
+    int64_t X_cols,
+    const double *y,
+    int64_t y_len,
+    int64_t params_max_depth,
+    int64_t params_min_samples,
+    int64_t params_max_features,
+    wotan_ml_treecriterion params_criterion,
+    wotan_ml_classweight params_class_weight,
+    const double *sample_weight,
+    int64_t sample_weight_len,
+    wotan_ml_decisiontree **out_result);
+
+/* Wraps ml.dt_predict. X: X_rows x X_cols values, row-major. */
+WOTAN_API wotan_status wotan_ml_dt_predict(
+    wotan_ml_decisiontree *tree,
+    const double *X,
+    int64_t X_rows,
+    int64_t X_cols,
+    wotan_array_f64 **out_result);
+
+/*
+ * Class probabilities (n × n_classes, columns in tree.classes order): the class
+ * fractions of the training samples in the leaf, as sklearn predict_proba.
+ *
+ * Wraps ml.dt_predict_proba. X: X_rows x X_cols values, row-major.
+ */
+WOTAN_API wotan_status wotan_ml_dt_predict_proba(
+    wotan_ml_decisiontree *tree,
+    const double *X,
+    int64_t X_rows,
+    int64_t X_cols,
+    wotan_matrix_f64 **out_result);
+
+/* Wraps ml.dt_predict_single. X: X_rows x X_cols values, row-major. */
+WOTAN_API wotan_status wotan_ml_dt_predict_single(
+    wotan_ml_decisiontree *tree,
+    const double *X,
+    int64_t X_rows,
+    int64_t X_cols,
+    int64_t sample_idx,
+    double *out_result);
+
+/*
+ * Add batch prediction function
+ *
+ * Wraps ml.dt_predict_batch. X: X_rows x X_cols values, row-major.
+ */
+WOTAN_API wotan_status wotan_ml_dt_predict_batch(
+    wotan_ml_decisiontree *tree,
+    const double *X,
+    int64_t X_rows,
+    int64_t X_cols,
+    wotan_array_f64 **out_result);
+
+/*
+ * Two-sided tail probability P(|T| > |t|) for T ~ t(df)
+ *
+ * Wraps ml.student_t_sf2.
+ */
+WOTAN_API wotan_status wotan_ml_student_t_sf2(double t, double df, double *out_result);
+
+/*
+ * CDF of t(df)
+ *
+ * Wraps ml.student_t_cdf.
+ */
+WOTAN_API wotan_status wotan_ml_student_t_cdf(double t, double df, double *out_result);
+
+/*
+ * Quantile of t(df)
+ *
+ * Wraps ml.student_t_ppf.
+ */
+WOTAN_API wotan_status wotan_ml_student_t_ppf(double p, double df, double *out_result);
+
+/*
+ * F distribution survival function P(F > x), F ~ F(d1, d2)
+ *
+ * Wraps ml.f_dist_sf.
+ */
+WOTAN_API wotan_status wotan_ml_f_dist_sf(double x, double d1, double d2, double *out_result);
+
+/*
+ * ============================================================================
+ * Generalized Least Squares (GLS)
+ * Solves: min (y - Xβ)ᵀ Ω⁻¹ (y - Xβ), where Ω (n×n) is known SPD
+ * ============================================================================
+ *
+ * Wraps ml.gls_fit. Defaults in Odin: method = WOTAN_ML_OLSMETHOD_CHOLESKY. X: X_rows x X_cols values, row-major; Omega: Omega_rows x Omega_cols values, row-major.
+ */
+WOTAN_API wotan_status wotan_ml_gls_fit(
+    const double *X,
+    int64_t X_rows,
+    int64_t X_cols,
+    const double *y,
+    int64_t y_len,
+    const double *Omega,
+    int64_t Omega_rows,
+    int64_t Omega_cols,
+    wotan_ml_olsmethod method,
+    wotan_ml_olsresult **out_result);
+
+/*
+ * ============================================================================
+ * GLS with Kronecker-structured Omega: Omega = A ⊗ B
+ * ============================================================================
+ *
+ * Wraps ml.gls_fit_kron. Defaults in Odin: method = WOTAN_ML_OLSMETHOD_CHOLESKY. X: X_rows x X_cols values, row-major; Omega_A: Omega_A_rows x Omega_A_cols values, row-major; Omega_B: Omega_B_rows x Omega_B_cols values, row-major.
+ */
+WOTAN_API wotan_status wotan_ml_gls_fit_kron(
+    const double *X,
+    int64_t X_rows,
+    int64_t X_cols,
+    const double *y,
+    int64_t y_len,
+    const double *Omega_A,
+    int64_t Omega_A_rows,
+    int64_t Omega_A_cols,
+    const double *Omega_B,
+    int64_t Omega_B_rows,
+    int64_t Omega_B_cols,
+    wotan_ml_olsmethod method,
+    wotan_ml_olsresult **out_result);
+
+/*
+ * the number of covariance values for K components of dimension p
+ *
+ * Wraps ml.gmm_covariance_len.
+ */
+WOTAN_API wotan_status wotan_ml_gmm_covariance_len(wotan_ml_gmm_covariance c, int64_t k, int64_t p, int64_t *out_result);
+
+/*
+ * The number of free parameters: K - 1 weights, K p means and the
+ * covariances (K p(p+1)/2, p(p+1)/2, K p or K)
+ *
+ * Wraps ml.gmm_n_parameters.
+ */
+WOTAN_API wotan_status wotan_ml_gmm_n_parameters(wotan_ml_gmm *g, int64_t *out_result);
+
+/*
+ * Fits a K-component Gaussian mixture to the rows of X by EM, as
+ * scikit-learn's GaussianMixture: from the init's responsibilities (or
+ * the given starting parameters) it alternates E-steps (responsibilities
+ * r_ik ∝ w_k N(x_i | μ_k, Σ_k)) and M-steps (weighted means and
+ * covariances, reg_covar added to their diagonals) until the mean
+ * log-likelihood per point changes by less than tol. Covariances are
+ * accumulated about the new means. With n_init > 1 the start with the
+ * highest bound is kept; starts whose covariances stop being positive
+ * definite are skipped. ok = false (nothing allocated) for invalid
+ * parameters or when every start failed.
+ *
+ * Wraps ml.gmm_fit. X: X_rows x X_cols values, row-major; params NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_ml_gmm_fit(
+    const double *X,
+    int64_t X_rows,
+    int64_t X_cols,
+    const wotan_ml_gmm_params *params,
+    wotan_ml_gmm **out_g);
+
+/*
+ * log p(x_i) for every row of X
+ *
+ * Wraps ml.gmm_score_samples. X: X_rows x X_cols values, row-major.
+ */
+WOTAN_API wotan_status wotan_ml_gmm_score_samples(
+    wotan_ml_gmm *g,
+    const double *X,
+    int64_t X_rows,
+    int64_t X_cols,
+    wotan_array_f64 **out_result);
+
+/*
+ * the mean log-likelihood per row of X (scikit-learn's score)
+ *
+ * Wraps ml.gmm_score. X: X_rows x X_cols values, row-major.
+ */
+WOTAN_API wotan_status wotan_ml_gmm_score(
+    wotan_ml_gmm *g,
+    const double *X,
+    int64_t X_rows,
+    int64_t X_cols,
+    double *out_result);
+
+/*
+ * the responsibilities P(component k | x_i): an X.rows x K matrix
+ *
+ * Wraps ml.gmm_predict_proba. X: X_rows x X_cols values, row-major.
+ */
+WOTAN_API wotan_status wotan_ml_gmm_predict_proba(
+    wotan_ml_gmm *g,
+    const double *X,
+    int64_t X_rows,
+    int64_t X_cols,
+    wotan_matrix_f64 **out_result);
+
+/*
+ * the most probable component of every row of X
+ *
+ * Wraps ml.gmm_predict. X: X_rows x X_cols values, row-major.
+ */
+WOTAN_API wotan_status wotan_ml_gmm_predict(
+    wotan_ml_gmm *g,
+    const double *X,
+    int64_t X_rows,
+    int64_t X_cols,
+    wotan_array_i64 **out_result);
+
+/*
+ * -2 log L + (number of parameters) log n: lower is better (scikit-learn's
+ * sign; mclust reports the negative)
+ *
+ * Wraps ml.gmm_bic. X: X_rows x X_cols values, row-major.
+ */
+WOTAN_API wotan_status wotan_ml_gmm_bic(
+    wotan_ml_gmm *g,
+    const double *X,
+    int64_t X_rows,
+    int64_t X_cols,
+    double *out_result);
+
+/*
+ * -2 log L + 2 (number of parameters)
+ *
+ * Wraps ml.gmm_aic. X: X_rows x X_cols values, row-major.
+ */
+WOTAN_API wotan_status wotan_ml_gmm_aic(
+    wotan_ml_gmm *g,
+    const double *X,
+    int64_t X_rows,
+    int64_t X_cols,
+    double *out_result);
+
+/*
+ * n draws from the fitted mixture (rows of samples) and the component of
+ * each, from context.random_generator
+ *
+ * Wraps ml.gmm_sample.
+ */
+WOTAN_API wotan_status wotan_ml_gmm_sample(
+    wotan_ml_gmm *g,
+    int64_t n,
+    wotan_matrix_f64 **out_samples,
+    wotan_array_i64 **out_labels);
+
+/*
+ * Least-squares gradient boosting (sklearn GradientBoostingRegressor,
+ * loss="squared_error"): F₀ = mean(y), each tree fits the residuals y - F and
+ * F += learning_rate · tree. subsample < 1 fits each tree on
+ * int(subsample · n) rows drawn without replacement (stochastic GB).
+ * sample_weight (optional, sklearn sample_weight): F₀ / class priors are
+ * weighted, every tree is fitted with the weights, and the log-loss Newton
+ * leaf values use weighted sums.
+ *
+ * Wraps ml.gb_fit. X: X_rows x X_cols values, row-major.
+ */
+WOTAN_API wotan_status wotan_ml_gb_fit(
+    const double *X,
+    int64_t X_rows,
+    int64_t X_cols,
+    const double *y,
+    int64_t y_len,
+    int64_t params_n_estimators,
+    double params_learning_rate,
+    int64_t params_max_depth,
+    int64_t params_min_samples,
+    double params_subsample,
+    wotan_ml_gbloss params_loss,
+    int64_t params_n_iter_no_change,
+    double params_validation_fraction,
+    double params_tol,
+    int64_t params_random_state,
+    const double *sample_weight,
+    int64_t sample_weight_len,
+    wotan_ml_gradientboosting **out_result);
+
+/* Wraps ml.gb_predict. X: X_rows x X_cols values, row-major. */
+WOTAN_API wotan_status wotan_ml_gb_predict(
+    wotan_ml_gradientboosting *model,
+    const double *X,
+    int64_t X_rows,
+    int64_t X_cols,
+    wotan_array_f64 **out_result);
+
+/*
+ * Raw scores F(x) (n × trees_per_stage) of a Log_Loss model: log-odds of the
+ * second class (binary) or one score per class (multiclass, softmax link)
+ *
+ * Wraps ml.gb_decision_function. X: X_rows x X_cols values, row-major.
+ */
+WOTAN_API wotan_status wotan_ml_gb_decision_function(
+    wotan_ml_gradientboosting *model,
+    const double *X,
+    int64_t X_rows,
+    int64_t X_cols,
+    wotan_matrix_f64 **out_result);
+
+/*
+ * Class probabilities (n × n_classes, model.classes order), as sklearn predict_proba
+ *
+ * Wraps ml.gb_predict_proba. X: X_rows x X_cols values, row-major.
+ */
+WOTAN_API wotan_status wotan_ml_gb_predict_proba(
+    wotan_ml_gradientboosting *model,
+    const double *X,
+    int64_t X_rows,
+    int64_t X_cols,
+    wotan_matrix_f64 **out_result);
+
+/* Wraps ml.km_fit. X: X_rows x X_cols values, row-major; params NULL = defaults. */
+WOTAN_API wotan_status wotan_ml_km_fit(
+    const double *X,
+    int64_t X_rows,
+    int64_t X_cols,
+    const wotan_ml_kmparams *params,
+    wotan_ml_kmeans **out_result);
+
+/* Wraps ml.km_predict. X: X_rows x X_cols values, row-major. */
+WOTAN_API wotan_status wotan_ml_km_predict(
+    wotan_ml_kmeans *model,
+    const double *X,
+    int64_t X_rows,
+    int64_t X_cols,
+    wotan_array_i64 **out_result);
+
+/*
+ * Fit: KNN just stores a copy of the training data
+ *
+ * Wraps ml.knn_fit. X: X_rows x X_cols values, row-major.
+ */
+WOTAN_API wotan_status wotan_ml_knn_fit(
+    const double *X,
+    int64_t X_rows,
+    int64_t X_cols,
+    const double *y,
+    int64_t y_len,
+    int64_t params_k,
+    wotan_ml_knnweights params_weights,
+    wotan_ml_knn **out_result);
+
+/*
+ * Predict: Finds the K nearest neighbors and does a majority vote
+ *
+ * Wraps ml.knn_predict. X: X_rows x X_cols values, row-major.
+ */
+WOTAN_API wotan_status wotan_ml_knn_predict(
+    wotan_ml_knn *model,
+    const double *X,
+    int64_t X_rows,
+    int64_t X_cols,
+    wotan_array_f64 **out_result);
+
+/*
+ * Class probabilities (n × n_classes, model.classes order), as sklearn
+ * KNeighborsClassifier.predict_proba: the (uniform or 1/distance) vote weights
+ * of the k nearest neighbours per class, normalised to sum 1; neighbours at
+ * distance 0 take all the weight. knn_predict = class with the largest entry.
+ *
+ * Wraps ml.knn_predict_proba. X: X_rows x X_cols values, row-major.
+ */
+WOTAN_API wotan_status wotan_ml_knn_predict_proba(
+    wotan_ml_knn *model,
+    const double *X,
+    int64_t X_rows,
+    int64_t X_cols,
+    wotan_matrix_f64 **out_result);
+
+/*
+ * ============================================================================
+ * Soft-thresholding operator for Lasso
+ * S(z, γ) = sign(z) * max(|z| - γ, 0)
+ * ============================================================================
+ *
+ * Wraps ml.soft_threshold.
+ */
+WOTAN_API wotan_status wotan_ml_soft_threshold(double z, double gamma, double *out_result);
+
+/*
+ * ============================================================================
+ * Lasso Regression (L1 Regularization) via Coordinate Descent
+ * Solves: min ½||y - Xβ||² + λ Σ_j m_j |β_j|, m_j = 0 for a constant (intercept)
+ * column of X and 1 otherwise. Equivalent to sklearn Lasso(alpha=λ/n,
+ * fit_intercept=True) when X = [1, features].
+ * df = number of non-zero coefficients (Zou, Hastie & Tibshirani 2007); there
+ * is no valid closed-form covariance, so stderr / t / p / CI are NaN.
+ * ============================================================================
+ *
+ * Wraps ml.lasso_fit. Defaults in Odin: max_iter = 1000, tol = 1e-4. X: X_rows x X_cols values, row-major.
+ */
+WOTAN_API wotan_status wotan_ml_lasso_fit(
+    const double *X,
+    int64_t X_rows,
+    int64_t X_cols,
+    const double *y,
+    int64_t y_len,
+    double lambda,
+    int64_t max_iter,
+    double tol,
+    wotan_ml_olsresult **out_result);
+
+/*
+ * ============================================================================
+ * Elastic Net via Coordinate Descent
+ * Solves: min ½||y - Xβ||² + λ Σ_j m_j (ρ |β_j| + (1-ρ)/2 β_j²), m_j = 0 for a
+ * constant (intercept) column of X. Equivalent to sklearn ElasticNet(alpha=λ/n,
+ * l1_ratio=ρ, fit_intercept=True) when X = [1, features]; ρ = 1 is lasso_fit.
+ * Update: β_j = S(x_jᵀ r_j, λρ m_j) / (||x_j||² + λ(1-ρ) m_j).
+ * df: number of non-zero coefficients for ρ = 1; otherwise
+ * tr[(X_AᵀX_A + λ(1-ρ)M)⁻¹ X_AᵀX_A] over the active set A (Zou & Hastie 2005).
+ * ============================================================================
+ *
+ * Wraps ml.elastic_net_fit. Defaults in Odin: max_iter = 1000, tol = 1e-4. X: X_rows x X_cols values, row-major.
+ */
+WOTAN_API wotan_status wotan_ml_elastic_net_fit(
+    const double *X,
+    int64_t X_rows,
+    int64_t X_cols,
+    const double *y,
+    int64_t y_len,
+    double lambda,
+    double l1_ratio,
+    int64_t max_iter,
+    double tol,
+    wotan_ml_olsresult **out_result);
+
+/* Wraps ml.logistic_fit. X: X_rows x X_cols values, row-major. */
+WOTAN_API wotan_status wotan_ml_logistic_fit(
+    const double *X,
+    int64_t X_rows,
+    int64_t X_cols,
+    const double *y,
+    int64_t y_len,
+    double params_C,
+    int64_t params_max_iter,
+    double params_tol,
+    double params_learning_rate,
+    int32_t params_fit_intercept,
+    wotan_optimize_optimizertype params_optimizer_type,
+    wotan_ml_classweight params_class_weight,
+    const double *sample_weight,
+    int64_t sample_weight_len,
+    wotan_ml_logisticregression **out_result);
+
+/* Wraps ml.logistic_predict_proba. X: X_rows x X_cols values, row-major. */
+WOTAN_API wotan_status wotan_ml_logistic_predict_proba(
+    wotan_ml_logisticregression *model,
+    const double *X,
+    int64_t X_rows,
+    int64_t X_cols,
+    wotan_array_f64 **out_result);
+
+/* Wraps ml.logistic_predict. X: X_rows x X_cols values, row-major. */
+WOTAN_API wotan_status wotan_ml_logistic_predict(
+    wotan_ml_logisticregression *model,
+    const double *X,
+    int64_t X_rows,
+    int64_t X_cols,
+    wotan_array_f64 **out_result);
+
+/*
+ * Mean Squared Error
+ *
+ * Wraps ml.metrics_mse.
+ */
+WOTAN_API wotan_status wotan_ml_metrics_mse(
+    const double *y_true,
+    int64_t y_true_len,
+    const double *y_pred,
+    int64_t y_pred_len,
+    double *out_result);
+
+/*
+ * Mean Absolute Error
+ *
+ * Wraps ml.metrics_mae.
+ */
+WOTAN_API wotan_status wotan_ml_metrics_mae(
+    const double *y_true,
+    int64_t y_true_len,
+    const double *y_pred,
+    int64_t y_pred_len,
+    double *out_result);
+
+/*
+ * R-squared (Coefficient of Determination)
+ *
+ * Wraps ml.metrics_r2.
+ */
+WOTAN_API wotan_status wotan_ml_metrics_r2(
+    const double *y_true,
+    int64_t y_true_len,
+    const double *y_pred,
+    int64_t y_pred_len,
+    double *out_result);
+
+/*
+ * Accuracy
+ * Fraction of correct predictions; with sample_weight the weighted fraction (sklearn
+ * accuracy_score(sample_weight=))
+ *
+ * Wraps ml.metrics_accuracy.
+ */
+WOTAN_API wotan_status wotan_ml_metrics_accuracy(
+    const double *y_true,
+    int64_t y_true_len,
+    const double *y_pred,
+    int64_t y_pred_len,
+    const double *sample_weight,
+    int64_t sample_weight_len,
+    double *out_result);
+
+/*
+ * Confusion Matrix
+ * Returns a flat slice of size n_classes * n_classes (row-major: true_class, pred_class)
+ *
+ * Wraps ml.metrics_confusion_matrix.
+ */
+WOTAN_API wotan_status wotan_ml_metrics_confusion_matrix(
+    const double *y_true,
+    int64_t y_true_len,
+    const double *y_pred,
+    int64_t y_pred_len,
+    const double *classes,
+    int64_t classes_len,
+    wotan_array_i64 **out_result);
+
+/*
+ * Root Mean Squared Error
+ *
+ * Wraps ml.metrics_rmse.
+ */
+WOTAN_API wotan_status wotan_ml_metrics_rmse(
+    const double *y_true,
+    int64_t y_true_len,
+    const double *y_pred,
+    int64_t y_pred_len,
+    double *out_result);
+
+/*
+ * Mean Absolute Percentage Error as a fraction (sklearn: |y - ŷ| / max(|y|, eps),
+ * so y = 0 gives a huge but finite term)
+ *
+ * Wraps ml.metrics_mape.
+ */
+WOTAN_API wotan_status wotan_ml_metrics_mape(
+    const double *y_true,
+    int64_t y_true_len,
+    const double *y_pred,
+    int64_t y_pred_len,
+    double *out_result);
+
+/*
+ * Explained variance 1 - Var(y - ŷ) / Var(y) (unlike R², ignores a constant bias).
+ * Constant y_true: 1 if the residual variance is 0, else 0 (sklearn).
+ *
+ * Wraps ml.metrics_explained_variance.
+ */
+WOTAN_API wotan_status wotan_ml_metrics_explained_variance(
+    const double *y_true,
+    int64_t y_true_len,
+    const double *y_pred,
+    int64_t y_pred_len,
+    double *out_result);
+
+/*
+ * Precision TP / (TP + FP) of the positive class; 0 if nothing is predicted
+ * positive (sklearn zero_division=0, without the warning)
+ *
+ * Wraps ml.metrics_precision. Defaults in Odin: pos_label = 1.
+ */
+WOTAN_API wotan_status wotan_ml_metrics_precision(
+    const double *y_true,
+    int64_t y_true_len,
+    const double *y_pred,
+    int64_t y_pred_len,
+    double pos_label,
+    double *out_result);
+
+/*
+ * Recall TP / (TP + FN) of the positive class; 0 if there are no positives
+ *
+ * Wraps ml.metrics_recall. Defaults in Odin: pos_label = 1.
+ */
+WOTAN_API wotan_status wotan_ml_metrics_recall(
+    const double *y_true,
+    int64_t y_true_len,
+    const double *y_pred,
+    int64_t y_pred_len,
+    double pos_label,
+    double *out_result);
+
+/*
+ * F1 = 2TP / (2TP + FP + FN) of the positive class; 0 if undefined
+ *
+ * Wraps ml.metrics_f1. Defaults in Odin: pos_label = 1.
+ */
+WOTAN_API wotan_status wotan_ml_metrics_f1(
+    const double *y_true,
+    int64_t y_true_len,
+    const double *y_pred,
+    int64_t y_pred_len,
+    double pos_label,
+    double *out_result);
+
+/*
+ * Area under the ROC curve (sklearn roc_auc_score, binary). Computed as the
+ * Mann-Whitney statistic: P(score of a positive > score of a negative), ties
+ * counted ½ — identical to the trapezoidal area under roc_curve.
+ * NaN if y_true contains only one class (sklearn raises).
+ *
+ * Wraps ml.metrics_roc_auc. Defaults in Odin: pos_label = 1.
+ */
+WOTAN_API wotan_status wotan_ml_metrics_roc_auc(
+    const double *y_true,
+    int64_t y_true_len,
+    const double *scores,
+    int64_t scores_len,
+    double pos_label,
+    double *out_result);
+
+/*
+ * Multiclass ROC AUC, one-vs-rest, macro average (sklearn multi_class="ovr",
+ * average="macro"): mean over classes of AUC(y == class, proba[:, class]).
+ *
+ * Wraps ml.metrics_roc_auc_ovr. proba: proba_rows x proba_cols values, row-major.
+ */
+WOTAN_API wotan_status wotan_ml_metrics_roc_auc_ovr(
+    const double *y_true,
+    int64_t y_true_len,
+    const double *proba,
+    int64_t proba_rows,
+    int64_t proba_cols,
+    const double *classes,
+    int64_t classes_len,
+    double *out_result);
+
+/* Wraps ml.metrics_roc_curve. Defaults in Odin: pos_label = 1, drop_intermediate = 1. */
+WOTAN_API wotan_status wotan_ml_metrics_roc_curve(
+    const double *y_true,
+    int64_t y_true_len,
+    const double *scores,
+    int64_t scores_len,
+    double pos_label,
+    int32_t drop_intermediate,
+    wotan_ml_roccurve **out_result);
+
+/*
+ * Average precision (sklearn average_precision_score): Σ (R_k - R_{k-1}) · P_k
+ * over the distinct thresholds, highest first (step-wise area under the
+ * precision-recall curve, no interpolation). NaN if there are no positives.
+ *
+ * Wraps ml.metrics_average_precision. Defaults in Odin: pos_label = 1.
+ */
+WOTAN_API wotan_status wotan_ml_metrics_average_precision(
+    const double *y_true,
+    int64_t y_true_len,
+    const double *scores,
+    int64_t scores_len,
+    double pos_label,
+    double *out_result);
+
+/*
+ * Brier score (sklearn brier_score_loss): mean (1[y == pos_label] - p)²
+ *
+ * Wraps ml.metrics_brier_score. Defaults in Odin: pos_label = 1.
+ */
+WOTAN_API wotan_status wotan_ml_metrics_brier_score(
+    const double *y_true,
+    int64_t y_true_len,
+    const double *p_pos,
+    int64_t p_pos_len,
+    double pos_label,
+    double *out_result);
+
+/*
+ * Mean silhouette coefficient (sklearn silhouette_score, Euclidean):
+ * s_i = (b_i - a_i) / max(a_i, b_i), a_i = mean distance to the other members of
+ * its cluster, b_i = smallest mean distance to another cluster; s_i = 0 for
+ * singleton clusters. Needs 2 <= n_clusters <= n - 1. O(n²) distances.
+ *
+ * Wraps ml.metrics_silhouette. X: X_rows x X_cols values, row-major.
+ */
+WOTAN_API wotan_status wotan_ml_metrics_silhouette(
+    const double *X,
+    int64_t X_rows,
+    int64_t X_cols,
+    const int64_t *labels,
+    int64_t labels_len,
+    double *out_result);
+
+/*
+ * The silhouette s_i of every sample (sklearn silhouette_samples, Euclidean)
+ *
+ * Wraps ml.metrics_silhouette_samples. X: X_rows x X_cols values, row-major.
+ */
+WOTAN_API wotan_status wotan_ml_metrics_silhouette_samples(
+    const double *X,
+    int64_t X_rows,
+    int64_t X_cols,
+    const int64_t *labels,
+    int64_t labels_len,
+    wotan_array_f64 **out_result);
+
+/*
+ * Adjusted Rand index of two clusterings of the same points (sklearn
+ * adjusted_rand_score): the Rand index (share of point pairs the two put
+ * together or apart alike) corrected for chance, 1 for identical partitions
+ * (whatever the label numbers), about 0 for unrelated ones. Labels may be any
+ * integers. 1 when both put every point in one cluster or every point alone.
+ *
+ * Wraps ml.metrics_adjusted_rand.
+ */
+WOTAN_API wotan_status wotan_ml_metrics_adjusted_rand(
+    const int64_t *labels_true,
+    int64_t labels_true_len,
+    const int64_t *labels_pred,
+    int64_t labels_pred_len,
+    double *out_result);
+
+/* Wraps ml.mlp_fit. X_in: X_in_rows x X_in_cols values, row-major; params NULL = defaults. */
+WOTAN_API wotan_status wotan_ml_mlp_fit(
+    const double *X_in,
+    int64_t X_in_rows,
+    int64_t X_in_cols,
+    const double *y_in,
+    int64_t y_in_len,
+    const wotan_ml_mlpparams *params,
+    wotan_ml_mlp **out_result);
+
+/* Wraps ml.mlp_predict. X: X_rows x X_cols values, row-major. */
+WOTAN_API wotan_status wotan_ml_mlp_predict(
+    wotan_ml_mlp *model,
+    const double *X,
+    int64_t X_rows,
+    int64_t X_cols,
+    wotan_array_f64 **out_result);
+
+/* Wraps ml.subset_matrix. X: X_rows x X_cols values, row-major. */
+WOTAN_API wotan_status wotan_ml_subset_matrix(
+    const double *X,
+    int64_t X_rows,
+    int64_t X_cols,
+    const int64_t *indices,
+    int64_t indices_len,
+    wotan_matrix_f64 **out_result);
+
+/* Wraps ml.subset_slice. */
+WOTAN_API wotan_status wotan_ml_subset_slice(
+    const double *y,
+    int64_t y_len,
+    const int64_t *indices,
+    int64_t indices_len,
+    wotan_array_f64 **out_result);
+
+/*
+ * Shuffled train / validation split with n_val = ceil(fraction · n) (as sklearn
+ * train_test_split), shuffled by _shuffle_indices(seed). stratify: every class
+ * gets its share of the validation rows (largest remainder), taken in shuffled
+ * order. Both index sets are returned ascending. Needs 1 <= n_val < n.
+ *
+ * Wraps ml.holdout_split.
+ */
+WOTAN_API wotan_status wotan_ml_holdout_split(
+    int64_t n,
+    const double *y,
+    int64_t y_len,
+    double fraction,
+    int32_t stratify,
+    int64_t seed,
+    wotan_array_i64 **out_train,
+    wotan_array_i64 **out_val);
+
+/* Wraps ml.ovr_logistic_fit. X: X_rows x X_cols values, row-major. */
+WOTAN_API wotan_status wotan_ml_ovr_logistic_fit(
+    const double *X,
+    int64_t X_rows,
+    int64_t X_cols,
+    const double *y,
+    int64_t y_len,
+    double params_C,
+    int64_t params_max_iter,
+    double params_tol,
+    double params_learning_rate,
+    int32_t params_fit_intercept,
+    wotan_optimize_optimizertype params_optimizer_type,
+    wotan_ml_classweight params_class_weight,
+    wotan_ml_ovrclassifier **out_result);
+
+/* Wraps ml.ovr_linear_svm_fit. X: X_rows x X_cols values, row-major. */
+WOTAN_API wotan_status wotan_ml_ovr_linear_svm_fit(
+    const double *X,
+    int64_t X_rows,
+    int64_t X_cols,
+    const double *y,
+    int64_t y_len,
+    double params_C,
+    int64_t params_max_iter,
+    double params_tol,
+    double params_learning_rate,
+    int32_t params_fit_intercept,
+    wotan_optimize_optimizertype params_optimizer_type,
+    wotan_ml_classweight params_class_weight,
+    wotan_ml_ovrclassifier **out_result);
+
+/* Wraps ml.ovr_kernel_svm_fit. X: X_rows x X_cols values, row-major. */
+WOTAN_API wotan_status wotan_ml_ovr_kernel_svm_fit(
+    const double *X,
+    int64_t X_rows,
+    int64_t X_cols,
+    const double *y,
+    int64_t y_len,
+    double params_C,
+    wotan_ml_svmkerneltype params_kernel_type,
+    double params_gamma,
+    int64_t params_degree,
+    double params_coef0,
+    int64_t params_max_iter,
+    double params_tol,
+    double params_learning_rate,
+    wotan_optimize_optimizertype params_optimizer_type,
+    wotan_ml_classweight params_class_weight,
+    wotan_ml_ovrclassifier **out_result);
+
+/* Wraps ml.ovr_predict. X: X_rows x X_cols values, row-major. */
+WOTAN_API wotan_status wotan_ml_ovr_predict(
+    wotan_ml_ovrclassifier *model,
+    const double *X,
+    int64_t X_rows,
+    int64_t X_cols,
+    wotan_array_f64 **out_result);
+
+/*
+ * Gaussian NB as sklearn GaussianNB: per-class means and (biased) variances,
+ * priors = class frequencies, variances smoothed by
+ * epsilon · max_j Var(X_j) (sklearn var_smoothing; absolute if all Var = 0).
+ *
+ * Wraps ml.gnb_fit. Defaults in Odin: epsilon = 1e-9. X: X_rows x X_cols values, row-major.
+ */
+WOTAN_API wotan_status wotan_ml_gnb_fit(
+    const double *X,
+    int64_t X_rows,
+    int64_t X_cols,
+    const double *y,
+    int64_t y_len,
+    double epsilon,
+    wotan_ml_gaussiannb **out_result);
+
+/* Wraps ml.gnb_predict. X: X_rows x X_cols values, row-major. */
+WOTAN_API wotan_status wotan_ml_gnb_predict(
+    wotan_ml_gaussiannb *model,
+    const double *X,
+    int64_t X_rows,
+    int64_t X_cols,
+    wotan_array_f64 **out_result);
+
+/*
+ * Class probabilities (n × n_classes, model.classes order), as sklearn
+ * GaussianNB.predict_proba: softmax of the joint log-likelihoods
+ * log P(c) + Σ_j log N(x_j | θ_cj, σ²_cj)
+ *
+ * Wraps ml.gnb_predict_proba. X: X_rows x X_cols values, row-major.
+ */
+WOTAN_API wotan_status wotan_ml_gnb_predict_proba(
+    wotan_ml_gaussiannb *model,
+    const double *X,
+    int64_t X_rows,
+    int64_t X_cols,
+    wotan_matrix_f64 **out_result);
+
+/*
+ * X: n x p (rows = observations, cols = regressors)
+ *
+ * Wraps ml.ols_xtx. X: X_rows x X_cols values, row-major.
+ */
+WOTAN_API wotan_status wotan_ml_ols_xtx(
+    const double *X,
+    int64_t X_rows,
+    int64_t X_cols,
+    wotan_matrix_f64 **out_result);
+
+/* Wraps ml.ols_xty. X: X_rows x X_cols values, row-major. */
+WOTAN_API wotan_status wotan_ml_ols_xty(
+    const double *X,
+    int64_t X_rows,
+    int64_t X_cols,
+    const double *y,
+    int64_t y_len,
+    wotan_array_f64 **out_result);
+
+/* Wraps ml.ols_fit. Defaults in Odin: method = WOTAN_ML_OLSMETHOD_CHOLESKY. X: X_rows x X_cols values, row-major. */
+WOTAN_API wotan_status wotan_ml_ols_fit(
+    const double *X,
+    int64_t X_rows,
+    int64_t X_cols,
+    const double *y,
+    int64_t y_len,
+    wotan_ml_olsmethod method,
+    wotan_ml_olsresult **out_result);
+
+/* Wraps ml.ols_from_df. Defaults in Odin: add_intercept = 1, method = WOTAN_ML_OLSMETHOD_CHOLESKY. */
+WOTAN_API wotan_status wotan_ml_ols_from_df(
+    wotan_core_dataframe *df,
+    const char *y_name,
+    const char * const *x_names,
+    int64_t x_names_len,
+    int32_t add_intercept,
+    wotan_ml_olsmethod method,
+    wotan_ml_olsresult **out_result);
+
+/* Wraps ml.ols_fit_full. Defaults in Odin: method = WOTAN_ML_OLSMETHOD_CHOLESKY. X: X_rows x X_cols values, row-major. */
+WOTAN_API wotan_status wotan_ml_ols_fit_full(
+    const double *X,
+    int64_t X_rows,
+    int64_t X_cols,
+    const double *y,
+    int64_t y_len,
+    wotan_ml_olsmethod method,
+    wotan_ml_olsresult **out_result);
+
+/* Wraps ml.pcr_fit. X: X_rows x X_cols values, row-major. */
+WOTAN_API wotan_status wotan_ml_pcr_fit(
+    const double *X,
+    int64_t X_rows,
+    int64_t X_cols,
+    const double *y,
+    int64_t y_len,
+    int64_t params_n_components,
+    double params_variance_threshold,
+    wotan_ml_pcregression **out_result);
+
+/* Wraps ml.pcr_predict. X: X_rows x X_cols values, row-major. */
+WOTAN_API wotan_status wotan_ml_pcr_predict(
+    wotan_ml_pcregression *model,
+    const double *X,
+    int64_t X_rows,
+    int64_t X_cols,
+    wotan_array_f64 **out_result);
+
+/* Wraps ml.pipeline_new. */
+WOTAN_API wotan_status wotan_ml_pipeline_new(wotan_ml_pipeline **out_result);
+
+/* Wraps ml.pipeline_add_standard_scaler. */
+WOTAN_API wotan_status wotan_ml_pipeline_add_standard_scaler(wotan_ml_pipeline *pipe);
+
+/*
+ * RobustScaler with the default quantile range (25, 75)
+ *
+ * Wraps ml.pipeline_add_robust_scaler.
+ */
+WOTAN_API wotan_status wotan_ml_pipeline_add_robust_scaler(wotan_ml_pipeline *pipe);
+
+/* Wraps ml.pipeline_add_minmax_scaler. */
+WOTAN_API wotan_status wotan_ml_pipeline_add_minmax_scaler(wotan_ml_pipeline *pipe);
+
+/*
+ * Model setters
+ *
+ * Wraps ml.pipeline_set_logistic.
+ */
+WOTAN_API wotan_status wotan_ml_pipeline_set_logistic(
+    wotan_ml_pipeline *pipe,
+    double params_C,
+    int64_t params_max_iter,
+    double params_tol,
+    double params_learning_rate,
+    int32_t params_fit_intercept,
+    wotan_optimize_optimizertype params_optimizer_type,
+    wotan_ml_classweight params_class_weight);
+
+/* Wraps ml.pipeline_set_linear_svm. */
+WOTAN_API wotan_status wotan_ml_pipeline_set_linear_svm(
+    wotan_ml_pipeline *pipe,
+    double params_C,
+    int64_t params_max_iter,
+    double params_tol,
+    double params_learning_rate,
+    int32_t params_fit_intercept,
+    wotan_optimize_optimizertype params_optimizer_type,
+    wotan_ml_classweight params_class_weight);
+
+/* Wraps ml.pipeline_set_kernel_svm. */
+WOTAN_API wotan_status wotan_ml_pipeline_set_kernel_svm(
+    wotan_ml_pipeline *pipe,
+    double params_C,
+    wotan_ml_svmkerneltype params_kernel_type,
+    double params_gamma,
+    int64_t params_degree,
+    double params_coef0,
+    int64_t params_max_iter,
+    double params_tol,
+    double params_learning_rate,
+    wotan_optimize_optimizertype params_optimizer_type,
+    wotan_ml_classweight params_class_weight);
+
+/* Wraps ml.pipeline_set_knn. */
+WOTAN_API wotan_status wotan_ml_pipeline_set_knn(
+    wotan_ml_pipeline *pipe,
+    int64_t params_k,
+    wotan_ml_knnweights params_weights);
+
+/* Wraps ml.pipeline_set_ridge. */
+WOTAN_API wotan_status wotan_ml_pipeline_set_ridge(
+    wotan_ml_pipeline *pipe,
+    double params_lambda,
+    wotan_ml_olsmethod params_method);
+
+/* Wraps ml.pipeline_set_lasso. */
+WOTAN_API wotan_status wotan_ml_pipeline_set_lasso(
+    wotan_ml_pipeline *pipe,
+    double params_lambda,
+    int64_t params_max_iter,
+    double params_tol);
+
+/* Wraps ml.pipeline_set_elastic_net. */
+WOTAN_API wotan_status wotan_ml_pipeline_set_elastic_net(
+    wotan_ml_pipeline *pipe,
+    double params_lambda,
+    double params_l1_ratio,
+    int64_t params_max_iter,
+    double params_tol);
+
+/* Wraps ml.pipeline_set_svr. */
+WOTAN_API wotan_status wotan_ml_pipeline_set_svr(
+    wotan_ml_pipeline *pipe,
+    double params_C,
+    double params_epsilon,
+    wotan_ml_svmkerneltype params_kernel_type,
+    double params_gamma,
+    int64_t params_degree,
+    double params_coef0,
+    int64_t params_max_iter,
+    double params_tol,
+    double params_learning_rate,
+    wotan_optimize_optimizertype params_optimizer_type);
+
+/* Wraps ml.pipeline_set_ols. Defaults in Odin: method = WOTAN_ML_OLSMETHOD_CHOLESKY. */
+WOTAN_API wotan_status wotan_ml_pipeline_set_ols(wotan_ml_pipeline *pipe, wotan_ml_olsmethod method);
+
+/* Wraps ml.pipeline_set_decision_tree. */
+WOTAN_API wotan_status wotan_ml_pipeline_set_decision_tree(
+    wotan_ml_pipeline *pipe,
+    int64_t params_max_depth,
+    int64_t params_min_samples,
+    int64_t params_max_features,
+    wotan_ml_treecriterion params_criterion,
+    wotan_ml_classweight params_class_weight);
+
+/* Wraps ml.pipeline_set_random_forest. */
+WOTAN_API wotan_status wotan_ml_pipeline_set_random_forest(
+    wotan_ml_pipeline *pipe,
+    int64_t params_n_trees,
+    int64_t params_max_features,
+    int64_t params_min_samples,
+    int64_t params_max_depth,
+    int32_t params_bootstrap,
+    int32_t params_oob_score,
+    wotan_ml_treecriterion params_criterion,
+    wotan_ml_classweight params_class_weight);
+
+/* Wraps ml.pipeline_set_gradient_boosting. */
+WOTAN_API wotan_status wotan_ml_pipeline_set_gradient_boosting(
+    wotan_ml_pipeline *pipe,
+    int64_t params_n_estimators,
+    double params_learning_rate,
+    int64_t params_max_depth,
+    int64_t params_min_samples,
+    double params_subsample,
+    wotan_ml_gbloss params_loss,
+    int64_t params_n_iter_no_change,
+    double params_validation_fraction,
+    double params_tol,
+    int64_t params_random_state);
+
+/* Wraps ml.pipeline_set_gnb. Defaults in Odin: epsilon = 1e-9. */
+WOTAN_API wotan_status wotan_ml_pipeline_set_gnb(wotan_ml_pipeline *pipe, double epsilon);
+
+/* Wraps ml.pipeline_set_ovr_logistic. */
+WOTAN_API wotan_status wotan_ml_pipeline_set_ovr_logistic(
+    wotan_ml_pipeline *pipe,
+    double params_C,
+    int64_t params_max_iter,
+    double params_tol,
+    double params_learning_rate,
+    int32_t params_fit_intercept,
+    wotan_optimize_optimizertype params_optimizer_type,
+    wotan_ml_classweight params_class_weight);
+
+/* Wraps ml.pipeline_set_ovr_linear_svm. */
+WOTAN_API wotan_status wotan_ml_pipeline_set_ovr_linear_svm(
+    wotan_ml_pipeline *pipe,
+    double params_C,
+    int64_t params_max_iter,
+    double params_tol,
+    double params_learning_rate,
+    int32_t params_fit_intercept,
+    wotan_optimize_optimizertype params_optimizer_type,
+    wotan_ml_classweight params_class_weight);
+
+/* Wraps ml.pipeline_set_ovr_kernel_svm. */
+WOTAN_API wotan_status wotan_ml_pipeline_set_ovr_kernel_svm(
+    wotan_ml_pipeline *pipe,
+    double params_C,
+    wotan_ml_svmkerneltype params_kernel_type,
+    double params_gamma,
+    int64_t params_degree,
+    double params_coef0,
+    int64_t params_max_iter,
+    double params_tol,
+    double params_learning_rate,
+    wotan_optimize_optimizertype params_optimizer_type,
+    wotan_ml_classweight params_class_weight);
+
+/* Wraps ml.pipeline_set_mlp. params NULL = defaults. */
+WOTAN_API wotan_status wotan_ml_pipeline_set_mlp(wotan_ml_pipeline *pipe, const wotan_ml_mlpparams *params);
+
+/*
+ * sample_weight (optional) goes to the final model, as sklearn's
+ * pipeline.fit(X, y, model__sample_weight=w); the scalers are unweighted.
+ * Supported by Logistic, LinearSVM, KernelSVM, SVR, DecisionTree, RandomForest
+ * and GradientBoosting; other models panic when weights are given.
+ *
+ * Wraps ml.pipeline_fit. X: X_rows x X_cols values, row-major.
+ */
+WOTAN_API wotan_status wotan_ml_pipeline_fit(
+    wotan_ml_pipeline *pipe,
+    const double *X,
+    int64_t X_rows,
+    int64_t X_cols,
+    const double *y,
+    int64_t y_len,
+    const double *sample_weight,
+    int64_t sample_weight_len);
+
+/* Wraps ml.pipeline_predict. X: X_rows x X_cols values, row-major. */
+WOTAN_API wotan_status wotan_ml_pipeline_predict(
+    wotan_ml_pipeline *pipe,
+    const double *X,
+    int64_t X_rows,
+    int64_t X_cols,
+    wotan_array_f64 **out_result);
+
+/*
+ * Fit: Learns the unique categories from the training data
+ *
+ * Wraps ml.ohe_fit. Defaults in Odin: drop_first = 0.
+ */
+WOTAN_API wotan_status wotan_ml_ohe_fit(
+    const char * const *data,
+    int64_t data_len,
+    int32_t drop_first,
+    wotan_ml_onehotencoder **out_result);
+
+/*
+ * Transform: Converts []string to flat []f64
+ *
+ * Wraps ml.ohe_transform.
+ */
+WOTAN_API wotan_status wotan_ml_ohe_transform(
+    wotan_ml_onehotencoder *enc,
+    const char * const *data,
+    int64_t data_len,
+    wotan_array_f64 **out_result);
+
+/* Wraps ml.le_fit. */
+WOTAN_API wotan_status wotan_ml_le_fit(
+    const char * const *data,
+    int64_t data_len,
+    wotan_ml_labelencoder **out_result);
+
+/* Wraps ml.le_transform. */
+WOTAN_API wotan_status wotan_ml_le_transform(
+    wotan_ml_labelencoder *le,
+    const char * const *data,
+    int64_t data_len,
+    wotan_array_f64 **out_result);
+
+/* Wraps ml.rf_fit. X: X_rows x X_cols values, row-major. */
+WOTAN_API wotan_status wotan_ml_rf_fit(
+    const double *X,
+    int64_t X_rows,
+    int64_t X_cols,
+    const double *y,
+    int64_t y_len,
+    int64_t params_n_trees,
+    int64_t params_max_features,
+    int64_t params_min_samples,
+    int64_t params_max_depth,
+    int32_t params_bootstrap,
+    int32_t params_oob_score,
+    wotan_ml_treecriterion params_criterion,
+    wotan_ml_classweight params_class_weight,
+    const double *sample_weight,
+    int64_t sample_weight_len,
+    wotan_ml_randomforest **out_result);
+
+/* Wraps ml.rf_predict. X: X_rows x X_cols values, row-major. */
+WOTAN_API wotan_status wotan_ml_rf_predict(
+    wotan_ml_randomforest *forest,
+    const double *X,
+    int64_t X_rows,
+    int64_t X_cols,
+    wotan_array_f64 **out_result);
+
+/*
+ * Mean of the trees' class probabilities (n × n_classes, forest.classes order)
+ *
+ * Wraps ml.rf_predict_proba. X: X_rows x X_cols values, row-major.
+ */
+WOTAN_API wotan_status wotan_ml_rf_predict_proba(
+    wotan_ml_randomforest *forest,
+    const double *X,
+    int64_t X_rows,
+    int64_t X_cols,
+    wotan_matrix_f64 **out_result);
+
+/*
+ * ============================================================================
+ * Ridge Regression (L2 Regularization)
+ * Solves: min ||y - Xβ||² + λ Σ_j m_j β_j², m_j = 0 for a constant (intercept)
+ * column of X and 1 otherwise — i.e. sklearn Ridge(alpha=λ, fit_intercept=True)
+ * when X = [1, features].
+ * Inference uses the ridge sandwich covariance σ² A⁻¹XᵀX A⁻¹ (A = XᵀX + λM)
+ * and the effective degrees of freedom tr(H), H = X A⁻¹ Xᵀ.
+ * ============================================================================
+ *
+ * Wraps ml.ridge_fit. Defaults in Odin: method = WOTAN_ML_OLSMETHOD_CHOLESKY. X: X_rows x X_cols values, row-major.
+ */
+WOTAN_API wotan_status wotan_ml_ridge_fit(
+    const double *X,
+    int64_t X_rows,
+    int64_t X_cols,
+    const double *y,
+    int64_t y_len,
+    double lambda,
+    wotan_ml_olsmethod method,
+    wotan_ml_olsresult **out_result);
+
+/*
+ * OLS fit with robust standard errors
+ *
+ * Wraps ml.ols_fit_robust. Defaults in Odin: method = WOTAN_ML_OLSMETHOD_CHOLESKY. X: X_rows x X_cols values, row-major; spec NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_ml_ols_fit_robust(
+    const double *X,
+    int64_t X_rows,
+    int64_t X_cols,
+    const double *y,
+    int64_t y_len,
+    const wotan_ml_robustcovspec *spec,
+    wotan_ml_olsmethod method,
+    wotan_ml_olsresult **out_result);
+
+/*
+ * Replace vcov / stderr / tvalues / pvalues / CIs / F of an OLS result (fitted
+ * on X) by the robust versions. β, residuals, R² and σ² are unchanged.
+ *
+ * Wraps ml.ols_set_robust_cov. X: X_rows x X_cols values, row-major; spec NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_ml_ols_set_robust_cov(
+    wotan_ml_olsresult *res,
+    const double *X,
+    int64_t X_rows,
+    int64_t X_cols,
+    const wotan_ml_robustcovspec *spec);
+
+/*
+ * As sklearn StandardScaler: mean and population std (ddof = 0); a constant
+ * feature (std = 0) gets scale 1, so it is only centered.
+ *
+ * Wraps ml.standard_scaler_fit. X: X_rows x X_cols values, row-major.
+ */
+WOTAN_API wotan_status wotan_ml_standard_scaler_fit(
+    const double *X,
+    int64_t X_rows,
+    int64_t X_cols,
+    wotan_ml_standardscaler **out_result);
+
+/* Wraps ml.standard_scaler_transform. X: X_rows x X_cols values, row-major. */
+WOTAN_API wotan_status wotan_ml_standard_scaler_transform(
+    wotan_ml_standardscaler *scaler,
+    const double *X,
+    int64_t X_rows,
+    int64_t X_cols,
+    wotan_matrix_f64 **out_result);
+
+/* Wraps ml.standard_scaler_inverse_transform. X: X_rows x X_cols values, row-major. */
+WOTAN_API wotan_status wotan_ml_standard_scaler_inverse_transform(
+    wotan_ml_standardscaler *scaler,
+    const double *X,
+    int64_t X_rows,
+    int64_t X_cols,
+    wotan_matrix_f64 **out_result);
+
+/* Wraps ml.minmax_scaler_fit. Defaults in Odin: feature_range = [2]f64{0.0, 1.0}. X: X_rows x X_cols values, row-major; feature_range: 2 values. */
+WOTAN_API wotan_status wotan_ml_minmax_scaler_fit(
+    const double *X,
+    int64_t X_rows,
+    int64_t X_cols,
+    const double *feature_range,
+    wotan_ml_minmaxscaler **out_result);
+
+/* Wraps ml.minmax_scaler_transform. X: X_rows x X_cols values, row-major. */
+WOTAN_API wotan_status wotan_ml_minmax_scaler_transform(
+    wotan_ml_minmaxscaler *scaler,
+    const double *X,
+    int64_t X_rows,
+    int64_t X_cols,
+    wotan_matrix_f64 **out_result);
+
+/*
+ * x = (x_scaled - min_val) / scale
+ *
+ * Wraps ml.minmax_scaler_inverse_transform. X: X_rows x X_cols values, row-major.
+ */
+WOTAN_API wotan_status wotan_ml_minmax_scaler_inverse_transform(
+    wotan_ml_minmaxscaler *scaler,
+    const double *X,
+    int64_t X_rows,
+    int64_t X_cols,
+    wotan_matrix_f64 **out_result);
+
+/*
+ * As sklearn RobustScaler(quantile_range=(25, 75)): x' = (x - median) / IQR,
+ * percentiles with linear interpolation (numpy's default), NaNs ignored when
+ * fitting and passed through. Robust to outliers and heavy tails (returns).
+ *
+ * Wraps ml.robust_scaler_fit. Defaults in Odin: quantile_range = [2]f64{25, 75}. X: X_rows x X_cols values, row-major; quantile_range: 2 values.
+ */
+WOTAN_API wotan_status wotan_ml_robust_scaler_fit(
+    const double *X,
+    int64_t X_rows,
+    int64_t X_cols,
+    const double *quantile_range,
+    wotan_ml_robustscaler **out_result);
+
+/* Wraps ml.robust_scaler_transform. X: X_rows x X_cols values, row-major. */
+WOTAN_API wotan_status wotan_ml_robust_scaler_transform(
+    wotan_ml_robustscaler *s,
+    const double *X,
+    int64_t X_rows,
+    int64_t X_cols,
+    wotan_matrix_f64 **out_result);
+
+/* Wraps ml.robust_scaler_inverse_transform. X: X_rows x X_cols values, row-major. */
+WOTAN_API wotan_status wotan_ml_robust_scaler_inverse_transform(
+    wotan_ml_robustscaler *s,
+    const double *X,
+    int64_t X_rows,
+    int64_t X_cols,
+    wotan_matrix_f64 **out_result);
+
+/* Wraps ml.pipeline_save. */
+WOTAN_API wotan_status wotan_ml_pipeline_save(wotan_ml_pipeline *pipe, const char *path, int32_t *out_result);
+
+/* Wraps ml.pipeline_load. */
+WOTAN_API wotan_status wotan_ml_pipeline_load(
+    const char *path,
+    wotan_ml_pipeline **out_result0,
+    int32_t *out_result1);
+
+/*
+ * ============================================================================
+ * Public API: Fit Linear SVM
+ * Primal: min ½||w||² + C Σ max(0, 1 - y_i (w·x_i + b)), labels y ∈ {-1, +1};
+ * b is not penalised (= sklearn SVC(kernel="linear", C)). Solved exactly in the
+ * dual by SMO (fit_intercept) or dual coordinate descent (no intercept, b = 0).
+ * tol: KKT tolerance (≤ 0: 1e-3, sklearn's default); max_iter: passes over the
+ * data (≤ 0: no limit), i.e. at most max_iter·n SMO updates.
+ * learning_rate / optimizer_type are not used by the exact solver.
+ * sample_weight (optional): C_i = C · sample_weight[i] · class_weight[y_i], as
+ * LIBSVM / sklearn; samples with weight 0 are removed before training.
+ * ============================================================================
+ *
+ * Wraps ml.svm_fit_linear. X_in: X_in_rows x X_in_cols values, row-major.
+ */
+WOTAN_API wotan_status wotan_ml_svm_fit_linear(
+    const double *X_in,
+    int64_t X_in_rows,
+    int64_t X_in_cols,
+    const double *y_in,
+    int64_t y_in_len,
+    double params_C,
+    int64_t params_max_iter,
+    double params_tol,
+    double params_learning_rate,
+    int32_t params_fit_intercept,
+    wotan_optimize_optimizertype params_optimizer_type,
+    wotan_ml_classweight params_class_weight,
+    const double *sample_weight,
+    int64_t sample_weight_len,
+    wotan_ml_linearsvm **out_result);
+
+/*
+ * ============================================================================
+ * Public API: Predict with Linear SVM
+ * ============================================================================
+ *
+ * Wraps ml.svm_predict_linear. X: X_rows x X_cols values, row-major.
+ */
+WOTAN_API wotan_status wotan_ml_svm_predict_linear(
+    wotan_ml_linearsvm *model,
+    const double *X,
+    int64_t X_rows,
+    int64_t X_cols,
+    wotan_array_f64 **out_result);
+
+/*
+ * ============================================================================
+ * Public API: Fit Kernel SVM (C-SVC dual, solved exactly by SMO)
+ *   min ½ αᵀQα - Σα, 0 ≤ α ≤ C, yᵀα = 0, Q_ij = y_i y_j K(x_i, x_j)
+ *   decision(x) = Σ α_i y_i K(x_i, x) + b,  b = -ρ  (= sklearn SVC)
+ * tol: KKT tolerance (≤ 0: 1e-3); max_iter: passes over the data (≤ 0: no
+ * limit). learning_rate / optimizer_type are not used by the exact solver.
+ * sample_weight (optional): C_i = C · sample_weight[i] · class_weight[y_i];
+ * samples with weight 0 are removed before training (gamma="scale" is then
+ * computed on the remaining rows, as sklearn).
+ * ============================================================================
+ *
+ * Wraps ml.kernel_svm_fit. X_in: X_in_rows x X_in_cols values, row-major.
+ */
+WOTAN_API wotan_status wotan_ml_kernel_svm_fit(
+    const double *X_in,
+    int64_t X_in_rows,
+    int64_t X_in_cols,
+    const double *y_in,
+    int64_t y_in_len,
+    double params_C,
+    wotan_ml_svmkerneltype params_kernel_type,
+    double params_gamma,
+    int64_t params_degree,
+    double params_coef0,
+    int64_t params_max_iter,
+    double params_tol,
+    double params_learning_rate,
+    wotan_optimize_optimizertype params_optimizer_type,
+    wotan_ml_classweight params_class_weight,
+    const double *sample_weight,
+    int64_t sample_weight_len,
+    wotan_ml_kernelsvm **out_result);
+
+/*
+ * ============================================================================
+ * Public API: Predict with Kernel SVM
+ * ============================================================================
+ *
+ * Wraps ml.kernel_svm_predict. X: X_rows x X_cols values, row-major.
+ */
+WOTAN_API wotan_status wotan_ml_kernel_svm_predict(
+    wotan_ml_kernelsvm *model,
+    const double *X,
+    int64_t X_rows,
+    int64_t X_cols,
+    wotan_array_f64 **out_result);
+
+/*
+ * ============================================================================
+ * Public API: Fit Support Vector Regression (ε-SVR dual, solved exactly by SMO)
+ *   min ½ (α-α*)ᵀK(α-α*) + ε Σ(α+α*) - Σ y_i (α_i-α*_i)
+ *   s.t. 0 ≤ α, α* ≤ C,  Σ(α_i - α*_i) = 0
+ *   f(x) = Σ (α_i-α*_i) K(x_i, x) + b,  b = -ρ  (= sklearn SVR)
+ * gamma ≤ 0 means sklearn's "scale"; tol: KKT tolerance (≤ 0: 1e-3);
+ * max_iter: passes over the data (≤ 0: no limit). learning_rate /
+ * optimizer_type are not used by the exact solver.
+ * sample_weight (optional): α_i, α*_i ≤ C · sample_weight[i]; samples with
+ * weight 0 are removed before training (sklearn SVR).
+ * ============================================================================
+ *
+ * Wraps ml.svr_fit. X_in: X_in_rows x X_in_cols values, row-major.
+ */
+WOTAN_API wotan_status wotan_ml_svr_fit(
+    const double *X_in,
+    int64_t X_in_rows,
+    int64_t X_in_cols,
+    const double *y_in,
+    int64_t y_in_len,
+    double params_C,
+    double params_epsilon,
+    wotan_ml_svmkerneltype params_kernel_type,
+    double params_gamma,
+    int64_t params_degree,
+    double params_coef0,
+    int64_t params_max_iter,
+    double params_tol,
+    double params_learning_rate,
+    wotan_optimize_optimizertype params_optimizer_type,
+    const double *sample_weight,
+    int64_t sample_weight_len,
+    wotan_ml_supportvectorregression **out_result);
+
+/*
+ * ============================================================================
+ * Public API: Predict with SVR
+ * ============================================================================
+ *
+ * Wraps ml.svr_predict. X: X_rows x X_cols values, row-major.
+ */
+WOTAN_API wotan_status wotan_ml_svr_predict(
+    wotan_ml_supportvectorregression *model,
+    const double *X,
+    int64_t X_rows,
+    int64_t X_cols,
+    wotan_array_f64 **out_result);
+
+/*
+ * Compute regression metrics for any model
+ *
+ * Wraps ml.tree_compute_metrics.
+ */
+WOTAN_API wotan_status wotan_ml_tree_compute_metrics(
+    const double *y_true,
+    int64_t y_true_len,
+    const double *y_pred,
+    int64_t y_pred_len,
+    int64_t n_features,
+    double *out_mse,
+    double *out_rmse,
+    double *out_mae,
+    double *out_r2,
+    double *out_r2_adj,
+    wotan_array_f64 **out_residuals,
+    wotan_array_f64 **out_fitted);
+
+/*
+ * Impurity-based feature importance (sklearn feature_importances_): every split
+ * adds n_node·imp_node - n_left·imp_left - n_right·imp_right to its feature,
+ * using the training statistics stored in the nodes; normalised to sum 1 (all
+ * zeros for a tree without splits).
+ *
+ * Wraps ml.tree_feature_importance.
+ */
+WOTAN_API wotan_status wotan_ml_tree_feature_importance(
+    wotan_ml_decisiontree *tree,
+    int64_t n_features,
+    wotan_array_f64 **out_result);
+
+/*
+ * ============================================================================
+ * Weighted Least Squares (WLS)
+ * Solves: min (y - Xβ)ᵀ W (y - Xβ), W = diag(weights)
+ * ============================================================================
+ *
+ * Wraps ml.wls_fit. Defaults in Odin: method = WOTAN_ML_OLSMETHOD_CHOLESKY. X: X_rows x X_cols values, row-major.
+ */
+WOTAN_API wotan_status wotan_ml_wls_fit(
+    const double *X,
+    int64_t X_rows,
+    int64_t X_cols,
+    const double *y,
+    int64_t y_len,
+    const double *weights,
+    int64_t weights_len,
+    wotan_ml_olsmethod method,
+    wotan_ml_olsresult **out_result);
 
 /* ---- bayes ---- */
 

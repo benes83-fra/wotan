@@ -9,6 +9,8 @@ import ana "../wotan/analytics"
 import bay "../wotan/bayes"
 import fin "../wotan/finance"
 import la "../wotan/linalg"
+import "core:math"
+import wml "../wotan/analytics/ML"
 
 // does every name in cols name an Int or Float column of h?
 @(private)
@@ -234,4 +236,281 @@ _bg_bad :: proc "contextless" (n: int, exog_rows, exog_cols, nlags: i64) -> bool
 @(private)
 _var_bad :: proc "contextless" (rows, cols, p, presample: i64) -> bool {
 	return cols < 1 || p < 0 || p > rows || rows - presample <= 1 + cols * p
+}
+
+// is any index outside 0 ..< n?
+@(private)
+_idx_bad :: proc "contextless" (idx: []int, n: i64) -> bool {
+	for i in idx {if i < 0 || i64(i) >= n {return true}}
+	return false
+}
+
+// sample weights the ML fits refuse (ML _effective_weights): given (not
+// empty) but not one per sample, negative, infinite or NaN, or summing to 0
+@(private)
+_ml_weights_bad :: proc "contextless" (w: []f64, n: int) -> bool {
+	if len(w) == 0 {return false}
+	if len(w) != n {return true}
+	total := 0.0
+	for v in w {
+		if !(v >= 0) || math.is_inf(v) {return true}
+		total += v
+	}
+	return !(total > 0)
+}
+
+@(private)
+_any_nan :: proc "contextless" (x: []f64) -> bool {
+	for v in x {if v != v {return true}}
+	return false
+}
+
+// does a tree split on a feature at or beyond cols (or have no root)?
+@(private)
+_ml_tree_cols_bad :: proc "contextless" (t: ^wml.DecisionTree, cols: i64) -> bool {
+	if t.root_idx < 0 || t.root_idx >= len(t.nodes) {return true}
+	for n in t.nodes {if n.left_idx >= 0 && i64(n.feature_idx) >= cols {return true}}
+	return false
+}
+
+@(private)
+_ml_forest_cols_bad :: proc "contextless" (f: ^wml.RandomForest, cols: i64) -> bool {
+	for &t in f.trees {if _ml_tree_cols_bad(&t, cols) {return true}}
+	return false
+}
+
+@(private)
+_ml_gb_cols_bad :: proc "contextless" (g: ^wml.GradientBoosting, cols: i64) -> bool {
+	for &t in g.trees {if _ml_tree_cols_bad(&t, cols) {return true}}
+	return false
+}
+
+// kernel models read X rows as long as the stored support vectors
+@(private)
+_ml_sv_cols_bad :: proc "contextless" (sv: la.Matrix(f64), n_sv: int, cols: i64) -> bool {
+	return n_sv > 0 && i64(sv.cols) != cols
+}
+
+@(private)
+_ml_ovr_cols_bad :: proc "contextless" (m: ^wml.OvRClassifier, cols: i64) -> bool {
+	for &b in m.models {
+		switch b.type {
+		case .Logistic:
+			if i64(len(b.logistic.weights)) != cols {return true}
+		case .LinearSVM:
+			if i64(len(b.linear_svm.weights)) != cols {return true}
+		case .KernelSVM:
+			if _ml_sv_cols_bad(b.kernel_svm.sv_data, len(b.kernel_svm.support_vectors), cols) {return true}
+		}
+	}
+	return false
+}
+
+@(private)
+_ml_linear_cols_bad :: proc "contextless" (beta: []f64, cols: i64) -> bool {
+	return i64(len(beta)) != cols && i64(len(beta)) != cols + 1
+}
+
+// would pipeline_predict panic on an X with cols columns?
+@(private)
+_ml_pipeline_bad :: proc "contextless" (p: ^wml.Pipeline, cols: i64) -> bool {
+	if !p.is_fitted {return true}
+	if len(p.steps) > 0 {
+		s := &p.steps[0]
+		switch s.type {
+		case .StandardScaler:
+			if i64(s.standard_scaler.n_features) != cols {return true}
+		case .MinMaxScaler:
+			if i64(s.minmax_scaler.n_features) != cols {return true}
+		case .RobustScaler:
+			if i64(s.robust_scaler.n_features) != cols {return true}
+		}
+		return false // the model was fitted on the scaled columns
+	}
+	m := &p.model
+	#partial switch m.type {
+	case .Logistic:
+		return i64(len(m.logistic.weights)) != cols
+	case .LinearSVM:
+		return i64(len(m.linear_svm.weights)) != cols
+	case .KernelSVM:
+		return _ml_sv_cols_bad(m.kernel_svm.sv_data, len(m.kernel_svm.support_vectors), cols)
+	case .SVR:
+		return _ml_sv_cols_bad(m.svr.sv_data, len(m.svr.support_vectors), cols)
+	case .KNN:
+		return i64(m.knn.X_train.cols) != cols
+	case .Ridge:
+		return _ml_linear_cols_bad(m.ridge.beta, cols)
+	case .Lasso:
+		return _ml_linear_cols_bad(m.lasso.beta, cols)
+	case .ElasticNet:
+		return _ml_linear_cols_bad(m.elastic_net.beta, cols)
+	case .OLS:
+		return _ml_linear_cols_bad(m.ols.beta, cols)
+	case .DecisionTree:
+		return _ml_tree_cols_bad(&m.dt, cols)
+	case .RandomForest:
+		return _ml_forest_cols_bad(&m.rf, cols)
+	case .GradientBoosting:
+		return _ml_gb_cols_bad(&m.gb, cols)
+	case .GaussianNB:
+		return i64(m.gnb.theta.cols) != cols
+	case .OvR_Logistic:
+		return _ml_ovr_cols_bad(&m.ovr_logistic, cols)
+	case .OvR_LinearSVM:
+		return _ml_ovr_cols_bad(&m.ovr_linear_svm, cols)
+	case .OvR_KernelSVM:
+		return _ml_ovr_cols_bad(&m.ovr_kernel_svm, cols)
+	case .MLP:
+		return m.mlp.n_layers > 0 && i64(m.mlp.weights[0].rows) != cols
+	}
+	return false
+}
+
+// would holdout_split(n, _, fraction) panic?
+@(private)
+_holdout_bad :: proc "contextless" (n: i64, fraction: f64) -> bool {
+	if !(fraction > 0 && fraction < 1) {return true}
+	n_val := i64(math.ceil(fraction * f64(n)))
+	return n_val < 1 || n_val >= n
+}
+
+// fewer than two distinct values?
+@(private)
+_one_class :: proc "contextless" (y: []f64) -> bool {
+	for v in y {if v != y[0] {return false}}
+	return true
+}
+
+// tree fits (dt_fit, rf_fit): one y and weight per row, at least one row;
+// class weights and NaN-free labels for the classification criteria
+@(private)
+_ml_tree_fit_bad :: proc "contextless" (rows: i64, y, w: []f64, regression: bool, class_weight: bool) -> bool {
+	if rows != i64(len(y)) || rows == 0 || _ml_weights_bad(w, len(y)) {return true}
+	return regression ? class_weight : _any_nan(y)
+}
+
+// gb_fit: as the trees, and early stopping needs a holdout split; log loss
+// needs two classes
+@(private)
+_ml_gb_fit_bad :: proc "contextless" (rows: i64, y, w: []f64, log_loss: bool, n_iter_no_change: i64, validation_fraction: f64) -> bool {
+	if rows != i64(len(y)) || rows == 0 || _ml_weights_bad(w, len(y)) {return true}
+	if log_loss && (_any_nan(y) || _one_class(y)) {return true}
+	frac := validation_fraction if validation_fraction > 0 else 0.1
+	return n_iter_no_change > 0 && _holdout_bad(rows, frac)
+}
+
+// ols_fit_robust / ols_set_robust_cov: a robust type, one group per row for
+// Cluster (at least two distinct), more rows than columns
+@(private)
+_ml_robust_bad :: proc "contextless" (spec: wml.RobustCovSpec, rows, cols: i64) -> bool {
+	if spec.type == .NonRobust || rows <= cols {return true}
+	if spec.type == .Cluster {
+		if i64(len(spec.groups)) != rows {return true}
+		for g in spec.groups {if g != spec.groups[0] {return false}}
+		return true
+	}
+	return false
+}
+
+// cv_cpcv_path: equal-length split values, 1 <= n_groups <= n, path inside
+// paths and every path entry naming a split
+@(private)
+_cpcv_path_bad :: proc "contextless" (splits: [][]f64, paths: []int, n_groups, path: i64) -> bool {
+	if len(splits) == 0 {return true}
+	n := i64(len(splits[0]))
+	for s in splits {if i64(len(s)) != n {return true}}
+	if n_groups < 1 || n_groups > n || path < 0 || (path + 1) * n_groups > i64(len(paths)) {return true}
+	for g in 0 ..< n_groups {
+		v := paths[path * n_groups + g]
+		if v < 0 || v >= len(splits) {return true}
+	}
+	return false
+}
+
+// would pipeline_fit panic? (the model fits' own checks, by model type)
+@(private)
+_ml_pipeline_fit_bad :: proc "contextless" (p: ^wml.Pipeline, rows: i64, y, w: []f64) -> bool {
+	m := &p.model
+	if m.type == .None || rows != i64(len(y)) || rows == 0 {return true}
+	#partial switch m.type {
+	case .Logistic, .LinearSVM, .KernelSVM, .SVR, .DecisionTree, .RandomForest, .GradientBoosting:
+		if _ml_weights_bad(w, len(y)) {return true}
+	case:
+		if len(w) != 0 {return true}
+	}
+	#partial switch m.type {
+	case .Logistic:
+		if !(m.logistic_params.C > 0) {return true}
+		for v in y {if v != 0 && v != 1 {return true}}
+	case .OvR_Logistic:
+		if !(m.ovr_logistic_params.C > 0) {return true}
+	case .LinearSVM, .KernelSVM:
+		for v in y {if v != 1 && v != -1 {return true}}
+	case .KNN:
+		return m.knn_params.k < 1
+	case .Ridge:
+		return !(m.ridge_params.lambda >= 0)
+	case .Lasso:
+		return !(m.lasso_params.lambda >= 0)
+	case .ElasticNet:
+		return !(m.elastic_net_params.lambda >= 0) || !(m.elastic_net_params.l1_ratio >= 0 && m.elastic_net_params.l1_ratio <= 1)
+	case .DecisionTree:
+		return _ml_tree_fit_bad(rows, y, w, m.dt_params.criterion == .MSE, m.dt_params.class_weight != .None)
+	case .RandomForest:
+		return _ml_tree_fit_bad(rows, y, w, m.rf_params.criterion == .MSE, m.rf_params.class_weight != .None)
+	case .GradientBoosting:
+		gp := m.gb_params
+		return _ml_gb_fit_bad(rows, y, w, gp.loss == .Log_Loss, i64(gp.n_iter_no_change), gp.validation_fraction)
+	case .MLP:
+		return _ml_mlp_fit_bad(rows, y, m.mlp_params)
+	}
+	return false
+}
+
+// metrics_silhouette(_samples): one non-negative label per row, between 2
+// and n - 1 distinct labels
+@(private)
+_silhouette_bad :: proc(rows: i64, labels: []i64) -> bool {
+	if i64(len(labels)) != rows {return true}
+	for v in labels {if v < 0 {return true}}
+	seen := make(map[i64]struct{}, context.temp_allocator)
+	for v in labels {seen[v] = {}}
+	return len(seen) < 2 || i64(len(seen)) > rows - 1
+}
+
+// wls_fit: one weight per row, every weight > 0
+@(private)
+_ml_wls_weights_bad :: proc "contextless" (w: []f64, n: int) -> bool {
+	if len(w) != n {return true}
+	for v in w {if !(v > 0) {return true}}
+	return false
+}
+
+// logistic_fit: one y (and weight) per row, at least one row, C > 0 and
+// labels 0 or 1
+@(private)
+_ml_logistic_fit_bad :: proc "contextless" (rows: i64, y, w: []f64, C: f64) -> bool {
+	if rows != i64(len(y)) || rows == 0 || !(C > 0) || _ml_weights_bad(w, len(y)) {return true}
+	for v in y {if v != 0 && v != 1 {return true}}
+	return false
+}
+
+// svm_fit_linear, kernel_svm_fit: one y (and weight) per row, at least one
+// row and labels -1 or +1
+@(private)
+_ml_svm_fit_bad :: proc "contextless" (rows: i64, y, w: []f64) -> bool {
+	if rows != i64(len(y)) || rows == 0 || _ml_weights_bad(w, len(y)) {return true}
+	for v in y {if v != 1 && v != -1 {return true}}
+	return false
+}
+
+// mlp_fit: one y per row, at least one row, hidden layers of at least one
+// unit, and room for the validation rows of early stopping
+@(private)
+_ml_mlp_fit_bad :: proc "contextless" (rows: i64, y: []f64, p: wml.MLPParams) -> bool {
+	if rows != i64(len(y)) || rows == 0 {return true}
+	for h in p.hidden_layers {if h < 1 {return true}}
+	frac := p.validation_fraction if p.validation_fraction > 0 else 0.1
+	return p.early_stopping && _holdout_bad(rows, frac)
 }

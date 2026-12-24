@@ -30,14 +30,18 @@ import "core:strings"
 // procedures validate their input (an assert or a failed bounds check inside
 // a wrapped procedure ends the calling process).
 Wrapped_Package :: struct {
-	name:   string, // the directory under wotan/
+	name:   string, // of the generated file and in EXCLUDE etc.; the directory under wotan/ unless dir is set
 	prefix: string, // of the C names: wotan_<prefix>_...
+	dir:    string, // the directory under wotan/ when it differs from name
 }
-PACKAGES := []Wrapped_Package{{"stats", "stats"}, {"finance", "finance"}, {"analytics", "analytics"}, {"bayes", "bayes"}, {"optimize", "optimize"}, {"linalg", "linalg"}}
+// in dependency order: a package may use enums of the packages before it
+// (ml uses optimize's OptimizerType); the header keeps this order
+PACKAGES := []Wrapped_Package{{"finance", "finance", ""}, {"analytics", "analytics", ""}, {"bayes", "bayes", ""}, {"optimize", "optimize", ""}, {"linalg", "linalg", ""}, {"stats", "stats", ""}, {"ml", "ml", "analytics/ML"}}
 
 // Procedures left out although their signature has a C form
 // (package.procedure); hand-written in capi instead
 EXCLUDE := []string {
+	"ml.dt_build_node", // one recursion step of dt_fit: grows a tree in place from row indices
 	"bayes.sample",
 	// LINPACK-style kernels that factor in place (a []bool output, packed
 	// layouts); qr_decompose and cholesky cover them
@@ -182,6 +186,98 @@ PRECHECKS := []Precheck {
 	{"finance.risk_contributions", "_tri_bad(cov_matrix_rows, cov_matrix_cols, i64(len(a_weights)))", "cov_matrix must be n x n for the n weights"},
 	{"finance.risk_decomposition", "_tri_bad(cov_rows, cov_cols, i64(len(a_weights)))", "cov must be n x n for the n weights"},
 	{"analytics.ewm_cov_matrix", "!_numeric_columns(df, a_cols) || !(alpha > 0 && alpha <= 1)", "cols must name Int or Float columns of df, 0 < alpha <= 1"},
+	{"ml.logistic_fit", "_ml_logistic_fit_bad(X_rows, a_y, a_sample_weight, params_C)", "need one y (and sample weight) per row, at least one row, labels 0 or 1 and C > 0"},
+	{"ml.svm_fit_linear", "_ml_svm_fit_bad(X_in_rows, a_y_in, a_sample_weight)", "need one y (and sample weight) per row, at least one row and labels -1 or +1"},
+	{"ml.kernel_svm_fit", "_ml_svm_fit_bad(X_in_rows, a_y_in, a_sample_weight)", "need one y (and sample weight) per row, at least one row and labels -1 or +1"},
+	{"ml.svr_fit", "i64(len(a_y_in)) != X_in_rows || X_in_rows == 0 || _ml_weights_bad(a_sample_weight, len(a_y_in))", "need one y (and sample weight) per row and at least one row"},
+	{"ml.mlp_fit", "_ml_mlp_fit_bad(X_in_rows, a_y_in, a_params)", "need one y per row, at least one row, hidden layers of at least one unit, and room for the validation rows"},
+	{"ml.ovr_logistic_fit", "i64(len(a_y)) != X_rows || X_rows == 0 || !(params_C > 0)", "need one y per row, at least one row and C > 0"},
+	{"ml.ovr_linear_svm_fit", "i64(len(a_y)) != X_rows || X_rows == 0", "need one y per row and at least one row"},
+	{"ml.ovr_kernel_svm_fit", "i64(len(a_y)) != X_rows || X_rows == 0", "need one y per row and at least one row"},
+	{"ml.cv_subset", "_idx_bad(transmute([]int)a_idx, min(X_rows, i64(len(a_y))))", "every idx must name a row of X and y"},
+	{"ml.cv_block_starts", "k < 1 || k > n", "need 1 <= k <= n"},
+	{"ml.cv_cpcv_paths", "n_test_groups < 1 || n_test_groups >= n_groups", "need 1 <= n_test_groups < n_groups"},
+	{"ml.cv_cpcv_path", "_cpcv_path_bad(a_split_values, transmute([]int)a_paths, n_groups, path)", "split_values need equal lengths n, 1 <= n_groups <= n, and path a row of paths naming splits"},
+	{"ml.dt_fit", "_ml_tree_fit_bad(X_rows, a_y, a_sample_weight, params_criterion == .MSE, params_class_weight != .None)", "need one y (and sample weight) per row, at least one row, labels without NaN for Gini/Entropy and class_weight only with them; weights >= 0, finite, not all 0"},
+	{"ml.dt_predict", "_ml_tree_cols_bad(&tree.value, X_cols)", "X has fewer columns than the tree splits on"},
+	{"ml.dt_predict_batch", "_ml_tree_cols_bad(&tree.value, X_cols)", "X has fewer columns than the tree splits on"},
+	{"ml.dt_predict_proba", "len(tree.value.classes) == 0 || _ml_tree_cols_bad(&tree.value, X_cols)", "needs a classification tree and X with the columns the tree splits on"},
+	{"ml.dt_predict_single", "sample_idx < 0 || sample_idx >= X_rows || _ml_tree_cols_bad(&tree.value, X_cols)", "sample_idx must be a row of X, X with the columns the tree splits on"},
+	{"ml.gls_fit", "i64(len(a_y)) != X_rows || Omega_rows != X_rows || Omega_cols != X_rows || _spd_bad(a_Omega)", "need one y per row and Omega n x n positive definite"},
+	{"ml.gls_fit_kron", "i64(len(a_y)) != X_rows || _sq_bad(Omega_A_rows, Omega_A_cols) || _sq_bad(Omega_B_rows, Omega_B_cols) || Omega_A_rows * Omega_B_rows != X_rows || _spd_bad(a_Omega_A) || _spd_bad(a_Omega_B)", "need one y per row, Omega_A and Omega_B square, positive definite, rows(A) * rows(B) = rows(X)"},
+	{"ml.gmm_score_samples", "X_cols != i64(g.value.n_features)", "X needs the fitted number of columns"},
+	{"ml.gmm_score", "X_cols != i64(g.value.n_features)", "X needs the fitted number of columns"},
+	{"ml.gmm_predict_proba", "X_cols != i64(g.value.n_features)", "X needs the fitted number of columns"},
+	{"ml.gmm_predict", "X_cols != i64(g.value.n_features)", "X needs the fitted number of columns"},
+	{"ml.gmm_bic", "X_cols != i64(g.value.n_features)", "X needs the fitted number of columns"},
+	{"ml.gmm_aic", "X_cols != i64(g.value.n_features)", "X needs the fitted number of columns"},
+	{"ml.gmm_sample", "n < 0", "n must be >= 0"},
+	{"ml.gb_fit", "_ml_gb_fit_bad(X_rows, a_y, a_sample_weight, params_loss == .Log_Loss, params_n_iter_no_change, params_validation_fraction)", "need one y (and sample weight) per row, at least one row, two classes without NaN for Log_Loss, and room for the validation rows"},
+	{"ml.gb_predict", "_ml_gb_cols_bad(&model.value, X_cols)", "X has fewer columns than the trees split on"},
+	{"ml.gb_decision_function", "model.value.loss != .Log_Loss || _ml_gb_cols_bad(&model.value, X_cols)", "needs a Log_Loss model and X with the columns the trees split on"},
+	{"ml.gb_predict_proba", "model.value.loss != .Log_Loss || _ml_gb_cols_bad(&model.value, X_cols)", "needs a Log_Loss model and X with the columns the trees split on"},
+	{"ml.km_fit", "a_params.n_clusters < 1 || i64(a_params.n_clusters) > X_rows || X_cols == 0 || (len(a_params.init_centers) != 0 && i64(len(a_params.init_centers)) != i64(a_params.n_clusters) * X_cols)", "need 1 <= n_clusters <= rows, at least one column, init_centers n_clusters x cols"},
+	{"ml.km_predict", "X_cols != i64(model.value.centroids.cols)", "X needs the fitted number of columns"},
+	{"ml.knn_fit", "i64(len(a_y)) != X_rows || params_k < 1", "need one y per row and k >= 1"},
+	{"ml.knn_predict", "model.value.X_train.rows > 0 && X_cols != i64(model.value.X_train.cols)", "X needs the fitted number of columns"},
+	{"ml.knn_predict_proba", "model.value.X_train.rows == 0 || X_cols != i64(model.value.X_train.cols)", "needs a fitted model and X with its number of columns"},
+	{"ml.lasso_fit", "i64(len(a_y)) != X_rows || !(lambda >= 0)", "need one y per row and lambda >= 0"},
+	{"ml.elastic_net_fit", "i64(len(a_y)) != X_rows || !(lambda >= 0) || !(l1_ratio >= 0 && l1_ratio <= 1)", "need one y per row, lambda >= 0, 0 <= l1_ratio <= 1"},
+	{"ml.logistic_predict_proba", "X_cols != i64(len(model.value.weights))", "X needs the fitted number of columns"},
+	{"ml.logistic_predict", "X_cols != i64(len(model.value.weights))", "X needs the fitted number of columns"},
+	{"ml.mlp_predict", "model.value.n_layers > 0 && X_cols != i64(model.value.weights[0].rows)", "X needs the fitted number of columns"},
+	{"ml.subset_matrix", "_idx_bad(transmute([]int)a_indices, X_rows)", "every index must name a row of X"},
+	{"ml.subset_slice", "_idx_bad(transmute([]int)a_indices, i64(len(a_y)))", "every index must name an element of y"},
+	{"ml.holdout_split", "_holdout_bad(n, fraction) || (stratify != 0 && i64(len(a_y)) != n)", "need 0 < fraction < 1 leaving rows on both sides, and y of length n to stratify"},
+	{"ml.ovr_predict", "_ml_ovr_cols_bad(&model.value, X_cols)", "X needs the fitted number of columns"},
+	{"ml.gnb_fit", "i64(len(a_y)) != X_rows || X_rows == 0", "need one y per row and at least one row"},
+	{"ml.gnb_predict", "X_cols != i64(model.value.theta.cols)", "X needs the fitted number of columns"},
+	{"ml.gnb_predict_proba", "X_cols != i64(model.value.theta.cols)", "X needs the fitted number of columns"},
+	{"ml.ols_xty", "i64(len(a_y)) != X_rows", "need one y per row"},
+	{"ml.ols_fit", "i64(len(a_y)) != X_rows", "need one y per row"},
+	{"ml.ols_fit_full", "i64(len(a_y)) != X_rows", "need one y per row"},
+	{"ml.ols_fit_robust", "i64(len(a_y)) != X_rows || _ml_robust_bad(a_spec, X_rows, X_cols)", "need one y per row, more rows than columns, a robust covariance type (Cluster: one group per row, two or more groups)"},
+	{"ml.ols_set_robust_cov", "i64(len(res.value.beta)) != X_cols || i64(len(res.value.residuals)) != X_rows || _ml_robust_bad(a_spec, X_rows, X_cols)", "res must be fitted on X; more rows than columns, a robust covariance type (Cluster: one group per row, two or more groups)"},
+	{"ml.pcr_fit", "X_rows < 2 || i64(len(a_y)) != X_rows", "need at least 2 rows and one y per row"},
+	{"ml.pcr_predict", "X_cols != i64(len(model.value.means))", "X needs the fitted number of columns"},
+	{"ml.pipeline_fit", "_ml_pipeline_fit_bad(&pipe.value, X_rows, a_y, a_sample_weight)", "needs a model, one y per row and at least one row, sample weights only for models taking them, and the model's own conditions (labels 0/1 for Logistic, -1/+1 for SVMs, k >= 1, lambda >= 0, ...)"},
+	{"ml.pipeline_predict", "_ml_pipeline_bad(&pipe.value, X_cols)", "needs a fitted pipeline and X with the fitted number of columns"},
+	{"ml.rf_fit", "_ml_tree_fit_bad(X_rows, a_y, a_sample_weight, params_criterion == .MSE, params_class_weight != .None)", "need one y (and sample weight) per row, at least one row, labels without NaN for Gini/Entropy and class_weight only with them; weights >= 0, finite, not all 0"},
+	{"ml.rf_predict", "_ml_forest_cols_bad(&forest.value, X_cols)", "X has fewer columns than the trees split on"},
+	{"ml.rf_predict_proba", "len(forest.value.classes) == 0 || _ml_forest_cols_bad(&forest.value, X_cols)", "needs a classification forest and X with the columns the trees split on"},
+	{"ml.ridge_fit", "i64(len(a_y)) != X_rows || !(lambda >= 0)", "need one y per row and lambda >= 0"},
+	{"ml.standard_scaler_fit", "X_rows == 0", "need at least one row"},
+	{"ml.standard_scaler_transform", "X_cols != i64(scaler.value.n_features)", "X needs the fitted number of columns"},
+	{"ml.standard_scaler_inverse_transform", "X_cols != i64(scaler.value.n_features)", "X needs the fitted number of columns"},
+	{"ml.minmax_scaler_fit", "X_rows == 0", "need at least one row"},
+	{"ml.minmax_scaler_transform", "X_cols != i64(scaler.value.n_features)", "X needs the fitted number of columns"},
+	{"ml.minmax_scaler_inverse_transform", "X_cols != i64(scaler.value.n_features)", "X needs the fitted number of columns"},
+	{"ml.robust_scaler_fit", "X_rows == 0 || !(0 <= quantile_range[0] && quantile_range[0] <= quantile_range[1] && quantile_range[1] <= 100)", "need at least one row and 0 <= q_lo <= q_hi <= 100"},
+	{"ml.robust_scaler_transform", "X_cols != i64(s.value.n_features)", "X needs the fitted number of columns"},
+	{"ml.robust_scaler_inverse_transform", "X_cols != i64(s.value.n_features)", "X needs the fitted number of columns"},
+	{"ml.svm_predict_linear", "X_cols != i64(len(model.value.weights))", "X needs the fitted number of columns"},
+	{"ml.kernel_svm_predict", "_ml_sv_cols_bad(model.value.sv_data, len(model.value.support_vectors), X_cols)", "X needs the fitted number of columns"},
+	{"ml.svr_predict", "_ml_sv_cols_bad(model.value.sv_data, len(model.value.support_vectors), X_cols)", "X needs the fitted number of columns"},
+	{"ml.tree_compute_metrics", "len(a_y_true) != len(a_y_pred)", "y_true and y_pred need equal lengths"},
+	{"ml.wls_fit", "i64(len(a_y)) != X_rows || _ml_wls_weights_bad(a_weights, len(a_y))", "need one y and one positive weight per row"},
+	{"ml.metrics_mse", "len(a_y_true) != len(a_y_pred)", "y_true and y_pred need equal lengths"},
+	{"ml.metrics_mae", "len(a_y_true) != len(a_y_pred)", "y_true and y_pred need equal lengths"},
+	{"ml.metrics_rmse", "len(a_y_true) != len(a_y_pred)", "y_true and y_pred need equal lengths"},
+	{"ml.metrics_r2", "len(a_y_true) != len(a_y_pred)", "y_true and y_pred need equal lengths"},
+	{"ml.metrics_mape", "len(a_y_true) != len(a_y_pred)", "y_true and y_pred need equal lengths"},
+	{"ml.metrics_explained_variance", "len(a_y_true) != len(a_y_pred)", "y_true and y_pred need equal lengths"},
+	{"ml.metrics_accuracy", "len(a_y_true) != len(a_y_pred) || (len(a_sample_weight) != 0 && len(a_sample_weight) != len(a_y_true))", "y_true, y_pred (and sample_weight) need equal lengths"},
+	{"ml.metrics_precision", "len(a_y_true) != len(a_y_pred)", "y_true and y_pred need equal lengths"},
+	{"ml.metrics_recall", "len(a_y_true) != len(a_y_pred)", "y_true and y_pred need equal lengths"},
+	{"ml.metrics_f1", "len(a_y_true) != len(a_y_pred)", "y_true and y_pred need equal lengths"},
+	{"ml.metrics_roc_auc", "len(a_y_true) != len(a_scores) || _any_nan(a_scores)", "y_true and scores need equal lengths, scores without NaN"},
+	{"ml.metrics_roc_curve", "len(a_y_true) != len(a_scores) || _any_nan(a_scores)", "y_true and scores need equal lengths, scores without NaN"},
+	{"ml.metrics_average_precision", "len(a_y_true) != len(a_scores) || _any_nan(a_scores)", "y_true and scores need equal lengths, scores without NaN"},
+	{"ml.metrics_roc_auc_ovr", "proba_rows != i64(len(a_y_true)) || proba_cols != i64(len(a_classes)) || _any_nan(a_proba.data)", "proba must be n x n_classes, without NaN"},
+	{"ml.metrics_brier_score", "len(a_y_true) != len(a_p_pos)", "y_true and p_pos need equal lengths"},
+	{"ml.metrics_silhouette", "_silhouette_bad(X_rows, a_labels)", "need one non-negative label per row and 2 <= distinct labels <= rows - 1"},
+	{"ml.metrics_silhouette_samples", "_silhouette_bad(X_rows, a_labels)", "need one non-negative label per row and 2 <= distinct labels <= rows - 1"},
+	{"ml.metrics_adjusted_rand", "len(a_labels_true) != len(a_labels_pred)", "labels_true and labels_pred need equal lengths"},
 	{"bayes.draws_frame", "len(a_names) != 0 && len(a_names) != r.value.dim", "names needs one name per coordinate"},
 	{"bayes.lkj_cholesky_log_density", "_square_bad(len(a_L), d) || (len(a_dL) != 0 && _square_bad(len(a_dL), d))", "L (and dL) need d x d values"},
 	{"bayes.bayes_glm_mean", "_glm_new_bad(&fit.value, len(a_x_new), len(a_zi_new), len(a_smooth_new), len(a_aux_new))", "not for categorical fits; x_new, zi_new, smooth_new and aux_new need one value per predictor (or smooth term)"},
@@ -196,6 +292,15 @@ Report :: struct {
 	accessors:  map[string]int, // per package: functions reading handles
 	up_to_date: bool, // every file already had the generated content
 	changed:    [dynamic]string, // files that differ (written unless check only)
+	enum_mirrors: map[string]Foreign_Enum, // "package.Type" -> the mirror its generated file declares
+}
+
+// an enum of another wrapped package, used through that package's mirror
+Foreign_Enum :: struct {
+	mirror: string, // Optimize_OptimizerType
+	dir:    string, // the package's directory under wotan/
+	pkg:    string, // its name in PACKAGES
+	type:   string, // the Odin type name
 }
 
 // Generates the wrappers and the header under root (the repository root);
@@ -250,6 +355,7 @@ Package_Info :: struct {
 	consts:      map[string]Const_Info, // numeric constants, for default values
 	callbacks:   map[string]Callback_Info, // procedure types
 	files:       [dynamic]^ast.File,
+	other_enums: map[string]Foreign_Enum, // "optim.OptimizerType" as written -> the enum of another wrapped package
 }
 
 Callback_Info :: struct {
@@ -704,7 +810,13 @@ _header :: proc(dir: string, overrides: map[string]string) -> (header: string, o
 	slice.stable_sort_by(files[1:], proc(a, b: ^ast.File) -> bool {
 		rank :: proc(f: ^ast.File) -> int {
 			base := filepath.base(f.fullpath)
-			return 0 if base == "core.odin" else 1 if strings.has_prefix(base, "gen_") else 2
+			if base == "core.odin" {return 0}
+			if strings.has_prefix(base, "gen_") {
+				for p, i in PACKAGES {
+					if base == fmt.tprintf("gen_%s.odin", p.name) {return 1 + i}
+				}
+			}
+			return 1 + len(PACKAGES)
 		}
 		return rank(a) < rank(b)
 	})
