@@ -10,7 +10,8 @@ import "core:strings"
 // HTML Writer (DataFrame → HTML <table>)
 // Cell text is HTML-escaped; null cells are empty <td></td>.
 // ------------------------------------------------------------
-html_write :: proc(df: ^w.DataFrame, path: string, allocator: mem.Allocator) {
+// Returns false if the file cannot be written.
+try_html_write :: proc(df: ^w.DataFrame, path: string, allocator: mem.Allocator) -> bool {
 	builder := strings.Builder{}
 	strings.builder_init(&builder, allocator)
 	defer strings.builder_destroy(&builder)
@@ -47,6 +48,12 @@ html_write :: proc(df: ^w.DataFrame, path: string, allocator: mem.Allocator) {
 
 	err := os.write_entire_file(path, transmute([]u8)strings.to_string(builder))
 	if err != nil {
-		panic("html_write: failed to write file")
+		return false
 	}
+	return true
+}
+
+// try_html_write, panicking if the file cannot be written
+html_write :: proc(df: ^w.DataFrame, path: string, allocator: mem.Allocator) {
+	if !try_html_write(df, path, allocator) {panic("html_write: failed to write file")}
 }

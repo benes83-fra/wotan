@@ -49,6 +49,7 @@ Kind :: enum {
 	Proc_Field, // options fields of a procedure type: left out in C (nil in Odin)
 	Matrix, // linalg.Matrix(f64): a row-major pointer with _rows and _cols in, a wotan_matrix_f64 out
 	Matrix_Ptr,
+	U64, // options fields: u64 (a seed)
 }
 
 Ty :: struct {
@@ -85,6 +86,8 @@ _scalar :: proc(info: ^Package_Info, name: string) -> (Ty, bool) {
 		return {kind = .Int}, true
 	case "bool":
 		return {kind = .Bool}, true
+	case "u64":
+		return {kind = .U64}, true
 	case "string":
 		return {kind = .String}, true
 	}
@@ -146,7 +149,7 @@ _ty :: proc(info: ^Package_Info, t: ^ast.Expr, depth := 0) -> Ty {
 			if !strings.has_suffix(v.name, "_Options") && _fields_ok(info, v.name, {.F64, .Int, .Bool, .Enum, .Fixed_F64, .Fixed_Int, .Struct}, depth) {
 				return {kind = .Struct, name = v.name}
 			}
-			if _fields_ok(info, v.name, {.F64, .Int, .Bool, .Enum, .String, .Maybe_F64, .Maybe_Int, .Slice_F64, .Slice_Int, .Slice_String, .Struct, .Slice_Struct, .Options, .Enum_Array, .Slice_Row, .Callback, .Proc_Field}, depth) &&
+			if _fields_ok(info, v.name, {.F64, .Int, .Bool, .Enum, .String, .Maybe_F64, .Maybe_Int, .Slice_F64, .Slice_Int, .Slice_Bool, .Slice_String, .Slice_Slice_F64, .Fixed_F64, .Fixed_Int, .U64, .Struct, .Slice_Struct, .Options, .Enum_Array, .Slice_Row, .Callback, .Proc_Field}, depth) &&
 			   _nested_flat(info, v.name, depth) {
 				return {kind = .Options, name = v.name}
 			}
@@ -779,6 +782,16 @@ _write_options :: proc(b: ^strings.Builder, s: ^Wrap_State, name: string) {
 				t = "[^]i64"
 			case .Slice_String:
 				t = "[^]cstring"
+			case .Slice_Bool:
+				t = "[^]i32"
+			case .Slice_Slice_F64:
+				t = "[^][^]f64"
+			case .Fixed_F64:
+				t = fmt.aprintf("[%d]f64", ty.n)
+			case .Fixed_Int:
+				t = fmt.aprintf("[%d]i64", ty.n)
+			case .U64:
+				t = "u64"
 			case .Struct:
 				t = _mirror(s, ty.name)
 			case .Slice_Struct, .Slice_Row:
@@ -795,8 +808,10 @@ _write_options :: proc(b: ^strings.Builder, s: ^Wrap_State, name: string) {
 			if comment != "" {fmt.sbprintf(b, " // %s", comment)}
 			strings.write_string(b, "\n")
 			#partial switch ty.kind {
-			case .Slice_F64, .Slice_Int, .Slice_String, .Slice_Struct, .Slice_Row:
+			case .Slice_F64, .Slice_Int, .Slice_Bool, .Slice_String, .Slice_Struct, .Slice_Row:
 				fmt.sbprintf(b, "\t%s_len: i64,\n", n)
+			case .Slice_Slice_F64:
+				fmt.sbprintf(b, "\t%s_lens: [^]i64, // the length of each array\n\t%s_count: i64, // the number of arrays\n", n, n)
 			}
 		}
 	}
@@ -837,6 +852,18 @@ _write_options :: proc(b: ^strings.Builder, s: ^Wrap_State, name: string) {
 				} else {
 					fmt.sbprintf(b, "\to.%s = %s_s\n", n, n)
 				}
+			case .Slice_Bool:
+				fmt.sbprintf(b, "\t%s_s, %s_ok := _bools(m.%s, m.%s_len)\n", n, n, n, n)
+				fmt.sbprintf(b, "\tif !%s_ok {{return {{}}, \"options.%s is NULL or its length is negative\"}}\n", n, n)
+				fmt.sbprintf(b, "\to.%s = %s_s\n", n, n)
+			case .Slice_Slice_F64:
+				fmt.sbprintf(b, "\t%s_s, %s_ok := _slices(m.%s, m.%s_lens, m.%s_count)\n", n, n, n, n, n)
+				fmt.sbprintf(b, "\tif !%s_ok {{return {{}}, \"options.%s, %s_lens or %s_count is not valid\"}}\n", n, n, n, n)
+				fmt.sbprintf(b, "\to.%s = %s_s\n", n, n)
+			case .Fixed_F64, .U64:
+				fmt.sbprintf(b, "\to.%s = m.%s\n", n, n)
+			case .Fixed_Int:
+				fmt.sbprintf(b, "\tfor v, i in m.%s {{o.%s[i] = int(v)}}\n", n, n)
 			case .Struct:
 				_write_flat_in(b, s, ty.name, fmt.tprintf("m.%s", n), fmt.tprintf("o.%s", n), fmt.tprintf("options.%s", n), "\t")
 			case .Slice_Struct:

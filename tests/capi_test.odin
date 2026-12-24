@@ -723,5 +723,91 @@ capi_test :: proc(allocator: mem.Allocator) {
 		expect(&passed, &total, ok, "machine learning: dt_fit/dt_predict, a standard-scaler + ridge pipeline and logistic_fit (L-BFGS, an enum of optimize) give the direct calls' bits; too few columns, weights for ridge, labels other than 0/1, an optimizer out of range and a NaN score are refused")
 	}
 
+	// 13. stats leftovers: distribution fits (the generic Fit_Result(D) as one
+	// C struct) and options with a u64 seed, a fixed array and []bool
+	{
+		eq :: proc(p: [^]f64, n: i64, w: []f64) -> bool {
+			if int(n) != len(w) {return false}
+			for v, i in w {if p[i] != v {return false}}
+			return true
+		}
+		ok := true
+		x := make([]f64, 30)
+		defer delete(x)
+		for i in 0 ..< 30 {x[i] = 1 + 0.9 * math.sin(f64(i) * 1.3) + f64(i) * 0.05}
+		fg: c.Stats_Distribution_Fit
+		sg := c.wotan_stats_fit_gamma(&x[0], 30, &fg)
+		wg, wok := st.fit_gamma(x)
+		ok &&= sg == .Ok && wok && fg.n_params == 2 && fg.params[0] == wg.dist.shape && fg.params[1] == wg.dist.scale
+		ok &&= fg.se[1] == wg.se[1] && fg.cov[1] == wg.cov[0][1] && fg.aic == wg.aic && fg.n == 30 && fg.k == 2 && (fg.converged == 1) == wg.converged
+		counts := [6]f64{3, 5, 2, 7, 4, 6}
+		fb: c.Stats_Distribution_Fit
+		wb, _ := st.fit_binomial(counts[:], 10)
+		ok &&= c.wotan_stats_fit_binomial(&counts[0], 6, 10, &fb) == .Ok && fb.params[0] == 10 && fb.params[1] == wb.dist.p && math.is_nan(fb.se[0]) && fb.k == 1
+		x[3] = -1
+		ok &&= c.wotan_stats_fit_gamma(&x[0], 30, &fg) == .Failed && fg.n_params == 0 // outside the support
+		x[3] = 1
+
+		// MVN probability by the lattice rule with a seed (u64)
+		lim := [3]f64{0.5, 1, 0.2}
+		mu := [3]f64{0, 0, 0}
+		cv := [9]f64{1, 0.5, 0.3, 0.5, 1, 0.4, 0.3, 0.4, 1}
+		mo: c.Stats_Mvn_Options
+		c.wotan_stats_mvn_options_init(&mo)
+		mo.method = .Lattice
+		mo.seed = 12345
+		mr: c.Stats_Mvn_Result
+		mok: i32
+		wm, _ := st.mvn_cdf(lim[:], mu[:], cv[:], st.Mvn_Options{method = .Lattice, seed = 12345})
+		ok &&= c.wotan_stats_mvn_cdf(&lim[0], 3, &mu[0], 3, &cv[0], 9, &mo, &mr, &mok) == .Ok && mok == 1 && mr.probability == wm.probability && mr.error == wm.error
+
+		// rlm with Huber's k = 1.5 in the fixed array tuning
+		y := make([]f64, 30)
+		defer delete(y)
+		for i in 0 ..< 30 {y[i] = 2 + 3 * x[i] + 0.2 * math.cos(f64(i) * 2.1)}
+		y[7] += 4 // an outlier
+		xs := [][]f64{x}
+		xp := [1][^]f64{&x[0]}
+		xl := [1]i64{30}
+		names := []string{"x"}
+		cn := []cstring{"x"}
+		ro: c.Stats_Rlm_Options
+		c.wotan_stats_rlm_options_init(&ro)
+		ro.tuning = {1.5, 0, 0}
+		rh: ^c.Stats_Rlm_Result
+		wr, _ := st.rlm(y, xs, names, st.Rlm_Options{tuning = {1.5, 0, 0}})
+		n: i64
+		ok &&= c.wotan_stats_rlm(&y[0], 30, &xp[0], &xl[0], 1, &cn[0], 1, &ro, &rh) == .Ok
+		ok &&= eq(c.wotan_stats_rlm_result_get_params(rh, &n), n, wr.params)
+		c.wotan_stats_rlm_result_free(rh)
+		st.rlm_destroy(&wr)
+
+		// loess on two predictors, the second conditionally parametric ([]bool)
+		z := make([]f64, 30)
+		defer delete(z)
+		for i in 0 ..< 30 {z[i] = math.cos(f64(i) * 0.7)}
+		x2 := [][]f64{x, z}
+		xp2 := [2][^]f64{&x[0], &z[0]}
+		xl2 := [2]i64{30, 30}
+		names2 := []string{"x", "z"}
+		cn2 := []cstring{"x", "z"}
+		par := [2]i32{0, 1}
+		lo: c.Stats_Loess_Options
+		c.wotan_stats_loess_options_init(&lo)
+		lo.span = 0.9
+		lo.parametric = &par[0]
+		lo.parametric_len = 2
+		lh: ^c.Stats_Loess_Result
+		wl, _ := st.loess(y, x2, names2, st.Loess_Options{span = 0.9, parametric = []bool{false, true}})
+		ok &&= c.wotan_stats_loess(&y[0], 30, &xp2[0], &xl2[0], 2, &cn2[0], 2, &lo, &lh) == .Ok
+		ok &&= eq(c.wotan_stats_loess_result_get_fitted(lh, &n), n, wl.fitted)
+		lo.parametric_len = 1 // one flag for two predictors
+		lbad: ^c.Stats_Loess_Result
+		ok &&= c.wotan_stats_loess(&y[0], 30, &xp2[0], &xl2[0], 2, &cn2[0], 2, &lo, &lbad) != .Ok && lbad == nil
+		c.wotan_stats_loess_result_free(lh)
+		st.loess_destroy(&wl)
+		expect(&passed, &total, ok, "stats leftovers: fit_gamma and fit_binomial (one C struct for Fit_Result(D)) and a fit outside the support refused; mvn_cdf by the lattice rule with a u64 seed, rlm with a fixed-array tuning and loess with a []bool option give the direct calls' bits; a parametric flag missing is refused")
+	}
+
 	fmt.printf("capi: %d/%d passed\n", passed, total)
 }

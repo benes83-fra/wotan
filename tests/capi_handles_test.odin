@@ -184,6 +184,69 @@ capi_handles_test :: proc(allocator: mem.Allocator) {
 		expect(&passed, &total, ok && sm == .Failed && missing == nil, "the DataFrame written to CSV and Parquet and read back; a missing file: Failed")
 		c.wotan_core_dataframe_free(csv)
 		c.wotan_core_dataframe_free(pq)
+
+		// the other formats, each written and read back: logpy's bits, the
+		// null label and the column types survive
+		back_ok :: proc(h: ^c.Core_Dataframe, want: []f64) -> bool {
+			b: [10]f64
+			if c.wotan_core_dataframe_get_f64(h, "logpy", &b[0], 10) != .Ok {return false}
+			for v, i in want {if b[i] != v {return false}}
+			return c.wotan_core_dataframe_rows(h) == 10 && c.wotan_core_dataframe_is_null(h, "label", 2) == 1 && c.wotan_core_dataframe_column_type(h, "age") == .Int
+		}
+		fmt_ok := [6]bool{}
+		xl, js, jl, ht, sc, ss, typed, cols: ^c.Core_Dataframe
+		names: ^c.String_List
+		ok = c.wotan_exporter_xlsx_save(df, "demo_files/capi_frame.xlsx") == .Ok
+		ok &&= c.wotan_importer_xlsx_sheet_names("demo_files/capi_frame.xlsx", &names) == .Ok && c.wotan_string_list_count(names) == 1
+		sheet: [64]byte
+		ok &&= c.wotan_string_list_get(names, 0, &sheet[0], 64) > 0 && c.wotan_string_list_get(names, 1, nil, 0) == -1
+		ok &&= c.wotan_importer_xlsx_load("demo_files/capi_frame.xlsx", cstring(&sheet[0]), &xl) == .Ok
+		fmt_ok[0] = ok && back_ok(xl, logpy)
+		ok = c.wotan_exporter_json_save(df, "demo_files/capi_frame.json") == .Ok && c.wotan_importer_json_load("demo_files/capi_frame.json", nil, 0, &js) == .Ok
+		fmt_ok[1] = ok && back_ok(js, logpy)
+		ok = c.wotan_exporter_jsonl_save(df, "demo_files/capi_frame.jsonl") == .Ok && c.wotan_importer_jsonl_load("demo_files/capi_frame.jsonl", nil, 0, &jl) == .Ok
+		fmt_ok[2] = ok && back_ok(jl, logpy)
+		ok = c.wotan_exporter_html_save(df, "demo_files/capi_frame.html") == .Ok && c.wotan_importer_html_load("demo_files/capi_frame.html", 0, nil, &ht) == .Ok
+		fmt_ok[3] = ok && back_ok(ht, logpy)
+		// semicolons, through a file and through a string
+		ok = c.wotan_exporter_csv_save_with(df, "demo_files/capi_frame_semi.csv", ';') == .Ok
+		ok &&= c.wotan_importer_csv_load_with("demo_files/capi_frame_semi.csv", ';', nil, 0, nil, 0, &sc) == .Ok
+		text_len := c.wotan_exporter_csv_string(df, ';', nil, 0)
+		text := make([]byte, text_len + 1)
+		defer delete(text)
+		ok &&= c.wotan_exporter_csv_string(df, ';', &text[0], text_len + 1) == text_len
+		ok &&= c.wotan_importer_csv_load_from_string(cstring(&text[0]), ';', nil, 0, nil, 0, &ss) == .Ok
+		fmt_ok[4] = ok && back_ok(sc, logpy) && back_ok(ss, logpy)
+		// Parquet with Zstd and row groups of 4 rows: the footer, then two columns
+		info: ^c.Importer_Parquet_Info
+		ok = c.wotan_exporter_parquet_save_with(df, "demo_files/capi_frame_zstd.parquet", .Zstd, 5, 4, 1) == .Ok
+		ok &&= c.wotan_importer_parquet_info_read("demo_files/capi_frame_zstd.parquet", &info) == .Ok
+		ok &&= c.wotan_importer_parquet_info_rows(info) == 10 && c.wotan_importer_parquet_info_columns(info) == 6
+		ok &&= c.wotan_importer_parquet_info_row_groups(info) == 3 && c.wotan_importer_parquet_info_row_group_rows(info, 2) == 2
+		ok &&= c.wotan_importer_parquet_info_column_name(info, 4, &buf[0], 32) == 3 && string(cstring(&buf[0])) == "age"
+		ok &&= c.wotan_importer_parquet_info_column_type(info, 4) == .Int && c.wotan_importer_parquet_info_column_nullable(info, 5) == 1
+		ok &&= c.wotan_importer_parquet_info_column_parquet_type(info, 3, &buf[0], 32) > 0 && c.wotan_importer_parquet_info_column_reason(info, 3, nil, 0) == 0
+		ok &&= c.wotan_importer_parquet_info_column_name(info, 6, nil, 0) == -1
+		pick := []cstring{"label", "age"}
+		ok &&= c.wotan_importer_parquet_load_columns("demo_files/capi_frame_zstd.parquet", &pick[0], 2, &cols) == .Ok
+		ok &&= c.wotan_core_dataframe_cols(cols) == 2 && c.wotan_core_dataframe_column_name(cols, 0, &buf[0], 32) == 5
+		ok &&= c.wotan_core_dataframe_get_i64(cols, "age", &ages[0], 10) == .Ok && ages[9] == 80
+		fmt_ok[5] = ok
+		// given types and null tokens; types that do not fit, a type out of range
+		types := []c.Core_Column_Type{.Float, .Float, .Float, .Float, .Float, .String}
+		nulls := []cstring{"b"}
+		ok = c.wotan_importer_csv_load_with("demo_files/capi_frame.csv", ',', &types[0], 6, &nulls[0], 1, &typed) == .Ok
+		ok &&= c.wotan_core_dataframe_column_type(typed, "age") == .Float && c.wotan_core_dataframe_is_null(typed, "label", 1) == 1
+		bad: ^c.Core_Dataframe
+		ok &&= c.wotan_importer_csv_load_with("demo_files/capi_frame.csv", ',', &types[0], 2, nil, 0, &bad) == .Failed && bad == nil
+		types[0] = .Invalid
+		ok &&= c.wotan_importer_csv_load_with("demo_files/capi_frame.csv", ',', &types[0], 6, nil, 0, &bad) == .Invalid_Argument
+		ok &&= c.wotan_importer_html_load("demo_files/capi_frame.html", 0, "no_such_id", &bad) == .Failed
+		ok &&= c.wotan_exporter_parquet_save_with(df, "demo_files/x.parquet", c.Exporter_Parquet_Compression(9), 0, 0, 1) == .Invalid_Argument
+		expect(&passed, &total, fmt_ok == {true, true, true, true, true, true} && ok, fmt.tprintf("the DataFrame through Excel (sheet by name), JSON, JSON Lines, HTML, CSV with ';' (file and string) and Parquet with Zstd (footer: rows, row groups, column types; two columns read): bits, nulls and types kept %v; given types and null tokens, and types that do not fit refused", fmt_ok))
+		for h in ([]^c.Core_Dataframe{xl, js, jl, ht, sc, ss, typed, cols}) {c.wotan_core_dataframe_free(h)}
+		c.wotan_string_list_free(names)
+		c.wotan_importer_parquet_info_free(info)
 		c.wotan_core_dataframe_free(df)
 	}
 

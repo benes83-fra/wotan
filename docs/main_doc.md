@@ -43,7 +43,7 @@ The packages build on each other in layers. Lower layers do not depend on higher
 | `behavioral_finance` | `bf "wotan/behavioral_finance"` | prospect theory, behavioural portfolios, sentiment, herding, heuristics |
 | `net` | `net "wotan/net"` | HTTP through libcurl, Yahoo Finance prices and option chains, CBOE index histories |
 | `plot` | `plot "wotan/plot"` | PNG charts: lines, scatter, histograms, bars, heatmaps, Q-Q, forest and funnel plots, and charts of Bayesian draws and checks |
-| `capi` (in the repository root, beside `wotan/`) | not imported: built as a shared library | the C interface for other languages (C, C++, Python, Rust, Java, ...): the header `wotan.h`, wrappers of 654 `stats`, 261 `finance`, 106 `analytics`, 125 `bayes`, 61 `linalg`, 35 `optimize` and 135 `ml` (machine learning) procedures generated from their source (fitted models as handles, callbacks as function pointers), DataFrames with their CSV and Parquet files, Bayesian GLMs, MCMC and optimization of functions written in the calling language |
+| `capi` (in the repository root, beside `wotan/`) | not imported: built as a shared library | the C interface for other languages (C, C++, Python, Rust, Java, ...): the header `wotan.h`, wrappers of 668 `stats`, 261 `finance`, 106 `analytics`, 125 `bayes`, 61 `linalg`, 35 `optimize` and 135 `ml` (machine learning) procedures generated from their source (fitted models as handles, callbacks as function pointers), DataFrames read from and written to CSV, Excel, JSON, JSON Lines, HTML and Parquet files, Bayesian GLMs, MCMC and optimization of functions written in the calling language |
 
 The aliases are the ones the guides use; any alias works.
 

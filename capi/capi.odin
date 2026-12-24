@@ -290,3 +290,34 @@ wotan_array_i64_free :: proc "c" (h: ^Array_I64) {
 	delete(h.data)
 	free(h)
 }
+
+// A list of texts a function returned (the sheet names of a workbook): read
+// it with wotan_string_list_count and wotan_string_list_get, free it with
+// wotan_string_list_free.
+String_List :: struct {
+	items: []string,
+}
+
+// The number of texts (0 for NULL).
+@(export, link_name = "wotan_string_list_count")
+wotan_string_list_count :: proc "c" (h: ^String_List) -> i64 {
+	return 0 if h == nil else i64(len(h.items))
+}
+
+// Text i, copied into buf (see the text convention); -1 for NULL or an index
+// out of range.
+@(export, link_name = "wotan_string_list_get")
+wotan_string_list_get :: proc "c" (h: ^String_List, i: i64, out_buf: [^]byte, buf_len: i64) -> i64 {
+	if h == nil || i < 0 || i >= i64(len(h.items)) {return -1}
+	return _copy_string(h.items[i], out_buf, buf_len)
+}
+
+// Frees the list (NULL is ignored).
+@(export, link_name = "wotan_string_list_free")
+wotan_string_list_free :: proc "c" (h: ^String_List) {
+	if h == nil {return}
+	context = runtime.default_context()
+	for t in h.items {delete(t)}
+	delete(h.items)
+	free(h)
+}

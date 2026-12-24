@@ -45,7 +45,8 @@ _json_write_row :: proc(
 // ------------------------------------------------------------
 // JSON Writer (DataFrame → JSON array of objects)
 // ------------------------------------------------------------
-json_write :: proc(df: ^w.DataFrame, path: string, allocator: mem.Allocator) {
+// Returns false if the file cannot be written.
+try_json_write :: proc(df: ^w.DataFrame, path: string, allocator: mem.Allocator) -> bool {
 	builder := strings.Builder{}
 	strings.builder_init(&builder, allocator)
 	defer strings.builder_destroy(&builder)
@@ -64,14 +65,21 @@ json_write :: proc(df: ^w.DataFrame, path: string, allocator: mem.Allocator) {
 
 	err := os.write_entire_file(path, transmute([]u8)strings.to_string(builder))
 	if err != nil {
-		panic("json_write: failed to write file")
+		return false
 	}
+	return true
+}
+
+// try_json_write, panicking if the file cannot be written
+json_write :: proc(df: ^w.DataFrame, path: string, allocator: mem.Allocator) {
+	if !try_json_write(df, path, allocator) {panic("json_write: failed to write file")}
 }
 
 // ------------------------------------------------------------
 // JSON Lines Writer (DataFrame → NDJSON)
 // ------------------------------------------------------------
-jsonl_write :: proc(df: ^w.DataFrame, path: string, allocator: mem.Allocator) {
+// Returns false if the file cannot be written.
+try_jsonl_write :: proc(df: ^w.DataFrame, path: string, allocator: mem.Allocator) -> bool {
 	builder := strings.Builder{}
 	strings.builder_init(&builder, allocator)
 	defer strings.builder_destroy(&builder)
@@ -88,6 +96,12 @@ jsonl_write :: proc(df: ^w.DataFrame, path: string, allocator: mem.Allocator) {
 
 	err := os.write_entire_file(path, transmute([]u8)strings.to_string(builder))
 	if err != nil {
-		panic("jsonl_write: failed to write file")
+		return false
 	}
+	return true
+}
+
+// try_jsonl_write, panicking if the file cannot be written
+jsonl_write :: proc(df: ^w.DataFrame, path: string, allocator: mem.Allocator) {
+	if !try_jsonl_write(df, path, allocator) {panic("jsonl_write: failed to write file")}
 }

@@ -82,6 +82,21 @@ Stats_Cluster_Adjust :: enum i32 {
 }
 #assert(len(Stats_Cluster_Adjust) == len(w_stats.Cluster_Adjust))
 
+Stats_Contrast_Adjust :: enum i32 {
+	Single_Step,
+	None,
+	Tukey,
+	Bonferroni,
+	Sidak,
+	Holm,
+	Holm_Sidak,
+	Hochberg,
+	Hommel,
+	BH,
+	BY,
+}
+#assert(len(Stats_Contrast_Adjust) == len(w_stats.Contrast_Adjust))
+
 Stats_Count_Dist :: enum i32 {
 	Poisson,
 	Negative_Binomial,
@@ -378,6 +393,13 @@ Stats_Moment_Estimator :: enum i32 {
 	Minitab,
 }
 #assert(len(Stats_Moment_Estimator) == len(w_stats.Moment_Estimator))
+
+Stats_Mvn_Method :: enum i32 {
+	Auto,
+	Quadrature,
+	Lattice,
+}
+#assert(len(Stats_Mvn_Method) == len(w_stats.Mvn_Method))
 
 Stats_Na_Ties :: enum i32 {
 	Nelson_Aalen,
@@ -1151,6 +1173,22 @@ _stats_meta_mh_result :: proc "contextless" (v: w_stats.Meta_Mh_Result) -> (r: S
 	return
 }
 
+Stats_Mvn_Result :: struct {
+	probability: f64,
+	error: f64,
+	evaluations: i64, // integrand evaluations of the lattice rule (0 for quadrature)
+	method: Stats_Mvn_Method, // the method used, .Quadrature or .Lattice
+}
+
+@(private)
+_stats_mvn_result :: proc "contextless" (v: w_stats.Mvn_Result) -> (r: Stats_Mvn_Result) {
+	r.probability = v.probability
+	r.error = v.error
+	r.evaluations = i64(v.evaluations)
+	r.method = Stats_Mvn_Method(v.method)
+	return
+}
+
 Stats_Mardia_Result :: struct {
 	skewness: f64, // Mardia's b1,p
 	skew_statistic: f64, // n b1,p / 6, small-sample corrected below 20 observations
@@ -1268,6 +1306,22 @@ _stats_extremal_index_result :: proc "contextless" (v: w_stats.Extremal_Index) -
 	r.run_length = i64(v.run_length)
 	r.n_clusters = i64(v.n_clusters)
 	r.tilde = 1 if v.tilde else 0
+	return
+}
+
+Stats_Power_Fit_Result :: struct {
+	lambda: f64, // maximum-likelihood λ
+	log_likelihood: f64, // power_log_likelihood at λ
+	ci_low: f64, // profile likelihood interval: llf >= max - χ²₁(confidence) / 2
+	ci_high: f64, // (±Inf when the likelihood never falls that far)
+}
+
+@(private)
+_stats_power_fit_result :: proc "contextless" (v: w_stats.Power_Fit) -> (r: Stats_Power_Fit_Result) {
+	r.lambda = v.lambda
+	r.log_likelihood = v.log_likelihood
+	r.ci_low = v.ci_low
+	r.ci_high = v.ci_high
 	return
 }
 
@@ -2156,6 +2210,70 @@ _stats_glmm_options_in :: proc(p: ^Stats_Glmm_Options) -> (o: w_stats.Glmm_Optio
 	return o, ""
 }
 
+// The zero value is the default.
+// Options: zero the struct and set struct_size (or call wotan_stats_mvn_options_init); a zero field is the default.
+Stats_Mvn_Options :: struct {
+	struct_size: i64,
+	method: Stats_Mvn_Method,
+	abs_tol: f64, // lattice rule: target absolute error (0 = 1e-5)
+	rel_tol: f64, // lattice rule: target error relative to the probability (0 = none)
+	max_evaluations: i64, // lattice rule: most integrand evaluations (0 = 1_000_000)
+	seed: u64, // lattice rule: seed of the random shifts
+}
+
+// Sets the options to their defaults (zero) and struct_size.
+@(export, link_name = "wotan_stats_mvn_options_init")
+wotan_stats_mvn_options_init :: proc "c" (out: ^Stats_Mvn_Options) {
+	if out == nil {return}
+	out^ = {}
+	out.struct_size = size_of(Stats_Mvn_Options)
+}
+
+@(private)
+_stats_mvn_options_in :: proc(p: ^Stats_Mvn_Options) -> (o: w_stats.Mvn_Options, msg: string) {
+	m, ok := _read_options(p, Stats_Mvn_Options)
+	if !ok {return {}, "struct_size of the options is not set"}
+	if m.method < min(Stats_Mvn_Method) || m.method > max(Stats_Mvn_Method) {return {}, "options.method is out of range"}
+	o.method = w_stats.Mvn_Method(m.method)
+	o.abs_tol = m.abs_tol
+	o.rel_tol = m.rel_tol
+	o.max_evaluations = int(m.max_evaluations)
+	o.seed = m.seed
+	return o, ""
+}
+
+// Options: zero the struct and set struct_size (or call wotan_stats_contrast_options_init); a zero field is the default.
+Stats_Contrast_Options :: struct {
+	struct_size: i64,
+	adjust: Stats_Contrast_Adjust,
+	confidence: f64, // level of the intervals (0 = 0.95); family-wise for adjusted intervals
+	alternative: Stats_Alternative, // one-sided intervals are open at one end
+	mvt: ^Stats_Mvn_Options, // Single_Step: lattice rule options (0 = abs_tol 1e-4, max_evaluations 200_000) (NULL: the defaults)
+}
+
+// Sets the options to their defaults (zero) and struct_size.
+@(export, link_name = "wotan_stats_contrast_options_init")
+wotan_stats_contrast_options_init :: proc "c" (out: ^Stats_Contrast_Options) {
+	if out == nil {return}
+	out^ = {}
+	out.struct_size = size_of(Stats_Contrast_Options)
+}
+
+@(private)
+_stats_contrast_options_in :: proc(p: ^Stats_Contrast_Options) -> (o: w_stats.Contrast_Options, msg: string) {
+	m, ok := _read_options(p, Stats_Contrast_Options)
+	if !ok {return {}, "struct_size of the options is not set"}
+	if m.adjust < min(Stats_Contrast_Adjust) || m.adjust > max(Stats_Contrast_Adjust) {return {}, "options.adjust is out of range"}
+	o.adjust = w_stats.Contrast_Adjust(m.adjust)
+	o.confidence = m.confidence
+	if m.alternative < min(Stats_Alternative) || m.alternative > max(Stats_Alternative) {return {}, "options.alternative is out of range"}
+	o.alternative = w_stats.Alternative(m.alternative)
+	mvt_o, mvt_msg := _stats_mvn_options_in(m.mvt)
+	if mvt_msg != "" {return {}, _nested_msg("mvt", mvt_msg)}
+	o.mvt = mvt_o
+	return o, ""
+}
+
 // A covariate held at a given value instead of its mean (emmeans' at)
 // Options: zero the struct and set struct_size (or call wotan_stats_marginal_at_init); a zero field is the default.
 Stats_Marginal_At :: struct {
@@ -2819,6 +2937,36 @@ _stats_pot_options_in :: proc(p: ^Stats_Pot_Options) -> (o: w_stats.Pot_Options,
 	return o, ""
 }
 
+// Options: zero the struct and set struct_size (or call wotan_stats_power_fit_options_init); a zero field is the default.
+Stats_Power_Fit_Options :: struct {
+	struct_size: i64,
+	design: [^][^]f64, // predictor columns of a linear model for the transformed values (nil = mean only)
+	design_lens: [^]i64, // the length of each array
+	design_count: i64, // the number of arrays
+	no_intercept: i32, // with design: leave out the constant column
+	confidence: f64, // level of the profile interval (0 = 0.95)
+}
+
+// Sets the options to their defaults (zero) and struct_size.
+@(export, link_name = "wotan_stats_power_fit_options_init")
+wotan_stats_power_fit_options_init :: proc "c" (out: ^Stats_Power_Fit_Options) {
+	if out == nil {return}
+	out^ = {}
+	out.struct_size = size_of(Stats_Power_Fit_Options)
+}
+
+@(private)
+_stats_power_fit_options_in :: proc(p: ^Stats_Power_Fit_Options) -> (o: w_stats.Power_Fit_Options, msg: string) {
+	m, ok := _read_options(p, Stats_Power_Fit_Options)
+	if !ok {return {}, "struct_size of the options is not set"}
+	design_s, design_ok := _slices(m.design, m.design_lens, m.design_count)
+	if !design_ok {return {}, "options.design, design_lens or design_count is not valid"}
+	o.design = design_s
+	o.no_intercept = m.no_intercept != 0
+	o.confidence = m.confidence
+	return o, ""
+}
+
 // Options: zero the struct and set struct_size (or call wotan_stats_pca_options_init); a zero field is the default.
 Stats_Pca_Options :: struct {
 	struct_size: i64,
@@ -2885,6 +3033,166 @@ _stats_quantreg_options_in :: proc(p: ^Stats_Quantreg_Options) -> (o: w_stats.Qu
 	o.bofinger = m.bofinger != 0
 	o.confidence = m.confidence
 	o.rank_nid = m.rank_nid != 0
+	return o, ""
+}
+
+// Options of rlm and rlm_from_df. The zero value is statsmodels'
+// RLM(...).fit(): Huber's psi with k = 1.345, the MAD scale, H1 covariance.
+// Options: zero the struct and set struct_size (or call wotan_stats_rlm_options_init); a zero field is the default.
+Stats_Rlm_Options :: struct {
+	struct_size: i64,
+	norm: Stats_Rlm_Norm,
+	tuning: [3]f64, // Huber k, bisquare c, Andrew a, or Hampel a, b, c (zeros: the defaults above)
+	scale: Stats_Rlm_Scale,
+	scale_k: f64, // k of Huber_Proposal2 (0 = 1.345, MASS's k2; statsmodels' HuberScale uses 2.5)
+	cov: Stats_Rlm_Cov,
+	weights: [^]f64, // inverse-variance weights as MASS's wt.method = "inv.var" (nil = none)
+	weights_len: i64,
+	no_intercept: i32,
+	confidence: f64, // level of the intervals (0 = 0.95)
+	max_iter: i64, // reweighting iterations before the Newton steps (0 = 1000)
+}
+
+// Sets the options to their defaults (zero) and struct_size.
+@(export, link_name = "wotan_stats_rlm_options_init")
+wotan_stats_rlm_options_init :: proc "c" (out: ^Stats_Rlm_Options) {
+	if out == nil {return}
+	out^ = {}
+	out.struct_size = size_of(Stats_Rlm_Options)
+}
+
+@(private)
+_stats_rlm_options_in :: proc(p: ^Stats_Rlm_Options) -> (o: w_stats.Rlm_Options, msg: string) {
+	m, ok := _read_options(p, Stats_Rlm_Options)
+	if !ok {return {}, "struct_size of the options is not set"}
+	if m.norm < min(Stats_Rlm_Norm) || m.norm > max(Stats_Rlm_Norm) {return {}, "options.norm is out of range"}
+	o.norm = w_stats.Rlm_Norm(m.norm)
+	o.tuning = m.tuning
+	if m.scale < min(Stats_Rlm_Scale) || m.scale > max(Stats_Rlm_Scale) {return {}, "options.scale is out of range"}
+	o.scale = w_stats.Rlm_Scale(m.scale)
+	o.scale_k = m.scale_k
+	if m.cov < min(Stats_Rlm_Cov) || m.cov > max(Stats_Rlm_Cov) {return {}, "options.cov is out of range"}
+	o.cov = w_stats.Rlm_Cov(m.cov)
+	weights_s, weights_ok := _slice(m.weights, m.weights_len)
+	if !weights_ok {return {}, "options.weights is NULL or its length is negative"}
+	o.weights = weights_s
+	o.no_intercept = m.no_intercept != 0
+	o.confidence = m.confidence
+	o.max_iter = int(m.max_iter)
+	return o, ""
+}
+
+// Options: zero the struct and set struct_size (or call wotan_stats_smooth_spline_options_init); a zero field is the default.
+Stats_Smooth_Spline_Options :: struct {
+	struct_size: i64,
+	weights: [^]f64, // prior weights >= 0 (nil = all 1)
+	weights_len: i64,
+	df: f64, // > 1: choose spar so that the trace of the smoother is df
+	has_spar: i32, // 1: spar is given
+	spar: f64, // smoothing parameter: λ = r 256^(3 spar - 1), r = tr(XᵀWX) / tr(Ω)
+	has_lambda: i32, // 1: lambda is given
+	lambda: f64, // λ itself (not with spar)
+	criterion: Stats_Smooth_Spline_Criterion, // what the spar search minimises (without df)
+	all_knots: i32, // a knot at every distinct x
+	nknots: i64, // number of interior knots (0 = R's .nknots.smspl)
+	df_offset: f64, // GCV: added to the degrees of freedom
+	penalty: f64, // GCV: multiplies the degrees of freedom (0 = 1)
+	tol: f64, // x values closer than tol are merged (0 = 1e-6 IQR(x))
+	spar_range: [2]f64, // where spar is searched ({0, 0} = {-1.5, 1.5})
+	spar_tol: f64, // absolute tolerance of the search (0 = 1e-4)
+	spar_eps: f64, // relative tolerance of the search (0 = 2e-8)
+	max_iterations: i64, // of the search (0 = 500)
+}
+
+// Sets the options to their defaults (zero) and struct_size.
+@(export, link_name = "wotan_stats_smooth_spline_options_init")
+wotan_stats_smooth_spline_options_init :: proc "c" (out: ^Stats_Smooth_Spline_Options) {
+	if out == nil {return}
+	out^ = {}
+	out.struct_size = size_of(Stats_Smooth_Spline_Options)
+}
+
+@(private)
+_stats_smooth_spline_options_in :: proc(p: ^Stats_Smooth_Spline_Options) -> (o: w_stats.Smooth_Spline_Options, msg: string) {
+	m, ok := _read_options(p, Stats_Smooth_Spline_Options)
+	if !ok {return {}, "struct_size of the options is not set"}
+	weights_s, weights_ok := _slice(m.weights, m.weights_len)
+	if !weights_ok {return {}, "options.weights is NULL or its length is negative"}
+	o.weights = weights_s
+	o.df = m.df
+	if m.has_spar != 0 {o.spar = m.spar}
+	if m.has_lambda != 0 {o.lambda = m.lambda}
+	if m.criterion < min(Stats_Smooth_Spline_Criterion) || m.criterion > max(Stats_Smooth_Spline_Criterion) {return {}, "options.criterion is out of range"}
+	o.criterion = w_stats.Smooth_Spline_Criterion(m.criterion)
+	o.all_knots = m.all_knots != 0
+	o.nknots = int(m.nknots)
+	o.df_offset = m.df_offset
+	o.penalty = m.penalty
+	o.tol = m.tol
+	o.spar_range = m.spar_range
+	o.spar_tol = m.spar_tol
+	o.spar_eps = m.spar_eps
+	o.max_iterations = int(m.max_iterations)
+	return o, ""
+}
+
+// Options: zero the struct and set struct_size (or call wotan_stats_loess_options_init); a zero field is the default.
+Stats_Loess_Options :: struct {
+	struct_size: i64,
+	span: f64, // fraction of the points in each neighbourhood (0 = 0.75, or from enp_target)
+	enp_target: f64, // with span = 0: span = 1.2 tau / enp_target (R)
+	degree: Stats_Loess_Degree,
+	family: Stats_Loess_Family,
+	surface: Stats_Loess_Surface,
+	statistics: Stats_Loess_Statistics,
+	trace_hat: Stats_Loess_Trace_Hat, // only with surface Interpolate and statistics Approximate
+	cell: f64, // cells of the k-d tree hold at most n span cell points (0 = 0.2)
+	iterations: i64, // robustness: number of fits with family Symmetric (0 = 4)
+	no_normalize: i32, // R normalize = FALSE: no scaling of 2+ predictors by a trimmed sd
+	weights: [^]f64, // prior weights >= 0 (nil = all 1)
+	weights_len: i64,
+	parametric: [^]i32, // per predictor: globally polynomial ("conditionally parametric")
+	parametric_len: i64,
+	drop_square: [^]i32, // per predictor: leave out its square (degree 2, 2+ predictors)
+	drop_square_len: i64,
+}
+
+// Sets the options to their defaults (zero) and struct_size.
+@(export, link_name = "wotan_stats_loess_options_init")
+wotan_stats_loess_options_init :: proc "c" (out: ^Stats_Loess_Options) {
+	if out == nil {return}
+	out^ = {}
+	out.struct_size = size_of(Stats_Loess_Options)
+}
+
+@(private)
+_stats_loess_options_in :: proc(p: ^Stats_Loess_Options) -> (o: w_stats.Loess_Options, msg: string) {
+	m, ok := _read_options(p, Stats_Loess_Options)
+	if !ok {return {}, "struct_size of the options is not set"}
+	o.span = m.span
+	o.enp_target = m.enp_target
+	if m.degree < min(Stats_Loess_Degree) || m.degree > max(Stats_Loess_Degree) {return {}, "options.degree is out of range"}
+	o.degree = w_stats.Loess_Degree(m.degree)
+	if m.family < min(Stats_Loess_Family) || m.family > max(Stats_Loess_Family) {return {}, "options.family is out of range"}
+	o.family = w_stats.Loess_Family(m.family)
+	if m.surface < min(Stats_Loess_Surface) || m.surface > max(Stats_Loess_Surface) {return {}, "options.surface is out of range"}
+	o.surface = w_stats.Loess_Surface(m.surface)
+	if m.statistics < min(Stats_Loess_Statistics) || m.statistics > max(Stats_Loess_Statistics) {return {}, "options.statistics is out of range"}
+	o.statistics = w_stats.Loess_Statistics(m.statistics)
+	if m.trace_hat < min(Stats_Loess_Trace_Hat) || m.trace_hat > max(Stats_Loess_Trace_Hat) {return {}, "options.trace_hat is out of range"}
+	o.trace_hat = w_stats.Loess_Trace_Hat(m.trace_hat)
+	o.cell = m.cell
+	o.iterations = int(m.iterations)
+	o.no_normalize = m.no_normalize != 0
+	weights_s, weights_ok := _slice(m.weights, m.weights_len)
+	if !weights_ok {return {}, "options.weights is NULL or its length is negative"}
+	o.weights = weights_s
+	parametric_s, parametric_ok := _bools(m.parametric, m.parametric_len)
+	if !parametric_ok {return {}, "options.parametric is NULL or its length is negative"}
+	o.parametric = parametric_s
+	drop_square_s, drop_square_ok := _bools(m.drop_square, m.drop_square_len)
+	if !drop_square_ok {return {}, "options.drop_square is NULL or its length is negative"}
+	o.drop_square = drop_square_s
 	return o, ""
 }
 
@@ -7127,6 +7435,111 @@ wotan_stats_term_table_get_rows_p_value :: proc "c" (h: ^Stats_Term_Table, i: i6
 	return h.value.rows[i].p_value
 }
 
+// A handle: read it with the wotan_stats_contrast_result_get_... functions, free it with wotan_stats_contrast_result_free.
+Stats_Contrast_Result :: struct {
+	value: w_stats.Contrast_Result,
+}
+
+// Frees the handle (NULL is ignored).
+@(export, link_name = "wotan_stats_contrast_result_free")
+wotan_stats_contrast_result_free :: proc "c" (h: ^Stats_Contrast_Result) {
+	if h == nil {return}
+	context = runtime.default_context()
+	w_stats.contrast_result_destroy(&h.value)
+	free(h)
+}
+
+// The number of elements of names.
+@(export, link_name = "wotan_stats_contrast_result_count_names")
+wotan_stats_contrast_result_count_names :: proc "c" (h: ^Stats_Contrast_Result) -> i64 {
+	if h == nil {return 0}
+	return i64(len(h.value.names))
+}
+
+// as given, or "c1", "c2", ...
+@(export, link_name = "wotan_stats_contrast_result_get_names")
+wotan_stats_contrast_result_get_names :: proc "c" (h: ^Stats_Contrast_Result, i: i64, out_buf: [^]byte, buf_len: i64) -> i64 {
+	if h == nil || i < 0 || i >= i64(len(h.value.names)) {return -1}
+	return _copy_string(h.value.names[i], out_buf, buf_len)
+}
+
+// Lβ - c
+@(export, link_name = "wotan_stats_contrast_result_get_estimate")
+wotan_stats_contrast_result_get_estimate :: proc "c" (h: ^Stats_Contrast_Result, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.estimate))}
+	return ([^]f64)(raw_data(h.value.estimate))
+}
+
+@(export, link_name = "wotan_stats_contrast_result_get_std_error")
+wotan_stats_contrast_result_get_std_error :: proc "c" (h: ^Stats_Contrast_Result, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.std_error))}
+	return ([^]f64)(raw_data(h.value.std_error))
+}
+
+// estimate / std_error: t, or z with df = Inf
+@(export, link_name = "wotan_stats_contrast_result_get_statistic")
+wotan_stats_contrast_result_get_statistic :: proc "c" (h: ^Stats_Contrast_Result, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.statistic))}
+	return ([^]f64)(raw_data(h.value.statistic))
+}
+
+// adjusted
+@(export, link_name = "wotan_stats_contrast_result_get_p_value")
+wotan_stats_contrast_result_get_p_value :: proc "c" (h: ^Stats_Contrast_Result, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.p_value))}
+	return ([^]f64)(raw_data(h.value.p_value))
+}
+
+@(export, link_name = "wotan_stats_contrast_result_get_ci_low")
+wotan_stats_contrast_result_get_ci_low :: proc "c" (h: ^Stats_Contrast_Result, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.ci_low))}
+	return ([^]f64)(raw_data(h.value.ci_low))
+}
+
+@(export, link_name = "wotan_stats_contrast_result_get_ci_high")
+wotan_stats_contrast_result_get_ci_high :: proc "c" (h: ^Stats_Contrast_Result, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.ci_high))}
+	return ([^]f64)(raw_data(h.value.ci_high))
+}
+
+// Inf: normal reference
+@(export, link_name = "wotan_stats_contrast_result_get_df")
+wotan_stats_contrast_result_get_df :: proc "c" (h: ^Stats_Contrast_Result, ) -> f64 {
+	if h == nil {return 0}
+	return h.value.df
+}
+
+// the quantile of the intervals (estimate ± critical std_error)
+@(export, link_name = "wotan_stats_contrast_result_get_critical")
+wotan_stats_contrast_result_get_critical :: proc "c" (h: ^Stats_Contrast_Result, ) -> f64 {
+	if h == nil {return 0}
+	return h.value.critical
+}
+
 // A handle: read it with the wotan_stats_marginal_means_get_... functions, free it with wotan_stats_marginal_means_free.
 Stats_Marginal_Means :: struct {
 	value: w_stats.Marginal_Means,
@@ -8747,6 +9160,33 @@ wotan_stats_model_matrix_result_get_var_cat :: proc "c" (h: ^Stats_Model_Matrix_
 	}
 	if out_len != nil {out_len^ = i64(len(h.value.var_cat))}
 	return ([^]i64)(raw_data(h.value.var_cat))
+}
+
+// The number of elements of subterms.
+@(export, link_name = "wotan_stats_model_matrix_result_count_subterms")
+wotan_stats_model_matrix_result_count_subterms :: proc "c" (h: ^Stats_Model_Matrix_Result) -> i64 {
+	if h == nil {return 0}
+	return i64(len(h.value.subterms))
+}
+
+@(export, link_name = "wotan_stats_model_matrix_result_get_subterms_vars")
+wotan_stats_model_matrix_result_get_subterms_vars :: proc "c" (h: ^Stats_Model_Matrix_Result, i: i64, out_len: ^i64) -> [^]i64 {
+	if h == nil || i < 0 || i >= i64(len(h.value.subterms)) {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.subterms[i].vars))}
+	return ([^]i64)(raw_data(h.value.subterms[i].vars))
+}
+
+@(export, link_name = "wotan_stats_model_matrix_result_get_subterms_full")
+wotan_stats_model_matrix_result_get_subterms_full :: proc "c" (h: ^Stats_Model_Matrix_Result, i: i64, out_len: ^i64) -> [^]u8 {
+	if h == nil || i < 0 || i >= i64(len(h.value.subterms)) {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.subterms[i].full))}
+	return ([^]u8)(raw_data(h.value.subterms[i].full))
 }
 
 // A handle: read it with the wotan_stats_step_result_get_... functions, free it with wotan_stats_step_result_free.
@@ -18832,6 +19272,100 @@ wotan_stats_glm_wald_terms :: proc "c" (
 	return .Ok
 }
 
+// Each row of Lβ - c (L q x p row-major, c nil = 0) for parameters params
+// with covariance cov: estimate, standard error √(L V Lᵀ)_ii, statistic,
+// p-value and interval, adjusted by options.adjust; df = Inf (or 0) gives
+// z statistics, finite df t statistics. Single_Step is multcomp's
+// summary/confint of glht: p_i = P(max_j |T_j| >= |t_i|) under the joint
+// distribution of the statistics (multivariate t on df with their
+// correlation; one-sided: the max or min of T_j), intervals from its
+// quantile. Its probabilities come from mvt_probability: quadrature
+// (about 1e-13) for one-factor correlations and, with z statistics, up to
+// three contrasts; otherwise the lattice rule to options.mvt.abs_tol (1e-4
+// by default; multcomp uses 1e-3), also for singular correlations
+// (contrasts that are combinations of others, as in multcomp). Each
+// probability takes up to options.mvt.max_evaluations points; q of them
+// plus about ten for the quantile cost up to a few seconds with t
+// statistics. Tukey needs q = k (k - 1) / 2 contrasts (the pairs of k
+// means) and a two-sided alternative. ok is false for sizes that do not
+// fit or a contrast with variance 0.
+//
+// Wraps stats.linear_contrasts. Defaults in Odin: df = 0.0. options NULL = defaults.
+@(export, link_name = "wotan_stats_linear_contrasts")
+wotan_stats_linear_contrasts :: proc "c" (
+	params: [^]f64,
+	params_len: i64,
+	cov: [^]f64,
+	cov_len: i64,
+	L: [^]f64,
+	L_len: i64,
+	c: [^]f64,
+	c_len: i64,
+	df: f64,
+	names: [^]cstring,
+	names_len: i64,
+	options: ^Stats_Contrast_Options,
+	out_res: ^^Stats_Contrast_Result,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_linear_contrasts: out_res is NULL")}
+	out_res^ = nil
+	a_params, a_params_ok := _slice(params, params_len)
+	if !a_params_ok {return _fail(.Invalid_Argument, "wotan_stats_linear_contrasts: params is NULL or its length is negative")}
+	a_cov, a_cov_ok := _slice(cov, cov_len)
+	if !a_cov_ok {return _fail(.Invalid_Argument, "wotan_stats_linear_contrasts: cov is NULL or its length is negative")}
+	a_L, a_L_ok := _slice(L, L_len)
+	if !a_L_ok {return _fail(.Invalid_Argument, "wotan_stats_linear_contrasts: L is NULL or its length is negative")}
+	a_c, a_c_ok := _slice(c, c_len)
+	if !a_c_ok {return _fail(.Invalid_Argument, "wotan_stats_linear_contrasts: c is NULL or its length is negative")}
+	a_names, a_names_ok := _strings(names, names_len)
+	if !a_names_ok {return _fail(.Invalid_Argument, "wotan_stats_linear_contrasts: names is NULL or its length is negative")}
+	a_options, a_options_msg := _stats_contrast_options_in(options)
+	if a_options_msg != "" {return _fail_in(.Invalid_Argument, "wotan_stats_linear_contrasts", a_options_msg)}
+	res_res, res_ok := w_stats.linear_contrasts(params = a_params, cov = a_cov, L = a_L, c = a_c, df = df, names = a_names, options = a_options)
+	if !res_ok {return _fail(.Failed, "wotan_stats_linear_contrasts: the input is not valid for stats.linear_contrasts")}
+	out_res^ = new_clone(Stats_Contrast_Result{res_res})
+	return .Ok
+}
+
+// linear_contrasts on the coefficients of a GLM, z statistics or t on the
+// fit's t degrees of freedom (as glm_wald_test).
+//
+// Wraps stats.glm_contrasts. options NULL = defaults.
+@(export, link_name = "wotan_stats_glm_contrasts")
+wotan_stats_glm_contrasts :: proc "c" (
+	r: ^Stats_Glm_Result,
+	L: [^]f64,
+	L_len: i64,
+	c: [^]f64,
+	c_len: i64,
+	names: [^]cstring,
+	names_len: i64,
+	options: ^Stats_Contrast_Options,
+	out_res: ^^Stats_Contrast_Result,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_glm_contrasts: out_res is NULL")}
+	out_res^ = nil
+	if r == nil {return _fail(.Invalid_Argument, "wotan_stats_glm_contrasts: r is NULL")}
+	a_L, a_L_ok := _slice(L, L_len)
+	if !a_L_ok {return _fail(.Invalid_Argument, "wotan_stats_glm_contrasts: L is NULL or its length is negative")}
+	a_c, a_c_ok := _slice(c, c_len)
+	if !a_c_ok {return _fail(.Invalid_Argument, "wotan_stats_glm_contrasts: c is NULL or its length is negative")}
+	a_names, a_names_ok := _strings(names, names_len)
+	if !a_names_ok {return _fail(.Invalid_Argument, "wotan_stats_glm_contrasts: names is NULL or its length is negative")}
+	a_options, a_options_msg := _stats_contrast_options_in(options)
+	if a_options_msg != "" {return _fail_in(.Invalid_Argument, "wotan_stats_glm_contrasts", a_options_msg)}
+	res_res, res_ok := w_stats.glm_contrasts(r = &r.value, L = a_L, c = a_c, names = a_names, options = a_options)
+	if !res_ok {return _fail(.Failed, "wotan_stats_glm_contrasts: the input is not valid for stats.glm_contrasts")}
+	out_res^ = new_clone(Stats_Contrast_Result{res_res})
+	return .Ok
+}
+
 // Estimated marginal means of a GLM for every combination of the levels
 // of factors (R's emmeans(fit, ~ a) or ~ a * b): the linear predictor
 // averaged over a reference grid in which the other factors take every
@@ -18869,6 +19403,35 @@ wotan_stats_glm_marginal_means :: proc "c" (
 	res_mm, res_ok := w_stats.glm_marginal_means(r = &r.value, factors = a_factors, options = a_options)
 	if !res_ok {return _fail(.Failed, "wotan_stats_glm_marginal_means: the input is not valid for stats.glm_marginal_means")}
 	out_mm^ = new_clone(Stats_Marginal_Means{res_mm})
+	return .Ok
+}
+
+// All pairwise differences of marginal means on the linear-predictor
+// scale (emmeans' pairs): "a - b" for every pair a before b, with the
+// adjustment of options (Tukey is emmeans' default, Single_Step
+// multcomp's). For log and logit links exp(estimate) and exp of the
+// interval are ratios and odds ratios of the means.
+//
+// Wraps stats.glm_pairwise. options NULL = defaults.
+@(export, link_name = "wotan_stats_glm_pairwise")
+wotan_stats_glm_pairwise :: proc "c" (
+	r: ^Stats_Glm_Result,
+	mm: ^Stats_Marginal_Means,
+	options: ^Stats_Contrast_Options,
+	out_res: ^^Stats_Contrast_Result,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_glm_pairwise: out_res is NULL")}
+	out_res^ = nil
+	if r == nil {return _fail(.Invalid_Argument, "wotan_stats_glm_pairwise: r is NULL")}
+	if mm == nil {return _fail(.Invalid_Argument, "wotan_stats_glm_pairwise: mm is NULL")}
+	a_options, a_options_msg := _stats_contrast_options_in(options)
+	if a_options_msg != "" {return _fail_in(.Invalid_Argument, "wotan_stats_glm_pairwise", a_options_msg)}
+	res_res, res_ok := w_stats.glm_pairwise(r = &r.value, mm = &mm.value, options = a_options)
+	if !res_ok {return _fail(.Failed, "wotan_stats_glm_pairwise: the input is not valid for stats.glm_pairwise")}
+	out_res^ = new_clone(Stats_Contrast_Result{res_res})
 	return .Ok
 }
 
@@ -21982,6 +22545,161 @@ wotan_stats_inverse_wishart_sample :: proc "c" (
 	return .Ok
 }
 
+// P(lower <= X <= upper) for X ~ N(mean, cov). lower = nil means -Inf in
+// every coordinate, mean = nil means 0; cov is the d x d covariance matrix,
+// row-major, symmetric and positive definite. Infinite bounds are allowed;
+// coordinates with both bounds infinite are integrated out exactly.
+// ok = false for NaN or lower > upper, mismatched lengths, or a covariance
+// matrix that is not symmetric or not positive definite.
+//
+// Wraps stats.mvn_probability. options NULL = defaults.
+@(export, link_name = "wotan_stats_mvn_probability")
+wotan_stats_mvn_probability :: proc "c" (
+	lower: [^]f64,
+	lower_len: i64,
+	upper: [^]f64,
+	upper_len: i64,
+	mean: [^]f64,
+	mean_len: i64,
+	cov: [^]f64,
+	cov_len: i64,
+	options: ^Stats_Mvn_Options,
+	out_result0: ^Stats_Mvn_Result,
+	out_result1: ^i32,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result0 == nil {return _fail(.Invalid_Argument, "wotan_stats_mvn_probability: out_result0 is NULL")}
+	if out_result1 == nil {return _fail(.Invalid_Argument, "wotan_stats_mvn_probability: out_result1 is NULL")}
+	a_lower, a_lower_ok := _slice(lower, lower_len)
+	if !a_lower_ok {return _fail(.Invalid_Argument, "wotan_stats_mvn_probability: lower is NULL or its length is negative")}
+	a_upper, a_upper_ok := _slice(upper, upper_len)
+	if !a_upper_ok {return _fail(.Invalid_Argument, "wotan_stats_mvn_probability: upper is NULL or its length is negative")}
+	a_mean, a_mean_ok := _slice(mean, mean_len)
+	if !a_mean_ok {return _fail(.Invalid_Argument, "wotan_stats_mvn_probability: mean is NULL or its length is negative")}
+	a_cov, a_cov_ok := _slice(cov, cov_len)
+	if !a_cov_ok {return _fail(.Invalid_Argument, "wotan_stats_mvn_probability: cov is NULL or its length is negative")}
+	a_options, a_options_msg := _stats_mvn_options_in(options)
+	if a_options_msg != "" {return _fail_in(.Invalid_Argument, "wotan_stats_mvn_probability", a_options_msg)}
+	res_result0, res_result1 := w_stats.mvn_probability(lower = a_lower, upper = a_upper, mean = a_mean, cov = a_cov, options = a_options)
+	out_result0^ = _stats_mvn_result(res_result0)
+	out_result1^ = 1 if res_result1 else 0
+	return .Ok
+}
+
+// P(X <= x) for X ~ N(mean, cov).
+//
+// Wraps stats.mvn_cdf. options NULL = defaults.
+@(export, link_name = "wotan_stats_mvn_cdf")
+wotan_stats_mvn_cdf :: proc "c" (
+	x: [^]f64,
+	x_len: i64,
+	mean: [^]f64,
+	mean_len: i64,
+	cov: [^]f64,
+	cov_len: i64,
+	options: ^Stats_Mvn_Options,
+	out_result0: ^Stats_Mvn_Result,
+	out_result1: ^i32,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result0 == nil {return _fail(.Invalid_Argument, "wotan_stats_mvn_cdf: out_result0 is NULL")}
+	if out_result1 == nil {return _fail(.Invalid_Argument, "wotan_stats_mvn_cdf: out_result1 is NULL")}
+	a_x, a_x_ok := _slice(x, x_len)
+	if !a_x_ok {return _fail(.Invalid_Argument, "wotan_stats_mvn_cdf: x is NULL or its length is negative")}
+	a_mean, a_mean_ok := _slice(mean, mean_len)
+	if !a_mean_ok {return _fail(.Invalid_Argument, "wotan_stats_mvn_cdf: mean is NULL or its length is negative")}
+	a_cov, a_cov_ok := _slice(cov, cov_len)
+	if !a_cov_ok {return _fail(.Invalid_Argument, "wotan_stats_mvn_cdf: cov is NULL or its length is negative")}
+	a_options, a_options_msg := _stats_mvn_options_in(options)
+	if a_options_msg != "" {return _fail_in(.Invalid_Argument, "wotan_stats_mvn_cdf", a_options_msg)}
+	res_result0, res_result1 := w_stats.mvn_cdf(x = a_x, mean = a_mean, cov = a_cov, options = a_options)
+	out_result0^ = _stats_mvn_result(res_result0)
+	out_result1^ = 1 if res_result1 else 0
+	return .Ok
+}
+
+// P(lower <= T <= upper) for the multivariate t distribution with location
+// loc, scale matrix scale and df degrees of freedom: T = loc + Z / sqrt(W / df)
+// with Z ~ N(0, scale) and W ~ chi²(df) independent (mvtnorm's pmvt with
+// delta = loc and type "shifted", scipy's multivariate_t). df = Inf is the
+// normal distribution.
+//
+// Wraps stats.mvt_probability. options NULL = defaults.
+@(export, link_name = "wotan_stats_mvt_probability")
+wotan_stats_mvt_probability :: proc "c" (
+	lower: [^]f64,
+	lower_len: i64,
+	upper: [^]f64,
+	upper_len: i64,
+	loc: [^]f64,
+	loc_len: i64,
+	scale: [^]f64,
+	scale_len: i64,
+	df: f64,
+	options: ^Stats_Mvn_Options,
+	out_result0: ^Stats_Mvn_Result,
+	out_result1: ^i32,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result0 == nil {return _fail(.Invalid_Argument, "wotan_stats_mvt_probability: out_result0 is NULL")}
+	if out_result1 == nil {return _fail(.Invalid_Argument, "wotan_stats_mvt_probability: out_result1 is NULL")}
+	a_lower, a_lower_ok := _slice(lower, lower_len)
+	if !a_lower_ok {return _fail(.Invalid_Argument, "wotan_stats_mvt_probability: lower is NULL or its length is negative")}
+	a_upper, a_upper_ok := _slice(upper, upper_len)
+	if !a_upper_ok {return _fail(.Invalid_Argument, "wotan_stats_mvt_probability: upper is NULL or its length is negative")}
+	a_loc, a_loc_ok := _slice(loc, loc_len)
+	if !a_loc_ok {return _fail(.Invalid_Argument, "wotan_stats_mvt_probability: loc is NULL or its length is negative")}
+	a_scale, a_scale_ok := _slice(scale, scale_len)
+	if !a_scale_ok {return _fail(.Invalid_Argument, "wotan_stats_mvt_probability: scale is NULL or its length is negative")}
+	a_options, a_options_msg := _stats_mvn_options_in(options)
+	if a_options_msg != "" {return _fail_in(.Invalid_Argument, "wotan_stats_mvt_probability", a_options_msg)}
+	res_result0, res_result1 := w_stats.mvt_probability(lower = a_lower, upper = a_upper, loc = a_loc, scale = a_scale, df = df, options = a_options)
+	out_result0^ = _stats_mvn_result(res_result0)
+	out_result1^ = 1 if res_result1 else 0
+	return .Ok
+}
+
+// P(T <= x) for the multivariate t distribution.
+//
+// Wraps stats.mvt_cdf. options NULL = defaults.
+@(export, link_name = "wotan_stats_mvt_cdf")
+wotan_stats_mvt_cdf :: proc "c" (
+	x: [^]f64,
+	x_len: i64,
+	loc: [^]f64,
+	loc_len: i64,
+	scale: [^]f64,
+	scale_len: i64,
+	df: f64,
+	options: ^Stats_Mvn_Options,
+	out_result0: ^Stats_Mvn_Result,
+	out_result1: ^i32,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result0 == nil {return _fail(.Invalid_Argument, "wotan_stats_mvt_cdf: out_result0 is NULL")}
+	if out_result1 == nil {return _fail(.Invalid_Argument, "wotan_stats_mvt_cdf: out_result1 is NULL")}
+	a_x, a_x_ok := _slice(x, x_len)
+	if !a_x_ok {return _fail(.Invalid_Argument, "wotan_stats_mvt_cdf: x is NULL or its length is negative")}
+	a_loc, a_loc_ok := _slice(loc, loc_len)
+	if !a_loc_ok {return _fail(.Invalid_Argument, "wotan_stats_mvt_cdf: loc is NULL or its length is negative")}
+	a_scale, a_scale_ok := _slice(scale, scale_len)
+	if !a_scale_ok {return _fail(.Invalid_Argument, "wotan_stats_mvt_cdf: scale is NULL or its length is negative")}
+	a_options, a_options_msg := _stats_mvn_options_in(options)
+	if a_options_msg != "" {return _fail_in(.Invalid_Argument, "wotan_stats_mvt_cdf", a_options_msg)}
+	res_result0, res_result1 := w_stats.mvt_cdf(x = a_x, loc = a_loc, scale = a_scale, df = df, options = a_options)
+	out_result0^ = _stats_mvn_result(res_result0)
+	out_result1^ = 1 if res_result1 else 0
+	return .Ok
+}
+
 // ln ∫ e^g(x) dx over [lo, hi] (either may be infinite) for a unimodal
 // g that changes on the scale h or faster, to about 1e-13 relative error:
 // the mode is bracketed by doubling steps from the guess and located by
@@ -24173,6 +24891,38 @@ wotan_stats_power_log_likelihood :: proc "c" (
 	return .Ok
 }
 
+// The maximum-likelihood λ (scipy's boxcox / yeojohnson with method
+// "mle", MASS::boxcox for a linear model, which shows the profile on a
+// grid instead) and its profile likelihood interval (scipy's boxcox
+// alpha). The maximum is located by bracketing from (-2, 2) as scipy does
+// and Brent's method to full precision. ok is false for invalid input,
+// fewer than 2 + p observations (p design columns), constant values or a
+// likelihood without a maximum for |λ| <= 1e3.
+//
+// Wraps stats.power_fit. Defaults in Odin: family = WOTAN_STATS_POWER_FAMILY_BOX_COX. options NULL = defaults.
+@(export, link_name = "wotan_stats_power_fit")
+wotan_stats_power_fit :: proc "c" (
+	x: [^]f64,
+	x_len: i64,
+	family: Stats_Power_Family,
+	options: ^Stats_Power_Fit_Options,
+	out_res: ^Stats_Power_Fit_Result,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_power_fit: out_res is NULL")}
+	a_x, a_x_ok := _slice(x, x_len)
+	if !a_x_ok {return _fail(.Invalid_Argument, "wotan_stats_power_fit: x is NULL or its length is negative")}
+	if family < min(Stats_Power_Family) || family > max(Stats_Power_Family) {return _fail(.Invalid_Argument, "wotan_stats_power_fit: family is not a valid stats_power_family")}
+	a_options, a_options_msg := _stats_power_fit_options_in(options)
+	if a_options_msg != "" {return _fail_in(.Invalid_Argument, "wotan_stats_power_fit", a_options_msg)}
+	res_res, res_ok := w_stats.power_fit(x = a_x, family = w_stats.Power_Family(family), options = a_options)
+	if !res_ok {return _fail(.Failed, "wotan_stats_power_fit: the input is not valid for stats.power_fit")}
+	out_res^ = _stats_power_fit_result(res_res)
+	return .Ok
+}
+
 // PCA of the rows of x (n observations of p variables, all finite). ok is
 // false for fewer than 2 rows, ragged or non-finite rows, a constant
 // column with scale (R: "cannot rescale a constant/zero column"), or a
@@ -25259,6 +26009,82 @@ wotan_stats_anova_rm_from_df :: proc "c" (
 	return .Ok
 }
 
+// Fits y on the columns x[j] (one slice per predictor, all of length
+// len(y)) named names[j]. Returns ok = false for invalid input: lengths
+// that differ, non-finite values, negative or non-finite weights, invalid
+// tuning constants, collinear columns, no more observations than
+// parameters. With a redescending psi the solution need not be unique; as
+// in statsmodels and MASS it is the one reached from least squares. A
+// perfect fit of more than half the data gives scale 0 (converged, NaN
+// standard errors).
+//
+//     res, _ := stats.rlm(loss, {air, water, acid}, {"air", "water", "acid"})
+//     defer stats.rlm_destroy(&res)
+//
+// Wraps stats.rlm. options NULL = defaults.
+@(export, link_name = "wotan_stats_rlm")
+wotan_stats_rlm :: proc "c" (
+	y: [^]f64,
+	y_len: i64,
+	x: [^][^]f64,
+	x_lens: [^]i64,
+	x_count: i64,
+	names: [^]cstring,
+	names_len: i64,
+	options: ^Stats_Rlm_Options,
+	out_res: ^^Stats_Rlm_Result,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_rlm: out_res is NULL")}
+	out_res^ = nil
+	a_y, a_y_ok := _slice(y, y_len)
+	if !a_y_ok {return _fail(.Invalid_Argument, "wotan_stats_rlm: y is NULL or its length is negative")}
+	a_x, a_x_ok := _slices(x, x_lens, x_count)
+	if !a_x_ok {return _fail(.Invalid_Argument, "wotan_stats_rlm: x, x_lens or x_count is not valid")}
+	a_names, a_names_ok := _strings(names, names_len)
+	if !a_names_ok {return _fail(.Invalid_Argument, "wotan_stats_rlm: names is NULL or its length is negative")}
+	a_options, a_options_msg := _stats_rlm_options_in(options)
+	if a_options_msg != "" {return _fail_in(.Invalid_Argument, "wotan_stats_rlm", a_options_msg)}
+	res_res, res_ok := w_stats.rlm(y = a_y, x = a_x, names = a_names, options = a_options)
+	if !res_ok {return _fail(.Failed, "wotan_stats_rlm: the input is not valid for stats.rlm")}
+	out_res^ = new_clone(Stats_Rlm_Result{res_res})
+	return .Ok
+}
+
+// rlm on DataFrame columns: response and predictors by name, String
+// predictors as dummy columns name[T.label] against their first label, rows
+// with a null in any used column dropped. weights names an optional
+// inverse-variance weight column; options.weights is ignored.
+//
+// Wraps stats.rlm_from_df. Defaults in Odin: weights = NULL. options NULL = defaults.
+@(export, link_name = "wotan_stats_rlm_from_df")
+wotan_stats_rlm_from_df :: proc "c" (
+	df: ^Core_Dataframe,
+	response: cstring,
+	predictors: [^]cstring,
+	predictors_len: i64,
+	options: ^Stats_Rlm_Options,
+	weights: cstring,
+	out_res: ^^Stats_Rlm_Result,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_rlm_from_df: out_res is NULL")}
+	out_res^ = nil
+	if df == nil {return _fail(.Invalid_Argument, "wotan_stats_rlm_from_df: df is NULL")}
+	a_predictors, a_predictors_ok := _strings(predictors, predictors_len)
+	if !a_predictors_ok {return _fail(.Invalid_Argument, "wotan_stats_rlm_from_df: predictors is NULL or its length is negative")}
+	a_options, a_options_msg := _stats_rlm_options_in(options)
+	if a_options_msg != "" {return _fail_in(.Invalid_Argument, "wotan_stats_rlm_from_df", a_options_msg)}
+	res_res, res_ok := w_stats.rlm_from_df(df = &df.df, response = string(response), predictors = a_predictors, options = a_options, weights = string(weights))
+	if !res_ok {return _fail(.Failed, "wotan_stats_rlm_from_df: the input is not valid for stats.rlm_from_df")}
+	out_res^ = new_clone(Stats_Rlm_Result{res_res})
+	return .Ok
+}
+
 // Fitted values for new observations: x[j] holds predictor j as in the fit
 // (without the intercept column).
 //
@@ -25823,6 +26649,63 @@ wotan_stats_mood_test :: proc "c" (
 	return .Ok
 }
 
+// R's smooth.spline(x, y, w, df, spar, lambda, cv, all.knots, nknots,
+// df.offset, penalty, control.spar, tol). Needs four distinct x values.
+//
+// Wraps stats.smooth_spline. options NULL = defaults.
+@(export, link_name = "wotan_stats_smooth_spline")
+wotan_stats_smooth_spline :: proc "c" (
+	x: [^]f64,
+	x_len: i64,
+	y: [^]f64,
+	y_len: i64,
+	options: ^Stats_Smooth_Spline_Options,
+	out_res: ^^Stats_Smooth_Spline_Result,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_smooth_spline: out_res is NULL")}
+	out_res^ = nil
+	a_x, a_x_ok := _slice(x, x_len)
+	if !a_x_ok {return _fail(.Invalid_Argument, "wotan_stats_smooth_spline: x is NULL or its length is negative")}
+	a_y, a_y_ok := _slice(y, y_len)
+	if !a_y_ok {return _fail(.Invalid_Argument, "wotan_stats_smooth_spline: y is NULL or its length is negative")}
+	a_options, a_options_msg := _stats_smooth_spline_options_in(options)
+	if a_options_msg != "" {return _fail_in(.Invalid_Argument, "wotan_stats_smooth_spline", a_options_msg)}
+	res_res, res_ok := w_stats.smooth_spline(x = a_x, y = a_y, options = a_options)
+	if !res_ok {return _fail(.Failed, "wotan_stats_smooth_spline: the input is not valid for stats.smooth_spline")}
+	out_res^ = new_clone(Stats_Smooth_Spline_Result{res_res})
+	return .Ok
+}
+
+// smooth_spline on two columns of a data frame (rows with a missing value
+// dropped)
+//
+// Wraps stats.smooth_spline_from_df. Defaults in Odin: weights = NULL. options NULL = defaults.
+@(export, link_name = "wotan_stats_smooth_spline_from_df")
+wotan_stats_smooth_spline_from_df :: proc "c" (
+	df: ^Core_Dataframe,
+	x_col: cstring,
+	y_col: cstring,
+	options: ^Stats_Smooth_Spline_Options,
+	weights: cstring,
+	out_res: ^^Stats_Smooth_Spline_Result,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_smooth_spline_from_df: out_res is NULL")}
+	out_res^ = nil
+	if df == nil {return _fail(.Invalid_Argument, "wotan_stats_smooth_spline_from_df: df is NULL")}
+	a_options, a_options_msg := _stats_smooth_spline_options_in(options)
+	if a_options_msg != "" {return _fail_in(.Invalid_Argument, "wotan_stats_smooth_spline_from_df", a_options_msg)}
+	res_res, res_ok := w_stats.smooth_spline_from_df(df = &df.df, x_col = string(x_col), y_col = string(y_col), options = a_options, weights = string(weights))
+	if !res_ok {return _fail(.Failed, "wotan_stats_smooth_spline_from_df: the input is not valid for stats.smooth_spline_from_df")}
+	out_res^ = new_clone(Stats_Smooth_Spline_Result{res_res})
+	return .Ok
+}
+
 // The smooth or its deriv-th derivative at x (R's predict.smooth.spline):
 // linear beyond the range of the data for deriv 0, the end slope for
 // deriv 1, 0 for higher derivatives there.
@@ -25864,6 +26747,70 @@ wotan_stats_smooth_spline_nknots :: proc "c" (
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_smooth_spline_nknots: out_result is NULL")}
 	res_result := w_stats.smooth_spline_nknots(n = int(n))
 	out_result^ = i64(res_result)
+	return .Ok
+}
+
+// loess of y on 1 to 4 predictors x (columns). names may be nil.
+//
+// Wraps stats.loess. options NULL = defaults.
+@(export, link_name = "wotan_stats_loess")
+wotan_stats_loess :: proc "c" (
+	y: [^]f64,
+	y_len: i64,
+	x: [^][^]f64,
+	x_lens: [^]i64,
+	x_count: i64,
+	names: [^]cstring,
+	names_len: i64,
+	options: ^Stats_Loess_Options,
+	out_res: ^^Stats_Loess_Result,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_loess: out_res is NULL")}
+	out_res^ = nil
+	a_y, a_y_ok := _slice(y, y_len)
+	if !a_y_ok {return _fail(.Invalid_Argument, "wotan_stats_loess: y is NULL or its length is negative")}
+	a_x, a_x_ok := _slices(x, x_lens, x_count)
+	if !a_x_ok {return _fail(.Invalid_Argument, "wotan_stats_loess: x, x_lens or x_count is not valid")}
+	a_names, a_names_ok := _strings(names, names_len)
+	if !a_names_ok {return _fail(.Invalid_Argument, "wotan_stats_loess: names is NULL or its length is negative")}
+	a_options, a_options_msg := _stats_loess_options_in(options)
+	if a_options_msg != "" {return _fail_in(.Invalid_Argument, "wotan_stats_loess", a_options_msg)}
+	res_res, res_ok := w_stats.loess(y = a_y, x = a_x, names = a_names, options = a_options)
+	if !res_ok {return _fail(.Failed, "wotan_stats_loess: the input is not valid for stats.loess")}
+	out_res^ = new_clone(Stats_Loess_Result{res_res})
+	return .Ok
+}
+
+// loess on DataFrame columns (numeric predictors; rows with a null in a used
+// column are left out). weights names an optional weight column.
+//
+// Wraps stats.loess_from_df. Defaults in Odin: weights = NULL. options NULL = defaults.
+@(export, link_name = "wotan_stats_loess_from_df")
+wotan_stats_loess_from_df :: proc "c" (
+	df: ^Core_Dataframe,
+	response: cstring,
+	predictors: [^]cstring,
+	predictors_len: i64,
+	options: ^Stats_Loess_Options,
+	weights: cstring,
+	out_res: ^^Stats_Loess_Result,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_loess_from_df: out_res is NULL")}
+	out_res^ = nil
+	if df == nil {return _fail(.Invalid_Argument, "wotan_stats_loess_from_df: df is NULL")}
+	a_predictors, a_predictors_ok := _strings(predictors, predictors_len)
+	if !a_predictors_ok {return _fail(.Invalid_Argument, "wotan_stats_loess_from_df: predictors is NULL or its length is negative")}
+	a_options, a_options_msg := _stats_loess_options_in(options)
+	if a_options_msg != "" {return _fail_in(.Invalid_Argument, "wotan_stats_loess_from_df", a_options_msg)}
+	res_res, res_ok := w_stats.loess_from_df(df = &df.df, response = string(response), predictors = a_predictors, options = a_options, weights = string(weights))
+	if !res_ok {return _fail(.Failed, "wotan_stats_loess_from_df: the input is not valid for stats.loess_from_df")}
+	out_res^ = new_clone(Stats_Loess_Result{res_res})
 	return .Ok
 }
 

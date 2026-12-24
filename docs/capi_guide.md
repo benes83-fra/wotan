@@ -2,16 +2,16 @@
 
 `capi` turns Wotan into a shared library with a C interface, `wotan.dll` (`wotan.so`, `wotan.dylib`), described by one header, [`capi/wotan.h`](../capi/wotan.h). Every language that can call C can use it: C and C++ directly, Python through `ctypes` (or cffi), Rust through `extern "C"`, Java through the Foreign Function & Memory API, and others such as C#, Go, Julia and R in the same way.
 
-The header declares 3450 functions:
+The header declares 3540 functions:
 
-- **The `stats` package, generated from its source:** 654 procedures, which is all of `stats` except about a hundred (section 12 says which). They cover distributions, hypothesis tests, ANOVA, GLMs, survival analysis, mixed models, multivariate methods, smoothing, meta-analysis, power analysis and more. A fitted model is a *handle*, read through generated functions and freed with its `_free`; there are 65 kinds, from `wotan_stats_glm_result` to `wotan_stats_cox_result`.
+- **The `stats` package, generated from its source:** 668 procedures, which is all of `stats` except about 85 (section 12 says which). They cover distributions, hypothesis tests, ANOVA, GLMs, survival analysis, mixed models, multivariate methods, smoothing, meta-analysis, power analysis and more. A fitted model is a *handle*, read through generated functions and freed with its `_free`; there are 65 kinds, from `wotan_stats_glm_result` to `wotan_stats_cox_result`.
 - **The `finance` and `analytics` packages, generated the same way:** 261 procedures of `finance` (option pricing and Greeks, implied volatility, Heston, local and rough volatility, Monte Carlo paths, bonds, variance swaps, Value at Risk, factor models, portfolio measures, mean-variance, constrained, minimum-CVaR and Black-Litterman portfolios, yield, CDS and inflation curves, copula fits, dated bonds, swaps and CDS, Sobol sequences) and 106 of `analytics` (returns, stationarity, unit-root and cointegration tests, the HP filter, seasonal and STL decompositions, Holt-Winters, GARCH, Kalman filtering, ARIMA, SARIMA and ARIMAX fits and forecasts, regime-switching GARCH, PCA, VAR fits, regression diagnostics, rolling covariance matrices of a DataFrame). Section 12 says what is left out.
 - **The `bayes` package, generated the same way:** 125 procedures: model fits (Bayesian GARCH and ARMA, Gaussian processes, dynamic linear models, multivariate regression, meta-analysis), Laplace approximations, variational inference and bridge sampling of a log density you write, posterior diagnostics (R-hat, ESS, MCSE, HDI), PSIS-LOO and WAIC, Bayesian meta-analysis, Bayes factors (t-tests, correlations, proportions, contingency tables), Bayesian linear regression, the Kalman machinery of dynamic linear models, Gaussian-process prediction, power-scaling sensitivity, and the predictions, LOO and saved files of a fitted GLM.
 - **The `linalg` package, generated the same way:** 61 procedures: matrix inverses, LU, QR and Cholesky factorizations and solves, symmetric and general eigenvalues, the SVD and pseudo-inverse, condition numbers, covariance and correlation matrices, products and Kronecker products. A matrix goes in as a row-major array with its numbers of rows and columns, and comes back as a `wotan_matrix_f64`.
 - **The `optimize` package, generated the same way:** 35 procedures: L-BFGS, Nelder-Mead, Newton's method, least squares and calibration of a function you write, scalar root finding and minimisation, the assignment problem, the stateful optimizers (SGD, Adam, RMSProp, L-BFGS) as handles, and learning-rate schedules.
 - **The `ml` package (`wotan/analytics/ML`), generated the same way:** 135 procedures: OLS, WLS, GLS, ridge, lasso and elastic net, regression with robust covariances, logistic regression, linear and kernel SVMs, support vector regression, multilayer perceptrons, one-vs-rest classifiers, decision trees, random forests, gradient boosting, k-nearest neighbours, Gaussian naive Bayes, k-means, Gaussian mixtures and principal-component regression as handles with their predictions; scalers, label and one-hot encoders, pipelines (built step by step, fitted, saved and loaded), cross-validation splits and the classification, regression and clustering metrics.
-- **DataFrames:** build one column by column or read a CSV or Parquet file, pass it to any `*_from_df` function, and write it back.
-- **Hand-written functions:** MCMC on a log density written in your language, and fitting a Bayesian GLM. Both return handles of the generated `bayes` types.
+- **DataFrames:** build one column by column or read a CSV, Excel, JSON, JSON Lines, HTML or Parquet file, pass it to any `*_from_df` function, and write it back in any of these formats.
+- **Hand-written functions:** MCMC on a log density written in your language, and fitting a Bayesian GLM, which return handles of the generated `bayes` types; and the maximum likelihood fits of 18 distributions (`wotan_stats_fit_normal`, `_fit_gamma`, `_fit_weibull`, ...), which return one struct, `wotan_stats_distribution_fit`: the fitted parameters in the order the distribution's functions take them, their standard errors and covariance (NaN for a parameter that is fixed or unused), the log-likelihood, AIC, BIC and whether the fit converged.
 
 A tool, `tools/capi_gen`, writes the wrappers of these seven packages and the whole header from Odin's own source, so the header always matches the library.
 
@@ -121,7 +121,7 @@ double z;
 wotan_stats_normal_ppf(0.0, 1.0, 0.975, &z);   /* 1.959964 */
 ```
 
-**Options structs.** A parameter that holds arrays or texts, such as `wotan_stats_glm_options`, is passed by pointer, and NULL gives the defaults. These structs start with `struct_size` and a zero field means the default, so zero the struct and set `struct_size`, which is what each `*_options_init` function does. An array in an options struct is a pointer with a `_len` field. An optional number (`Maybe(f64)` or `Maybe(int)` in Odin) is a number with a `has_` flag: set `has_trim = 1` and `trim = 0.2` to give it. When a later version adds fields at the end, a program compiled against the older, shorter struct keeps working: Wotan reads only the bytes `struct_size` says are there and gives the new fields their defaults. A `struct_size` of 0 is refused with `WOTAN_STATUS_INVALID_ARGUMENT`.
+**Options structs.** A parameter that holds arrays or texts, such as `wotan_stats_glm_options`, is passed by pointer, and NULL gives the defaults. These structs start with `struct_size` and a zero field means the default, so zero the struct and set `struct_size`, which is what each `*_options_init` function does. An array in an options struct is a pointer with a `_len` field (a `[]bool` is an array of `int32_t`, a `[][]f64` a pointer to arrays with `_lens` and `_count`), and a fixed-size array such as `tuning[3]` is held in the struct. An optional number (`Maybe(f64)` or `Maybe(int)` in Odin) is a number with a `has_` flag: set `has_trim = 1` and `trim = 0.2` to give it. When a later version adds fields at the end, a program compiled against the older, shorter struct keeps working: Wotan reads only the bytes `struct_size` says are there and gives the new fields their defaults. A `struct_size` of 0 is refused with `WOTAN_STATUS_INVALID_ARGUMENT`.
 
 An options struct can hold others. A nested options struct is a pointer, NULL for its defaults: `wotan_bayes_dlm_options` points to the sampler's `wotan_bayes_sample_options` through its `sample` field. A small struct of numbers, such as a prior (`wotan_bayes_scale_prior`), is held by value, and a zero one is the default; an array of them is a fixed array (`priors[4]`, indexed by an enum the comment names) or a pointer with `_len`. An array of options structs, such as the terms of `wotan_bayes_gp`, is a pointer with `_len`, and each element needs its `struct_size` (call its `_init`). An error in a nested field names its path: `options.sample.metric is out of range`.
 
@@ -336,7 +336,7 @@ A `ctypes.Structure` must list the fields of the C struct in the same order and 
 
 ## 6. DataFrames
 
-A `wotan_core_dataframe` holds named, typed columns of equal length. Build one with `wotan_core_dataframe_new` and the `wotan_core_dataframe_add_*` functions, or read one with `wotan_importer_csv_load` or `wotan_importer_parquet_load`. Then pass it to any of the `*_from_df` functions, which name their columns as text. The `stats` guide describes what each one does with the columns: factors from text columns, interactions such as `"a*b"`, rows with missing values left out.
+A `wotan_core_dataframe` holds named, typed columns of equal length. Build one with `wotan_core_dataframe_new` and the `wotan_core_dataframe_add_*` functions, or read one from a file (`wotan_importer_*`, below). Then pass it to any of the `*_from_df` functions, which name their columns as text. The `stats` guide describes what each one does with the columns: factors from text columns, interactions such as `"a*b"`, rows with missing values left out.
 
 The British doctors again, from Python, with smoking as a text column. `glm_from_df` turns it into an indicator against its first level, as patsy does:
 
@@ -409,7 +409,13 @@ The `None` arguments are the options (defaults) and the column of binomial trial
   - `_column_name(h, j, buf, len)` and `_column_type(h, name)` describe a column; the type is `WOTAN_CORE_COLUMN_TYPE_INVALID` for an unknown name.
   - `_get_f64` copies a Float or Int column into your array, missing values as NaN. `_get_i64` copies an Int or Bool column, missing values as 0, and `_is_null(h, name, row)` tells them apart.
   - `_get_string(h, name, row, buf, len)` gives any cell as text, a missing value as "".
-- **Files.** `wotan_importer_csv_load(path, &df)`, `wotan_importer_parquet_load(path, &df)`, `wotan_exporter_csv_save(df, path)` and `wotan_exporter_parquet_save(df, path)`. A file that cannot be read gives `WOTAN_STATUS_FAILED`, and the CSV reader also prints the reason to stderr.
+- **Reading files.** Each returns a new DataFrame; a file that cannot be read or parsed gives `WOTAN_STATUS_FAILED`, and the reason is also printed to stderr.
+  - CSV: `wotan_importer_csv_load(path, &df)` (commas, types inferred), and `wotan_importer_csv_load_with(path, sep, types, types_len, null_tokens, null_tokens_len, &df)` with another separator (`';'`), one `wotan_core_column_type` per header field (NULL infers them; types that do not fit the header give `FAILED`) and the texts read as null (NULL: `"NA"`, `"null"`, `"None"` and the empty field). `wotan_importer_csv_load_from_string` reads CSV text in memory the same way.
+  - Excel: `wotan_importer_xlsx_load(path, sheet, &df)` reads the sheet named `sheet`, or the first if `sheet` is NULL; `wotan_importer_xlsx_sheet_names(path, &list)` gives the names as a `wotan_string_list` (`wotan_string_list_count`, `_get(list, i, buf, len)`, `_free`).
+  - JSON: `wotan_importer_json_load(path, null_tokens, n, &df)` (an array of objects) and `wotan_importer_jsonl_load` (one object per line).
+  - HTML: `wotan_importer_html_load(path, index, id, &df)` reads the `<table>` whose id is `id`, or table number `index` if `id` is NULL; `wotan_importer_html_load_from_string(html, &df)` reads the first table of a text.
+  - Parquet: `wotan_importer_parquet_load(path, &df)`, and `wotan_importer_parquet_load_columns(path, columns, n, &df)`, which reads only the named columns. `wotan_importer_parquet_info_read(path, &info)` reads only the footer: `wotan_importer_parquet_info_rows`, `_columns`, `_row_groups`, `_row_group_rows(info, g)`, and per column `_column_name`, `_column_type` (the type it gets in a DataFrame; `INVALID` if Wotan cannot load it), `_column_parquet_type` (as stored), `_column_nullable` and `_column_reason`, then `_created_by` and `_free`.
+- **Writing files.** `wotan_exporter_csv_save(df, path)` and `_csv_save_with(df, path, sep)`; `wotan_exporter_csv_string(df, sep, buf, len)` gives the CSV text by the text convention. `wotan_exporter_xlsx_save`, `_json_save`, `_jsonl_save` and `_html_save(df, path)`. `wotan_exporter_parquet_save(df, path)` writes Snappy pages; `_parquet_save_with(df, path, compression, level, row_group_rows, dictionary)` chooses the codec (`WOTAN_EXPORTER_PARQUET_COMPRESSION_ZSTD` and the others), its level, the rows per row group (0: 1048576) and dictionary encoding of text columns. A file that cannot be written gives `WOTAN_STATUS_FAILED`. Each reader reads back what the matching writer wrote, with the same values and types (the [data I/O guide](data_io_guide.md) has the details of each format).
 - **Freeing.** `wotan_core_dataframe_free`. Functions that return a DataFrame (`describe_from_df`, `crosstab`) return a new one for you to free.
 
 ## 7. Rust
@@ -637,12 +643,12 @@ odin run tools/capi_gen/cmd
 
 ```
 analytics: 106 procedures wrapped, 117 functions reading handles
-bayes: 125 procedures wrapped, 415 functions reading handles
+bayes: 125 procedures wrapped, 422 functions reading handles
 finance: 261 procedures wrapped, 118 functions reading handles
 linalg: 61 procedures wrapped, 6 functions reading handles
 ml: 135 procedures wrapped, 127 functions reading handles
 optimize: 35 procedures wrapped, 50 functions reading handles
-stats: 654 procedures wrapped, 951 functions reading handles
+stats: 668 procedures wrapped, 964 functions reading handles
 left out:
    185  destroy procedure (the handle's _free)
      8  excluded
@@ -656,10 +662,9 @@ left out:
     18  result: other
      1  result: pointer to a type without a handle
     34  result: slice of another type
-    14  result: struct holding other types
+    15  result: struct holding other types
      6  result: struct or enum with other fields (CalibrationResult)
      1  result: struct or enum with other fields (ClassificationReport)
-     1  result: struct or enum with other fields (FactorModelCovariance)
      1  result: struct or enum with other fields (Loo_Model)
      1  result: struct or enum with other fields (ModelReader)
      1  result: struct or enum with other fields (ModelWriter)
@@ -701,7 +706,7 @@ left out:
      7  struct or enum with other fields (complex128)
      6  struct or enum with other fields (u64)
      1  struct parameter with arrays
-    22  struct with other fields
+     8  struct with other fields
      5  type of another package (Beta)
      1  type of another package (Chi_Squared)
     14  type of another package (Date)
@@ -773,19 +778,19 @@ The generator fails with a message when two declarations would get the same C na
 
 - **The interface changes no bit.** Five programs ran the same computations: native Odin calling Wotan directly, and C (gcc), Python (`ctypes`), Rust (`rustc`) and Java 21 through the DLL. They printed the raw bits of every result: the t-test, the draws, summaries and posterior means of a seeded Bayesian GLM, and NUTS draws of a log density written in each language. All five printed the same bits. The callbacks of the other languages ran on Wotan's worker threads.
 - **The values are right.** The t-test matches scipy's `ttest_ind(equal_var = False)` within 7e-16. The Bayesian GLM's posterior means and standard deviations on the Challenger data are within 0.84 Monte Carlo standard errors of the exact posterior (from quadrature), with R-hat below 1.001.
-- **Invalid input does not crash.** A sweep called each of the 3450 functions in its own process, four times. The arguments were:
+- **Invalid input does not crash.** A sweep called each of the 3540 functions in its own process, four times. The arguments were:
   1. empty arrays and zeros;
   2. one element of 1.0;
   3. three NaNs;
   4. varied values in arrays of unequal length (the first 5 long, the others 3), with a DataFrame holding a numeric column `x` wherever a DataFrame is taken, a fitted binomial GLM wherever a `wotan_bayes_bayes_glm` is taken, and a NUTS sample wherever a `wotan_bayes_sample_result` is taken.
 
-  Options were at their defaults and other handles NULL. Callbacks were NULL in the first case; in the others a stub computed Σ (x_i − 0.3)² (negated for log densities) and its gradient. Before the checks of `PRECHECKS` were added, 60 functions of `finance` and `analytics`, 46 of `ml`, 29 of `linalg`, 5 of `bayes`, 3 of `optimize` and 1 of `stats` crashed on some of these inputs (one, `min_cvar_portfolio` at a confidence of 1, looped forever). With them, none of the 13800 calls crashes or hangs: each returns a status, NaN or an empty result. The sweep catches crashes: a deliberate write through a NULL pointer showed up as one. Functions that take a handle other than a DataFrame, a GLM fit or a sample were only called with NULL.
+  Options were at their defaults and other handles NULL. Callbacks were NULL in the first case; in the others a stub computed Σ (x_i − 0.3)² (negated for log densities) and its gradient. Before the checks of `PRECHECKS` were added, 60 functions of `finance` and `analytics`, 46 of `ml`, 29 of `linalg`, 5 of `bayes`, 3 of `optimize` and 1 of `stats` crashed on some of these inputs (one, `min_cvar_portfolio` at a confidence of 1, looped forever). With them, none of the 14160 calls crashes or hangs: each returns a status, NaN or an empty result. The sweep catches crashes: a deliberate write through a NULL pointer showed up as one. Functions that take a handle other than a DataFrame, a GLM fit or a sample were only called with NULL.
 - **Threads.** Eight host threads fitting the same seeded GLM at once got the same bits as one thread. Each thread got its own error message.
 - **Memory.** 300 fits in a row with create and free left the process memory unchanged. The tests run under a tracking allocator and leak nothing.
 - **The tests.** `capi_test` and `capi_handles_test` (see the [test catalog](test_catalog.md)) run in the test suite. They check that the generated files are current, and compare generated and hand-written functions with the Odin procedures they wrap, bit for bit:
   - fitted models read through their handles;
   - predictions as array handles;
-  - DataFrames built, read back, written to CSV and Parquet, and passed to `glm_from_df`;
+  - DataFrames built, read back, passed to `glm_from_df`, and written to and read from CSV (also with `;` and as a string), Excel, JSON, JSON Lines, HTML and Parquet (also Zstd with row groups, its footer and a choice of columns) with the same bits, nulls and types; given CSV column types and null tokens;
   - options structs, `Maybe` options, rows of an ANOVA table, `[]bool` parameters, 2 x 2 tables and fixed-size results;
   - a procedure that changes a handle (`glm_set_robust_cov`);
   - `compute_greeks`, `implied_volatility`, `hp_filter` and `adf_test`, and inputs that `PRECHECKS` refuses;
@@ -795,6 +800,7 @@ The generator fails with a message when two declarations would get the same C na
   - model results as handles: an ARIMA fit and its forecast, the fit inside an auto-ARIMA result (a borrowed handle), and a bootstrapped CDS curve passed back to `get_survival_prob`;
   - `finance` on a 3 x 3 covariance: the minimum-variance weights (also against numpy) and a Black-Litterman posterior with omega NULL, which keeps Odin's default; a covariance that is not positive definite and weights of the wrong length are refused;
   - machine learning: a regression tree, a standard-scaler + ridge pipeline and a logistic regression fitted with L-BFGS (an enum of `optimize` in `ml`'s options), each used for predictions; an X with too few columns for the tree or the pipeline, sample weights for ridge, labels other than 0/1, an optimizer out of range and a NaN score are refused;
+  - the distribution fits (`fit_gamma`, `fit_binomial`) through `wotan_stats_distribution_fit`, and options with a `u64` seed (`mvn_cdf` by the lattice rule), a fixed array (`rlm`'s tuning) and a `[]bool` (`loess`'s parametric flags), each with the direct call's bits;
   - C callbacks: L-BFGS and Nelder-Mead on Rosenbrock's function, a root, and least squares of a curve with user data (also checked against scipy), `out_ok = 0`, and a NULL callback;
   - every error path and the versioning of options structs.
 
@@ -802,9 +808,9 @@ The generator fails with a message when two declarations would get the same C na
 
 - **Platforms.** Built and tested on Windows x64 only. Linux and macOS builds should need only the output name, but have not been tried.
 - **Coverage.** All of `stats` but about 100 procedures, 261 of `finance`'s 435, 106 of `analytics`'s 206, 125 of `bayes`'s 298, 61 of `linalg`'s 112, 35 of `optimize`'s 50 and 135 of `ml`'s 274; `-- -list` names the rest. In `stats`, those left out are mostly:
-  - the generic distribution fits (`fit_gamma` and its kind, which return `Fit_Result(D)`);
   - procedures whose callback takes other types (`bootstrap` and `permutation_test`, whose statistic takes `[][]f64`) or that take `rawptr` without a callback;
-  - procedures whose options or results hold other structs (`loess`, `factanal`, the `*_summary` tables);
+  - procedures that take a distribution as a type (`fit`, `ks_test_one_sample`, `prob_plot`) or a procedure (`ks_test_one_sample_fn`);
+  - procedures whose results hold texts or other structs (the `*_summary` tables, `icc`, the `permutation_test_*` results), or whose parameters are arrays of tables (`cmh_test`, `box_m`, `meta_peto`);
   - procedures that return arrays of texts or of arrays (`bs_basis`, `meta_predict`).
 
   In `finance` and `analytics`, most of those left out take a struct with dates or other structs as a value (`Calendar`, `DatedBond`, `Rate_Curve`, the `RollingWindow` of a DataFrame), use `complex128`, a backtest strategy callback, tensors or plots, or return a struct without a free procedure (`PortfolioMetrics`, `InterestRateSwap`).
@@ -866,8 +872,16 @@ The generator fails with a message when two declarations would get the same C na
 | `wotan_core_dataframe_column_name(df, j, buf, len)`, `_column_type(df, name)` | describe a column |
 | `wotan_core_dataframe_get_f64` / `_get_i64(df, name, out, out_len)` | copy a column |
 | `wotan_core_dataframe_get_string(df, name, row, buf, len)`, `_is_null(df, name, row)` | one cell as text; is it missing? |
-| `wotan_importer_csv_load(path, &df)`, `wotan_importer_parquet_load(path, &df)` | read a file |
-| `wotan_exporter_csv_save(df, path)`, `wotan_exporter_parquet_save(df, path)` | write a file |
+| `wotan_importer_csv_load(path, &df)`, `_csv_load_with(path, sep, types, n, null_tokens, n, &df)`, `_csv_load_from_string(text, ...)` | read CSV |
+| `wotan_importer_xlsx_load(path, sheet, &df)`, `_xlsx_sheet_names(path, &list)` | read Excel |
+| `wotan_importer_json_load` / `_jsonl_load(path, null_tokens, n, &df)` | read JSON, JSON Lines |
+| `wotan_importer_html_load(path, index, id, &df)`, `_html_load_from_string(html, &df)` | read an HTML table |
+| `wotan_importer_parquet_load(path, &df)`, `_parquet_load_columns(path, columns, n, &df)` | read Parquet |
+| `wotan_importer_parquet_info_read(path, &info)`, `wotan_importer_parquet_info_*` | a Parquet file's footer |
+| `wotan_exporter_csv_save(df, path)`, `_csv_save_with(df, path, sep)`, `_csv_string(df, sep, buf, len)` | write CSV |
+| `wotan_exporter_xlsx_save` / `_json_save` / `_jsonl_save` / `_html_save(df, path)` | write Excel, JSON, JSON Lines, HTML |
+| `wotan_exporter_parquet_save(df, path)`, `_parquet_save_with(df, path, compression, level, row_group_rows, dictionary)` | write Parquet |
+| `wotan_string_list_count` / `_get` / `_free` | a list of texts (sheet names) |
 
 **Hand-written**
 

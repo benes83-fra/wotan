@@ -1625,6 +1625,54 @@ wotan_bayes_bma_result_get_p :: proc "c" (h: ^Bayes_Bma_Result, ) -> i64 {
 	return i64(h.value.p)
 }
 
+// The number of elements of models.
+@(export, link_name = "wotan_bayes_bma_result_count_models")
+wotan_bayes_bma_result_count_models :: proc "c" (h: ^Bayes_Bma_Result) -> i64 {
+	if h == nil {return 0}
+	return i64(len(h.value.models))
+}
+
+// predictors in
+@(export, link_name = "wotan_bayes_bma_result_get_models_size")
+wotan_bayes_bma_result_get_models_size :: proc "c" (h: ^Bayes_Bma_Result, i: i64, ) -> i64 {
+	if h == nil || i < 0 || i >= i64(len(h.value.models)) {return 0}
+	return i64(h.value.models[i].size)
+}
+
+@(export, link_name = "wotan_bayes_bma_result_get_models_r2")
+wotan_bayes_bma_result_get_models_r2 :: proc "c" (h: ^Bayes_Bma_Result, i: i64, ) -> f64 {
+	if h == nil || i < 0 || i >= i64(len(h.value.models)) {return 0}
+	return h.value.models[i].r2
+}
+
+// against the intercept-only model
+@(export, link_name = "wotan_bayes_bma_result_get_models_log_bf")
+wotan_bayes_bma_result_get_models_log_bf :: proc "c" (h: ^Bayes_Bma_Result, i: i64, ) -> f64 {
+	if h == nil || i < 0 || i >= i64(len(h.value.models)) {return 0}
+	return h.value.models[i].log_bf
+}
+
+// the model's prior probability, log
+@(export, link_name = "wotan_bayes_bma_result_get_models_log_prior")
+wotan_bayes_bma_result_get_models_log_prior :: proc "c" (h: ^Bayes_Bma_Result, i: i64, ) -> f64 {
+	if h == nil || i < 0 || i >= i64(len(h.value.models)) {return 0}
+	return h.value.models[i].log_prior
+}
+
+// posterior probability
+@(export, link_name = "wotan_bayes_bma_result_get_models_probability")
+wotan_bayes_bma_result_get_models_probability :: proc "c" (h: ^Bayes_Bma_Result, i: i64, ) -> f64 {
+	if h == nil || i < 0 || i >= i64(len(h.value.models)) {return 0}
+	return h.value.models[i].probability
+}
+
+// E[g/(1 + g) | y]: the posterior mean of β is this times least squares
+@(export, link_name = "wotan_bayes_bma_result_get_models_shrinkage")
+wotan_bayes_bma_result_get_models_shrinkage :: proc "c" (h: ^Bayes_Bma_Result, i: i64, ) -> f64 {
+	if h == nil || i < 0 || i >= i64(len(h.value.models)) {return 0}
+	return h.value.models[i].shrinkage
+}
+
 // P(β_j ≠ 0 | y)
 @(export, link_name = "wotan_bayes_bma_result_get_inclusion")
 wotan_bayes_bma_result_get_inclusion :: proc "c" (h: ^Bayes_Bma_Result, out_len: ^i64) -> [^]f64 {

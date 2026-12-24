@@ -42,9 +42,9 @@ import "core:fmt"
 | Format | Read | Write |
 |---|---|---|
 | CSV | `io.csv_load(path)`, `io.csv_load_from_string(text)`; `try_` variants | `ex.csv_save(&df, path)` |
-| JSON (array of objects) | `io.json_load(path)`, `io.try_json_load(path)` | `ex.json_write(&df, path, alloc)` |
-| JSON Lines | `io.jsonl_load(path)`, `io.try_jsonl_load(path)` | `ex.jsonl_write(&df, path, alloc)` |
-| HTML `<table>` | `io.html_load(path)`, `_table_index`, `_table_id`, `_all`, `io.html_load_from_string(text)`; `try_` variants | `ex.html_write(&df, path, alloc)` |
+| JSON (array of objects) | `io.json_load(path)`, `io.try_json_load(path)` | `ex.json_write(&df, path, alloc)`, `ex.try_json_write` |
+| JSON Lines | `io.jsonl_load(path)`, `io.try_jsonl_load(path)` | `ex.jsonl_write(&df, path, alloc)`, `ex.try_jsonl_write` |
+| HTML `<table>` | `io.html_load(path)`, `_table_index`, `_table_id`, `_all`, `io.html_load_from_string(text)`; `try_` variants | `ex.html_write(&df, path, alloc)`, `ex.try_html_write` |
 | Excel `.xlsx` | `io.xlsx_load(path)`, `io.xlsx_load_sheet(path, name)`, `io.xlsx_sheet_names(path)`; `try_` variants | `ex.xlsx_save(&df, path, alloc)` |
 | Parquet | `io.parquet_load(path, columns, filters = ...)`, `io.parquet_load_from_bytes(data, columns)`, `io.parquet_info(path)` | `ex.parquet_save(&df, path)`, `ex.parquet_bytes(&df)` |
 | URL | `net.http_get(url)`, `net.download_file(url, path)`, `net.read_csv_from_url`, `read_html_from_url`, `read_table_from_url` | |
@@ -568,9 +568,9 @@ All writers produce files that the matching importer reads back to the same Data
 |---|---|
 | `csv_save(&df, path, sep = ',', allocator) -> bool` | Header plus one line per row. Nulls are empty unquoted fields. A string is quoted when it would otherwise read back differently: empty, with outer spaces, a null token, or containing the separator, a quote or a line break. |
 | `csv_string(&df, sep = ',', allocator) -> string` | The text `csv_save` writes, as a string you free. |
-| `json_write(&df, path, alloc)` | One array of objects. Nulls and non-finite floats are `null`, and dates are ISO strings. |
-| `jsonl_write(&df, path, alloc)` | One object per line, otherwise as `json_write`. |
-| `html_write(&df, path, alloc)` | A `<table>` with `<thead>` and `<tbody>`; text is escaped, and nulls are empty cells. |
+| `json_write(&df, path, alloc)` | One array of objects. Nulls and non-finite floats are `null`, and dates are ISO strings. Panics if the file cannot be written; `try_json_write` returns false instead. |
+| `jsonl_write(&df, path, alloc)` | One object per line, otherwise as `json_write` (`try_jsonl_write` returns false instead of panicking). |
+| `html_write(&df, path, alloc)` | A `<table>` with `<thead>` and `<tbody>`; text is escaped, and nulls are empty cells (`try_html_write` returns false instead of panicking). |
 | `xlsx_save(&df, path, alloc) -> bool` | One worksheet, `Sheet1`. Numbers are exact; dates and times are serial numbers with a date style (local time for a column with a time zone). |
 | `parquet_save(&df, path, compression, row_group_rows, dictionary) -> bool` | A Parquet file with the standard type for every column (section 7.2). |
 | `parquet_bytes(&df, compression, row_group_rows, dictionary, alloc) -> ([]u8, bool)` | The bytes `parquet_save` writes. |
