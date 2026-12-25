@@ -10,6 +10,7 @@ import bay "../wotan/bayes"
 import bf "../wotan/behavioral_finance"
 import fin "../wotan/finance"
 import la "../wotan/linalg"
+import wplot "../wotan/plot"
 import "core:math"
 import wml "../wotan/analytics/ML"
 
@@ -617,4 +618,85 @@ _rows_differ :: proc "contextless" (a, b: [][]f64) -> bool {
 _rows_len_bad :: proc "contextless" (rows: [][]f64, n: i64) -> bool {
 	for r in rows {if i64(len(r)) != n {return true}}
 	return false
+}
+
+// ml_finance's HRP: a square covariance with a positive variance per asset
+@(private)
+_hrp_cov_bad :: proc "contextless" (cov: la.Matrix(f64)) -> bool {
+	if cov.rows != cov.cols {return true}
+	for i in 0 ..< cov.rows {if !(cov.data[i * cov.cols + i] > 0) {return true}}
+	return false
+}
+
+// ml_finance's HRP of returns: at least 2 rows (none: no assets), and the
+// covariance of the returns with a positive variance per asset
+@(private)
+_hrp_returns_bad :: proc(m: la.Matrix(f64)) -> bool {
+	if m.cols == 0 {return false}
+	if m.rows < 2 {return true}
+	m := m
+	cov := la.covariance(&m, context.temp_allocator)
+	return _hrp_cov_bad(cov)
+}
+
+// ml_finance's IPCA panels: one date (>= 0) per row of X, one return per row
+// (or none) and an observation on every date up to the last
+@(private)
+_ipca_bad :: proc(rows, y_len: i64, times: []i64) -> bool {
+	if i64(len(times)) != rows || (y_len != 0 && y_len != rows) {return true}
+	T: i64 = 0
+	for t in times {
+		if t < 0 || t >= rows {return true} // more dates than rows leave one empty
+		T = max(T, t + 1)
+	}
+	seen := make([]bool, T, context.temp_allocator)
+	for t in times {seen[t] = true}
+	for v in seen {if !v {return true}}
+	return false
+}
+
+// raw limit-order-book windows of 4 channels: sizes >= 0 and enough values
+@(private)
+_lob_bad :: proc "contextless" (raw_len, n_windows, time_steps, price_levels: i64) -> bool {
+	if n_windows < 0 || time_steps < 0 || price_levels < 0 {return true}
+	tl := time_steps * price_levels
+	if price_levels > 0 && tl / price_levels != time_steps {return true}
+	return _nk_bad(n_windows, 4 * tl, raw_len) || (tl > max(i64) / 4)
+}
+
+// probabilities in [0, 1] (NaN refused)
+@(private)
+_unit_bad :: proc "contextless" (v: []f64) -> bool {
+	for x in v {if !(x >= 0 && x <= 1) {return true}}
+	return false
+}
+
+// groups of column indices in [0, n)
+@(private)
+_groups_bad :: proc "contextless" (groups: [][]int, n: i64) -> bool {
+	for g in groups {if _idx_bad(g, n) {return true}}
+	return false
+}
+
+// the largest image side the C interface draws (16384 x 16384 RGBA is 1 GiB):
+// an allocation that fails is not reported by plot, whose drawing then
+// indexes an empty image
+PLOT_MAX_SIDE :: 16384
+
+// a chart config whose image (after the defaults for zero fields) is too large
+@(private)
+_plot_config_bad :: proc(c: wplot.PlotConfig) -> bool {
+	r := wplot.config_resolve(c)
+	return r.width > PLOT_MAX_SIDE || r.height > PLOT_MAX_SIDE
+}
+
+// pairs_png: k panels of max(side / k, 200) pixels a side, k the coordinates
+@(private)
+_plot_pairs_bad :: proc(c: wplot.PlotConfig, n_coords, dim: i64) -> bool {
+	if _plot_config_bad(c) {return true}
+	r := wplot.config_resolve(c)
+	k := n_coords if n_coords > 0 else dim
+	if k < 1 {return false} // refused by pairs_png itself
+	pw := max(i64(max(r.width, r.height)) / k, 200)
+	return k > PLOT_MAX_SIDE / 200 || k * pw > PLOT_MAX_SIDE - 400 // room for a title
 }

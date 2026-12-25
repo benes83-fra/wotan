@@ -50,6 +50,8 @@ Kind :: enum {
 	Matrix, // linalg.Matrix(f64): a row-major pointer with _rows and _cols in, a wotan_matrix_f64 out
 	Matrix_Ptr,
 	U64, // options fields: u64 (a seed)
+	U8, // fields of structs of numbers: u8 (a colour channel)
+	Options_Ptr, // parameters: ^ of an options struct with the default nil (NULL in C)
 }
 
 Ty :: struct {
@@ -88,6 +90,8 @@ _scalar :: proc(info: ^Package_Info, name: string) -> (Ty, bool) {
 		return {kind = .Bool}, true
 	case "u64":
 		return {kind = .U64}, true
+	case "u8":
+		return {kind = .U8}, true
 	case "string":
 		return {kind = .String}, true
 	}
@@ -146,7 +150,7 @@ _ty :: proc(info: ^Package_Info, t: ^ast.Expr, depth := 0) -> Ty {
 		if _, ok := info.structs[v.name]; ok {
 			if _, has := info.destroy[v.name]; has {return {kind = .Handle, name = v.name}}
 			// a struct named ..._Options is always an options struct, also inside another one
-			if !strings.has_suffix(v.name, "_Options") && _fields_ok(info, v.name, {.F64, .Int, .Bool, .Enum, .Fixed_F64, .Fixed_Int, .Struct}, depth) {
+			if !strings.has_suffix(v.name, "_Options") && _fields_ok(info, v.name, {.F64, .Int, .Bool, .Enum, .Fixed_F64, .Fixed_Int, .Struct, .U8}, depth) {
 				return {kind = .Struct, name = v.name}
 			}
 			if _fields_ok(info, v.name, {.F64, .Int, .Bool, .Enum, .String, .Maybe_F64, .Maybe_Int, .Slice_F64, .Slice_Int, .Slice_Bool, .Slice_String, .Slice_Slice_F64, .Fixed_F64, .Fixed_Int, .U64, .Struct, .Slice_Struct, .Options, .Enum_Array, .Slice_Row, .Callback, .Proc_Field}, depth) &&
@@ -165,6 +169,8 @@ _ty :: proc(info: ^Package_Info, t: ^ast.Expr, depth := 0) -> Ty {
 			return {kind = .Frame_Ptr}
 		case .Matrix:
 			return {kind = .Matrix_Ptr}
+		case .Options:
+			return {kind = .Options_Ptr, name = inner.name}
 		}
 	case ^ast.Selector_Expr:
 		if fe, ok := info.other_enums[fmt.tprintf("%s.%s", _name_of(v.expr), v.field.name)]; ok {
@@ -313,7 +319,7 @@ _default_ty :: proc(info: ^Package_Info, e: ^ast.Expr) -> Ty {
 
 // a struct of numbers and enums only, passed one argument per field
 _flat :: proc(info: ^Package_Info, name: string) -> bool {
-	return _fields_ok(info, name, {.F64, .Int, .Bool, .Enum}, 0)
+	return _fields_ok(info, name, {.F64, .Int, .Bool, .Enum, .U8}, 0)
 }
 
 Param :: struct {
@@ -339,9 +345,9 @@ PARAM_KINDS :: bit_set[Kind]{
 	.F64, .Int, .Bool, .Enum, .String, .Slice_F64, .Slice_Int, .Slice_Bool, .Slice_String,
 	.Fixed_F64, .Fixed_Int, .Fixed2_F64, .Fixed2_Int,
 	.Slice_Slice_F64, .Slice_Slice_Int, .Flat_Struct, .Options, .Slice_Row, .Handle, .Handle_Ptr, .Frame_Ptr, .Drop,
-	.Callback, .User_Data, .Matrix, .Matrix_Ptr, .Slice_Struct,
+	.Callback, .User_Data, .Matrix, .Matrix_Ptr, .Slice_Struct, .Options_Ptr,
 }
-RESULT_KINDS :: bit_set[Kind]{.F64, .Int, .Bool, .Enum, .Struct, .Fixed_F64, .Fixed_Int, .Slice_F64, .Slice_Int, .Slice_Bool, .Slice_Slice_F64, .Handle, .Frame, .Matrix}
+RESULT_KINDS :: bit_set[Kind]{.F64, .Int, .Bool, .Enum, .Struct, .Fixed_F64, .Fixed_Int, .Slice_F64, .Slice_Int, .Slice_Bool, .Slice_Slice_F64, .Slice_Struct, .Handle, .Frame, .Matrix}
 
 // the C form of a procedure's signature, or the reason it has none
 _signature :: proc(info: ^Package_Info, pd: Proc_Decl) -> (sig: Signature, reason: string) {
@@ -356,7 +362,7 @@ _signature :: proc(info: ^Package_Info, pd: Proc_Decl) -> (sig: Signature, reaso
 			ty := _ty(info, f.type) if f.type != nil else (_default_ty(info, f.default_value) if f.default_value != nil else Ty{})
 			def := _src(pd.file, f.default_value) if f.default_value != nil else ""
 			// an optional callback: not passed from C, so Odin's nil applies
-			if ty.kind == .Callback && def == "nil" {continue}
+			if (ty.kind == .Callback || ty.kind == .Proc_Field) && def == "nil" {continue}
 			if ty.kind == .Struct || ty.kind == .Options {
 				if strings.has_suffix(ty.name, "_Options") && ty.kind == .Struct {
 					ty.kind = .Options
@@ -364,7 +370,8 @@ _signature :: proc(info: ^Package_Info, pd: Proc_Decl) -> (sig: Signature, reaso
 					if !_flat(info, ty.name) {return {}, "struct parameter with arrays"}
 					ty.kind = .Flat_Struct
 				}
-				if ty.kind == .Options && def != "" && strings.trim_space(def) != "{}" && strings.trim_space(def) != fmt.tprintf("%s{{}}", ty.name) {
+				if ty.kind == .Options && def != "" && strings.trim_space(def) != "{}" && strings.trim_space(def) != fmt.tprintf("%s{{}}", ty.name) &&
+				   strings.trim_space(def) not_in info.struct_consts {
 					return {}, "options with a default that is not zero"
 				}
 			}
@@ -372,11 +379,13 @@ _signature :: proc(info: ^Package_Info, pd: Proc_Decl) -> (sig: Signature, reaso
 				return {}, _reason(f.type if f.type != nil else f.default_value)
 			}
 			if ty.kind == .Slice_Struct && !_flat(info, ty.name) {return {}, "slice of structs with arrays"}
+			if ty.kind == .Options_Ptr && strings.trim_space(def) != "nil" {return {}, "pointer to an options struct without the default nil"}
 			if ty.kind == .Handle_Ptr || ty.kind == .Frame_Ptr {takes_handle = true}
 			for n in f.names {
 				name := _name_of(n)
 				if name == "" {return {}, "unnamed parameter"}
-				if ty.kind == .Drop && name != "allocator" && name != "loc" {
+				// an allocator of any name, #caller_location
+				if ty.kind == .Drop && name != "loc" && !_is_allocator(f) {
 					return {}, "unsupported parameter"
 				}
 				append(&params, Param{name, _cname(name), ty, def})
@@ -422,6 +431,18 @@ _signature :: proc(info: ^Package_Info, pd: Proc_Decl) -> (sig: Signature, reaso
 		}
 	}
 	return {params[:], results[:], sig.has_ok, sig.writes}, ""
+}
+
+// a parameter of type mem.Allocator, or with the default context.allocator
+// or context.temp_allocator
+_is_allocator :: proc(f: ^ast.Field) -> bool {
+	if f.type != nil {
+		if sel, ok := f.type.derived_expr.(^ast.Selector_Expr); ok && sel.field.name == "Allocator" {return true}
+	}
+	if f.default_value != nil {
+		if sel, ok := f.default_value.derived_expr.(^ast.Selector_Expr); ok && strings.has_suffix(sel.field.name, "allocator") {return true}
+	}
+	return false
 }
 
 _is_destroy :: proc(info: ^Package_Info, name: string) -> bool {
@@ -503,6 +524,7 @@ _write_comment :: proc(b: ^strings.Builder, lines: []string, indent := "") {
 }
 
 Wrap_State :: struct {
+	struct_arrays: [dynamic]string, // structs returned as arrays: their _Array handles
 	info:          ^Package_Info,
 	pkg:           Wrapped_Package,
 	alias:         string, // the import alias in the generated file
@@ -570,6 +592,8 @@ _need :: proc(s: ^Wrap_State, ty: Ty) {
 		append(&s.structs, ty.name)
 	case .Enum_Array:
 		_need(s, {kind = .Struct, name = ty.name})
+	case .Options_Ptr:
+		_need(s, {kind = .Options, name = ty.name})
 	case .Slice_Row:
 		for f in s.info.structs[ty.name].fields.list {
 			fty := _ty(s.info, f.type)
@@ -665,7 +689,10 @@ _wrap_package :: proc(root: string, p: Wrapped_Package, r: ^Report) -> (code: st
 			// an array of options structs: each element converted as options
 			if prm.ty.kind == .Slice_Row {_need(&s, {kind = .Options, name = prm.ty.name})} else {_need(&s, prm.ty)}
 		}
-		for res in w.sig.results {_need(&s, res.ty)}
+		for res in w.sig.results {
+			_need(&s, res.ty)
+			if res.ty.kind == .Slice_Struct && !slice.contains(s.struct_arrays[:], res.ty.name) {append(&s.struct_arrays, res.ty.name)}
+		}
 	}
 	body := strings.builder_make()
 	for w in wrapped {_write_wrapper(&body, &s, w.pd, w.sig)}
@@ -701,6 +728,7 @@ _wrap_package :: proc(root: string, p: Wrapped_Package, r: ^Report) -> (code: st
 	for n in s.options {_write_options(&b, &s, n)}
 	for n in s.handles {_write_handle(&b, &s, n, r)}
 	for n in s.callbacks {_write_callback(&b, &s, n)}
+	for n in s.struct_arrays {_write_struct_array(&b, &s, n)}
 	strings.write_string(&b, strings.to_string(body))
 	r.accessors[p.name] = s.accessors
 	for f in s.no_accessor {append(&r.left_out, fmt.aprintf("%s.%s: field without accessor", p.name, f))}
@@ -722,6 +750,8 @@ _mirror_field_type :: proc(s: ^Wrap_State, ty: Ty) -> string {
 		return fmt.aprintf("[%d]f64", ty.n)
 	case .Fixed_Int:
 		return fmt.aprintf("[%d]i64", ty.n)
+	case .U8:
+		return "u8"
 	}
 	return "?"
 }
@@ -924,6 +954,20 @@ _write_options :: proc(b: ^strings.Builder, s: ^Wrap_State, name: string) {
 	strings.write_string(b, "\treturn o, \"\"\n}\n\n")
 }
 
+// an array of a struct of numbers a procedure returned: a handle with the
+// number of elements, element i as the struct's mirror, and _free
+_write_struct_array :: proc(b: ^strings.Builder, s: ^Wrap_State, name: string) {
+	m := _mirror(s, name)
+	cbase := fmt.aprintf("%s_array", _c_base(s, name))
+	fmt.sbprintf(b, "// An array of %s a function returned: read it with %s_count and\n// %s_get, free it with %s_free.\n", m, cbase, cbase, cbase)
+	fmt.sbprintf(b, "%s_Array :: struct {{\n\tdata: []%s,\n}}\n\n", m, _odin_type(s, name))
+	fmt.sbprintf(b, "// The number of elements (0 for NULL).\n@(export, link_name = \"%s_count\")\n%s_count :: proc \"c\" (h: ^%s_Array) -> i64 {{\n\treturn 0 if h == nil else i64(len(h.data))\n}}\n\n", cbase, cbase, m)
+	fmt.sbprintf(b, "// Element i.\n@(export, link_name = \"%s_get\")\n%s_get :: proc \"c\" (h: ^%s_Array, i: i64, out: ^%s) -> Status {{\n\tcontext = runtime.default_context()\n", cbase, cbase, m, m)
+	fmt.sbprintf(b, "\tif h == nil || out == nil || i < 0 || i >= i64(len(h.data)) {{return _fail(.Invalid_Argument, \"%s_get: invalid handle, index or output\")}}\n", cbase)
+	fmt.sbprintf(b, "\tout^ = %s\n\treturn .Ok\n}}\n\n", _to_mirror(s, Ty{kind = .Struct, name = name}, "h.data[i]"))
+	fmt.sbprintf(b, "// Frees the array (NULL is ignored).\n@(export, link_name = \"%s_free\")\n%s_free :: proc \"c\" (h: ^%s_Array) {{\n\tif h == nil {{return}}\n\tcontext = runtime.default_context()\n\tdelete(h.data)\n\tfree(h)\n}}\n\n", cbase, cbase, m)
+}
+
 // the fields of a flat struct from its C mirror src into dst, enums checked
 _write_flat_in :: proc(b: ^strings.Builder, s: ^Wrap_State, name, src, dst, label, indent: string, cfn := "") {
 	for f in s.info.structs[name].fields.list {
@@ -931,7 +975,7 @@ _write_flat_in :: proc(b: ^strings.Builder, s: ^Wrap_State, name, src, dst, labe
 		for fn in f.names {
 			n := _name_of(fn)
 			#partial switch ty.kind {
-			case .F64:
+			case .F64, .U8:
 				fmt.sbprintf(b, "%s%s.%s = %s.%s\n", indent, dst, n, src, n)
 			case .Int:
 				fmt.sbprintf(b, "%s%s.%s = int(%s.%s)\n", indent, dst, n, src, n)
@@ -1118,6 +1162,8 @@ _param_decl :: proc(b: ^strings.Builder, s: ^Wrap_State, prm: Param) {
 		fmt.sbprintf(b, "\t%s: i64,\n", n)
 	case .Bool:
 		fmt.sbprintf(b, "\t%s: i32,\n", n)
+	case .U8:
+		fmt.sbprintf(b, "\t%s: u8,\n", n)
 	case .Enum:
 		fmt.sbprintf(b, "\t%s: %s,\n", n, _mirror(s, ty.name))
 	case .String:
@@ -1141,7 +1187,7 @@ _param_decl :: proc(b: ^strings.Builder, s: ^Wrap_State, prm: Param) {
 				_param_decl(b, s, Param{cname = fmt.aprintf("%s_%s", n, _name_of(fn)), ty = fty})
 			}
 		}
-	case .Options, .Handle, .Handle_Ptr:
+	case .Options, .Options_Ptr, .Handle, .Handle_Ptr:
 		fmt.sbprintf(b, "\t%s: ^%s,\n", n, _mirror(s, ty.name))
 	case .Slice_Row, .Slice_Struct:
 		fmt.sbprintf(b, "\t%s: [^]%s,\n\t%s_len: i64,\n", n, _mirror(s, ty.name), n)
@@ -1246,6 +1292,8 @@ _write_wrapper :: proc(b: ^strings.Builder, s: ^Wrap_State, pd: Proc_Decl, sig: 
 			t = "^^Array_I64"
 		case .Slice_Slice_F64:
 			t = "^^Array_Array_F64"
+		case .Slice_Struct:
+			t = fmt.aprintf("^^%s_Array", _mirror(s, res.ty.name))
 		case .Handle:
 			t = fmt.aprintf("^^%s", _mirror(s, res.ty.name))
 		case .Frame:
@@ -1264,7 +1312,7 @@ _write_wrapper :: proc(b: ^strings.Builder, s: ^Wrap_State, pd: Proc_Decl, sig: 
 	for res in sig.results {
 		fmt.sbprintf(b, "\tif out_%s == nil {{return _fail(.Invalid_Argument, \"%s: out_%s is NULL\")}}\n", res.name, cfn, res.name)
 		#partial switch res.ty.kind {
-		case .Slice_F64, .Slice_Int, .Slice_Bool, .Slice_Slice_F64, .Handle, .Frame, .Matrix:
+		case .Slice_F64, .Slice_Int, .Slice_Bool, .Slice_Slice_F64, .Slice_Struct, .Handle, .Frame, .Matrix:
 			fmt.sbprintf(b, "\tout_%s^ = nil\n", res.name)
 		}
 	}
@@ -1307,9 +1355,13 @@ _write_wrapper :: proc(b: ^strings.Builder, s: ^Wrap_State, pd: Proc_Decl, sig: 
 			fmt.sbprintf(b, "\tfor &e, i in a_%s_c {{\n", n)
 			_write_flat_in(b, s, prm.ty.name, "e", fmt.tprintf("a_%s[i]", n), fmt.tprintf("%s[i]", n), "\t\t", cfn)
 			strings.write_string(b, "\t}\n")
-		case .Options:
+		case .Options, .Options_Ptr:
 			fmt.sbprintf(b, "\ta_%s, a_%s_msg := _%s_in(%s)\n", n, n, strings.to_lower(_mirror(s, prm.ty.name)), n)
 			fmt.sbprintf(b, "\tif a_%s_msg != \"\" {{return _fail_in(.Invalid_Argument, \"%s\", a_%s_msg)}}\n", n, cfn, n)
+			// NULL: Odin's default, a constant (DEFAULT_PLOT_CONFIG)
+			if d := strings.trim_space(prm.default); d in s.info.struct_consts {
+				fmt.sbprintf(b, "\tif %s == nil {{a_%s = %s.%s}}\n", n, n, s.alias, d)
+			}
 		case .Handle, .Handle_Ptr, .Frame_Ptr:
 			fmt.sbprintf(b, "\tif %s == nil {{return _fail(.Invalid_Argument, \"%s: %s is NULL\")}}\n", n, cfn, n)
 		case .Matrix, .Matrix_Ptr:
@@ -1354,11 +1406,11 @@ _write_wrapper :: proc(b: ^strings.Builder, s: ^Wrap_State, pd: Proc_Decl, sig: 
 	fmt.sbprintf(b, "%s.%s(", s.alias, pd.name)
 	first := true
 	for prm in sig.params {
-		if prm.ty.kind == .Drop && (prm.default != "" || prm.name != "allocator") {continue}
+		if prm.ty.kind == .Drop && (prm.default != "" || prm.name == "loc") {continue}
 		if !first {strings.write_string(b, ", ")}
 		if prm.ty.kind == .Drop {
 			// an allocator without a default
-			strings.write_string(b, "allocator = context.allocator")
+			fmt.sbprintf(b, "%s = context.allocator", prm.name)
 			first = false
 			continue
 		}
@@ -1384,6 +1436,8 @@ _write_wrapper :: proc(b: ^strings.Builder, s: ^Wrap_State, pd: Proc_Decl, sig: 
 			fmt.sbprintf(b, "%s.value", n)
 		case .Matrix:
 			fmt.sbprintf(b, "a_%s", n)
+		case .Options_Ptr:
+			fmt.sbprintf(b, "nil if %s == nil else &a_%s", n, n)
 		case .Matrix_Ptr:
 			// NULL keeps an Odin default of nil (not an empty matrix)
 			if strings.trim_space(prm.default) == "nil" {
@@ -1442,6 +1496,8 @@ _write_wrapper :: proc(b: ^strings.Builder, s: ^Wrap_State, pd: Proc_Decl, sig: 
 			fmt.sbprintf(b, "\t%s^ = new_clone(Array_I64{{_bools_out(%s)}})\n", o, rv)
 		case .Slice_Slice_F64:
 			fmt.sbprintf(b, "\t%s^ = new_clone(Array_Array_F64{{%s}})\n", o, rv)
+		case .Slice_Struct:
+			fmt.sbprintf(b, "\t%s^ = new_clone(%s_Array{{%s}})\n", o, _mirror(s, res.ty.name), rv)
 		case .Handle:
 			fmt.sbprintf(b, "\t%s^ = new_clone(%s{{%s}})\n", o, _mirror(s, res.ty.name), rv)
 		case .Frame:

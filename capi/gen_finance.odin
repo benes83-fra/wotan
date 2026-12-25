@@ -13,6 +13,23 @@ Finance_BondType :: enum i32 {
 }
 #assert(len(Finance_BondType) == len(w_finance.BondType))
 
+Finance_BusinessDayConvention :: enum i32 {
+	Following,
+	ModifiedFollowing,
+	Preceding,
+	ModifiedPreceding,
+	Unadjusted,
+	HalfMonthModifiedFollowing,
+	Nearest,
+}
+#assert(len(Finance_BusinessDayConvention) == len(w_finance.BusinessDayConvention))
+
+Finance_CDSSide :: enum i32 {
+	Buyer,
+	Seller,
+}
+#assert(len(Finance_CDSSide) == len(w_finance.CDSSide))
+
 Finance_CopulaType :: enum i32 {
 	Gaussian,
 	StudentT,
@@ -29,6 +46,21 @@ Finance_CouponFrequency :: enum i32 {
 	Monthly,
 }
 #assert(len(Finance_CouponFrequency) == len(w_finance.CouponFrequency))
+
+Finance_CurveInterpolation :: enum i32 {
+	LinearZero,
+	FlatForward,
+}
+#assert(len(Finance_CurveInterpolation) == len(w_finance.CurveInterpolation))
+
+Finance_DateGenerationRule :: enum i32 {
+	Backward,
+	Forward,
+	Zero,
+	CDS,
+	CDS2015,
+}
+#assert(len(Finance_DateGenerationRule) == len(w_finance.DateGenerationRule))
 
 Finance_DayCountConvention :: enum i32 {
 	ACT_360,
@@ -74,6 +106,14 @@ Finance_SwapLegType :: enum i32 {
 	Floating,
 }
 #assert(len(Finance_SwapLegType) == len(w_finance.SwapLegType))
+
+Finance_TimeUnit :: enum i32 {
+	Days,
+	Weeks,
+	Months,
+	Years,
+}
+#assert(len(Finance_TimeUnit) == len(w_finance.TimeUnit))
 
 Finance_VaRMethod :: enum i32 {
 	Historical,
@@ -326,6 +366,18 @@ _finance_cds_price_result :: proc "contextless" (v: w_finance.CDS_Price_Result) 
 	r.rpv01 = v.rpv01
 	r.premium_leg_pv = v.premium_leg_pv
 	r.protection_pv = v.protection_pv
+	return
+}
+
+Finance_Period :: struct {
+	n: i64,
+	unit: Finance_TimeUnit,
+}
+
+@(private)
+_finance_period :: proc "contextless" (v: w_finance.Period) -> (r: Finance_Period) {
+	r.n = i64(v.n)
+	r.unit = Finance_TimeUnit(v.unit)
 	return
 }
 
@@ -1203,6 +1255,12 @@ wotan_finance_yieldcurve_get_zero_rates :: proc "c" (h: ^Finance_YieldCurve, out
 	return ([^]f64)(raw_data(h.value.zero_rates))
 }
 
+@(export, link_name = "wotan_finance_yieldcurve_get_interpolation")
+wotan_finance_yieldcurve_get_interpolation :: proc "c" (h: ^Finance_YieldCurve, ) -> Finance_CurveInterpolation {
+	if h == nil {return {}}
+	return Finance_CurveInterpolation(h.value.interpolation)
+}
+
 // A handle: read it with the wotan_finance_localvolsurface_get_... functions, free it with wotan_finance_localvolsurface_free.
 Finance_LocalVolSurface :: struct {
 	value: w_finance.LocalVolSurface,
@@ -1383,6 +1441,12 @@ wotan_finance_datedcds_free :: proc "c" (h: ^Finance_DatedCDS) {
 	free(h)
 }
 
+@(export, link_name = "wotan_finance_datedcds_get_side")
+wotan_finance_datedcds_get_side :: proc "c" (h: ^Finance_DatedCDS, ) -> Finance_CDSSide {
+	if h == nil {return {}}
+	return Finance_CDSSide(h.value.side)
+}
+
 @(export, link_name = "wotan_finance_datedcds_get_notional")
 wotan_finance_datedcds_get_notional :: proc "c" (h: ^Finance_DatedCDS, ) -> f64 {
 	if h == nil {return 0}
@@ -1434,6 +1498,26 @@ wotan_finance_schedule_get_is_regular :: proc "c" (h: ^Finance_Schedule, out_len
 	}
 	if out_len != nil {out_len^ = i64(len(h.value.is_regular))}
 	return ([^]u8)(raw_data(h.value.is_regular))
+}
+
+@(export, link_name = "wotan_finance_schedule_get_tenor")
+wotan_finance_schedule_get_tenor :: proc "c" (h: ^Finance_Schedule, out: ^Finance_Period) -> Status {
+	context = runtime.default_context()
+	if h == nil || out == nil {return _fail(.Invalid_Argument, "wotan_finance_schedule_get_tenor: invalid handle, index or output")}
+	out^ = _finance_period(h.value.tenor)
+	return .Ok
+}
+
+@(export, link_name = "wotan_finance_schedule_get_convention")
+wotan_finance_schedule_get_convention :: proc "c" (h: ^Finance_Schedule, ) -> Finance_BusinessDayConvention {
+	if h == nil {return {}}
+	return Finance_BusinessDayConvention(h.value.convention)
+}
+
+@(export, link_name = "wotan_finance_schedule_get_termination_convention")
+wotan_finance_schedule_get_termination_convention :: proc "c" (h: ^Finance_Schedule, ) -> Finance_BusinessDayConvention {
+	if h == nil {return {}}
+	return Finance_BusinessDayConvention(h.value.termination_convention)
 }
 
 @(export, link_name = "wotan_finance_schedule_get_end_of_month")
@@ -4874,6 +4958,161 @@ wotan_finance_price_dated_cds :: proc "c" (
 	if discount == nil {return _fail(.Invalid_Argument, "wotan_finance_price_dated_cds: discount is NULL")}
 	res_result := w_finance.price_dated_cds(cds = cds.value, hazard = &hazard.value, discount = &discount.value)
 	out_result^ = _finance_datedcdsresult(res_result)
+	return .Ok
+}
+
+// Bootstraps piecewise-flat hazard rates from par spreads of standard CDS
+// traded on the discount curve's reference date (QuantLib SpreadCdsHelper with
+// the ISDA model: each pillar is the maturity's payment date + 1 day, hazards
+// flat in ACT/365F time and solved so that every quote is the fair spread).
+// Tenors must be increasing.
+//
+// Wraps finance.bootstrap_cds_curve_dated. Defaults in Odin: rule = WOTAN_FINANCE_DATEGENERATIONRULE_CDS2015.
+@(export, link_name = "wotan_finance_bootstrap_cds_curve_dated")
+wotan_finance_bootstrap_cds_curve_dated :: proc "c" (
+	tenors: [^]Finance_Period,
+	tenors_len: i64,
+	spreads: [^]f64,
+	spreads_len: i64,
+	recovery: f64,
+	discount: ^Finance_YieldCurve,
+	rule: Finance_DateGenerationRule,
+	out_result: ^^Finance_CDS_Curve,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_bootstrap_cds_curve_dated: out_result is NULL")}
+	out_result^ = nil
+	a_tenors_c, a_tenors_ok := _slice(tenors, tenors_len)
+	if !a_tenors_ok {return _fail(.Invalid_Argument, "wotan_finance_bootstrap_cds_curve_dated: tenors is NULL or its length is negative")}
+	a_tenors := make([]w_finance.Period, len(a_tenors_c), context.temp_allocator)
+	for &e, i in a_tenors_c {
+		a_tenors[i].n = int(e.n)
+		if e.unit < min(Finance_TimeUnit) || e.unit > max(Finance_TimeUnit) {return _fail(.Invalid_Argument, "wotan_finance_bootstrap_cds_curve_dated: tenors[i].unit is out of range")}
+		a_tenors[i].unit = w_finance.TimeUnit(e.unit)
+	}
+	a_spreads, a_spreads_ok := _slice(spreads, spreads_len)
+	if !a_spreads_ok {return _fail(.Invalid_Argument, "wotan_finance_bootstrap_cds_curve_dated: spreads is NULL or its length is negative")}
+	if discount == nil {return _fail(.Invalid_Argument, "wotan_finance_bootstrap_cds_curve_dated: discount is NULL")}
+	if rule < min(Finance_DateGenerationRule) || rule > max(Finance_DateGenerationRule) {return _fail(.Invalid_Argument, "wotan_finance_bootstrap_cds_curve_dated: rule is not a valid finance_dategenerationrule")}
+	res_result := w_finance.bootstrap_cds_curve_dated(tenors = a_tenors, spreads = a_spreads, recovery = recovery, discount = &discount.value, rule = w_finance.DateGenerationRule(rule))
+	out_result^ = new_clone(Finance_CDS_Curve{res_result})
+	return .Ok
+}
+
+// As bootstrap_cds_curve_dated from upfront quotes (fraction of notional paid
+// by the protection buyer, settled upfront_settlement_days business days after
+// trade) at a common running coupon (QuantLib UpfrontCdsHelper, ISDA model)
+//
+// Wraps finance.bootstrap_cds_curve_dated_upfront. Defaults in Odin: rule = WOTAN_FINANCE_DATEGENERATIONRULE_CDS2015, upfront_settlement_days = 3.
+@(export, link_name = "wotan_finance_bootstrap_cds_curve_dated_upfront")
+wotan_finance_bootstrap_cds_curve_dated_upfront :: proc "c" (
+	tenors: [^]Finance_Period,
+	tenors_len: i64,
+	upfronts: [^]f64,
+	upfronts_len: i64,
+	coupon: f64,
+	recovery: f64,
+	discount: ^Finance_YieldCurve,
+	rule: Finance_DateGenerationRule,
+	upfront_settlement_days: i64,
+	out_result: ^^Finance_CDS_Curve,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_bootstrap_cds_curve_dated_upfront: out_result is NULL")}
+	out_result^ = nil
+	a_tenors_c, a_tenors_ok := _slice(tenors, tenors_len)
+	if !a_tenors_ok {return _fail(.Invalid_Argument, "wotan_finance_bootstrap_cds_curve_dated_upfront: tenors is NULL or its length is negative")}
+	a_tenors := make([]w_finance.Period, len(a_tenors_c), context.temp_allocator)
+	for &e, i in a_tenors_c {
+		a_tenors[i].n = int(e.n)
+		if e.unit < min(Finance_TimeUnit) || e.unit > max(Finance_TimeUnit) {return _fail(.Invalid_Argument, "wotan_finance_bootstrap_cds_curve_dated_upfront: tenors[i].unit is out of range")}
+		a_tenors[i].unit = w_finance.TimeUnit(e.unit)
+	}
+	a_upfronts, a_upfronts_ok := _slice(upfronts, upfronts_len)
+	if !a_upfronts_ok {return _fail(.Invalid_Argument, "wotan_finance_bootstrap_cds_curve_dated_upfront: upfronts is NULL or its length is negative")}
+	if discount == nil {return _fail(.Invalid_Argument, "wotan_finance_bootstrap_cds_curve_dated_upfront: discount is NULL")}
+	if rule < min(Finance_DateGenerationRule) || rule > max(Finance_DateGenerationRule) {return _fail(.Invalid_Argument, "wotan_finance_bootstrap_cds_curve_dated_upfront: rule is not a valid finance_dategenerationrule")}
+	res_result := w_finance.bootstrap_cds_curve_dated_upfront(tenors = a_tenors, upfronts = a_upfronts, coupon = coupon, recovery = recovery, discount = &discount.value, rule = w_finance.DateGenerationRule(rule), upfront_settlement_days = int(upfront_settlement_days))
+	out_result^ = new_clone(Finance_CDS_Curve{res_result})
+	return .Ok
+}
+
+// Points upfront of a standard CDS with running `coupon` quoted at a (flat)
+// spread: the ISDA convention values it on the flat hazard curve that makes
+// the quoted spread the par spread of the contract's maturity. Trade date =
+// the discount curve's reference date.
+//
+// Wraps finance.cds_upfront_from_quoted_spread. Defaults in Odin: rule = WOTAN_FINANCE_DATEGENERATIONRULE_CDS2015.
+@(export, link_name = "wotan_finance_cds_upfront_from_quoted_spread")
+wotan_finance_cds_upfront_from_quoted_spread :: proc "c" (
+	tenor_n: i64,
+	tenor_unit: Finance_TimeUnit,
+	coupon: f64,
+	quoted_spread: f64,
+	recovery: f64,
+	discount: ^Finance_YieldCurve,
+	rule: Finance_DateGenerationRule,
+	out_result: ^f64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_cds_upfront_from_quoted_spread: out_result is NULL")}
+	if tenor_unit < min(Finance_TimeUnit) || tenor_unit > max(Finance_TimeUnit) {return _fail(.Invalid_Argument, "wotan_finance_cds_upfront_from_quoted_spread: tenor_unit is not a valid finance_timeunit")}
+	if discount == nil {return _fail(.Invalid_Argument, "wotan_finance_cds_upfront_from_quoted_spread: discount is NULL")}
+	if rule < min(Finance_DateGenerationRule) || rule > max(Finance_DateGenerationRule) {return _fail(.Invalid_Argument, "wotan_finance_cds_upfront_from_quoted_spread: rule is not a valid finance_dategenerationrule")}
+	res_result := w_finance.cds_upfront_from_quoted_spread(tenor = w_finance.Period{n = int(tenor_n), unit = w_finance.TimeUnit(tenor_unit)}, coupon = coupon, quoted_spread = quoted_spread, recovery = recovery, discount = &discount.value, rule = w_finance.DateGenerationRule(rule))
+	out_result^ = res_result
+	return .Ok
+}
+
+// Inverse of cds_upfront_from_quoted_spread: the par spread of the flat hazard
+// curve that reprices the upfront at the running coupon
+//
+// Wraps finance.cds_quoted_spread_from_upfront. Defaults in Odin: rule = WOTAN_FINANCE_DATEGENERATIONRULE_CDS2015.
+@(export, link_name = "wotan_finance_cds_quoted_spread_from_upfront")
+wotan_finance_cds_quoted_spread_from_upfront :: proc "c" (
+	tenor_n: i64,
+	tenor_unit: Finance_TimeUnit,
+	coupon: f64,
+	upfront: f64,
+	recovery: f64,
+	discount: ^Finance_YieldCurve,
+	rule: Finance_DateGenerationRule,
+	out_result: ^f64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_cds_quoted_spread_from_upfront: out_result is NULL")}
+	if tenor_unit < min(Finance_TimeUnit) || tenor_unit > max(Finance_TimeUnit) {return _fail(.Invalid_Argument, "wotan_finance_cds_quoted_spread_from_upfront: tenor_unit is not a valid finance_timeunit")}
+	if discount == nil {return _fail(.Invalid_Argument, "wotan_finance_cds_quoted_spread_from_upfront: discount is NULL")}
+	if rule < min(Finance_DateGenerationRule) || rule > max(Finance_DateGenerationRule) {return _fail(.Invalid_Argument, "wotan_finance_cds_quoted_spread_from_upfront: rule is not a valid finance_dategenerationrule")}
+	res_result := w_finance.cds_quoted_spread_from_upfront(tenor = w_finance.Period{n = int(tenor_n), unit = w_finance.TimeUnit(tenor_unit)}, coupon = coupon, upfront = upfront, recovery = recovery, discount = &discount.value, rule = w_finance.DateGenerationRule(rule))
+	out_result^ = res_result
+	return .Ok
+}
+
+// Coupons per year of a tenor (0 when it does not divide a year)
+//
+// Wraps finance.period_frequency.
+@(export, link_name = "wotan_finance_period_frequency")
+wotan_finance_period_frequency :: proc "c" (
+	p_n: i64,
+	p_unit: Finance_TimeUnit,
+	out_result: ^i64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_period_frequency: out_result is NULL")}
+	if p_unit < min(Finance_TimeUnit) || p_unit > max(Finance_TimeUnit) {return _fail(.Invalid_Argument, "wotan_finance_period_frequency: p_unit is not a valid finance_timeunit")}
+	res_result := w_finance.period_frequency(p = w_finance.Period{n = int(p_n), unit = w_finance.TimeUnit(p_unit)})
+	out_result^ = i64(res_result)
 	return .Ok
 }
 

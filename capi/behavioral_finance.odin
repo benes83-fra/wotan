@@ -241,9 +241,9 @@ wotan_behavioral_finance_prospect_portfolio_optimize :: proc "c" (
 wotan_behavioral_finance_generate_behavioral_signal :: proc "c" (
 	market_params: ^Behavioral_Finance_Prospect_Values,
 	hist_vol, avg_implied_vol: f64,
-	regime_buf: [^]byte,
+	out_regime_buf: [^]byte,
 	regime_buf_len: i64,
-	action_buf: [^]byte,
+	out_action_buf: [^]byte,
 	action_buf_len: i64,
 	out: ^Behavioral_Finance_Behavioral_Signal,
 ) -> Status {
@@ -258,8 +258,8 @@ wotan_behavioral_finance_generate_behavioral_signal :: proc "c" (
 	out^ = {
 		conviction = s.conviction,
 		bvrp       = s.bvrp,
-		regime_len = _copy_string(s.regime, regime_buf, regime_buf_len),
-		action_len = _copy_string(s.action, action_buf, action_buf_len),
+		regime_len = _copy_string(s.regime, out_regime_buf, regime_buf_len),
+		action_len = _copy_string(s.action, out_action_buf, action_buf_len),
 	}
 	return .Ok
 }

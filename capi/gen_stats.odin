@@ -1173,6 +1173,26 @@ _stats_meta_mh_result :: proc "contextless" (v: w_stats.Meta_Mh_Result) -> (r: S
 	return
 }
 
+Stats_Meta_Prediction :: struct {
+	estimate: f64,
+	std_error: f64,
+	ci_low: f64,
+	ci_high: f64,
+	pi_low: f64,
+	pi_high: f64,
+}
+
+@(private)
+_stats_meta_prediction :: proc "contextless" (v: w_stats.Meta_Prediction) -> (r: Stats_Meta_Prediction) {
+	r.estimate = v.estimate
+	r.std_error = v.std_error
+	r.ci_low = v.ci_low
+	r.ci_high = v.ci_high
+	r.pi_low = v.pi_low
+	r.pi_high = v.pi_high
+	return
+}
+
 Stats_Mvn_Result :: struct {
 	probability: f64,
 	error: f64,
@@ -1288,6 +1308,72 @@ _stats_dunnett_comparison :: proc "contextless" (v: w_stats.Dunnett_Comparison) 
 	r.p_value = v.p_value
 	r.ci_low = v.ci_low
 	r.ci_high = v.ci_high
+	return
+}
+
+Stats_Mean_Excess :: struct {
+	threshold: f64,
+	mean_excess: f64, // mean of x - u over the values x > u (NaN when there are none)
+	ci_low: f64, // mean -+ z(1 - a/2) sd / sqrt(n), sd with divisor n - 1 (NaN for n < 2)
+	ci_high: f64,
+	n_exceed: i64,
+}
+
+@(private)
+_stats_mean_excess :: proc "contextless" (v: w_stats.Mean_Excess) -> (r: Stats_Mean_Excess) {
+	r.threshold = v.threshold
+	r.mean_excess = v.mean_excess
+	r.ci_low = v.ci_low
+	r.ci_high = v.ci_high
+	r.n_exceed = i64(v.n_exceed)
+	return
+}
+
+Stats_Threshold_Fit :: struct {
+	threshold: f64,
+	n_exceed: i64,
+	shape: f64,
+	shape_se: f64,
+	shape_ci_low: f64,
+	shape_ci_high: f64,
+	modified_scale: f64, // σ - ξ u: constant in u above a valid threshold
+	modified_scale_se: f64, // delta method: sqrt(var σ - 2 u cov(σ, ξ) + u² var ξ)
+	scale_ci_low: f64, // of the modified scale
+	scale_ci_high: f64,
+	converged: i32, // false: the fit failed (too few exceedances); the numbers are NaN
+}
+
+@(private)
+_stats_threshold_fit :: proc "contextless" (v: w_stats.Threshold_Fit) -> (r: Stats_Threshold_Fit) {
+	r.threshold = v.threshold
+	r.n_exceed = i64(v.n_exceed)
+	r.shape = v.shape
+	r.shape_se = v.shape_se
+	r.shape_ci_low = v.shape_ci_low
+	r.shape_ci_high = v.shape_ci_high
+	r.modified_scale = v.modified_scale
+	r.modified_scale_se = v.modified_scale_se
+	r.scale_ci_low = v.scale_ci_low
+	r.scale_ci_high = v.scale_ci_high
+	r.converged = 1 if v.converged else 0
+	return
+}
+
+Stats_Cluster :: struct {
+	first: i64, // indices into x of its first and last exceedance
+	last: i64, // indices into x of its first and last exceedance
+	peak: i64, // index of its largest value (the first, when tied)
+	value: f64, // x[peak]
+	size: i64, // number of exceedances
+}
+
+@(private)
+_stats_cluster :: proc "contextless" (v: w_stats.Cluster) -> (r: Stats_Cluster) {
+	r.first = i64(v.first)
+	r.last = i64(v.last)
+	r.peak = i64(v.peak)
+	r.value = v.value
+	r.size = i64(v.size)
 	return
 }
 
@@ -12510,6 +12596,156 @@ _stats_nls_model_func_tramp :: proc(params: []f64, fitted: []f64, user_data: raw
 	ctx.fn(raw_data(params), i64(len(params)), raw_data(fitted), i64(len(fitted)), ctx.user_data)
 }
 
+// An array of Stats_Meta_Result a function returned: read it with wotan_stats_meta_result_array_count and
+// wotan_stats_meta_result_array_get, free it with wotan_stats_meta_result_array_free.
+Stats_Meta_Result_Array :: struct {
+	data: []w_stats.Meta_Result,
+}
+
+// The number of elements (0 for NULL).
+@(export, link_name = "wotan_stats_meta_result_array_count")
+wotan_stats_meta_result_array_count :: proc "c" (h: ^Stats_Meta_Result_Array) -> i64 {
+	return 0 if h == nil else i64(len(h.data))
+}
+
+// Element i.
+@(export, link_name = "wotan_stats_meta_result_array_get")
+wotan_stats_meta_result_array_get :: proc "c" (h: ^Stats_Meta_Result_Array, i: i64, out: ^Stats_Meta_Result) -> Status {
+	context = runtime.default_context()
+	if h == nil || out == nil || i < 0 || i >= i64(len(h.data)) {return _fail(.Invalid_Argument, "wotan_stats_meta_result_array_get: invalid handle, index or output")}
+	out^ = _stats_meta_result(h.data[i])
+	return .Ok
+}
+
+// Frees the array (NULL is ignored).
+@(export, link_name = "wotan_stats_meta_result_array_free")
+wotan_stats_meta_result_array_free :: proc "c" (h: ^Stats_Meta_Result_Array) {
+	if h == nil {return}
+	context = runtime.default_context()
+	delete(h.data)
+	free(h)
+}
+
+// An array of Stats_Meta_Prediction a function returned: read it with wotan_stats_meta_prediction_array_count and
+// wotan_stats_meta_prediction_array_get, free it with wotan_stats_meta_prediction_array_free.
+Stats_Meta_Prediction_Array :: struct {
+	data: []w_stats.Meta_Prediction,
+}
+
+// The number of elements (0 for NULL).
+@(export, link_name = "wotan_stats_meta_prediction_array_count")
+wotan_stats_meta_prediction_array_count :: proc "c" (h: ^Stats_Meta_Prediction_Array) -> i64 {
+	return 0 if h == nil else i64(len(h.data))
+}
+
+// Element i.
+@(export, link_name = "wotan_stats_meta_prediction_array_get")
+wotan_stats_meta_prediction_array_get :: proc "c" (h: ^Stats_Meta_Prediction_Array, i: i64, out: ^Stats_Meta_Prediction) -> Status {
+	context = runtime.default_context()
+	if h == nil || out == nil || i < 0 || i >= i64(len(h.data)) {return _fail(.Invalid_Argument, "wotan_stats_meta_prediction_array_get: invalid handle, index or output")}
+	out^ = _stats_meta_prediction(h.data[i])
+	return .Ok
+}
+
+// Frees the array (NULL is ignored).
+@(export, link_name = "wotan_stats_meta_prediction_array_free")
+wotan_stats_meta_prediction_array_free :: proc "c" (h: ^Stats_Meta_Prediction_Array) {
+	if h == nil {return}
+	context = runtime.default_context()
+	delete(h.data)
+	free(h)
+}
+
+// An array of Stats_Mean_Excess a function returned: read it with wotan_stats_mean_excess_array_count and
+// wotan_stats_mean_excess_array_get, free it with wotan_stats_mean_excess_array_free.
+Stats_Mean_Excess_Array :: struct {
+	data: []w_stats.Mean_Excess,
+}
+
+// The number of elements (0 for NULL).
+@(export, link_name = "wotan_stats_mean_excess_array_count")
+wotan_stats_mean_excess_array_count :: proc "c" (h: ^Stats_Mean_Excess_Array) -> i64 {
+	return 0 if h == nil else i64(len(h.data))
+}
+
+// Element i.
+@(export, link_name = "wotan_stats_mean_excess_array_get")
+wotan_stats_mean_excess_array_get :: proc "c" (h: ^Stats_Mean_Excess_Array, i: i64, out: ^Stats_Mean_Excess) -> Status {
+	context = runtime.default_context()
+	if h == nil || out == nil || i < 0 || i >= i64(len(h.data)) {return _fail(.Invalid_Argument, "wotan_stats_mean_excess_array_get: invalid handle, index or output")}
+	out^ = _stats_mean_excess(h.data[i])
+	return .Ok
+}
+
+// Frees the array (NULL is ignored).
+@(export, link_name = "wotan_stats_mean_excess_array_free")
+wotan_stats_mean_excess_array_free :: proc "c" (h: ^Stats_Mean_Excess_Array) {
+	if h == nil {return}
+	context = runtime.default_context()
+	delete(h.data)
+	free(h)
+}
+
+// An array of Stats_Threshold_Fit a function returned: read it with wotan_stats_threshold_fit_array_count and
+// wotan_stats_threshold_fit_array_get, free it with wotan_stats_threshold_fit_array_free.
+Stats_Threshold_Fit_Array :: struct {
+	data: []w_stats.Threshold_Fit,
+}
+
+// The number of elements (0 for NULL).
+@(export, link_name = "wotan_stats_threshold_fit_array_count")
+wotan_stats_threshold_fit_array_count :: proc "c" (h: ^Stats_Threshold_Fit_Array) -> i64 {
+	return 0 if h == nil else i64(len(h.data))
+}
+
+// Element i.
+@(export, link_name = "wotan_stats_threshold_fit_array_get")
+wotan_stats_threshold_fit_array_get :: proc "c" (h: ^Stats_Threshold_Fit_Array, i: i64, out: ^Stats_Threshold_Fit) -> Status {
+	context = runtime.default_context()
+	if h == nil || out == nil || i < 0 || i >= i64(len(h.data)) {return _fail(.Invalid_Argument, "wotan_stats_threshold_fit_array_get: invalid handle, index or output")}
+	out^ = _stats_threshold_fit(h.data[i])
+	return .Ok
+}
+
+// Frees the array (NULL is ignored).
+@(export, link_name = "wotan_stats_threshold_fit_array_free")
+wotan_stats_threshold_fit_array_free :: proc "c" (h: ^Stats_Threshold_Fit_Array) {
+	if h == nil {return}
+	context = runtime.default_context()
+	delete(h.data)
+	free(h)
+}
+
+// An array of Stats_Cluster a function returned: read it with wotan_stats_cluster_array_count and
+// wotan_stats_cluster_array_get, free it with wotan_stats_cluster_array_free.
+Stats_Cluster_Array :: struct {
+	data: []w_stats.Cluster,
+}
+
+// The number of elements (0 for NULL).
+@(export, link_name = "wotan_stats_cluster_array_count")
+wotan_stats_cluster_array_count :: proc "c" (h: ^Stats_Cluster_Array) -> i64 {
+	return 0 if h == nil else i64(len(h.data))
+}
+
+// Element i.
+@(export, link_name = "wotan_stats_cluster_array_get")
+wotan_stats_cluster_array_get :: proc "c" (h: ^Stats_Cluster_Array, i: i64, out: ^Stats_Cluster) -> Status {
+	context = runtime.default_context()
+	if h == nil || out == nil || i < 0 || i >= i64(len(h.data)) {return _fail(.Invalid_Argument, "wotan_stats_cluster_array_get: invalid handle, index or output")}
+	out^ = _stats_cluster(h.data[i])
+	return .Ok
+}
+
+// Frees the array (NULL is ignored).
+@(export, link_name = "wotan_stats_cluster_array_free")
+wotan_stats_cluster_array_free :: proc "c" (h: ^Stats_Cluster_Array) {
+	if h == nil {return}
+	context = runtime.default_context()
+	delete(h.data)
+	free(h)
+}
+
 // Cohen's kappa for two raters, from the k x k table of their ratings
 // (row-major: table[i * k + j] counts the subjects that the first rater put
 // in category i and the second in j), with its standard errors, the z test
@@ -21125,6 +21361,37 @@ wotan_stats_trim_and_fill :: proc "c" (
 	return .Ok
 }
 
+// Leave-one-out analysis: the meta-analysis without study i, for every i
+// (metafor's leave1out). ok is false for invalid input (as meta_analysis)
+// or fewer than 2 studies.
+//
+// Wraps stats.meta_leave_one_out. options NULL = defaults.
+@(export, link_name = "wotan_stats_meta_leave_one_out")
+wotan_stats_meta_leave_one_out :: proc "c" (
+	yi: [^]f64,
+	yi_len: i64,
+	vi: [^]f64,
+	vi_len: i64,
+	options: ^Stats_Meta_Options,
+	out_res: ^^Stats_Meta_Result_Array,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_meta_leave_one_out: out_res is NULL")}
+	out_res^ = nil
+	a_yi, a_yi_ok := _slice(yi, yi_len)
+	if !a_yi_ok {return _fail(.Invalid_Argument, "wotan_stats_meta_leave_one_out: yi is NULL or its length is negative")}
+	a_vi, a_vi_ok := _slice(vi, vi_len)
+	if !a_vi_ok {return _fail(.Invalid_Argument, "wotan_stats_meta_leave_one_out: vi is NULL or its length is negative")}
+	a_options, a_options_msg := _stats_meta_options_in(options)
+	if a_options_msg != "" {return _fail_in(.Invalid_Argument, "wotan_stats_meta_leave_one_out", a_options_msg)}
+	res_res, res_ok := w_stats.meta_leave_one_out(yi = a_yi, vi = a_vi, options = a_options)
+	if !res_ok {return _fail(.Failed, "wotan_stats_meta_leave_one_out: the input is not valid for stats.meta_leave_one_out")}
+	out_res^ = new_clone(Stats_Meta_Result_Array{res_res})
+	return .Ok
+}
+
 // Effect sizes of two groups with means m, standard deviations sd and sizes
 // n. ok is false for slices of different lengths, a non-finite value, a
 // negative SD or a size below 1.
@@ -21404,6 +21671,33 @@ wotan_stats_meta_regression_from_df :: proc "c" (
 	res_res, res_ok := w_stats.meta_regression_from_df(df = &df.df, yi = string(yi), vi = string(vi), moderators = a_moderators, options = a_options, no_intercept = no_intercept != 0)
 	if !res_ok {return _fail(.Failed, "wotan_stats_meta_regression_from_df: the input is not valid for stats.meta_regression_from_df")}
 	out_res^ = new_clone(Stats_Meta_Regression_Result{res_res})
+	return .Ok
+}
+
+// Predicted effects for new moderator values: x[j] holds moderator j as in
+// the fit (without the intercept), one entry per prediction. The prediction
+// interval adds τ² to the variance of the estimate (metafor's predict()).
+//
+// Wraps stats.meta_predict.
+@(export, link_name = "wotan_stats_meta_predict")
+wotan_stats_meta_predict :: proc "c" (
+	r: ^Stats_Meta_Regression_Result,
+	x: [^][^]f64,
+	x_lens: [^]i64,
+	x_count: i64,
+	out_pred: ^^Stats_Meta_Prediction_Array,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_pred == nil {return _fail(.Invalid_Argument, "wotan_stats_meta_predict: out_pred is NULL")}
+	out_pred^ = nil
+	if r == nil {return _fail(.Invalid_Argument, "wotan_stats_meta_predict: r is NULL")}
+	a_x, a_x_ok := _slices(x, x_lens, x_count)
+	if !a_x_ok {return _fail(.Invalid_Argument, "wotan_stats_meta_predict: x, x_lens or x_count is not valid")}
+	res_pred, res_ok := w_stats.meta_predict(r = &r.value, x = a_x)
+	if !res_ok {return _fail(.Failed, "wotan_stats_meta_predict: the input is not valid for stats.meta_predict")}
+	out_pred^ = new_clone(Stats_Meta_Prediction_Array{res_pred})
 	return .Ok
 }
 
@@ -24195,6 +24489,98 @@ wotan_stats_dunnett :: proc "c" (
 	res_res, res_ok := w_stats.dunnett(samples = a_samples, control = int(control), alternative = w_stats.Alternative(alternative), confidence = confidence)
 	if !res_ok {return _fail(.Failed, "wotan_stats_dunnett: the input is not valid for stats.dunnett")}
 	out_res^ = new_clone(Stats_Dunnett_Result{res_res})
+	return .Ok
+}
+
+// The mean residual life (mean excess) of x at each threshold, with normal
+// intervals (ismev's mrl.plot). Above a threshold where the GPD holds, the
+// mean excess is linear in u, with slope ξ / (1 - ξ); choose the lowest u
+// from which the curve is a straight line, within its intervals. ok is false
+// for a non-finite value or threshold, or an invalid confidence.
+//
+// Wraps stats.mean_residual_life. Defaults in Odin: confidence = 0.95.
+@(export, link_name = "wotan_stats_mean_residual_life")
+wotan_stats_mean_residual_life :: proc "c" (
+	x: [^]f64,
+	x_len: i64,
+	thresholds: [^]f64,
+	thresholds_len: i64,
+	confidence: f64,
+	out_rows: ^^Stats_Mean_Excess_Array,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_rows == nil {return _fail(.Invalid_Argument, "wotan_stats_mean_residual_life: out_rows is NULL")}
+	out_rows^ = nil
+	a_x, a_x_ok := _slice(x, x_len)
+	if !a_x_ok {return _fail(.Invalid_Argument, "wotan_stats_mean_residual_life: x is NULL or its length is negative")}
+	a_thresholds, a_thresholds_ok := _slice(thresholds, thresholds_len)
+	if !a_thresholds_ok {return _fail(.Invalid_Argument, "wotan_stats_mean_residual_life: thresholds is NULL or its length is negative")}
+	res_rows, res_ok := w_stats.mean_residual_life(x = a_x, thresholds = a_thresholds, confidence = confidence)
+	if !res_ok {return _fail(.Failed, "wotan_stats_mean_residual_life: the input is not valid for stats.mean_residual_life")}
+	out_rows^ = new_clone(Stats_Mean_Excess_Array{res_rows})
+	return .Ok
+}
+
+// The GPD fit of the excesses over each threshold, reduced to the two
+// numbers that do not change with u where the GPD holds: the shape ξ and
+// the modified scale σ - ξ u (ismev's gpd.fitrange, which uses 1.96 for the
+// 95% intervals; here z(1 - a/2)). Choose the lowest threshold above which
+// both stay constant, within their intervals.
+//
+// Wraps stats.gpd_threshold_stability. Defaults in Odin: confidence = 0.95.
+@(export, link_name = "wotan_stats_gpd_threshold_stability")
+wotan_stats_gpd_threshold_stability :: proc "c" (
+	x: [^]f64,
+	x_len: i64,
+	thresholds: [^]f64,
+	thresholds_len: i64,
+	confidence: f64,
+	out_rows: ^^Stats_Threshold_Fit_Array,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_rows == nil {return _fail(.Invalid_Argument, "wotan_stats_gpd_threshold_stability: out_rows is NULL")}
+	out_rows^ = nil
+	a_x, a_x_ok := _slice(x, x_len)
+	if !a_x_ok {return _fail(.Invalid_Argument, "wotan_stats_gpd_threshold_stability: x is NULL or its length is negative")}
+	a_thresholds, a_thresholds_ok := _slice(thresholds, thresholds_len)
+	if !a_thresholds_ok {return _fail(.Invalid_Argument, "wotan_stats_gpd_threshold_stability: thresholds is NULL or its length is negative")}
+	res_rows, res_ok := w_stats.gpd_threshold_stability(x = a_x, thresholds = a_thresholds, confidence = confidence)
+	if !res_ok {return _fail(.Failed, "wotan_stats_gpd_threshold_stability: the input is not valid for stats.gpd_threshold_stability")}
+	out_rows^ = new_clone(Stats_Threshold_Fit_Array{res_rows})
+	return .Ok
+}
+
+// Groups the values above `threshold` into clusters by the runs method:
+// a cluster ends when more than run_length - 1 values in a row are at or
+// below the threshold; the next exceedance starts a new one. Two
+// exceedances i < j are in the same cluster when j - i <= run_length
+// (extRemes' decluster(method = "runs", r = run_length)). run_length 0
+// makes every exceedance its own cluster. ok is false for a non-finite
+// value or threshold, or run_length < 0.
+//
+// Wraps stats.decluster_runs.
+@(export, link_name = "wotan_stats_decluster_runs")
+wotan_stats_decluster_runs :: proc "c" (
+	x: [^]f64,
+	x_len: i64,
+	threshold: f64,
+	run_length: i64,
+	out_clusters: ^^Stats_Cluster_Array,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_clusters == nil {return _fail(.Invalid_Argument, "wotan_stats_decluster_runs: out_clusters is NULL")}
+	out_clusters^ = nil
+	a_x, a_x_ok := _slice(x, x_len)
+	if !a_x_ok {return _fail(.Invalid_Argument, "wotan_stats_decluster_runs: x is NULL or its length is negative")}
+	res_clusters, res_ok := w_stats.decluster_runs(x = a_x, threshold = threshold, run_length = int(run_length))
+	if !res_ok {return _fail(.Failed, "wotan_stats_decluster_runs: the input is not valid for stats.decluster_runs")}
+	out_clusters^ = new_clone(Stats_Cluster_Array{res_clusters})
 	return .Ok
 }
 

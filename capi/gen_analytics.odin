@@ -212,6 +212,30 @@ _analytics_varcausalityresult :: proc "contextless" (v: w_analytics.VARCausality
 	return
 }
 
+Analytics_GrangerLagResult :: struct {
+	lag: i64,
+	f_stat: f64, // ssr_ftest: ((SSR_r - SSR_u)/p) / (SSR_u/(T - 2p - 1)) ~ F(p, T - 2p - 1)
+	f_pvalue: f64, // ssr_ftest: ((SSR_r - SSR_u)/p) / (SSR_u/(T - 2p - 1)) ~ F(p, T - 2p - 1)
+	df_den: f64,
+	chi2_stat: f64, // ssr_chi2test: T (SSR_r - SSR_u) / SSR_u ~ χ²(p)
+	chi2_pvalue: f64, // ssr_chi2test: T (SSR_r - SSR_u) / SSR_u ~ χ²(p)
+	lr_stat: f64, // lrtest: 2 (llf_u - llf_r) ~ χ²(p)
+	lr_pvalue: f64, // lrtest: 2 (llf_u - llf_r) ~ χ²(p)
+}
+
+@(private)
+_analytics_grangerlagresult :: proc "contextless" (v: w_analytics.GrangerLagResult) -> (r: Analytics_GrangerLagResult) {
+	r.lag = i64(v.lag)
+	r.f_stat = v.f_stat
+	r.f_pvalue = v.f_pvalue
+	r.df_den = v.df_den
+	r.chi2_stat = v.chi2_stat
+	r.chi2_pvalue = v.chi2_pvalue
+	r.lr_stat = v.lr_stat
+	r.lr_pvalue = v.lr_pvalue
+	return
+}
+
 // Options: zero the struct and set struct_size (or call wotan_analytics_holtwintersparams_init); a zero field is the default.
 Analytics_HoltWintersParams :: struct {
 	struct_size: i64,
@@ -1453,6 +1477,36 @@ wotan_analytics_volatilitymodel_get_conditional_var :: proc "c" (h: ^Analytics_V
 	}
 	if out_len != nil {out_len^ = i64(len(h.value.conditional_var))}
 	return ([^]f64)(raw_data(h.value.conditional_var))
+}
+
+// An array of Analytics_GrangerLagResult a function returned: read it with wotan_analytics_grangerlagresult_array_count and
+// wotan_analytics_grangerlagresult_array_get, free it with wotan_analytics_grangerlagresult_array_free.
+Analytics_GrangerLagResult_Array :: struct {
+	data: []w_analytics.GrangerLagResult,
+}
+
+// The number of elements (0 for NULL).
+@(export, link_name = "wotan_analytics_grangerlagresult_array_count")
+wotan_analytics_grangerlagresult_array_count :: proc "c" (h: ^Analytics_GrangerLagResult_Array) -> i64 {
+	return 0 if h == nil else i64(len(h.data))
+}
+
+// Element i.
+@(export, link_name = "wotan_analytics_grangerlagresult_array_get")
+wotan_analytics_grangerlagresult_array_get :: proc "c" (h: ^Analytics_GrangerLagResult_Array, i: i64, out: ^Analytics_GrangerLagResult) -> Status {
+	context = runtime.default_context()
+	if h == nil || out == nil || i < 0 || i >= i64(len(h.data)) {return _fail(.Invalid_Argument, "wotan_analytics_grangerlagresult_array_get: invalid handle, index or output")}
+	out^ = _analytics_grangerlagresult(h.data[i])
+	return .Ok
+}
+
+// Frees the array (NULL is ignored).
+@(export, link_name = "wotan_analytics_grangerlagresult_array_free")
+wotan_analytics_grangerlagresult_array_free :: proc "c" (h: ^Analytics_GrangerLagResult_Array) {
+	if h == nil {return}
+	context = runtime.default_context()
+	delete(h.data)
+	free(h)
 }
 
 // If you don't already have this in your core:
@@ -4427,6 +4481,31 @@ wotan_analytics_var_test_causality :: proc "c" (
 	if kind < min(Analytics_VARCausalityKind) || kind > max(Analytics_VARCausalityKind) {return _fail(.Invalid_Argument, "wotan_analytics_var_test_causality: kind is not a valid analytics_varcausalitykind")}
 	res_result := w_analytics.var_test_causality(res = &res.value, caused = transmute([]int)a_caused, causing = transmute([]int)a_causing, kind = w_analytics.VARCausalityKind(kind))
 	out_result^ = _analytics_varcausalityresult(res_result)
+	return .Ok
+}
+
+// Wraps analytics.granger_causality_test.
+@(export, link_name = "wotan_analytics_granger_causality_test")
+wotan_analytics_granger_causality_test :: proc "c" (
+	y: [^]f64,
+	y_len: i64,
+	x: [^]f64,
+	x_len: i64,
+	max_lag: i64,
+	out_result: ^^Analytics_GrangerLagResult_Array,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_analytics_granger_causality_test: out_result is NULL")}
+	out_result^ = nil
+	a_y, a_y_ok := _slice(y, y_len)
+	if !a_y_ok {return _fail(.Invalid_Argument, "wotan_analytics_granger_causality_test: y is NULL or its length is negative")}
+	a_x, a_x_ok := _slice(x, x_len)
+	if !a_x_ok {return _fail(.Invalid_Argument, "wotan_analytics_granger_causality_test: x is NULL or its length is negative")}
+	if y_len != x_len || max_lag < 1 || y_len - 3 * max_lag - 1 <= 0 {return _fail(.Invalid_Argument, "wotan_analytics_granger_causality_test: needs x and y of one length, max_lag >= 1 and more than 3 max_lag + 1 values")}
+	res_result := w_analytics.granger_causality_test(y = a_y, x = a_x, max_lag = int(max_lag))
+	out_result^ = new_clone(Analytics_GrangerLagResult_Array{res_result})
 	return .Ok
 }
 

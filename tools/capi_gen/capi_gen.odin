@@ -36,13 +36,14 @@ Wrapped_Package :: struct {
 }
 // in dependency order: a package may use enums of the packages before it
 // (ml uses optimize's OptimizerType); the header keeps this order
-PACKAGES := []Wrapped_Package{{"finance", "finance", ""}, {"behavioral_finance", "behavioral_finance", ""}, {"analytics", "analytics", ""}, {"bayes", "bayes", ""}, {"optimize", "optimize", ""}, {"linalg", "linalg", ""}, {"stats", "stats", ""}, {"ml", "ml", "analytics/ML"}}
+PACKAGES := []Wrapped_Package{{"finance", "finance", ""}, {"behavioral_finance", "behavioral_finance", ""}, {"analytics", "analytics", ""}, {"bayes", "bayes", ""}, {"optimize", "optimize", ""}, {"linalg", "linalg", ""}, {"stats", "stats", ""}, {"ml", "ml", "analytics/ML"}, {"ml_finance", "ml_finance", ""}, {"plot", "plot", ""}}
 
 // Procedures left out although their signature has a C form
 // (package.procedure); hand-written in capi instead
 EXCLUDE := []string {
 	"ml.dt_build_node", // one recursion step of dt_fit: grows a tree in place from row indices
 	"bayes.sample",
+	"bayes.sample_summary", // hand-written beside bayes.sample
 	// LINPACK-style kernels that factor in place (a []bool output, packed
 	// layouts); qr_decompose and cholesky cover them
 	"linalg.chol_factor_semidefinite",
@@ -75,6 +76,12 @@ EXCLUDE := []string {
 	// frees a [][]f64 result: wotan_array_array_f64_free does it in C
 	"behavioral_finance.signal_panel_free",
 	// print to standard output only
+	"ml_finance.print_dispersion_signal",
+	"ml_finance.print_vrp_signal",
+	"ml_finance.print_decision",
+	"ml_finance.print_selection_stats",
+	"ml_finance.print_conformal_stats",
+	"ml_finance.print_backtest_result",
 	"analytics.compare_volatility_models",
 	"analytics.print_matrix",
 }
@@ -131,6 +138,7 @@ OUTPUT_PARAMS := []string {
 	"finance.project_box.weights",
 	"bayes.params_unconstrain.x",
 	"finance.project_groups.weights",
+	"ml_finance.time_decay_weights.weights",
 	// the group of each element, written by the sort
 	"behavioral_finance.double_sort.g1",
 	"behavioral_finance.double_sort.g2",
@@ -147,6 +155,70 @@ Precheck :: struct {
 	msg:   string,
 }
 PRECHECKS := []Precheck {
+	{"plot.trace_png", "_plot_config_bad(a_config)", "the image of the config is larger than 16384 pixels a side"},
+	{"plot.rank_png", "_plot_config_bad(a_config)", "the image of the config is larger than 16384 pixels a side"},
+	{"plot.ppc_density_png", "_plot_config_bad(a_config)", "the image of the config is larger than 16384 pixels a side"},
+	{"plot.ppc_stat_png", "_plot_config_bad(a_config)", "the image of the config is larger than 16384 pixels a side"},
+	{"plot.forest_png", "_plot_config_bad(a_config)", "the image of the config is larger than 16384 pixels a side"},
+	{"plot.funnel_png", "_plot_config_bad(a_config)", "the image of the config is larger than 16384 pixels a side"},
+	{"plot.scatter_png", "_plot_config_bad(a_config)", "the image of the config is larger than 16384 pixels a side"},
+	{"plot.histogram_png", "_plot_config_bad(a_config)", "the image of the config is larger than 16384 pixels a side"},
+	{"plot.line_png", "_plot_config_bad(a_config)", "the image of the config is larger than 16384 pixels a side"},
+	{"plot.bar_png", "_plot_config_bad(a_config)", "the image of the config is larger than 16384 pixels a side"},
+	{"plot.multi_line_png", "_plot_config_bad(a_config)", "the image of the config is larger than 16384 pixels a side"},
+	{"plot.heatmap_png", "_plot_config_bad(a_config)", "the image of the config is larger than 16384 pixels a side"},
+	{"plot.posterior_intervals_png", "_plot_config_bad(a_config)", "the image of the config is larger than 16384 pixels a side"},
+	{"plot.energy_png", "_plot_config_bad(a_config)", "the image of the config is larger than 16384 pixels a side"},
+	{"plot.autocorrelation_png", "_plot_config_bad(a_config)", "the image of the config is larger than 16384 pixels a side"},
+	{"plot.posterior_density_png", "_plot_config_bad(a_config)", "the image of the config is larger than 16384 pixels a side"},
+	{"plot.pareto_k_png", "_plot_config_bad(a_config)", "the image of the config is larger than 16384 pixels a side"},
+	{"plot.pit_ecdf_png", "_plot_config_bad(a_config)", "the image of the config is larger than 16384 pixels a side"},
+	{"plot.powerscale_png", "_plot_config_bad(a_config)", "the image of the config is larger than 16384 pixels a side"},
+	{"plot.qq_png", "_plot_config_bad(a_config)", "the image of the config is larger than 16384 pixels a side"},
+	{"plot.pairs_png", "_plot_pairs_bad(a_config, coords_len, dim)", "the image of the config (a panel of at least 200 pixels per coordinate) is larger than 16384 pixels a side"},
+	{"plot.image_new", "w < 0 || h < 0 || w > PLOT_MAX_SIDE || h > PLOT_MAX_SIDE", "needs 0 <= w, h <= 16384"},
+	{"analytics.granger_causality_test", "y_len != x_len || max_lag < 1 || y_len - 3 * max_lag - 1 <= 0", "needs x and y of one length, max_lag >= 1 and more than 3 max_lag + 1 values"},
+	{"ml_finance.probabilistic_sharpe_ratio", "n < 2", "needs n >= 2"},
+	{"ml_finance.probabilistic_sharpe_ratio_returns", "returns_len < 2", "needs at least 2 returns"},
+	{"ml_finance.deflated_sharpe_ratio", "n < 2", "needs n >= 2"},
+	{"ml_finance.deflated_sharpe_trials", "returns_rows < 2 || returns_cols < 2", "needs at least 2 returns of at least 2 trials"},
+	{"ml_finance.backtest_overfitting", "n_blocks < 2 || n_blocks % 2 != 0 || returns_rows < n_blocks || returns_cols < 2", "needs an even n_blocks >= 2, at least n_blocks rows and 2 trials"},
+	{"ml_finance.ca_panel_new", "_ipca_bad(X_rows, y_len, a_times)", "needs one date per row of X, one return per row (or none) and an observation on every date"},
+	{"ml_finance.ipca_portfolios", "_ipca_bad(X_rows, y_len, a_times)", "needs one date per row of X, one return per row (or none) and an observation on every date"},
+	{"ml_finance.ipca_fit", "_ipca_bad(X_rows, y_len, a_times) || params_n_factors < 1 || params_n_factors + (1 if params_intercept != 0 else 0) > X_cols", "needs one date per row of X, one return per row (or none), an observation on every date and 1 <= n_factors (+ intercept) <= the columns of X"},
+	{"ml_finance.ipca_fit_portfolios", "params_n_factors < 1 || params_n_factors + (1 if params_intercept != 0 else 0) > i64(p.value.L)", "needs 1 <= n_factors (+ intercept) <= the characteristics"},
+	{"ml_finance.generate_ar1_closes", "n < 1", "needs n >= 1"},
+	{"ml_finance.deep_heston_features", "ivs_len != w_ml_finance.DEEP_HESTON_N_GRID || out_len != w_ml_finance.DEEP_HESTON_N_GRID", "needs DEEP_HESTON_N_GRID values in ivs and out"},
+	{"ml_finance.deep_heston_surface", "out_len != w_ml_finance.DEEP_HESTON_N_GRID", "needs DEEP_HESTON_N_GRID values in out"},
+	{"ml_finance.deep_heston_grid_from_surface", "out_len != w_ml_finance.DEEP_HESTON_N_GRID", "needs DEEP_HESTON_N_GRID values in out"},
+	{"ml_finance.compute_lob_microstructure", "_lob_bad(raw_data_len, n_windows, time_steps, price_levels)", "needs sizes >= 0 and n_windows * 4 * time_steps * price_levels values"},
+	{"ml_finance.calculate_pairwise_correlation", "weights_len != comp_vars_len", "needs one weight per component"},
+	{"ml_finance.mdi_from_tree_importances", "_groups_bad(a_groups, imp_cols)", "needs groups of column indices of imp"},
+	{"ml_finance.mda_from_scores", "base_len != permuted_rows", "needs one base score per row of permuted"},
+	{"ml_finance.cluster_features", "X_cols < 3 || X_rows < 2", "needs at least 3 features and 2 rows"},
+	{"ml_finance.compute_trading_features", "prices_len != volumes_len", "needs one volume per price"},
+	{"ml_finance.hrp_allocate", "_hrp_returns_bad(a_returns)", "needs at least 2 rows and a positive variance per asset"},
+	{"ml_finance.hrp_allocate_cov", "_hrp_cov_bad(a_cov)", "needs a square cov with a positive variance per asset"},
+	{"ml_finance.daily_volatility", "span < 1", "needs span >= 1"},
+	{"ml_finance.triple_barrier_labels", "(side_len != 0 && side_len != events_len) || _idx_bad(transmute([]int)a_events, target_len)", "needs events within target and one side per event (or none)"},
+	{"ml_finance.time_decay_weights", "out_weights_len < uniqueness_len", "needs a weight per uniqueness"},
+	{"ml_finance.frac_diff_weights", "!(threshold > 0)", "needs threshold > 0"},
+	{"ml_finance.frac_diff_ffd", "!(threshold > 0)", "needs threshold > 0"},
+	{"ml_finance.rank_ic_series", "preds_len != targets_len || num_assets < 1 || preds_len % num_assets != 0", "needs preds and targets of one length, a multiple of num_assets >= 1"},
+	{"ml_finance.forecast_windows", "input_size < 1 || horizon < 1 || series_len - input_size - horizon + 1 <= 0", "needs input_size, horizon >= 1 and a series longer than input_size + horizon - 1"},
+	{"ml_finance.sdf_pricing_errors", "_nk_bad(m_len, num_assets, returns_len) || returns_len != m_len * num_assets", "needs returns of len(m) x num_assets"},
+	{"ml_finance.neural_sdf_optimum", "num_assets < 1 || returns_len < 1 || returns_len % num_assets != 0 || !(variance_penalty > 0)", "needs returns of T x num_assets (T >= 1) and variance_penalty > 0"},
+	{"ml_finance.prob_forecast_student_t_var_es", "!(nu > 1)", "needs nu > 1"},
+	{"ml_finance.prob_forecast_student_t_crps", "!(nu > 1)", "needs nu > 1"},
+	{"ml_finance.prob_forecast_sample_quantiles", "out_len < levels_len || _unit_bad(a_levels)", "needs levels in [0, 1] and an output per level"},
+	{"ml_finance.prob_forecast_pinball", "_nk_bad(y_len, quantiles_len, pred_len)", "needs len(y) x len(quantiles) predictions"},
+	{"ml_finance.prob_forecast_coverage", "Q < 1 || _nk_bad(y_len, Q, pred_len)", "needs Q >= 1 and len(y) x Q predictions"},
+	{"ml_finance.prob_forecast_sort_quantiles", "Q < 1", "needs Q >= 1"},
+	{"ml_finance.prepare_market_data", "volumes_len != prices_len || _nk_bad(prices_len, n_indicators, indicators_len) || indicators_len != prices_len * n_indicators || seq_len < 1", "needs one volume and n_indicators indicators per price and seq_len >= 1"},
+	{"ml_finance.rebalance_cost", "before_len != after_len || (sigma_len != 0 && sigma_len != after_len) || (adv_len != 0 && adv_len != after_len)", "needs before and after of one length and one sigma and adv per asset (or none)"},
+	{"ml_finance.position_costs", "(sigma_len != 0 && sigma_len != positions_len) || (adv_len != 0 && adv_len != positions_len)", "needs one sigma and adv per period (or none)"},
+	{"ml_finance.liquidity_estimates", "close_len != volume_len || window < 2", "needs one volume per close and window >= 2"},
+	{"ml_finance.net_of_costs", "gross_len != cost_len", "needs one cost per gross return"},
 	{"behavioral_finance.compute_anchoring_signal", "lookback < 1", "needs lookback >= 1"},
 	{"behavioral_finance.long_short_portfolio", "!(fraction > 0 && fraction <= 0.5)", "needs fraction in (0, 0.5]"},
 	{"behavioral_finance.overlapping_strategy_returns", "hold < 1 || skip < 0 || weights_count != returns_count || _rows_differ(a_weights, a_returns)", "needs hold >= 1, skip >= 0 and weights and returns of the same shape"},
@@ -671,7 +743,9 @@ _collect :: proc(pkg: ^ast.Package) -> Package_Info {
 						contiguous = false
 					}
 				}
-				info.enums[name] = {names[:], contiguous && v.base_type == nil}
+				// a backing integer type keeps the values 0, 1, ... (the mirror is int32_t)
+				base_ok := v.base_type == nil || slice.contains([]string{"u8", "i8", "u16", "i16", "u32", "i32", "int", "i64", "u64"}, _name_of(v.base_type))
+				info.enums[name] = {names[:], contiguous && base_ok}
 			case ^ast.Struct_Type:
 				if v.poly_params == nil && !v.is_raw_union {
 					info.structs[name] = v
@@ -685,6 +759,11 @@ _collect :: proc(pkg: ^ast.Package) -> Package_Info {
 				if pt, pok := v.type.derived_expr.(^ast.Proc_Type); pok && !_is_private(vd, name) {info.callbacks[name] = {pt, vd.docs}}
 			case ^ast.Comp_Lit:
 				if v.type != nil {info.struct_consts[name] = v.type}
+			case ^ast.Call_Expr:
+				// a typed literal: f64(0h7FF8_0000_0000_0000) (NaN) or f64(2)
+				if _name_of(v.expr) == "f64" && len(v.args) == 1 {
+					if _, lok := v.args[0].derived_expr.(^ast.Basic_Lit); lok {info.consts[name] = {{kind = .F64}, _src(f, vd.values[0])}}
+				}
 			case ^ast.Basic_Lit, ^ast.Unary_Expr:
 				lit, lok := vd.values[0].derived_expr.(^ast.Basic_Lit)
 				if u, uok := vd.values[0].derived_expr.(^ast.Unary_Expr); uok && u.expr != nil {

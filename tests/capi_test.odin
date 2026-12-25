@@ -8,13 +8,16 @@ import c "../capi"
 import fin "../wotan/finance"
 import la "../wotan/linalg"
 import ml "../wotan/analytics/ML"
+import mlf "../wotan/ml_finance"
 import opt "../wotan/optimize"
+import pl "../wotan/plot"
 import st "../wotan/stats"
 import "core:fmt"
 import "core:math"
 import "core:math/rand"
 import "core:mem"
 import "core:mem/virtual"
+import "core:os"
 import "core:strings"
 
 // The C interface (capi), called from Odin through its exported "c"
@@ -989,6 +992,151 @@ capi_test :: proc(allocator: mem.Allocator) {
 		wsg := bf.generate_behavioral_signal(tk, 0.15, 0.25)
 		ok &&= string(cstring(&rb[0])) == wsg.regime && string(cstring(&ab[0])) == wsg.action && sig.regime_len == i64(len(wsg.regime)) && sig.conviction == wsg.conviction
 		expect(&passed, &total, ok, "behavioral_finance: BSV beliefs with the struct constant's values, past returns as a wotan_array_array_f64, Odean's counts from C trades, double_sort into the caller's arrays, sentiment lags as 0/1, a behavioral Heston price, a prospect-theory calibration with lambda held, a mental account and the signal's texts give the direct calls' bits; lookback 0, a sale larger than the position, an expiry of 0 and a probability of 1 are refused")
+	}
+	// 16. ml_finance: an enum with a backing type (HRP's linkage), an array of
+	// structs as a result (triple-barrier labels), a callback left out at its nil
+	// default (backtest_overfitting's metric), weights written in place, and the
+	// hand-written event study and VRP signal
+	{
+		ok := true
+		cv := [9]f64{0.04, 0.006, 0.002, 0.006, 0.09, 0.01, 0.002, 0.01, 0.0625}
+		hh: ^c.Ml_Finance_HRPResult
+		ok &&= c.wotan_ml_finance_hrp_allocate_cov(&cv[0], 3, 3, .Correlation_Distance, &hh) == .Ok
+		wcv := la.Matrix(f64){rows = 3, cols = 3, data = cv[:]}
+		wh := mlf.hrp_allocate_cov(&wcv, linkage = .Correlation_Distance)
+		n: i64
+		hw := c.wotan_ml_finance_hrpresult_get_weights(hh, &n)
+		ok &&= n == 3
+		for i in 0 ..< 3 {ok &&= hw[i] == wh.weights[i]}
+		c.wotan_ml_finance_hrpresult_free(hh)
+		mlf.hrp_result_free(&wh)
+		cv[4] = 0 // an asset without variance
+		ok &&= c.wotan_ml_finance_hrp_allocate_cov(&cv[0], 3, 3, .Correlation_Distance, &hh) == .Invalid_Argument && hh == nil
+
+		// triple-barrier labels: an array of C structs
+		cl := [10]f64{100, 101, 103, 102, 99, 97, 98, 104, 105, 103}
+		tg := [10]f64{0.02, 0.02, 0.02, 0.02, 0.02, 0.02, 0.02, 0.02, 0.02, 0.02}
+		ev := [3]i64{0, 3, 5}
+		tb: ^c.Ml_Finance_TripleBarrierLabel_Array
+		ok &&= c.wotan_ml_finance_triple_barrier_labels(&cl[0], 10, &ev[0], 3, &tg[0], 10, 1, 1, 4, 0, 0, nil, 0, &tb) == .Ok
+		wl := mlf.triple_barrier_labels(cl[:], []int{0, 3, 5}, tg[:], {profit_taking = 1, stop_loss = 1, max_holding = 4})
+		ok &&= c.wotan_ml_finance_triplebarrierlabel_array_count(tb) == i64(len(wl)) && len(wl) == 3
+		for l, i in wl {
+			cl_: c.Ml_Finance_TripleBarrierLabel
+			ok &&= c.wotan_ml_finance_triplebarrierlabel_array_get(tb, i64(i), &cl_) == .Ok
+			ok &&= cl_.end == i64(l.end) && cl_.ret == l.ret && cl_.label == i64(l.label) && i32(cl_.barrier) == i32(l.barrier)
+		}
+		ok &&= c.wotan_ml_finance_triplebarrierlabel_array_get(tb, 3, &{}) == .Invalid_Argument
+		c.wotan_ml_finance_triplebarrierlabel_array_free(tb)
+		delete(wl)
+		ev[2] = 10 // an event outside the targets
+		ok &&= c.wotan_ml_finance_triple_barrier_labels(&cl[0], 10, &ev[0], 3, &tg[0], 10, 1, 1, 4, 0, 0, nil, 0, &tb) == .Invalid_Argument
+
+		// the probability of backtest overfitting of 4 strategies over 40 periods
+		R := make([]f64, 160)
+		defer delete(R)
+		for v, i in R {_ = v; R[i] = 0.01 * math.sin(f64(i) * 1.7) + 0.002 * f64(i % 4)}
+		pb: ^c.Ml_Finance_PBOResult
+		ok &&= c.wotan_ml_finance_backtest_overfitting(&R[0], 40, 4, 8, &pb) == .Ok
+		wR := la.Matrix(f64){rows = 40, cols = 4, data = R}
+		wpb := mlf.backtest_overfitting(&wR, 8)
+		ok &&= c.wotan_ml_finance_pboresult_get_pbo(pb) == wpb.pbo
+		c.wotan_ml_finance_pboresult_free(pb)
+		mlf.pbo_result_free(&wpb)
+		ok &&= c.wotan_ml_finance_backtest_overfitting(&R[0], 40, 4, 7, &pb) == .Invalid_Argument
+
+		// time-decay weights in place
+		tw := [4]f64{1, 1, 1, 1}
+		un := [4]f64{0.5, 0.8, 0.3, 0.6}
+		ok &&= c.wotan_ml_finance_time_decay_weights(&tw[0], 4, &un[0], 4, 0.5) == .Ok
+		ww := [4]f64{1, 1, 1, 1}
+		mlf.time_decay_weights(ww[:], un[:], 0.5)
+		ok &&= tw == ww
+
+		// an event study: CARs and the matched dates (copied from the input)
+		dates := [8]cstring{"d1", "d2", "d3", "d4", "d5", "d6", "d7", "d8"}
+		rets := [8]f64{0.01, -0.01, 0.02, 0.0, 0.03, -0.02, 0.01, 0.0}
+		evd := [2]cstring{"d6", "zz"}
+		es: c.Ml_Finance_Event_Study
+		ca: ^c.Array_F64
+		ds: ^c.String_List
+		ok &&= c.wotan_ml_finance_compute_car(&dates[0], 8, &rets[0], 8, &evd[0], 2, -5, -1, 0, 1, &es, &ca, &ds) == .Ok
+		wd := []string{"d1", "d2", "d3", "d4", "d5", "d6", "d7", "d8"}
+		we := mlf.compute_car(wd, rets[:], []string{"d6", "zz"}, -5, -1, 0, 1, context.allocator)
+		ok &&= es.num_events == 1 && es.mean_car == we.mean_car && c.wotan_array_f64_data(ca, &n)[0] == we.car_values[0]
+		db: [8]u8
+		ok &&= c.wotan_string_list_count(ds) == 1 && c.wotan_string_list_get(ds, 0, &db[0], 8) == 2 && string(cstring(&db[0])) == "d6"
+		c.wotan_array_f64_free(ca)
+		c.wotan_string_list_free(ds)
+		mlf.event_study_result_free(&we, context.allocator)
+
+		// the VRP signal's recommendation
+		vs: c.Ml_Finance_VRP_Signal
+		rb: [96]u8
+		ok &&= c.wotan_ml_finance_compute_vrp(25, 0.009, 2, 3, &rb[0], 96, &vs) == .Ok
+		wv := mlf.compute_vrp(25, 0.009, 2, 3)
+		ok &&= vs.z_score == wv.z_score && string(cstring(&rb[0])) == wv.recommendation && vs.recommendation_len == i64(len(wv.recommendation))
+		expect(&passed, &total, ok, "ml_finance: HRP weights with a backed enum, triple-barrier labels as an array of C structs, the probability of backtest overfitting (metric left at nil), time-decay weights in place, an event study (CARs and copied dates) and the VRP signal's text give the direct calls' bits; an asset without variance, an event outside the targets, an odd n_blocks and an index past the labels are refused")
+	}
+	// 17. plot: PNG files from C equal the files of the direct calls, byte for
+	// byte: the default config (NULL: DEFAULT_PLOT_CONFIG), a config with texts
+	// and u8 colours, a forest plot with an optional summary (a pointer to an
+	// options struct), and lines drawn on an image of the raster API (also past
+	// its edges); an image too large and a negative size are refused
+	{
+		ok := true
+		same :: proc(a, b: string) -> bool {
+			x, xerr := os.read_entire_file(a, context.allocator)
+			y, yerr := os.read_entire_file(b, context.allocator)
+			defer {delete(x); delete(y)}
+			return xerr == nil && yerr == nil && len(x) > 100 && string(x) == string(y)
+		}
+		xs := [5]f64{1, 2, 3, 4, 5}
+		ys := [5]f64{2, 1, 4, 3, 5}
+		res: i32
+		ok &&= c.wotan_plot_line_png(&xs[0], 5, &ys[0], 5, "demo_files/capi_plot_line.png", nil, &res) == .Ok && res == 1
+		pl.line_png(xs[:], ys[:], "demo_files/capi_plot_line_odin.png")
+		ok &&= same("demo_files/capi_plot_line.png", "demo_files/capi_plot_line_odin.png")
+
+		cfg: c.Plot_PlotConfig
+		c.wotan_plot_plotconfig_init(&cfg)
+		cfg.width, cfg.height = 400, 300
+		cfg.title, cfg.x_label = "Returns", "day"
+		cfg.point_color = {20, 120, 60, 255}
+		cfg.show_grid = 1
+		cfg.line_style = .Dashed
+		ok &&= c.wotan_plot_line_png(&xs[0], 5, &ys[0], 5, "demo_files/capi_plot_cfg.png", &cfg, &res) == .Ok && res == 1
+		pl.line_png(xs[:], ys[:], "demo_files/capi_plot_cfg_odin.png", {width = 400, height = 300, title = "Returns", x_label = "day", point_color = {20, 120, 60, 255}, show_grid = true, line_style = .Dashed})
+		ok &&= same("demo_files/capi_plot_cfg.png", "demo_files/capi_plot_cfg_odin.png")
+		cfg.width = 20000
+		ok &&= c.wotan_plot_line_png(&xs[0], 5, &ys[0], 5, "demo_files/capi_plot_big.png", &cfg, &res) == .Invalid_Argument
+
+		// a forest plot with its summary diamond
+		labs := [3]cstring{"A", "B", "C"}
+		est := [3]f64{0.2, 0.5, 0.35}
+		lo := [3]f64{0.0, 0.2, 0.1}
+		hi := [3]f64{0.4, 0.8, 0.6}
+		sm := c.Plot_Forest_Summary{struct_size = size_of(c.Plot_Forest_Summary), label = "Pooled", estimate = 0.36, ci_low = 0.2, ci_high = 0.5}
+		ok &&= c.wotan_plot_forest_png(&labs[0], 3, &est[0], 3, &lo[0], 3, &hi[0], 3, "demo_files/capi_plot_forest.png", nil, 0, &sm, 0, nil, &res) == .Ok && res == 1
+		ws := pl.Forest_Summary{label = "Pooled", estimate = 0.36, ci_low = 0.2, ci_high = 0.5}
+		pl.forest_png([]string{"A", "B", "C"}, est[:], lo[:], hi[:], "demo_files/capi_plot_forest_odin.png", summary = &ws)
+		ok &&= same("demo_files/capi_plot_forest.png", "demo_files/capi_plot_forest_odin.png")
+
+		// the raster API: lines on a 60 x 40 image, one running past the edges
+		im: ^c.Plot_Image
+		ok &&= c.wotan_plot_image_new(60, 40, &im) == .Ok
+		ok &&= c.wotan_plot_draw_line(im, 0, 0, 59, 39, 200, 30, 30, 255) == .Ok
+		ok &&= c.wotan_plot_draw_line(im, -20, 50, 90, -10, 30, 30, 200, 255) == .Ok
+		ok &&= c.wotan_plot_image_save_png(im, "demo_files/capi_plot_image.png", &res) == .Ok && res == 1
+		c.wotan_plot_image_free(im)
+		wi := pl.image_new(60, 40)
+		pl.draw_line(&wi, 0, 0, 59, 39, {200, 30, 30, 255})
+		pl.draw_line(&wi, -20, 50, 90, -10, {30, 30, 200, 255})
+		pl.image_save_png(&wi, "demo_files/capi_plot_image_odin.png")
+		pl.image_free(&wi)
+		ok &&= same("demo_files/capi_plot_image.png", "demo_files/capi_plot_image_odin.png")
+		ok &&= c.wotan_plot_image_new(-1, 40, &im) == .Invalid_Argument && im == nil
+		expect(&passed, &total, ok, "plot: a line chart with the default config (NULL) and with texts, u8 colours, a grid and a dashed line, a forest plot with its summary and lines drawn on an image (also past its edges) write the same PNG bytes as the direct calls; an image of 20000 pixels and a negative size are refused")
 	}
 	fmt.printf("capi: %d/%d passed\n", passed, total)
 }

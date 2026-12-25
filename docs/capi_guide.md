@@ -2,17 +2,19 @@
 
 `capi` turns Wotan into a shared library with a C interface, `wotan.dll` (`wotan.so`, `wotan.dylib`), described by one header, [`capi/wotan.h`](../capi/wotan.h). Every language that can call C can use it: C and C++ directly, Python through `ctypes` (or cffi), Rust through `extern "C"`, Java through the Foreign Function & Memory API, and others such as C#, Go, Julia and R in the same way.
 
-The header declares 3732 functions:
+The header declares 4092 functions:
 
-- **The `stats` package, generated from its source:** 668 procedures, which is all of `stats` except about 85 (section 12 says which). They cover distributions, hypothesis tests, ANOVA, GLMs, survival analysis, mixed models, multivariate methods, smoothing, meta-analysis, power analysis and more. A fitted model is a *handle*, read through generated functions and freed with its `_free`; there are 65 kinds, from `wotan_stats_glm_result` to `wotan_stats_cox_result`.
-- **The `finance` and `analytics` packages, generated the same way:** 270 procedures of `finance` (option pricing and Greeks, implied volatility, Heston and SABR calibration to a volatility surface, Heston and Merton prices of a strike grid by COS, local and rough volatility, Monte Carlo paths, bonds, variance swaps, Value at Risk, factor models, portfolio measures, mean-variance, constrained, minimum-CVaR and Black-Litterman portfolios, yield, CDS and inflation curves, copula fits, dated bonds, swaps and CDS, Sobol sequences) and 106 of `analytics` (returns, stationarity, unit-root and cointegration tests, the HP filter, seasonal and STL decompositions, Holt-Winters, GARCH, Kalman filtering, ARIMA, SARIMA and ARIMAX fits and forecasts, regime-switching GARCH, PCA, VAR fits, regression diagnostics, rolling covariance matrices of a DataFrame). Section 12 says what is left out.
+- **The `stats` package, generated from its source:** 673 procedures, which is all of `stats` except about 80 (section 12 says which). They cover distributions, hypothesis tests, ANOVA, GLMs, survival analysis, mixed models, multivariate methods, smoothing, meta-analysis, power analysis and more. A fitted model is a *handle*, read through generated functions and freed with its `_free`; there are 65 kinds, from `wotan_stats_glm_result` to `wotan_stats_cox_result`.
+- **The `finance` and `analytics` packages, generated the same way:** 275 procedures of `finance` (option pricing and Greeks, implied volatility, Heston and SABR calibration to a volatility surface, Heston and Merton prices of a strike grid by COS, local and rough volatility, Monte Carlo paths, bonds, variance swaps, Value at Risk, factor models, portfolio measures, mean-variance, constrained, minimum-CVaR and Black-Litterman portfolios, yield, CDS and inflation curves, copula fits, dated bonds, swaps and CDS, Sobol sequences) and 107 of `analytics` (returns, stationarity, unit-root and cointegration tests, the HP filter, seasonal and STL decompositions, Holt-Winters, GARCH, Kalman filtering, ARIMA, SARIMA and ARIMAX fits and forecasts, regime-switching GARCH, PCA, VAR fits, regression diagnostics, rolling covariance matrices of a DataFrame). Section 12 says what is left out.
 - **The `bayes` package, generated the same way:** 133 procedures: model fits (Bayesian GARCH and ARMA, Gaussian processes, dynamic linear models, multivariate regression, meta-analysis), Laplace approximations, variational inference and bridge sampling of a log density you write, posterior diagnostics (R-hat, ESS, MCSE, HDI), PSIS-LOO and WAIC, Bayesian meta-analysis, Bayes factors (t-tests, correlations, proportions, contingency tables, regressions), Bayesian linear regression and model averaging, the Kalman machinery of dynamic linear models, Gaussian-process prediction, power-scaling sensitivity, and the predictions, LOO and saved files of a fitted GLM.
 - **The `linalg` package, generated the same way:** 88 procedures: matrix inverses, LU, QR and Cholesky factorizations and solves (also in place on factors you keep), symmetric and general eigenvalues, the SVD and pseudo-inverse, condition numbers, covariance and correlation matrices, products and Kronecker products, products accumulated into a matrix, and the SIMD vector kernels (sums, products, `axpy`, activations and their derivatives). A matrix goes in as a row-major array with its numbers of rows and columns, and comes back as a `wotan_matrix_f64`.
 - **The `optimize` package, generated the same way:** 39 procedures: L-BFGS, Nelder-Mead, Newton's method, least squares and calibration of a function you write, scalar root finding and minimisation, the assignment problem, the stateful optimizers (SGD, Adam, RMSProp, L-BFGS) as handles, single SGD, Adam and RMSProp steps on arrays you keep, a Hessian from a gradient you write, and learning-rate schedules.
 - **The `ml` package (`wotan/analytics/ML`), generated the same way:** 146 procedures: OLS, WLS, GLS, ridge, lasso and elastic net, regression with robust covariances, logistic regression, linear and kernel SVMs, support vector regression, multilayer perceptrons, one-vs-rest classifiers, decision trees, random forests, gradient boosting, k-nearest neighbours, Gaussian naive Bayes, k-means, Gaussian mixtures and principal-component regression as handles with their predictions; scalers, label and one-hot encoders, pipelines (built step by step, fitted, saved and loaded), cross-validation splits and the classification, regression and clustering metrics.
 - **The `behavioral_finance` package, generated the same way:** 82 procedures: prospect theory (values, decision weights, option prices under a log-normal or Heston distribution, Tversky-Kahneman values of return series), behavioral portfolio theory with mental accounts, the models of Barberis-Shleifer-Vishny, Hong-Stein, De Long-Shleifer-Summers-Waldmann and extrapolative CAPM (solutions and simulations), anchoring and the 52-week-high signal, the disposition effect (reference prices, capital-gains overhang, Odean's counts from trades), herding (cross-sectional dispersion, Christie-Huang and Chang-Cheng-Khorana regressions), investor sentiment (Baker-Wurgler index), lottery and salience measures, momentum, information discreteness and double sorts. Cross-sectional signals come back as a `wotan_array_array_f64`, one row per asset.
+- **The `ml_finance` package, generated the same way:** 139 procedures: backtest statistics (probabilistic and deflated Sharpe ratios, minimum track record length, the probability of backtest overfitting), hierarchical risk parity, labeling (CUSUM filter, daily volatility, triple-barrier labels, sample uniqueness and sequential bootstrap, time-decay weights, fractional differentiation), feature importance from fitted importances and scores, feature clustering, IPCA, hidden Markov regimes, Kalman pairs trading, the volatility risk premium and dispersion backtests, Almgren-Chriss execution and Avellaneda-Stoikov quotes, transaction costs, rank IC, probabilistic forecast scores (pinball, coverage, CRPS, VaR and ES of Gaussian and Student t forecasts), and the procedures of the deep models whose arguments are numbers and handles (creating a deep Heston calibrator or a CQL trading network and applying it, switching a model's training mode). Training these models takes tensors, which the C interface does not have, so from C they stay at their initial weights. The deep models built from tensor configurations (DeepLOB, N-BEATS, PatchTST, PPO, TimeGAN, ...) are left out.
+- **The `plot` package, generated the same way:** 35 procedures: PNG charts written to a path (line, multi-line, scatter and bar charts, histograms, heatmaps, Q-Q plots, forest and funnel plots of meta-analyses, and the Bayesian plots: traces, rank histograms, autocorrelation, pairs, posterior densities and intervals, energy, posterior predictive densities and statistics, Pareto k, PIT ECDF, power-scaling), each with a `wotan_plot_plotconfig` (NULL: the default chart), and a small raster API (`wotan_plot_image_new`, lines, rectangles, text, `wotan_plot_image_save_png`). Images are at most 16384 pixels a side.
 - **DataFrames:** build one column by column or read a CSV, Excel, JSON, JSON Lines, HTML or Parquet file, pass it to any `*_from_df` function, and write it back in any of these formats.
-- **Hand-written functions:** MCMC on a log density written in your language, and fitting a Bayesian GLM, which return handles of the generated `bayes` types; the calibrations of prospect theory to option prices (log-normal and Heston), `prospect_portfolio_optimize`, `mental_account_portfolio` and `generate_behavioral_signal` of `behavioral_finance`; and the maximum likelihood fits of 18 distributions (`wotan_stats_fit_normal`, `_fit_gamma`, `_fit_weibull`, ...), which return one struct, `wotan_stats_distribution_fit`: the fitted parameters in the order the distribution's functions take them, their standard errors and covariance (NaN for a parameter that is fixed or unused), the log-likelihood, AIC, BIC and whether the fit converged.
+- **Hand-written functions:** MCMC on a log density written in your language, and fitting a Bayesian GLM, which return handles of the generated `bayes` types; the calibrations of prospect theory to option prices (log-normal and Heston), `prospect_portfolio_optimize`, `mental_account_portfolio` and `generate_behavioral_signal` of `behavioral_finance`; the event study (`wotan_ml_finance_compute_car`) and the dispersion and volatility-risk-premium signals of `ml_finance`; and the maximum likelihood fits of 18 distributions (`wotan_stats_fit_normal`, `_fit_gamma`, `_fit_weibull`, ...), which return one struct, `wotan_stats_distribution_fit`: the fitted parameters in the order the distribution's functions take them, their standard errors and covariance (NaN for a parameter that is fixed or unused), the log-likelihood, AIC, BIC and whether the fit converged.
 
 A tool, `tools/capi_gen`, writes the wrappers of these seven packages and the whole header from Odin's own source, so the header always matches the library.
 
@@ -643,14 +645,16 @@ odin run tools/capi_gen/cmd
 ```
 
 ```
-analytics: 106 procedures wrapped, 117 functions reading handles
+analytics: 107 procedures wrapped, 117 functions reading handles
 bayes: 133 procedures wrapped, 422 functions reading handles
 behavioral_finance: 82 procedures wrapped, 31 functions reading handles
-finance: 270 procedures wrapped, 118 functions reading handles
+finance: 275 procedures wrapped, 123 functions reading handles
 linalg: 88 procedures wrapped, 6 functions reading handles
 ml: 146 procedures wrapped, 127 functions reading handles
+ml_finance: 139 procedures wrapped, 109 functions reading handles
 optimize: 39 procedures wrapped, 50 functions reading handles
-stats: 668 procedures wrapped, 964 functions reading handles
+plot: 35 procedures wrapped, 2 functions reading handles
+stats: 673 procedures wrapped, 964 functions reading handles
 left out:
 ```
 
@@ -660,7 +664,8 @@ left out:
 
 | Odin | C |
 |---|---|
-| `f64`, `int`, `bool`, an enum of the package | `double`, `int64_t`, `int32_t`, `int32_t` with constants |
+| `f64`, `int`, `bool`, an enum of the package (also one with an integer backing type, `enum u8`) | `double`, `int64_t`, `int32_t`, `int32_t` with constants |
+| `u8` (a field of a struct of numbers, such as a colour) | `uint8_t` |
 | `string` | `const char *` |
 | `[]f64`, `[]int`, `[]bool`, `[]string` | pointer and `_len` (`bool` as `int32_t`, strings as `const char *`) |
 | `[][]f64`, `[][]int` | pointers, `_lens` and `_count` |
@@ -670,19 +675,22 @@ left out:
 | a struct named `..._Options`, or one holding texts or slices (a parameter) | an options struct by pointer, with `struct_size` and `_init`; `Maybe(f64)` and `Maybe(int)` as `has_x` and `x` |
 | in an options struct: another options struct, a struct of numbers, `[]S` or `[Enum]S` of such a struct, `[]O` of options structs | a pointer (NULL = defaults), the struct by value, a pointer with `_len` or a fixed array, a pointer with `_len` |
 | `[]O` of options structs (a parameter) | a pointer and `_len`; each element with its `struct_size` |
+| an options struct whose default is a constant (`config: PlotConfig = DEFAULT_PLOT_CONFIG`) | a pointer; NULL passes the constant, a struct passes its fields (zero fields are zero in Odin) |
+| `^O` of an options struct with the default `nil` | a pointer; NULL is `nil` |
 | a struct of numbers, enums, fixed arrays and such structs (a result) | a C struct, copied |
 | `[N]f64` (a result) | `out_x` receives N values |
 | a struct with a destroy procedure (a result, or `^T` and `T` parameters) | a handle with `_free` and accessors |
 | `[]f64`, `[]int`, `[]bool` (a result) | `wotan_array_f64`, `wotan_array_i64` (`bool` as 0 and 1) |
 | `[][]f64` (a result whose rows it owns, listed in `OWNED_ROWS`) | `wotan_array_array_f64` |
+| `[]S` of a struct of numbers (a result) | a handle `wotan_<pkg>_<s>_array` with `_count`, `_get(h, i, &s)` and `_free` |
 | `linalg.Matrix(f64)`, `^linalg.Matrix(f64)` (a parameter) | a row-major pointer, `_rows` and `_cols`; Wotan works on a copy, unless the name is in `OUTPUT_PARAMS` (`out_A`, the caller's array) |
 | `linalg.Matrix(f64)` (a result) | `wotan_matrix_f64` |
 | `core.DataFrame` (a result), `^core.DataFrame` (a parameter) | `wotan_core_dataframe *` |
-| `allocator`, `#caller_location` | left out |
+| an allocator (of any name), `#caller_location` | left out |
 | a default that names a constant (`QUANTILE_TYPE_DEFAULT`, `math.QNAN_F64`, `TTEST_SCALE :: math.SQRT_TWO / 2`) | its value in the comment (`7`, `NAN`, `0.70710678118654757`) |
 | a struct parameter whose default is a constant (`p := BSV_1998`) | the fields as arguments; the comment names the constant, whose values you pass |
 | a procedure type of numbers, enums and `[]f64` with one `rawptr` (a parameter, with its `rawptr`) | a function pointer type and `void *`; arrays as pointer and `_len`, those after the first named `out_` unless named `grad`; `(f64, bool)` as a `double` result and `int32_t *out_ok` |
-| a callback parameter with the default `nil`, a procedure-typed field of an options struct | left out (`nil` in Odin) |
+| a callback parameter with the default `nil` (also a procedure type written in place), a procedure-typed field of an options struct | left out (`nil` in Odin) |
 | a last result `ok: bool` | the status |
 
 **Handles.** A struct of the package becomes a handle when the package has a destroy procedure for it: a public procedure named `..._destroy` or `destroy_...` (or, when there is none, `..._free` or `free_...`) whose first parameter is the struct or a pointer to it and whose other parameters have defaults. The generator gives the handle a `_free` that calls it. A field gets an accessor only when its type has one (the table in section 4). Texts, arrays, matrices and nested handles also need the destroy procedure's body to mention the field, so a handle never hands out memory it does not own. A result struct that holds arrays but has no destroy procedure in the library gets none in C either: the generator cannot tell which arrays the struct owns (`PortfolioMetrics.weights` is the caller's), so such a struct needs a free procedure in its package first. A procedure without results is wrapped when it takes a handle, since it changes the handle, as `glm_set_robust_cov` does.
@@ -715,13 +723,13 @@ The generator fails with a message when two declarations would get the same C na
 
 - **The interface changes no bit.** Five programs ran the same computations: native Odin calling Wotan directly, and C (gcc), Python (`ctypes`), Rust (`rustc`) and Java 21 through the DLL. They printed the raw bits of every result: the t-test, the draws, summaries and posterior means of a seeded Bayesian GLM, and NUTS draws of a log density written in each language. All five printed the same bits. The callbacks of the other languages ran on Wotan's worker threads.
 - **The values are right.** The t-test matches scipy's `ttest_ind(equal_var = False)` within 7e-16. The Bayesian GLM's posterior means and standard deviations on the Challenger data are within 0.84 Monte Carlo standard errors of the exact posterior (from quadrature), with R-hat below 1.001.
-- **Invalid input does not crash.** A sweep called each of the 3732 functions in its own process, four times. The arguments were:
+- **Invalid input does not crash.** A sweep called each of the 4092 functions in its own process, four times. The arguments were:
   1. empty arrays and zeros;
   2. one element of 1.0;
   3. three NaNs;
   4. varied values in arrays of unequal length (the first 5 long, the others 3), with a DataFrame holding a numeric column `x` wherever a DataFrame is taken, a fitted binomial GLM wherever a `wotan_bayes_bayes_glm` is taken, and a NUTS sample wherever a `wotan_bayes_sample_result` is taken.
 
-  Options were at their defaults and other handles NULL. Callbacks were NULL in the first case; in the others a stub computed Σ (x_i − 0.3)² (negated for log densities) and its gradient. Before the checks of `PRECHECKS` were added, 60 functions of `finance` and `analytics`, 53 of `behavioral_finance` (argument assertions), 46 of `ml`, 29 of `linalg`, 5 of `bayes`, 3 of `optimize` and 1 of `stats` crashed on some of these inputs (one, `min_cvar_portfolio` at a confidence of 1, looped forever). With them, none of the 14928 calls crashes or hangs: each returns a status, NaN or an empty result. The sweep catches crashes: a deliberate write through a NULL pointer showed up as one. Functions that take a handle other than a DataFrame, a GLM fit or a sample were only called with NULL.
+  Options were at their defaults and other handles NULL. Callbacks were NULL in the first case; in the others a stub computed Σ (x_i − 0.3)² (negated for log densities) and its gradient. Before the checks of `PRECHECKS` were added, 60 functions of `finance` and `analytics`, 53 of `behavioral_finance` (argument assertions), 39 of `ml_finance`, 46 of `ml`, 29 of `linalg`, 5 of `bayes`, 3 of `optimize` and 1 of `stats` crashed on some of these inputs (one, `min_cvar_portfolio` at a confidence of 1, looped forever). With them, none of the 16368 calls crashes or hangs: each returns a status, NaN or an empty result. The sweep catches crashes: a deliberate write through a NULL pointer showed up as one. Functions that take a handle other than a DataFrame, a GLM fit or a sample were only called with NULL.
 - **Threads.** Eight host threads fitting the same seeded GLM at once got the same bits as one thread. Each thread got its own error message.
 - **Memory.** 300 fits in a row with create and free left the process memory unchanged. The tests run under a tracking allocator and leak nothing.
 - **The tests.** `capi_test` and `capi_handles_test` (see the [test catalog](test_catalog.md)) run in the test suite. They check that the generated files are current, and compare generated and hand-written functions with the Odin procedures they wrap, bit for bit:
@@ -740,13 +748,15 @@ The generator fails with a message when two declarations would get the same C na
   - the distribution fits (`fit_gamma`, `fit_binomial`) through `wotan_stats_distribution_fit`, and options with a `u64` seed (`mvn_cdf` by the lattice rule), a fixed array (`rlm`'s tuning) and a `[]bool` (`loess`'s parametric flags), each with the direct call's bits;
   - procedures that work in place: `lu_solve_factored` on the factor of `lu_factor`, an accumulating matrix product, two Adam steps and Heston prices by COS write the caller's arrays with the direct calls' bits; a pivot out of range and arrays of the wrong size are refused;
   - `behavioral_finance`: BSV beliefs with the values of the default constant, past returns as a `wotan_array_array_f64`, Odean's disposition counts from trades given as C structs, `double_sort` into the caller's arrays, sentiment lags as 0/1, a behavioral Heston price, a prospect-theory calibration with one parameter held, a mental account and the behavioral signal's texts, each with the direct call's bits; lookback 0, a sale larger than the position, an expiry of 0 and a probability of 1 are refused;
+  - `ml_finance`: HRP weights with a linkage enum backed by `u8`, triple-barrier labels as an array of C structs, the probability of backtest overfitting with its metric left at `nil`, time-decay weights in place, an event study (CARs and the matched dates as copies) and the VRP signal's text, each with the direct call's bits; an asset without variance, an event outside the targets, an odd number of blocks and an index past the labels are refused;
+  - `plot`: a line chart with the default config (NULL) and with texts, `u8` colours, a grid and a dashed line, a forest plot with its summary, and lines drawn on an image of the raster API (also past its edges) write the same PNG bytes as the direct calls; an image of 20000 pixels and a negative size are refused;
   - C callbacks: L-BFGS and Nelder-Mead on Rosenbrock's function, a root, and least squares of a curve with user data (also checked against scipy), `out_ok = 0`, and a NULL callback;
   - every error path and the versioning of options structs.
 
 ## 12. Limits
 
 - **Platforms.** Built and tested on Windows x64 only. Linux and macOS builds should need only the output name, but have not been tried.
-- **Coverage.** All of `stats` but about 100 procedures, 270 of `finance`'s 435, 106 of `analytics`'s 206, 133 of `bayes`'s 298, 88 of `linalg`'s 112, 39 of `optimize`'s 50, 146 of `ml`'s 274 and all of `behavioral_finance` but its frees and one internal objective (82 generated, 5 hand-written); `-- -list` names the rest. In `stats`, those left out are mostly:
+- **Coverage.** All of `stats` but about 80 procedures, 275 of `finance`'s 435, 107 of `analytics`'s 206, 133 of `bayes`'s 298, 88 of `linalg`'s 112, 39 of `optimize`'s 50, 146 of `ml`'s 274 and all of `behavioral_finance` but its frees and one internal objective (82 generated, 5 hand-written), 142 of `ml_finance`'s 286 (139 generated, 3 hand-written) and 35 of `plot`'s 67; `-- -list` names the rest. In `stats`, those left out are mostly:
   - procedures whose callback takes other types (`bootstrap` and `permutation_test`, whose statistic takes `[][]f64`) or that take `rawptr` without a callback;
   - procedures that take a distribution as a type (`fit`, `ks_test_one_sample`, `prob_plot`) or a procedure (`ks_test_one_sample_fn`);
   - procedures whose results hold texts or other structs (the `*_summary` tables, `icc`, the `permutation_test_*` results), or whose parameters are arrays of tables (`cmh_test`, `box_m`, `meta_peto`);
@@ -761,6 +771,8 @@ The generator fails with a message when two declarations would get the same C na
   - the conjugate updates and HDIs of `stats` distributions (`binomial_posterior`, `hdi_gamma`), which take a type of another package;
   - the tensor log densities (`lp_normal` and the rest) and procedures that take a log density as `rawptr`, which are for Odin models.
 
+  In `ml_finance`, those left out are the deep models built from tensor configurations or taking tensors (DeepLOB, N-BEATS, PatchTST, PPO, TimeGAN, conditional autoencoders, neural SDFs, deep hedging), the trading environments, `orchestrator_step`, and the feature importances that take a model as a struct of callbacks (`mda_importance`, `sfi_importance`).
+
   In `ml`, those left out are mostly:
   - cross-validation and grid or random searches, which take a model as a `rawptr` with a callback or are generic (`cross_val_score`, `grid_search_*`);
   - results that are structs of other structs (`cv_make_folds`, `train_test_split`, `metrics_classification_report`, `fama_macbeth`) and the model file readers and writers.
@@ -771,8 +783,11 @@ The generator fails with a message when two declarations would get the same C na
 
   In `optimize`, the procedures left out take a matrix (`optimizer_*_step_mat`). Options fields that are callbacks, such as the analytic Jacobian of `least_squares` and the `stop` test of `newton_minimize`, are not in the C structs, so Wotan's defaults apply (central differences, no early stop).
 
-  Of the other packages, the interface has DataFrames and their files. `ml_finance`, `plot`, `tensor` and `nn` are not wrapped.
+  Of the other packages, the interface has DataFrames and their files. `tensor` and `nn` are not wrapped.
+
+  In `plot`, those left out are the internals of the renderer (axes, fonts, the PNG and deflate encoders, coverage masks); every chart is wrapped.
 - **Crashes instead of errors.** Inputs are checked at the boundary (with `PRECHECKS` where a procedure would panic), and the sweep found no crash. A bug in Wotan that asserts or indexes out of bounds would still end the calling process, as it ends an Odin program. Functions that take a handle check the handle, but the sweep tried them with valid handles and mismatched data only for GLM fits, samples and DataFrames.
+- **Image size.** Charts and images are at most 16384 pixels a side (`PLOT_MAX_SIDE`), checked against the config after its defaults; `plot` does not report an allocation that fails, so a larger image is refused at the boundary. The pairs plot draws a panel of at least 200 pixels per coordinate, so it takes at most 79 coordinates.
 - **Output on stderr.** The CSV reader prints the reason a file cannot be read to stderr, besides returning `WOTAN_STATUS_FAILED`.
 - **Memory of the thread pool.** Each worker thread keeps about 4 MB of scratch memory. After the first parallel call on a machine with 16 logical processors the process holds about 70 MB more. `wotan_set_max_threads(1)` avoids the pool.
 - **Callbacks in Python** run one at a time because of the GIL (section 9).
@@ -822,6 +837,7 @@ The generator fails with a message when two declarations would get the same C na
 | `wotan_exporter_parquet_save(df, path)`, `_parquet_save_with(df, path, compression, level, row_group_rows, dictionary)` | write Parquet |
 | `wotan_string_list_count` / `_get` / `_free` | a list of texts (sheet names) |
 | `wotan_array_array_f64_count` / `_row` / `_free` | rows of arrays (a signal per asset) |
+| `wotan_<pkg>_<s>_array_count` / `_get` / `_free` | an array of structs (`wotan_ml_finance_triplebarrierlabel_array`) |
 
 **Hand-written**
 
