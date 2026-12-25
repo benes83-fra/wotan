@@ -7,6 +7,7 @@ package capi
 import "core:slice"
 import ana "../wotan/analytics"
 import bay "../wotan/bayes"
+import bf "../wotan/behavioral_finance"
 import fin "../wotan/finance"
 import la "../wotan/linalg"
 import "core:math"
@@ -513,4 +514,107 @@ _ml_mlp_fit_bad :: proc "contextless" (rows: i64, y: []f64, p: wml.MLPParams) ->
 	for h in p.hidden_layers {if h < 1 {return true}}
 	frac := p.validation_fraction if p.validation_fraction > 0 else 0.1
 	return p.early_stopping && _holdout_bad(rows, frac)
+}
+
+// n x n values do not fit in have (n negative or so large that n * n overflows)
+@(private)
+_n2_bad :: proc "contextless" (n, have: i64) -> bool {
+	return n < 0 || n > 3_037_000_499 || have < n * n
+}
+
+// n x k values do not fit in have
+@(private)
+_nk_bad :: proc "contextless" (n, k, have: i64) -> bool {
+	return n < 0 || k < 0 || (n > 0 && k > max(i64) / n) || have < n * k
+}
+
+// a panel of rows of one length, at least one row (behavioral_finance's
+// cross sections: [asset][time])
+@(private)
+_ragged :: proc "contextless" (rows: [][]f64) -> bool {
+	if len(rows) == 0 {return true}
+	for r in rows {if len(r) != len(rows[0]) {return true}}
+	return false
+}
+
+// the day bounds of the monthly measures (behavioral_finance _check_months):
+// at least one month, increasing bounds within the days of an even panel
+@(private)
+_months_bad :: proc "contextless" (returns: [][]f64, months: []i64) -> bool {
+	if _ragged(returns) || len(months) < 2 {return true}
+	if months[0] < 0 || months[len(months) - 1] > i64(len(returns[0])) {return true}
+	for k in 1 ..< len(months) {if months[k] < months[k - 1] {return true}}
+	return false
+}
+
+// trades odean_disposition refuses: a day outside the prices, an asset out of
+// range, prices of unequal length, or a sale larger than the position (the
+// positions replayed per account in the order of the procedure)
+@(private)
+_odean_bad :: proc(trades: []bf.Trade, prices: [][]f64) -> bool {
+	n_assets := len(prices)
+	n_days := len(prices[0]) if n_assets > 0 else 0
+	for p in prices {if len(p) != n_days {return true}}
+	order := make([]int, len(trades), context.temp_allocator)
+	for &o, i in order {
+		o = i
+		t := trades[i]
+		if t.day < 0 || t.day >= n_days || t.asset < 0 || t.asset >= n_assets {return true}
+	}
+	context.user_ptr = raw_data(trades)
+	slice.sort_by(order, proc(a, b: int) -> bool {
+		tr := ([^]bf.Trade)(context.user_ptr)
+		x, y := tr[a], tr[b]
+		if x.account != y.account {return x.account < y.account}
+		if x.day != y.day {return x.day < y.day}
+		return a < b
+	})
+	qty := make([]f64, n_assets, context.temp_allocator)
+	for i := 0; i < len(order); {
+		acct := trades[order[i]].account
+		for &q in qty {q = 0}
+		for ; i < len(order) && trades[order[i]].account == acct; i += 1 {
+			t := trades[order[i]]
+			if t.quantity > 0 {
+				qty[t.asset] += t.quantity
+			} else {
+				if !(-t.quantity <= qty[t.asset] * (1 + 1e-12)) {return true}
+				qty[t.asset] = max(0, qty[t.asset] + t.quantity)
+			}
+		}
+	}
+	return false
+}
+
+// behavioral_finance's mental accounts (bpt_optimize): an n x n covariance
+// for n means, shares summing to 1, each a probability in (0, 1) and a
+// universe of n flags (or none) holding an asset
+@(private)
+_bpt_bad :: proc "contextless" (mu_len, cov_rows, cov_cols: i64, accounts: []bf.Mental_Account) -> bool {
+	if cov_rows != mu_len || cov_cols != mu_len {return true}
+	total := 0.0
+	for a in accounts {
+		total += a.share
+		if !(a.probability > 0 && a.probability < 1) {return true}
+		if a.universe != nil && i64(len(a.universe)) != mu_len {return true}
+		held := false
+		for i in 0 ..< mu_len {held ||= a.universe == nil || a.universe[i]}
+		if !held {return true}
+	}
+	return !(abs(total - 1) < 1e-9)
+}
+
+// two panels of the same shape (behavioral_finance weights and returns)
+@(private)
+_rows_differ :: proc "contextless" (a, b: [][]f64) -> bool {
+	if len(a) != len(b) {return true}
+	for r, i in a {if len(r) != len(b[i]) {return true}}
+	return false
+}
+
+// a row whose length is not n
+@(private)
+_rows_len_bad :: proc "contextless" (rows: [][]f64, n: i64) -> bool {
+	for r in rows {if i64(len(r)) != n {return true}}
+	return false
 }

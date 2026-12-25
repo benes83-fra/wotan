@@ -2,6 +2,7 @@ package tests
 
 import gen "../tools/capi_gen"
 import an "../wotan/analytics"
+import bf "../wotan/behavioral_finance"
 import by "../wotan/bayes"
 import c "../capi"
 import fin "../wotan/finance"
@@ -809,5 +810,185 @@ capi_test :: proc(allocator: mem.Allocator) {
 		expect(&passed, &total, ok, "stats leftovers: fit_gamma and fit_binomial (one C struct for Fit_Result(D)) and a fit outside the support refused; mvn_cdf by the lattice rule with a u64 seed, rlm with a fixed-array tuning and loess with a []bool option give the direct calls' bits; a parametric flag missing is refused")
 	}
 
+	// 14. in-place procedures: the C arrays are written (solves, accumulating
+	// products, optimizer steps, pricers into out) with the direct calls' bits
+	{
+		ok := true
+		// lu_factor then lu_solve_factored, both from C, against the direct pair
+		a := [9]f64{4, 1, 2, 1, 5, 3, 2, 3, 6}
+		piv: [3]i64
+		res: i32
+		ok &&= c.wotan_linalg_lu_factor(&a[0], 9, 3, &piv[0], 3, 0, &res) == .Ok && res == 1
+		b := [3]f64{1, 2, 3}
+		ok &&= c.wotan_linalg_lu_solve_factored(&a[0], 9, 3, &piv[0], 3, &b[0], 3) == .Ok
+		wa := [9]f64{4, 1, 2, 1, 5, 3, 2, 3, 6}
+		wp: [3]int
+		wb := [3]f64{1, 2, 3}
+		la.lu_factor(wa[:], 3, wp[:])
+		la.lu_solve_factored(wa[:], 3, wp[:], wb[:])
+		ok &&= b == wb
+		bad := [3]i64{0, 7, 2} // a pivot out of range
+		ok &&= c.wotan_linalg_lu_solve_factored(&a[0], 9, 3, &bad[0], 3, &b[0], 3) == .Invalid_Argument
+
+		// out += a b accumulates into the caller's matrix
+		m1 := [6]f64{1, 2, 3, 4, 5, 6} // 2 x 3
+		m2 := [6]f64{1, 0, 0, 1, 1, 1} // 3 x 2
+		acc := [6]f64{10, 10, 10, 10, 0, 0}
+		ok &&= c.wotan_linalg_matmul_nn_acc_simd(&m1[0], 2, 3, &m2[0], 3, 2, &acc[0], 2, 2) == .Ok
+		ok &&= acc == [6]f64{14, 15, 20, 21, 0, 0}
+		ok &&= c.wotan_linalg_matmul_nn_acc_simd(&m1[0], 2, 3, &m2[0], 3, 2, &acc[0], 2, 3) == .Invalid_Argument
+
+		// two Adam steps on w, m and v
+		w := [3]f64{0.5, -1, 2}
+		g := [3]f64{0.1, -0.2, 0.3}
+		mm, vv: [3]f64
+		ww, wm, wv := w, mm, vv
+		for t in 1 ..= 2 {
+			ok &&= c.wotan_optimize_adam_update(&w[0], 3, &g[0], 3, &mm[0], 3, &vv[0], 3, 0.01, 0.9, 0.999, 1e-8, 0.01, i64(t)) == .Ok
+			opt.adam_update(ww[:], g[:], wm[:], wv[:], 0.01, 0.9, 0.999, 1e-8, 0.01, t)
+		}
+		ok &&= w == ww && mm == wm && vv == wv
+		ok &&= c.wotan_optimize_adam_update(&w[0], 3, &g[0], 2, &mm[0], 3, &vv[0], 3, 0.01, 0.9, 0.999, 1e-8, 0, 1) == .Invalid_Argument
+
+		// Heston prices by COS into out, one per strike
+		k := [3]f64{90, 100, 110}
+		out: [3]f64
+		hp := fin.Heston_Params{v0 = 0.04, kappa = 1.5, theta = 0.04, sigma = 0.5, rho = -0.7}
+		ok &&= c.wotan_finance_heston_prices_cos(100, &k[0], 3, 1, 0.02, 0.04, 1.5, 0.04, 0.5, -0.7, .Call, &out[0], 3, 64, 0) == .Ok
+		wo: [3]f64
+		fin.heston_prices_cos(100, k[:], 1, 0.02, hp, .Call, wo[:])
+		ok &&= out == wo && out[1] > 0
+		ok &&= c.wotan_finance_heston_prices_cos(100, &k[0], 3, 1, 0.02, 0.04, 1.5, 0.04, 0.5, -0.7, .Call, &out[0], 2, 64, 0) == .Invalid_Argument
+		expect(&passed, &total, ok, "in-place procedures: lu_factor + lu_solve_factored, an accumulating matmul, two Adam steps and Heston COS prices write the caller's arrays with the direct calls' bits; a pivot out of range, a wrong output shape and short arrays are refused")
+	}
+	// 15. behavioral_finance: a struct constant as default (BSV_1998), finance's
+	// Heston_Params as fields, an array of structs ([]Trade), a [][]f64 result
+	// (wotan_array_array_f64), a []bool result as 0/1, arrays written in place,
+	// and the hand-written calibration, mental account and signal
+	{
+		// bits, so that NaN equals NaN
+		eq :: proc(p: [^]f64, n: i64, w: []f64) -> bool {
+			if int(n) != len(w) {return false}
+			for v, i in w {if transmute(u64)p[i] != transmute(u64)v {return false}}
+			return true
+		}
+		ok := true
+		shocks := [6]f64{1, 1, -1, 1, 1, 1}
+		ba: ^c.Array_F64
+		p := bf.BSV_1998
+		ok &&= c.wotan_behavioral_finance_bsv_beliefs(&shocks[0], 6, 0.5, p.pi_L, p.pi_H, p.lambda1, p.lambda2, p.delta, &ba) == .Ok
+		wb := bf.bsv_beliefs(shocks[:])
+		n: i64
+		ok &&= eq(c.wotan_array_f64_data(ba, &n), n, wb)
+		c.wotan_array_f64_free(ba)
+		delete(wb)
+
+		// past returns of 2 assets over 8 periods: one row per asset
+		r1 := [8]f64{0.01, -0.02, 0.03, 0.01, 0.00, 0.02, -0.01, 0.04}
+		r2 := [8]f64{-0.01, 0.02, 0.01, -0.03, 0.02, 0.01, 0.00, -0.02}
+		rp := [2][^]f64{&r1[0], &r2[0]}
+		rl := [2]i64{8, 8}
+		ph: ^c.Array_Array_F64
+		ok &&= c.wotan_behavioral_finance_past_return(&rp[0], &rl[0], 2, 3, 1, nil, 0, .Compound, &ph) == .Ok
+		wp := bf.past_return([][]f64{r1[:], r2[:]}, 3, 1)
+		ok &&= c.wotan_array_array_f64_count(ph) == 2
+		for i in 0 ..< 2 {
+			row := c.wotan_array_array_f64_row(ph, i64(i), &n)
+			ok &&= eq(row, n, wp[i])
+		}
+		ok &&= c.wotan_array_array_f64_row(ph, 2, &n) == nil && n == 0
+		c.wotan_array_array_f64_free(ph)
+		bf.signal_panel_free(wp)
+		ok &&= c.wotan_behavioral_finance_past_return(&rp[0], &rl[0], 2, 0, 1, nil, 0, .Compound, &ph) == .Invalid_Argument && ph == nil
+
+		// Odean's disposition counts from trades as C structs
+		pa := [4]f64{10, 11, 12, 9}
+		pb := [4]f64{20, 18, 21, 22}
+		pp := [2][^]f64{&pa[0], &pb[0]}
+		pl := [2]i64{4, 4}
+		trades := [4]c.Behavioral_Finance_Trade{{0, 0, 0, 10, 10}, {0, 1, 0, 5, 20}, {0, 0, 2, -10, 12}, {1, 1, 1, 3, 18}}
+		wt := []bf.Trade{{0, 0, 0, 10, 10}, {0, 1, 0, 5, 20}, {0, 0, 2, -10, 12}, {1, 1, 1, 3, 18}}
+		dc: c.Behavioral_Finance_Disposition_Counts
+		ok &&= c.wotan_behavioral_finance_odean_disposition(&trades[0], 4, &pp[0], &pl[0], 2, 1, &dc) == .Ok
+		wd := bf.odean_disposition(wt, [][]f64{pa[:], pb[:]})
+		ok &&= dc.realized_gains == i64(wd.realized_gains) && dc.paper_losses == i64(wd.paper_losses) && dc.pgr == wd.pgr && dc.realized_gains == 1
+		trades[2].quantity = -11 // a sale larger than the position
+		ok &&= c.wotan_behavioral_finance_odean_disposition(&trades[0], 4, &pp[0], &pl[0], 2, 1, &dc) == .Invalid_Argument
+
+		// double_sort writes the two groups into the caller's arrays
+		f1 := [6]f64{0.3, -0.1, 0.5, 0.2, -0.4, 0.1}
+		f2 := [6]f64{1, 3, 2, 6, 5, 4}
+		g1, g2: [6]i64
+		ok &&= c.wotan_behavioral_finance_double_sort(&f1[0], 6, &f2[0], 6, 2, 3, &g1[0], 6, &g2[0], 6, .Sequential) == .Ok
+		wg1, wg2: [6]int
+		bf.double_sort(f1[:], f2[:], 2, 3, wg1[:], wg2[:])
+		for i in 0 ..< 6 {ok &&= g1[i] == i64(wg1[i]) && g2[i] == i64(wg2[i])}
+
+		// sentiment_select_lags: a []bool as 0 and 1
+		cur, lag: [2][20]f64
+		for t in 0 ..< 20 {
+			cur[0][t], lag[0][t] = math.sin(f64(t)), math.sin(f64(t) - 1)
+			cur[1][t], lag[1][t] = math.cos(f64(t) * 0.7), math.cos(f64(t) * 0.7 - 0.5)
+		}
+		cp := [2][^]f64{&cur[0][0], &cur[1][0]}
+		lp := [2][^]f64{&lag[0][0], &lag[1][0]}
+		ll := [2]i64{20, 20}
+		sh: ^c.Array_I64
+		ok &&= c.wotan_behavioral_finance_sentiment_select_lags(&cp[0], &ll[0], 2, &lp[0], &ll[0], 2, nil, 0, &sh) == .Ok
+		ws := bf.sentiment_select_lags([][]f64{cur[0][:], cur[1][:]}, [][]f64{lag[0][:], lag[1][:]})
+		sd := c.wotan_array_i64_data(sh, &n)
+		ok &&= n == 2 && sd[0] == (1 if ws[0] else 0) && sd[1] == (1 if ws[1] else 0)
+		c.wotan_array_i64_free(sh)
+		delete(ws)
+
+		// a behavioral Heston price: finance's Heston_Params as fields
+		hp := fin.Heston_Params{0.04, 1.5, 0.04, 0.5, -0.7}
+		tk := bf.TK92_PARAMS
+		hv: f64
+		ok &&= c.wotan_behavioral_finance_behavioral_heston_price(100, 100, 0.5, 0.02, hp.v0, hp.kappa, hp.theta, hp.sigma, hp.rho, tk.alpha, tk.beta, tk.lambda, tk.gamma, tk.gamma_minus, .Tversky_Kahneman, .Call, .Writer, .Aggregated, 400, 200, &hv) == .Ok
+		ok &&= hv == bf.behavioral_heston_price(100, 100, 0.5, 0.02, hp, tk, .Call, .Writer, .Aggregated, 400, 200) && hv > 0
+
+		// calibration of prospect theory to three call prices, lambda held
+		pts := [3]c.Finance_VolSurfacePoint{{95, 0.5, 0.2, 8.6}, {100, 0.5, 0.2, 5.9}, {105, 0.5, 0.2, 3.9}}
+		wpts := []fin.VolSurfacePoint{{95, 0.5, 0.2, 8.6}, {100, 0.5, 0.2, 5.9}, {105, 0.5, 0.2, 3.9}}
+		su: c.Behavioral_Finance_Prospect_Calibration_Setup
+		c.wotan_behavioral_finance_prospect_calibration_setup_init(&su)
+		su.fixed = 1 << u32(c.Behavioral_Finance_Prospect_Param.Lambda)
+		su.max_iter = 30
+		su.n_points = 200
+		cal: c.Behavioral_Finance_Prospect_Calibration
+		ok &&= c.wotan_behavioral_finance_calibrate_prospect_theory(&pts[0], 3, 100, 0.02, 0.05, 0.2, &su, nil, 0, &cal) == .Ok
+		wc := bf.calibrate_prospect_theory(wpts, 100, 0.02, 0.05, 0.2, {fixed = {.Lambda}, max_iter = 30, n_points = 200})
+		ok &&= cal.params.alpha == wc.params.alpha && cal.params.lambda == 2.25 && cal.rmse == wc.rmse && cal.iterations == i64(wc.iterations)
+		pts[1].expiry = 0
+		ok &&= c.wotan_behavioral_finance_calibrate_prospect_theory(&pts[0], 3, 100, 0.02, 0.05, 0.2, &su, nil, 0, &cal) == .Invalid_Argument
+
+		// one mental account on two assets
+		mu := [2]f64{0.05, 0.10}
+		cv := [4]f64{0.04, 0.01, 0.01, 0.09}
+		acc: c.Behavioral_Finance_Mental_Account
+		acc.struct_size = size_of(acc)
+		acc.threshold = -0.10
+		acc.probability = 0.05
+		mw: ^c.Array_F64
+		mr: c.Behavioral_Finance_Mental_Account_Result
+		ok &&= c.wotan_behavioral_finance_mental_account_portfolio(&mu[0], 2, &cv[0], 2, 2, &acc, 1, &mw, &mr) == .Ok
+		wcv := la.Matrix(f64){rows = 2, cols = 2, data = cv[:]}
+		wm := bf.mental_account_portfolio(mu[:], &wcv, {threshold = -0.10, probability = 0.05}, true)
+		ok &&= eq(c.wotan_array_f64_data(mw, &n), n, wm.weights) && mr.gamma == wm.gamma && i32(mr.status) == i32(wm.status)
+		c.wotan_array_f64_free(mw)
+		delete(wm.weights)
+		acc.probability = 1
+		ok &&= c.wotan_behavioral_finance_mental_account_portfolio(&mu[0], 2, &cv[0], 2, 2, &acc, 1, &mw, &mr) == .Invalid_Argument && mw == nil
+
+		// the behavioral signal's texts
+		sig: c.Behavioral_Finance_Behavioral_Signal
+		vals := c.Behavioral_Finance_Prospect_Values{tk.alpha, tk.beta, tk.lambda, tk.gamma, tk.gamma_minus, .Tversky_Kahneman}
+		rb, ab: [128]u8
+		ok &&= c.wotan_behavioral_finance_generate_behavioral_signal(&vals, 0.15, 0.25, &rb[0], 128, &ab[0], 128, &sig) == .Ok
+		wsg := bf.generate_behavioral_signal(tk, 0.15, 0.25)
+		ok &&= string(cstring(&rb[0])) == wsg.regime && string(cstring(&ab[0])) == wsg.action && sig.regime_len == i64(len(wsg.regime)) && sig.conviction == wsg.conviction
+		expect(&passed, &total, ok, "behavioral_finance: BSV beliefs with the struct constant's values, past returns as a wotan_array_array_f64, Odean's counts from C trades, double_sort into the caller's arrays, sentiment lags as 0/1, a behavioral Heston price, a prospect-theory calibration with lambda held, a mental account and the signal's texts give the direct calls' bits; lookback 0, a sale larger than the position, an expiry of 0 and a probability of 1 are refused")
+	}
 	fmt.printf("capi: %d/%d passed\n", passed, total)
 }

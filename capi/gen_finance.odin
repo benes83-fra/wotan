@@ -673,6 +673,92 @@ _finance_swapvaluationresult :: proc "contextless" (v: w_finance.SwapValuationRe
 	return
 }
 
+Finance_VolSurfacePoint :: struct {
+	strike: f64,
+	expiry: f64,
+	implied_vol: f64,
+	market_price: f64,
+}
+
+@(private)
+_finance_volsurfacepoint :: proc "contextless" (v: w_finance.VolSurfacePoint) -> (r: Finance_VolSurfacePoint) {
+	r.strike = v.strike
+	r.expiry = v.expiry
+	r.implied_vol = v.implied_vol
+	r.market_price = v.market_price
+	return
+}
+
+Finance_SABR_Params :: struct {
+	alpha: f64, // initial volatility
+	beta: f64, // CEV exponent (typically 0.5-1.0)
+	rho: f64, // correlation between spot and vol
+	nu: f64, // vol of vol
+}
+
+@(private)
+_finance_sabr_params :: proc "contextless" (v: w_finance.SABR_Params) -> (r: Finance_SABR_Params) {
+	r.alpha = v.alpha
+	r.beta = v.beta
+	r.rho = v.rho
+	r.nu = v.nu
+	return
+}
+
+Finance_SABR_CalibrationResult :: struct {
+	params: Finance_SABR_Params,
+	rmse: f64,
+	converged: i32,
+	iterations: i64,
+}
+
+@(private)
+_finance_sabr_calibrationresult :: proc "contextless" (v: w_finance.SABR_CalibrationResult) -> (r: Finance_SABR_CalibrationResult) {
+	r.params = _finance_sabr_params(v.params)
+	r.rmse = v.rmse
+	r.converged = 1 if v.converged else 0
+	r.iterations = i64(v.iterations)
+	return
+}
+
+Finance_Heston_Params :: struct {
+	v0: f64, // initial variance
+	kappa: f64, // mean reversion speed
+	theta: f64, // long-run variance
+	sigma: f64, // vol of vol
+	rho: f64, // correlation
+}
+
+@(private)
+_finance_heston_params :: proc "contextless" (v: w_finance.Heston_Params) -> (r: Finance_Heston_Params) {
+	r.v0 = v.v0
+	r.kappa = v.kappa
+	r.theta = v.theta
+	r.sigma = v.sigma
+	r.rho = v.rho
+	return
+}
+
+Finance_Heston_CalibrationResult :: struct {
+	params: Finance_Heston_Params,
+	rmse: f64, // pricing RMSE (excludes any Feller penalty)
+	iv_rmse: f64, // implied-volatility RMSE (what is minimized)
+	converged: i32,
+	iterations: i64,
+	feller_margin: f64, // 2*kappa*theta - sigma^2; > 0 means the Feller condition holds
+}
+
+@(private)
+_finance_heston_calibrationresult :: proc "contextless" (v: w_finance.Heston_CalibrationResult) -> (r: Finance_Heston_CalibrationResult) {
+	r.params = _finance_heston_params(v.params)
+	r.rmse = v.rmse
+	r.iv_rmse = v.iv_rmse
+	r.converged = 1 if v.converged else 0
+	r.iterations = i64(v.iterations)
+	r.feller_margin = v.feller_margin
+	return
+}
+
 // Coupons are paid at maturity − k/coupon_frequency. Each coupon accrues from
 // the previous coupon date, the first one from the later of that date and
 // issue_time (a short first period pays a pro-rata coupon). issue_time 0 is a
@@ -3829,6 +3915,54 @@ wotan_finance_project_simplex :: proc "c" (
 	return .Ok
 }
 
+// Clip to min_weight <= w <= max_weight in place (max_w = 0: no upper limit).
+// A clip, not a projection onto the budget: the sum changes
+//
+// Wraps finance.project_box.
+@(export, link_name = "wotan_finance_project_box")
+wotan_finance_project_box :: proc "c" (
+	out_weights: [^]f64,
+	out_weights_len: i64,
+	min_w: f64,
+	max_w: f64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	a_out_weights, a_out_weights_ok := _slice(out_weights, out_weights_len)
+	if !a_out_weights_ok {return _fail(.Invalid_Argument, "wotan_finance_project_box: out_weights is NULL or its length is negative")}
+	w_finance.project_box(weights = a_out_weights, min_w = min_w, max_w = max_w)
+	return .Ok
+}
+
+// Scale each over-limit group down to its upper limit, and raise each group
+// below its lower limit by an equal amount per asset, in place (the sum changes)
+//
+// Wraps finance.project_groups.
+@(export, link_name = "wotan_finance_project_groups")
+wotan_finance_project_groups :: proc "c" (
+	out_weights: [^]f64,
+	out_weights_len: i64,
+	groups: [^]Finance_GroupLimit,
+	groups_len: i64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	a_out_weights, a_out_weights_ok := _slice(out_weights, out_weights_len)
+	if !a_out_weights_ok {return _fail(.Invalid_Argument, "wotan_finance_project_groups: out_weights is NULL or its length is negative")}
+	a_groups_c, a_groups_ok := _slice(groups, groups_len)
+	if !a_groups_ok {return _fail(.Invalid_Argument, "wotan_finance_project_groups: groups is NULL or its length is negative")}
+	a_groups := make([]w_finance.GroupLimit, len(a_groups_c), context.temp_allocator)
+	for &e, i in a_groups_c {
+		emsg: string
+		a_groups[i], emsg = _finance_grouplimit_in(&e)
+		if emsg != "" {return _fail_in(.Invalid_Argument, "wotan_finance_project_groups", _nested_msg("groups[i]", emsg))}
+	}
+	w_finance.project_groups(weights = a_out_weights, groups = a_groups)
+	return .Ok
+}
+
 // Nearest point of the feasible set (see PortfolioConstraints), as a new slice;
 // the input is not modified
 //
@@ -5387,6 +5521,72 @@ wotan_finance_factor_analysis_df :: proc "c" (
 	if !a_cols_ok {return _fail(.Invalid_Argument, "wotan_finance_factor_analysis_df: cols is NULL or its length is negative")}
 	res_result := w_finance.factor_analysis_df(df = &df.df, cols = a_cols, n_factors = int(n_factors))
 	out_result^ = new_clone(Finance_FactorAnalysisResult{res_result})
+	return .Ok
+}
+
+// Heston European prices by COS for strikes sharing S, T and r
+//
+// Wraps finance.heston_prices_cos. Defaults in Odin: min_terms = 64, q = 0.0.
+@(export, link_name = "wotan_finance_heston_prices_cos")
+wotan_finance_heston_prices_cos :: proc "c" (
+	S: f64,
+	strikes: [^]f64,
+	strikes_len: i64,
+	T: f64,
+	r: f64,
+	params_v0: f64,
+	params_kappa: f64,
+	params_theta: f64,
+	params_sigma: f64,
+	params_rho: f64,
+	opt: Finance_OptionType,
+	out: [^]f64,
+	out_len: i64,
+	min_terms: i64,
+	q: f64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	a_strikes, a_strikes_ok := _slice(strikes, strikes_len)
+	if !a_strikes_ok {return _fail(.Invalid_Argument, "wotan_finance_heston_prices_cos: strikes is NULL or its length is negative")}
+	if opt < min(Finance_OptionType) || opt > max(Finance_OptionType) {return _fail(.Invalid_Argument, "wotan_finance_heston_prices_cos: opt is not a valid finance_optiontype")}
+	a_out, a_out_ok := _slice(out, out_len)
+	if !a_out_ok {return _fail(.Invalid_Argument, "wotan_finance_heston_prices_cos: out is NULL or its length is negative")}
+	if out_len != strikes_len {return _fail(.Invalid_Argument, "wotan_finance_heston_prices_cos: out needs one value per strike")}
+	w_finance.heston_prices_cos(S = S, strikes = a_strikes, T = T, r = r, params = w_finance.Heston_Params{v0 = params_v0, kappa = params_kappa, theta = params_theta, sigma = params_sigma, rho = params_rho}, opt = w_finance.OptionType(opt), out = a_out, min_terms = int(min_terms), q = q)
+	return .Ok
+}
+
+// Merton jump-diffusion European prices by COS (λ = 0 is Black-Scholes)
+//
+// Wraps finance.merton_prices_cos. Defaults in Odin: q = 0.0.
+@(export, link_name = "wotan_finance_merton_prices_cos")
+wotan_finance_merton_prices_cos :: proc "c" (
+	S: f64,
+	strikes: [^]f64,
+	strikes_len: i64,
+	T: f64,
+	r: f64,
+	params_sigma: f64,
+	params_lambda: f64,
+	params_mu_j: f64,
+	params_sigma_j: f64,
+	opt: Finance_OptionType,
+	out: [^]f64,
+	out_len: i64,
+	q: f64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	a_strikes, a_strikes_ok := _slice(strikes, strikes_len)
+	if !a_strikes_ok {return _fail(.Invalid_Argument, "wotan_finance_merton_prices_cos: strikes is NULL or its length is negative")}
+	if opt < min(Finance_OptionType) || opt > max(Finance_OptionType) {return _fail(.Invalid_Argument, "wotan_finance_merton_prices_cos: opt is not a valid finance_optiontype")}
+	a_out, a_out_ok := _slice(out, out_len)
+	if !a_out_ok {return _fail(.Invalid_Argument, "wotan_finance_merton_prices_cos: out is NULL or its length is negative")}
+	if out_len != strikes_len {return _fail(.Invalid_Argument, "wotan_finance_merton_prices_cos: out needs one value per strike")}
+	w_finance.merton_prices_cos(S = S, strikes = a_strikes, T = T, r = r, params = w_finance.MJD_Params{sigma = params_sigma, lambda = params_lambda, mu_j = params_mu_j, sigma_j = params_sigma_j}, opt = w_finance.OptionType(opt), out = a_out, q = q)
 	return .Ok
 }
 
@@ -8873,6 +9073,69 @@ wotan_finance_sabr_implied_vol :: proc "c" (
 	return .Ok
 }
 
+// Wraps finance.compute_sabr_rmse.
+@(export, link_name = "wotan_finance_compute_sabr_rmse")
+wotan_finance_compute_sabr_rmse :: proc "c" (
+	market_data: [^]Finance_VolSurfacePoint,
+	market_data_len: i64,
+	S: f64,
+	r: f64,
+	params_alpha: f64,
+	params_beta: f64,
+	params_rho: f64,
+	params_nu: f64,
+	out_result: ^f64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_compute_sabr_rmse: out_result is NULL")}
+	a_market_data_c, a_market_data_ok := _slice(market_data, market_data_len)
+	if !a_market_data_ok {return _fail(.Invalid_Argument, "wotan_finance_compute_sabr_rmse: market_data is NULL or its length is negative")}
+	a_market_data := make([]w_finance.VolSurfacePoint, len(a_market_data_c), context.temp_allocator)
+	for &e, i in a_market_data_c {
+		a_market_data[i].strike = e.strike
+		a_market_data[i].expiry = e.expiry
+		a_market_data[i].implied_vol = e.implied_vol
+		a_market_data[i].market_price = e.market_price
+	}
+	res_result := w_finance.compute_sabr_rmse(market_data = a_market_data, S = S, r = r, params = w_finance.SABR_Params{alpha = params_alpha, beta = params_beta, rho = params_rho, nu = params_nu})
+	out_result^ = res_result
+	return .Ok
+}
+
+// Wraps finance.compute_heston_rmse.
+@(export, link_name = "wotan_finance_compute_heston_rmse")
+wotan_finance_compute_heston_rmse :: proc "c" (
+	market_data: [^]Finance_VolSurfacePoint,
+	market_data_len: i64,
+	S: f64,
+	r: f64,
+	params_v0: f64,
+	params_kappa: f64,
+	params_theta: f64,
+	params_sigma: f64,
+	params_rho: f64,
+	out_result: ^f64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_compute_heston_rmse: out_result is NULL")}
+	a_market_data_c, a_market_data_ok := _slice(market_data, market_data_len)
+	if !a_market_data_ok {return _fail(.Invalid_Argument, "wotan_finance_compute_heston_rmse: market_data is NULL or its length is negative")}
+	a_market_data := make([]w_finance.VolSurfacePoint, len(a_market_data_c), context.temp_allocator)
+	for &e, i in a_market_data_c {
+		a_market_data[i].strike = e.strike
+		a_market_data[i].expiry = e.expiry
+		a_market_data[i].implied_vol = e.implied_vol
+		a_market_data[i].market_price = e.market_price
+	}
+	res_result := w_finance.compute_heston_rmse(market_data = a_market_data, S = S, r = r, params = w_finance.Heston_Params{v0 = params_v0, kappa = params_kappa, theta = params_theta, sigma = params_sigma, rho = params_rho})
+	out_result^ = res_result
+	return .Ok
+}
+
 // Black-Scholes call at full precision (also deep out of the money)
 //
 // Wraps finance.black_scholes_call.
@@ -8891,6 +9154,75 @@ wotan_finance_black_scholes_call :: proc "c" (
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_black_scholes_call: out_result is NULL")}
 	res_result := w_finance.black_scholes_call(S = S, K = K, T = T, r = r, sigma = sigma)
 	out_result^ = res_result
+	return .Ok
+}
+
+// Calibrate one SABR parameter set to all quotes by Levenberg-Marquardt on the
+// implied-volatility errors. Starts from β = 0.7, ρ = −0.3, ν = 0.4 and the α
+// that reproduces the at-the-money volatility of the shortest expiry. β and ρ
+// both tilt the smile and are only weakly identified jointly, so noisy quotes
+// can move β far from its true value; fixed_beta ∈ [0, 1] holds β there and
+// fits α, ρ and ν only (the usual market practice, e.g. β = 0.5 or 1).
+//
+// Wraps finance.calibrate_sabr. Defaults in Odin: fixed_beta = -1.
+@(export, link_name = "wotan_finance_calibrate_sabr")
+wotan_finance_calibrate_sabr :: proc "c" (
+	market_data: [^]Finance_VolSurfacePoint,
+	market_data_len: i64,
+	S: f64,
+	r: f64,
+	fixed_beta: f64,
+	out_result: ^Finance_SABR_CalibrationResult,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_calibrate_sabr: out_result is NULL")}
+	a_market_data_c, a_market_data_ok := _slice(market_data, market_data_len)
+	if !a_market_data_ok {return _fail(.Invalid_Argument, "wotan_finance_calibrate_sabr: market_data is NULL or its length is negative")}
+	a_market_data := make([]w_finance.VolSurfacePoint, len(a_market_data_c), context.temp_allocator)
+	for &e, i in a_market_data_c {
+		a_market_data[i].strike = e.strike
+		a_market_data[i].expiry = e.expiry
+		a_market_data[i].implied_vol = e.implied_vol
+		a_market_data[i].market_price = e.market_price
+	}
+	res_result := w_finance.calibrate_sabr(market_data = a_market_data, S = S, r = r, fixed_beta = fixed_beta)
+	out_result^ = _finance_sabr_calibrationresult(res_result)
+	return .Ok
+}
+
+// Calibrate Heston by Levenberg-Marquardt on implied-volatility errors (so
+// cheap wings and short expiries count as much as expensive options). v0 and θ
+// start from the at-the-money implied variance of the shortest and longest
+// expiry (true_sigma² if there is none), κ = 2, σ = 0.5, ρ = −0.5.
+//
+// Wraps finance.calibrate_heston. Defaults in Odin: true_sigma = 0.16, feller_weight = 0.0.
+@(export, link_name = "wotan_finance_calibrate_heston")
+wotan_finance_calibrate_heston :: proc "c" (
+	market_data: [^]Finance_VolSurfacePoint,
+	market_data_len: i64,
+	S: f64,
+	r: f64,
+	true_sigma: f64,
+	feller_weight: f64,
+	out_result: ^Finance_Heston_CalibrationResult,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_calibrate_heston: out_result is NULL")}
+	a_market_data_c, a_market_data_ok := _slice(market_data, market_data_len)
+	if !a_market_data_ok {return _fail(.Invalid_Argument, "wotan_finance_calibrate_heston: market_data is NULL or its length is negative")}
+	a_market_data := make([]w_finance.VolSurfacePoint, len(a_market_data_c), context.temp_allocator)
+	for &e, i in a_market_data_c {
+		a_market_data[i].strike = e.strike
+		a_market_data[i].expiry = e.expiry
+		a_market_data[i].implied_vol = e.implied_vol
+		a_market_data[i].market_price = e.market_price
+	}
+	res_result := w_finance.calibrate_heston(market_data = a_market_data, S = S, r = r, true_sigma = true_sigma, feller_weight = feller_weight)
+	out_result^ = _finance_heston_calibrationresult(res_result)
 	return .Ok
 }
 
@@ -8918,6 +9250,46 @@ wotan_finance_heston_price :: proc "c" (
 	if opt < min(Finance_OptionType) || opt > max(Finance_OptionType) {return _fail(.Invalid_Argument, "wotan_finance_heston_price: opt is not a valid finance_optiontype")}
 	res_result := w_finance.heston_price(S = S, K = K, T = T, r = r, params = w_finance.Heston_Params{v0 = params_v0, kappa = params_kappa, theta = params_theta, sigma = params_sigma, rho = params_rho}, opt = w_finance.OptionType(opt), n_points = int(n_points), q = q)
 	out_result^ = res_result
+	return .Ok
+}
+
+// heston_prices_same_expiry prices options that share S, T, r and the Heston
+// parameters, writing one price per strike into `out`, by the COS method
+// (fourier.odin): the characteristic function is evaluated once per cosine
+// term for all strikes. n_points is the minimum number of terms; the count
+// grows until the characteristic function has decayed, so any value gives
+// full accuracy (~1e-12 relative to the price scale). q: continuous dividend
+// yield, as in heston_prices_cos.
+//
+// Wraps finance.heston_prices_same_expiry. Defaults in Odin: n_points = 64, q = 0.0.
+@(export, link_name = "wotan_finance_heston_prices_same_expiry")
+wotan_finance_heston_prices_same_expiry :: proc "c" (
+	S: f64,
+	strikes: [^]f64,
+	strikes_len: i64,
+	T: f64,
+	r: f64,
+	params_v0: f64,
+	params_kappa: f64,
+	params_theta: f64,
+	params_sigma: f64,
+	params_rho: f64,
+	opt: Finance_OptionType,
+	out: [^]f64,
+	out_len: i64,
+	n_points: i64,
+	q: f64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	a_strikes, a_strikes_ok := _slice(strikes, strikes_len)
+	if !a_strikes_ok {return _fail(.Invalid_Argument, "wotan_finance_heston_prices_same_expiry: strikes is NULL or its length is negative")}
+	if opt < min(Finance_OptionType) || opt > max(Finance_OptionType) {return _fail(.Invalid_Argument, "wotan_finance_heston_prices_same_expiry: opt is not a valid finance_optiontype")}
+	a_out, a_out_ok := _slice(out, out_len)
+	if !a_out_ok {return _fail(.Invalid_Argument, "wotan_finance_heston_prices_same_expiry: out is NULL or its length is negative")}
+	if out_len != strikes_len {return _fail(.Invalid_Argument, "wotan_finance_heston_prices_same_expiry: out needs one value per strike")}
+	w_finance.heston_prices_same_expiry(S = S, strikes = a_strikes, T = T, r = r, params = w_finance.Heston_Params{v0 = params_v0, kappa = params_kappa, theta = params_theta, sigma = params_sigma, rho = params_rho}, opt = w_finance.OptionType(opt), out = a_out, n_points = int(n_points), q = q)
 	return .Ok
 }
 

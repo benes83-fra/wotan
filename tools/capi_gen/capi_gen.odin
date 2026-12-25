@@ -36,7 +36,7 @@ Wrapped_Package :: struct {
 }
 // in dependency order: a package may use enums of the packages before it
 // (ml uses optimize's OptimizerType); the header keeps this order
-PACKAGES := []Wrapped_Package{{"finance", "finance", ""}, {"analytics", "analytics", ""}, {"bayes", "bayes", ""}, {"optimize", "optimize", ""}, {"linalg", "linalg", ""}, {"stats", "stats", ""}, {"ml", "ml", "analytics/ML"}}
+PACKAGES := []Wrapped_Package{{"finance", "finance", ""}, {"behavioral_finance", "behavioral_finance", ""}, {"analytics", "analytics", ""}, {"bayes", "bayes", ""}, {"optimize", "optimize", ""}, {"linalg", "linalg", ""}, {"stats", "stats", ""}, {"ml", "ml", "analytics/ML"}}
 
 // Procedures left out although their signature has a C form
 // (package.procedure); hand-written in capi instead
@@ -54,6 +54,39 @@ EXCLUDE := []string {
 	"analytics.johansen_test",
 	// panics on a file without a Date column; try_load_market_data reports it
 	"finance.load_market_data",
+	// steps of factorizations that are left out (qr_factor, band_chol_factor,
+	// the Jacobi SVD sweep): their inputs cannot be made from C
+	"linalg.qr_qty",
+	"linalg.qr_qy",
+	"linalg.qr_r_inverse_cross",
+	"linalg.qr_r_solve",
+	"linalg.band_chol_solve",
+	"linalg.band_chol_inverse_band",
+	"linalg.svd_jacobi_inplace",
+	"linalg.svd_sort_desc",
+	// panic on a matrix that is not positive definite; cholesky_try reports it
+	"linalg.cholesky",
+	"linalg.cholesky_decompose",
+	"linalg.cholesky_decompose_blocked",
+	// one regression step of mc_lsm_price, on its internal path layout
+	"finance.mc_lsm_regression_step",
+	// the objective of prospect_portfolio_optimize, on its private context
+	"behavioral_finance.prospect_objective_fn",
+	// frees a [][]f64 result: wotan_array_array_f64_free does it in C
+	"behavioral_finance.signal_panel_free",
+	// print to standard output only
+	"analytics.compare_volatility_models",
+	"analytics.print_matrix",
+}
+
+// Procedures whose [][]f64 result owns each row (allocated row by row with
+// the allocator), so that a wotan_array_array_f64 can free it
+OWNED_ROWS := []string {
+	"behavioral_finance.compute_anchoring_signal",
+	"behavioral_finance.information_discreteness",
+	"behavioral_finance.max_daily_return",
+	"behavioral_finance.past_return",
+	"behavioral_finance.salience_theory_value",
 }
 
 // Slice parameters a wrapped procedure writes (package.procedure.parameter).
@@ -73,6 +106,34 @@ OUTPUT_PARAMS := []string {
 	"linalg.lu_factor.piv",
 	"linalg.gauss_jordan_inverse.a",
 	"linalg.gauss_jordan_inverse.inv",
+	// solved, accumulated or updated in place
+	"linalg.axpy_simd.y",
+	"linalg.chol_solve.b",
+	"linalg.chol_inverse.inv",
+	"linalg.lower_solve.b",
+	"linalg.lower_solve_matrix.b",
+	"linalg.lower_t_solve.b",
+	"linalg.lu_solve_factored.b",
+	"linalg.ger_simd.A",
+	"linalg.rotate_pair_simd.col_p",
+	"linalg.rotate_pair_simd.col_q",
+	"linalg.vec_fma_inplace_simd.c",
+	"linalg.vec_sub_inplace_simd.a",
+	"linalg.vec_relu_backward_simd.grad_in",
+	"optimize.adam_update.w",
+	"optimize.adam_update.m",
+	"optimize.adam_update.v",
+	"optimize.rmsprop_update.w",
+	"optimize.rmsprop_update.v",
+	"optimize.sgd_update.w",
+	"optimize.sgd_update.velocity",
+	"optimize.hessian_from_gradient.hess",
+	"finance.project_box.weights",
+	"bayes.params_unconstrain.x",
+	"finance.project_groups.weights",
+	// the group of each element, written by the sort
+	"behavioral_finance.double_sort.g1",
+	"behavioral_finance.double_sort.g2",
 }
 
 // Checks a wrapper makes before the call, for procedures that panic or
@@ -86,6 +147,98 @@ Precheck :: struct {
 	msg:   string,
 }
 PRECHECKS := []Precheck {
+	{"behavioral_finance.compute_anchoring_signal", "lookback < 1", "needs lookback >= 1"},
+	{"behavioral_finance.long_short_portfolio", "!(fraction > 0 && fraction <= 0.5)", "needs fraction in (0, 0.5]"},
+	{"behavioral_finance.overlapping_strategy_returns", "hold < 1 || skip < 0 || weights_count != returns_count || _rows_differ(a_weights, a_returns)", "needs hold >= 1, skip >= 0 and weights and returns of the same shape"},
+	{"behavioral_finance.behavioral_kalman_filter", "anchors_len != 0 && anchors_len != observations_len", "needs one anchor per observation (or none)"},
+	{"behavioral_finance.behavioral_heston_precompute", "!(S > 0 && K > 0 && T > 0) || n_grid < 2", "needs S, K, T > 0 and n_grid >= 2"},
+	{"behavioral_finance.behavioral_heston_price", "!(S > 0 && K > 0 && T > 0) || n_grid < 2", "needs S, K, T > 0 and n_grid >= 2"},
+	{"behavioral_finance.bsv_price_coefficients", "!(p_delta > 0)", "needs delta > 0"},
+	{"behavioral_finance.bsv_simulate_path", "!(p_delta > 0)", "needs delta > 0"},
+	{"behavioral_finance.bsv_sufficient_conditions", "!(p_delta > 0)", "needs delta > 0"},
+	{"behavioral_finance.reference_price", "prices_len != turnover_len || window < 1", "needs one turnover per price and window >= 1"},
+	{"behavioral_finance.capital_gains_overhang", "prices_len != turnover_len || window < 1", "needs one turnover per price and window >= 1"},
+	{"behavioral_finance.odean_disposition", "_odean_bad(a_trades, a_prices)", "needs prices of one length, trades on its days and assets, and no sale larger than the position"},
+	{"behavioral_finance.xcapm_solve", "!(p_r > 0 && p_gamma > 0 && p_sigma_D > 0 && p_beta > 0 && p_mu >= 0 && p_mu <= 1)", "needs r, gamma, sigma_D, beta > 0 and mu in [0, 1]"},
+	{"behavioral_finance.xcapm_price_change_covariance", "!(t2 >= t1 && t3 >= t2)", "needs t1 <= t2 <= t3"},
+	{"behavioral_finance.xcapm_simulate", "z_len % 2 != 0 || !(dt > 0)", "needs two normals per step and dt > 0"},
+	{"behavioral_finance.cross_sectional_dispersion", "_ragged(a_returns) || (market_len != 0 && market_len != i64(len(a_returns[0])))", "needs returns of one length and one market return per period (or none)"},
+	{"behavioral_finance.christie_huang_regression", "cssd_len != market_len || !(tail > 0 && tail < 0.5)", "needs one market return per CSSD and tail in (0, 0.5)"},
+	{"behavioral_finance.cck_regression", "csad_len != market_len", "needs one market return per CSAD"},
+	{"behavioral_finance.hong_stein_ar_radius", "j < 1", "needs j >= 1"},
+	{"behavioral_finance.hong_stein_stationary", "j < 1", "needs j >= 1"},
+	{"behavioral_finance.hong_stein_impulse", "p_z < 1 || p_j < 1", "needs z, j >= 1"},
+	{"behavioral_finance.hong_stein_autocovariances", "p_z < 1 || p_j < 1", "needs z, j >= 1"},
+	{"behavioral_finance.hong_stein_pricing_error_sd", "p_z < 1 || p_j < 1", "needs z, j >= 1"},
+	{"behavioral_finance.hong_stein_best_response", "p_z < 1 || p_j < 1", "needs z, j >= 1"},
+	{"behavioral_finance.hong_stein_simulate", "p_z < 1 || p_j < 1", "needs z, j >= 1"},
+	{"behavioral_finance.hong_stein_equilibrium", "p_z < 1 || p_j < 1 || !(p_gamma > 0) || !(p_sigma > 0)", "needs z, j >= 1 and gamma, sigma > 0"},
+	{"behavioral_finance.trailing_sum", "window < 1", "needs window >= 1"},
+	{"behavioral_finance.trailing_weighted_mean", "x_len != w_len || window < 1", "needs one weight per value and window >= 1"},
+	{"behavioral_finance.sentiment_index", "proxies_count < 2 || _ragged(a_proxies) || (use_len != 0 && use_len != i64(len(a_proxies[0])))", "needs at least two proxies of one length and one use flag per period (or none)"},
+	{"behavioral_finance.sentiment_select_lags", "current_count < 1 || lagged_count != current_count || _ragged(a_current) || _ragged(a_lagged) || len(a_current[0]) != len(a_lagged[0]) || (use_len != 0 && use_len != i64(len(a_current[0])))", "needs as many lagged as current proxies, all of one length, and one use flag per period (or none)"},
+	{"behavioral_finance.sentiment_conditional_returns", "returns_len != sentiment_len", "needs one sentiment value per return"},
+	{"behavioral_finance.salience_weights", "m_len != r_len || out_len != r_len || !(theta > 0 && delta > 0 && delta <= 1)", "needs one market return and one weight per return, theta > 0 and delta in (0, 1]"},
+	{"behavioral_finance.salience_value", "m_len != r_len || !(theta > 0 && delta > 0 && delta <= 1)", "needs one market return per return, theta > 0 and delta in (0, 1]"},
+	{"behavioral_finance.salience_theory_value", "_months_bad(a_returns, a_months) || (market_len != 0 && market_len != i64(len(a_returns[0]))) || !(theta > 0 && delta > 0 && delta <= 1)", "needs returns of one length, increasing month bounds within them, one market return per day (or none), theta > 0 and delta in (0, 1]"},
+	{"behavioral_finance.max_daily_return", "_months_bad(a_returns, a_months) || n < 1", "needs returns of one length, increasing month bounds within them and n >= 1"},
+	{"behavioral_finance.past_return", "lookback < 1 || skip < 0 || (market_len != 0 && _rows_len_bad(a_returns, market_len))", "needs lookback >= 1, skip >= 0 and one market return per period (or none)"},
+	{"behavioral_finance.information_discreteness", "_months_bad(a_daily, a_months) || lookback < 1 || skip < 0", "needs returns of one length, increasing month bounds within them, lookback >= 1 and skip >= 0"},
+	{"behavioral_finance.quantile_groups", "n_groups < 1 || out_len != values_len", "needs n_groups >= 1 and one group per value"},
+	{"behavioral_finance.double_sort", "n1 < 1 || n2 < 1 || second_len != first_len || out_g1_len != first_len || out_g2_len != first_len", "needs n1, n2 >= 1 and one second value and two groups per value"},
+	{"behavioral_finance.double_sort_portfolio", "n1 < 2 || g < 0 || g >= n2 || second_len != first_len", "needs n1 >= 2, g in [0, n2) and one second value per value"},
+	{"behavioral_finance.dssw_price_slope", "!(p_r > 0 && p_gamma > 0 && p_mu >= 0 && p_mu <= 1 && p_sigma >= 0 && p_sigma_eps >= 0 && abs(p_phi) < 1)", "needs r > 0, gamma > 0, mu in [0, 1], sigma >= 0, sigma_eps >= 0 and |phi| < 1"},
+	{"behavioral_finance.dssw_price_risk", "!(p_r > 0 && p_gamma > 0 && p_mu >= 0 && p_mu <= 1 && p_sigma >= 0 && p_sigma_eps >= 0 && abs(p_phi) < 1)", "needs r > 0, gamma > 0, mu in [0, 1], sigma >= 0, sigma_eps >= 0 and |phi| < 1"},
+	{"behavioral_finance.dssw_price", "!(p_r > 0 && p_gamma > 0 && p_mu >= 0 && p_mu <= 1 && p_sigma >= 0 && p_sigma_eps >= 0 && abs(p_phi) < 1)", "needs r > 0, gamma > 0, mu in [0, 1], sigma >= 0, sigma_eps >= 0 and |phi| < 1"},
+	{"behavioral_finance.dssw_mean_price", "!(p_r > 0 && p_gamma > 0 && p_mu >= 0 && p_mu <= 1 && p_sigma >= 0 && p_sigma_eps >= 0 && abs(p_phi) < 1)", "needs r > 0, gamma > 0, mu in [0, 1], sigma >= 0, sigma_eps >= 0 and |phi| < 1"},
+	{"behavioral_finance.dssw_price_variance", "!(p_r > 0 && p_gamma > 0 && p_mu >= 0 && p_mu <= 1 && p_sigma >= 0 && p_sigma_eps >= 0 && abs(p_phi) < 1)", "needs r > 0, gamma > 0, mu in [0, 1], sigma >= 0, sigma_eps >= 0 and |phi| < 1"},
+	{"behavioral_finance.dssw_demands", "!(p_r > 0 && p_gamma > 0 && p_mu >= 0 && p_mu <= 1 && p_sigma >= 0 && p_sigma_eps >= 0 && abs(p_phi) < 1)", "needs r > 0, gamma > 0, mu in [0, 1], sigma >= 0, sigma_eps >= 0 and |phi| < 1"},
+	{"behavioral_finance.dssw_expected_excess_return", "!(p_r > 0 && p_gamma > 0 && p_mu >= 0 && p_mu <= 1 && p_sigma >= 0 && p_sigma_eps >= 0 && abs(p_phi) < 1)", "needs r > 0, gamma > 0, mu in [0, 1], sigma >= 0, sigma_eps >= 0 and |phi| < 1"},
+	{"behavioral_finance.dssw_conditional_return_gap", "!(p_r > 0 && p_gamma > 0 && p_mu >= 0 && p_mu <= 1 && p_sigma >= 0 && p_sigma_eps >= 0 && abs(p_phi) < 1)", "needs r > 0, gamma > 0, mu in [0, 1], sigma >= 0, sigma_eps >= 0 and |phi| < 1"},
+	{"behavioral_finance.dssw_expected_return_gap", "!(p_r > 0 && p_gamma > 0 && p_mu >= 0 && p_mu <= 1 && p_sigma >= 0 && p_sigma_eps >= 0 && abs(p_phi) < 1)", "needs r > 0, gamma > 0, mu in [0, 1], sigma >= 0, sigma_eps >= 0 and |phi| < 1"},
+	{"behavioral_finance.dssw_critical_shares", "!(p_r > 0 && p_gamma > 0 && p_mu >= 0 && p_mu <= 1 && p_sigma >= 0 && p_sigma_eps >= 0 && abs(p_phi) < 1)", "needs r > 0, gamma > 0, mu in [0, 1], sigma >= 0, sigma_eps >= 0 and |phi| < 1"},
+	{"behavioral_finance.dssw_simulate", "!(p_r > 0 && p_gamma > 0 && p_mu >= 0 && p_mu <= 1 && p_sigma >= 0 && p_sigma_eps >= 0 && abs(p_phi) < 1) || (eps_len != 0 && eps_len != rho_len)", "needs r > 0, gamma > 0, mu in [0, 1], sigma >= 0, sigma_eps >= 0 and |phi| < 1, and one shock per period (or none)"},
+	{"behavioral_finance.prospect_metrics", "weights_len != returns_data_cols", "needs one weight per column of returns_data"},
+	{"behavioral_finance.shortfall_probability", "mu_len != weights_len || cov_rows != weights_len || cov_cols != weights_len", "needs mu and an n x n cov for n weights"},
+	{"behavioral_finance.bpt_optimize", "_bpt_bad(mu_len, cov_rows, cov_cols, a_accounts) || _spd_bad(a_cov)", "needs a positive definite n x n cov for n means and accounts with shares summing to 1, probabilities in (0, 1) and universes of n flags holding an asset"},
+	{"behavioral_finance.prospect_lognormal_grid", "!(S > 0 && K > 0 && T > 0 && sigma > 0) || n_points < 2", "needs S, K, T, sigma > 0 and n_points >= 2"},
+	{"behavioral_finance.prospect_theory_price", "!(S > 0 && K > 0 && T > 0 && sigma > 0) || n_points < 2", "needs S, K, T, sigma > 0 and n_points >= 2"},
+	{"behavioral_finance.tk_value", "window < 1 || (benchmark_len != 0 && benchmark_len != returns_len)", "needs window >= 1 and one benchmark return per return (or none)"},
+	{"linalg.axpy_simd", "x_len != out_y_len", "x and y need the same length"},
+	{"linalg.chol_solve", "_n2_bad(n, l_len) || out_b_len < n", "needs n >= 0, n * n values in l and n in b"},
+	{"linalg.lower_solve", "_n2_bad(n, l_len) || out_b_len < n", "needs n >= 0, n * n values in l and n in b"},
+	{"linalg.lower_t_solve", "_n2_bad(n, l_len) || out_b_len < n", "needs n >= 0, n * n values in l and n in b"},
+	{"linalg.chol_inverse", "_n2_bad(n, l_len) || _n2_bad(n, out_inv_len)", "needs n >= 0 and n * n values in l and out_inv"},
+	{"linalg.lower_solve_matrix", "_n2_bad(n, l_len) || _nk_bad(n, ncol, out_b_len)", "needs n >= 0, ncol >= 0, n * n values in l and n * ncol in b"},
+	{"linalg.lu_solve_factored", "_n2_bad(n, lu_len) || piv_len < n || out_b_len < n || _idx_bad(transmute([]int)a_piv[:n], n)", "needs n >= 0, n * n values in lu, n in b and n pivots in [0, n)"},
+	{"linalg.ger_simd", "x_len != out_A_rows || y_len != out_A_cols", "needs len(x) rows and len(y) columns in A"},
+	{"linalg.matmul_nn_acc_simd", "a_cols != b_rows || out_rows != a_rows || out_cols != b_cols", "needs a.cols == b.rows and out of a.rows x b.cols"},
+	{"linalg.matmul_nt_acc_simd", "a_cols != b_cols || out_rows != a_rows || out_cols != b_rows", "needs a.cols == b.cols and out of a.rows x b.rows"},
+	{"linalg.matmul_tn_acc_simd", "a_rows != b_rows || out_rows != a_cols || out_cols != b_cols", "needs a.rows == b.rows and out of a.cols x b.cols"},
+	{"linalg.rotate_pair_simd", "length < 0 || length > out_col_p_len || length > out_col_q_len", "needs 0 <= length <= the lengths of col_p and col_q"},
+	{"linalg.vec_add_simd", "a_len != b_len || a_len != out_len", "a, b and out need the same length"},
+	{"linalg.vec_sub_simd", "a_len != b_len || a_len != out_len", "a, b and out need the same length"},
+	{"linalg.vec_mul_simd", "a_len != b_len || a_len != out_len", "a, b and out need the same length"},
+	{"linalg.vec_fma_inplace_simd", "a_len != b_len || a_len != out_c_len", "a, b and c need the same length"},
+	{"linalg.vec_relu_backward_simd", "grad_out_len != a_in_len || grad_out_len != out_grad_in_len", "grad_out, a_in and grad_in need the same length"},
+	{"linalg.vec_sigmoid_backward_simd", "grad_len != a_len || grad_len != out_len", "grad, a and out need the same length"},
+	{"linalg.vec_tanh_backward_simd", "grad_len != a_len || grad_len != out_len", "grad, a and out need the same length"},
+	{"linalg.vec_sub_inplace_simd", "out_a_len != b_len", "a and b need the same length"},
+	{"linalg.vec_neg_simd", "a_len != out_len", "a and out need the same length"},
+	{"linalg.vec_relu_simd", "a_len != out_len", "a and out need the same length"},
+	{"linalg.vec_sigmoid_simd", "a_len != out_len", "a and out need the same length"},
+	{"linalg.vec_tanh_simd", "a_len != out_len", "a and out need the same length"},
+	{"linalg.vec_leaky_relu_simd", "a_len != out_len", "a and out need the same length"},
+	{"linalg.vec_scale_simd", "a_len != out_len", "a and out need the same length"},
+	{"optimize.adam_update", "g_len < out_w_len || out_m_len < out_w_len || out_v_len < out_w_len", "g, m and v need at least len(w) values"},
+	{"optimize.rmsprop_update", "g_len < out_w_len || out_v_len < out_w_len", "g and v need at least len(w) values"},
+	{"optimize.sgd_update", "g_len < out_w_len || out_velocity_len < out_w_len", "g and velocity need at least len(w) values"},
+	{"bayes.params_gradient", "x_len != i64(l.value.dim) || dvalues_len != i64(l.value.n_values) || grad_len != i64(l.value.dim)", "needs dim values in x and grad and n_values in dvalues"},
+	{"bayes.params_unconstrain", "out_x_len != i64(l.value.dim) || values_len != i64(l.value.n_values)", "needs dim values in x and n_values in values"},
+	{"bayes.lbfgs_normal_cov", "_n2_bad(i64(a.value.dim), out_len)", "out needs dim * dim values"},
+	{"finance.heston_prices_cos", "out_len != strikes_len", "out needs one value per strike"},
+	{"finance.heston_prices_same_expiry", "out_len != strikes_len", "out needs one value per strike"},
+	{"finance.merton_prices_cos", "out_len != strikes_len", "out needs one value per strike"},
 	{"linalg.back_subst_upper_simd", "_tri_bad(U_rows, U_cols, y_len)", "needs a square U and y of its size"},
 	{"linalg.backward_substitute_simd", "_tri_bad(L_rows, L_cols, z_len)", "needs a square L and z of its size"},
 	{"linalg.forward_substitute_simd", "_tri_bad(L_rows, L_cols, b_len)", "needs a square L and b of its size"},
@@ -293,6 +446,8 @@ Report :: struct {
 	up_to_date: bool, // every file already had the generated content
 	changed:    [dynamic]string, // files that differ (written unless check only)
 	enum_mirrors: map[string]Foreign_Enum, // "package.Type" -> the mirror its generated file declares
+	infos:      map[string]^Package_Info, // the packages wrapped so far, by directory
+	pkg_of_dir: map[string]string, // their names in PACKAGES
 }
 
 // an enum of another wrapped package, used through that package's mirror
@@ -356,6 +511,8 @@ Package_Info :: struct {
 	callbacks:   map[string]Callback_Info, // procedure types
 	files:       [dynamic]^ast.File,
 	other_enums: map[string]Foreign_Enum, // "optim.OptimizerType" as written -> the enum of another wrapped package
+	other_structs: map[string]Foreign_Enum, // "fin.Heston_Params" as written -> a struct of numbers of another wrapped package (in structs as "finance.Heston_Params")
+	struct_consts: map[string]^ast.Expr, // constants that are struct literals: their type
 }
 
 Callback_Info :: struct {
@@ -526,6 +683,8 @@ _collect :: proc(pkg: ^ast.Package) -> Package_Info {
 				if !_is_private(vd, name) {info.callbacks[name] = {v, vd.docs}}
 			case ^ast.Helper_Type:
 				if pt, pok := v.type.derived_expr.(^ast.Proc_Type); pok && !_is_private(vd, name) {info.callbacks[name] = {pt, vd.docs}}
+			case ^ast.Comp_Lit:
+				if v.type != nil {info.struct_consts[name] = v.type}
 			case ^ast.Basic_Lit, ^ast.Unary_Expr:
 				lit, lok := vd.values[0].derived_expr.(^ast.Basic_Lit)
 				if u, uok := vd.values[0].derived_expr.(^ast.Unary_Expr); uok && u.expr != nil {

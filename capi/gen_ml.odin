@@ -92,6 +92,230 @@ Ml_TreeCriterion :: enum i32 {
 }
 #assert(len(Ml_TreeCriterion) == len(w_ml.TreeCriterion))
 
+Ml_LogisticParams :: struct {
+	C: f64, // Inverse of regularization strength, as in sklearn (math.INF_F64 = no penalty)
+	max_iter: i64,
+	tol: f64, // Convergence tolerance (gradient norm)
+	learning_rate: f64, // Initial learning rate / max step size
+	fit_intercept: i32,
+	optimizer_type: Optimize_OptimizerType, // .SGD, .Adam, .RMSProp, or .LBFGS
+	class_weight: Ml_ClassWeight, // weight of class c in the loss (sklearn class_weight)
+}
+
+@(private)
+_ml_logisticparams :: proc "contextless" (v: w_ml.LogisticParams) -> (r: Ml_LogisticParams) {
+	r.C = v.C
+	r.max_iter = i64(v.max_iter)
+	r.tol = v.tol
+	r.learning_rate = v.learning_rate
+	r.fit_intercept = 1 if v.fit_intercept else 0
+	r.optimizer_type = Optimize_OptimizerType(v.optimizer_type)
+	r.class_weight = Ml_ClassWeight(v.class_weight)
+	return
+}
+
+Ml_SVRParams :: struct {
+	C: f64,
+	epsilon: f64,
+	kernel_type: Ml_SVMKernelType,
+	gamma: f64,
+	degree: i64,
+	coef0: f64,
+	max_iter: i64,
+	tol: f64,
+	learning_rate: f64,
+	optimizer_type: Optimize_OptimizerType,
+}
+
+@(private)
+_ml_svrparams :: proc "contextless" (v: w_ml.SVRParams) -> (r: Ml_SVRParams) {
+	r.C = v.C
+	r.epsilon = v.epsilon
+	r.kernel_type = Ml_SVMKernelType(v.kernel_type)
+	r.gamma = v.gamma
+	r.degree = i64(v.degree)
+	r.coef0 = v.coef0
+	r.max_iter = i64(v.max_iter)
+	r.tol = v.tol
+	r.learning_rate = v.learning_rate
+	r.optimizer_type = Optimize_OptimizerType(v.optimizer_type)
+	return
+}
+
+Ml_KNNParams :: struct {
+	k: i64,
+	weights: Ml_KNNWeights,
+}
+
+@(private)
+_ml_knnparams :: proc "contextless" (v: w_ml.KNNParams) -> (r: Ml_KNNParams) {
+	r.k = i64(v.k)
+	r.weights = Ml_KNNWeights(v.weights)
+	return
+}
+
+Ml_RFParams :: struct {
+	n_trees: i64,
+	max_features: i64, // features tried per split; 0 = auto (sqrt(n_features))
+	min_samples: i64,
+	max_depth: i64,
+	bootstrap: i32,
+	oob_score: i32,
+	criterion: Ml_TreeCriterion,
+	class_weight: Ml_ClassWeight, // classification only; computed on the full y
+}
+
+@(private)
+_ml_rfparams :: proc "contextless" (v: w_ml.RFParams) -> (r: Ml_RFParams) {
+	r.n_trees = i64(v.n_trees)
+	r.max_features = i64(v.max_features)
+	r.min_samples = i64(v.min_samples)
+	r.max_depth = i64(v.max_depth)
+	r.bootstrap = 1 if v.bootstrap else 0
+	r.oob_score = 1 if v.oob_score else 0
+	r.criterion = Ml_TreeCriterion(v.criterion)
+	r.class_weight = Ml_ClassWeight(v.class_weight)
+	return
+}
+
+Ml_ElasticNetParams :: struct {
+	lambda: f64, // overall penalty strength (λ ≥ 0)
+	l1_ratio: f64, // ρ ∈ [0, 1]: 1 = lasso, 0 = ridge
+	max_iter: i64, // ≤ 0: 1000
+	tol: f64, // ≤ 0: 1e-4
+}
+
+@(private)
+_ml_elasticnetparams :: proc "contextless" (v: w_ml.ElasticNetParams) -> (r: Ml_ElasticNetParams) {
+	r.lambda = v.lambda
+	r.l1_ratio = v.l1_ratio
+	r.max_iter = i64(v.max_iter)
+	r.tol = v.tol
+	return
+}
+
+Ml_RidgeParams :: struct {
+	lambda: f64,
+	method: Ml_OLSMethod,
+}
+
+@(private)
+_ml_ridgeparams :: proc "contextless" (v: w_ml.RidgeParams) -> (r: Ml_RidgeParams) {
+	r.lambda = v.lambda
+	r.method = Ml_OLSMethod(v.method)
+	return
+}
+
+Ml_LassoParams :: struct {
+	lambda: f64,
+	max_iter: i64, // ≤ 0: 1000 (in pipelines and grid / random search)
+	tol: f64, // ≤ 0: 1e-4
+}
+
+@(private)
+_ml_lassoparams :: proc "contextless" (v: w_ml.LassoParams) -> (r: Ml_LassoParams) {
+	r.lambda = v.lambda
+	r.max_iter = i64(v.max_iter)
+	r.tol = v.tol
+	return
+}
+
+Ml_SVMParams :: struct {
+	C: f64,
+	max_iter: i64,
+	tol: f64,
+	learning_rate: f64,
+	fit_intercept: i32,
+	optimizer_type: Optimize_OptimizerType,
+	class_weight: Ml_ClassWeight, // C of class c is C · class_weight[c] (sklearn class_weight)
+}
+
+@(private)
+_ml_svmparams :: proc "contextless" (v: w_ml.SVMParams) -> (r: Ml_SVMParams) {
+	r.C = v.C
+	r.max_iter = i64(v.max_iter)
+	r.tol = v.tol
+	r.learning_rate = v.learning_rate
+	r.fit_intercept = 1 if v.fit_intercept else 0
+	r.optimizer_type = Optimize_OptimizerType(v.optimizer_type)
+	r.class_weight = Ml_ClassWeight(v.class_weight)
+	return
+}
+
+Ml_KernelSVMParams :: struct {
+	C: f64,
+	kernel_type: Ml_SVMKernelType,
+	gamma: f64,
+	degree: i64,
+	coef0: f64,
+	max_iter: i64,
+	tol: f64,
+	learning_rate: f64,
+	optimizer_type: Optimize_OptimizerType,
+	class_weight: Ml_ClassWeight, // C of class c is C · class_weight[c] (sklearn class_weight)
+}
+
+@(private)
+_ml_kernelsvmparams :: proc "contextless" (v: w_ml.KernelSVMParams) -> (r: Ml_KernelSVMParams) {
+	r.C = v.C
+	r.kernel_type = Ml_SVMKernelType(v.kernel_type)
+	r.gamma = v.gamma
+	r.degree = i64(v.degree)
+	r.coef0 = v.coef0
+	r.max_iter = i64(v.max_iter)
+	r.tol = v.tol
+	r.learning_rate = v.learning_rate
+	r.optimizer_type = Optimize_OptimizerType(v.optimizer_type)
+	r.class_weight = Ml_ClassWeight(v.class_weight)
+	return
+}
+
+Ml_TreeParams :: struct {
+	max_depth: i64, // a node at this depth becomes a leaf (0 = single leaf)
+	min_samples: i64, // min samples to split a node (sklearn min_samples_split)
+	max_features: i64, // features drawn per split (0 or >= n_features = all), like sklearn:
+	criterion: Ml_TreeCriterion,
+	class_weight: Ml_ClassWeight, // classification only (sklearn class_weight)
+}
+
+@(private)
+_ml_treeparams :: proc "contextless" (v: w_ml.TreeParams) -> (r: Ml_TreeParams) {
+	r.max_depth = i64(v.max_depth)
+	r.min_samples = i64(v.min_samples)
+	r.max_features = i64(v.max_features)
+	r.criterion = Ml_TreeCriterion(v.criterion)
+	r.class_weight = Ml_ClassWeight(v.class_weight)
+	return
+}
+
+Ml_GBParams :: struct {
+	n_estimators: i64,
+	learning_rate: f64,
+	max_depth: i64,
+	min_samples: i64,
+	subsample: f64, // 1.0 = use all data, <1.0 = stochastic GB
+	loss: Ml_GBLoss,
+	n_iter_no_change: i64,
+	validation_fraction: f64, // ≤ 0: 0.1
+	tol: f64, // ≤ 0: 1e-4
+	random_state: i64, // seed of the validation split
+}
+
+@(private)
+_ml_gbparams :: proc "contextless" (v: w_ml.GBParams) -> (r: Ml_GBParams) {
+	r.n_estimators = i64(v.n_estimators)
+	r.learning_rate = v.learning_rate
+	r.max_depth = i64(v.max_depth)
+	r.min_samples = i64(v.min_samples)
+	r.subsample = v.subsample
+	r.loss = Ml_GBLoss(v.loss)
+	r.n_iter_no_change = i64(v.n_iter_no_change)
+	r.validation_fraction = v.validation_fraction
+	r.tol = v.tol
+	r.random_state = i64(v.random_state)
+	return
+}
+
 // Options: zero the struct and set struct_size (or call wotan_ml_gmm_params_init); a zero field is the default.
 Ml_Gmm_Params :: struct {
 	struct_size: i64,
@@ -2516,6 +2740,464 @@ wotan_ml_gb_predict_proba :: proc "c" (
 	if model.value.loss != .Log_Loss || _ml_gb_cols_bad(&model.value, X_cols) {return _fail(.Invalid_Argument, "wotan_ml_gb_predict_proba: needs a Log_Loss model and X with the columns the trees split on")}
 	res_result := w_ml.gb_predict_proba(model = &model.value, X = &a_X)
 	out_result^ = new_clone(Matrix_F64{res_result})
+	return .Ok
+}
+
+// Wraps ml.grid_search_logistic. X: X_rows x X_cols values, row-major.
+@(export, link_name = "wotan_ml_grid_search_logistic")
+wotan_ml_grid_search_logistic :: proc "c" (
+	X: [^]f64,
+	X_rows: i64,
+	X_cols: i64,
+	y: [^]f64,
+	y_len: i64,
+	n_splits: i64,
+	param_grid: [^]Ml_LogisticParams,
+	param_grid_len: i64,
+	out_result0: ^Ml_LogisticParams,
+	out_result1: ^f64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result0 == nil {return _fail(.Invalid_Argument, "wotan_ml_grid_search_logistic: out_result0 is NULL")}
+	if out_result1 == nil {return _fail(.Invalid_Argument, "wotan_ml_grid_search_logistic: out_result1 is NULL")}
+	a_X, a_X_ok := _matrix(X, X_rows, X_cols)
+	if !a_X_ok {return _fail(.Invalid_Argument, "wotan_ml_grid_search_logistic: X is NULL or its dimensions are negative")}
+	a_y, a_y_ok := _slice(y, y_len)
+	if !a_y_ok {return _fail(.Invalid_Argument, "wotan_ml_grid_search_logistic: y is NULL or its length is negative")}
+	a_param_grid_c, a_param_grid_ok := _slice(param_grid, param_grid_len)
+	if !a_param_grid_ok {return _fail(.Invalid_Argument, "wotan_ml_grid_search_logistic: param_grid is NULL or its length is negative")}
+	a_param_grid := make([]w_ml.LogisticParams, len(a_param_grid_c), context.temp_allocator)
+	for &e, i in a_param_grid_c {
+		a_param_grid[i].C = e.C
+		a_param_grid[i].max_iter = int(e.max_iter)
+		a_param_grid[i].tol = e.tol
+		a_param_grid[i].learning_rate = e.learning_rate
+		a_param_grid[i].fit_intercept = e.fit_intercept != 0
+		if e.optimizer_type < min(Optimize_OptimizerType) || e.optimizer_type > max(Optimize_OptimizerType) {return _fail(.Invalid_Argument, "wotan_ml_grid_search_logistic: param_grid[i].optimizer_type is out of range")}
+		a_param_grid[i].optimizer_type = w_optimize.OptimizerType(e.optimizer_type)
+		if e.class_weight < min(Ml_ClassWeight) || e.class_weight > max(Ml_ClassWeight) {return _fail(.Invalid_Argument, "wotan_ml_grid_search_logistic: param_grid[i].class_weight is out of range")}
+		a_param_grid[i].class_weight = w_ml.ClassWeight(e.class_weight)
+	}
+	res_result0, res_result1 := w_ml.grid_search_logistic(X = &a_X, y = a_y, n_splits = int(n_splits), param_grid = a_param_grid)
+	out_result0^ = _ml_logisticparams(res_result0)
+	out_result1^ = res_result1
+	return .Ok
+}
+
+// Wraps ml.grid_search_svr. X: X_rows x X_cols values, row-major.
+@(export, link_name = "wotan_ml_grid_search_svr")
+wotan_ml_grid_search_svr :: proc "c" (
+	X: [^]f64,
+	X_rows: i64,
+	X_cols: i64,
+	y: [^]f64,
+	y_len: i64,
+	n_splits: i64,
+	param_grid: [^]Ml_SVRParams,
+	param_grid_len: i64,
+	out_result0: ^Ml_SVRParams,
+	out_result1: ^f64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result0 == nil {return _fail(.Invalid_Argument, "wotan_ml_grid_search_svr: out_result0 is NULL")}
+	if out_result1 == nil {return _fail(.Invalid_Argument, "wotan_ml_grid_search_svr: out_result1 is NULL")}
+	a_X, a_X_ok := _matrix(X, X_rows, X_cols)
+	if !a_X_ok {return _fail(.Invalid_Argument, "wotan_ml_grid_search_svr: X is NULL or its dimensions are negative")}
+	a_y, a_y_ok := _slice(y, y_len)
+	if !a_y_ok {return _fail(.Invalid_Argument, "wotan_ml_grid_search_svr: y is NULL or its length is negative")}
+	a_param_grid_c, a_param_grid_ok := _slice(param_grid, param_grid_len)
+	if !a_param_grid_ok {return _fail(.Invalid_Argument, "wotan_ml_grid_search_svr: param_grid is NULL or its length is negative")}
+	a_param_grid := make([]w_ml.SVRParams, len(a_param_grid_c), context.temp_allocator)
+	for &e, i in a_param_grid_c {
+		a_param_grid[i].C = e.C
+		a_param_grid[i].epsilon = e.epsilon
+		if e.kernel_type < min(Ml_SVMKernelType) || e.kernel_type > max(Ml_SVMKernelType) {return _fail(.Invalid_Argument, "wotan_ml_grid_search_svr: param_grid[i].kernel_type is out of range")}
+		a_param_grid[i].kernel_type = w_ml.SVMKernelType(e.kernel_type)
+		a_param_grid[i].gamma = e.gamma
+		a_param_grid[i].degree = int(e.degree)
+		a_param_grid[i].coef0 = e.coef0
+		a_param_grid[i].max_iter = int(e.max_iter)
+		a_param_grid[i].tol = e.tol
+		a_param_grid[i].learning_rate = e.learning_rate
+		if e.optimizer_type < min(Optimize_OptimizerType) || e.optimizer_type > max(Optimize_OptimizerType) {return _fail(.Invalid_Argument, "wotan_ml_grid_search_svr: param_grid[i].optimizer_type is out of range")}
+		a_param_grid[i].optimizer_type = w_optimize.OptimizerType(e.optimizer_type)
+	}
+	res_result0, res_result1 := w_ml.grid_search_svr(X = &a_X, y = a_y, n_splits = int(n_splits), param_grid = a_param_grid)
+	out_result0^ = _ml_svrparams(res_result0)
+	out_result1^ = res_result1
+	return .Ok
+}
+
+// Wraps ml.grid_search_knn. X: X_rows x X_cols values, row-major.
+@(export, link_name = "wotan_ml_grid_search_knn")
+wotan_ml_grid_search_knn :: proc "c" (
+	X: [^]f64,
+	X_rows: i64,
+	X_cols: i64,
+	y: [^]f64,
+	y_len: i64,
+	n_splits: i64,
+	param_grid: [^]Ml_KNNParams,
+	param_grid_len: i64,
+	out_result0: ^Ml_KNNParams,
+	out_result1: ^f64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result0 == nil {return _fail(.Invalid_Argument, "wotan_ml_grid_search_knn: out_result0 is NULL")}
+	if out_result1 == nil {return _fail(.Invalid_Argument, "wotan_ml_grid_search_knn: out_result1 is NULL")}
+	a_X, a_X_ok := _matrix(X, X_rows, X_cols)
+	if !a_X_ok {return _fail(.Invalid_Argument, "wotan_ml_grid_search_knn: X is NULL or its dimensions are negative")}
+	a_y, a_y_ok := _slice(y, y_len)
+	if !a_y_ok {return _fail(.Invalid_Argument, "wotan_ml_grid_search_knn: y is NULL or its length is negative")}
+	a_param_grid_c, a_param_grid_ok := _slice(param_grid, param_grid_len)
+	if !a_param_grid_ok {return _fail(.Invalid_Argument, "wotan_ml_grid_search_knn: param_grid is NULL or its length is negative")}
+	a_param_grid := make([]w_ml.KNNParams, len(a_param_grid_c), context.temp_allocator)
+	for &e, i in a_param_grid_c {
+		a_param_grid[i].k = int(e.k)
+		if e.weights < min(Ml_KNNWeights) || e.weights > max(Ml_KNNWeights) {return _fail(.Invalid_Argument, "wotan_ml_grid_search_knn: param_grid[i].weights is out of range")}
+		a_param_grid[i].weights = w_ml.KNNWeights(e.weights)
+	}
+	res_result0, res_result1 := w_ml.grid_search_knn(X = &a_X, y = a_y, n_splits = int(n_splits), param_grid = a_param_grid)
+	out_result0^ = _ml_knnparams(res_result0)
+	out_result1^ = res_result1
+	return .Ok
+}
+
+// Wraps ml.grid_search_random_forest. X: X_rows x X_cols values, row-major.
+@(export, link_name = "wotan_ml_grid_search_random_forest")
+wotan_ml_grid_search_random_forest :: proc "c" (
+	X: [^]f64,
+	X_rows: i64,
+	X_cols: i64,
+	y: [^]f64,
+	y_len: i64,
+	n_splits: i64,
+	param_grid: [^]Ml_RFParams,
+	param_grid_len: i64,
+	out_result0: ^Ml_RFParams,
+	out_result1: ^f64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result0 == nil {return _fail(.Invalid_Argument, "wotan_ml_grid_search_random_forest: out_result0 is NULL")}
+	if out_result1 == nil {return _fail(.Invalid_Argument, "wotan_ml_grid_search_random_forest: out_result1 is NULL")}
+	a_X, a_X_ok := _matrix(X, X_rows, X_cols)
+	if !a_X_ok {return _fail(.Invalid_Argument, "wotan_ml_grid_search_random_forest: X is NULL or its dimensions are negative")}
+	a_y, a_y_ok := _slice(y, y_len)
+	if !a_y_ok {return _fail(.Invalid_Argument, "wotan_ml_grid_search_random_forest: y is NULL or its length is negative")}
+	a_param_grid_c, a_param_grid_ok := _slice(param_grid, param_grid_len)
+	if !a_param_grid_ok {return _fail(.Invalid_Argument, "wotan_ml_grid_search_random_forest: param_grid is NULL or its length is negative")}
+	a_param_grid := make([]w_ml.RFParams, len(a_param_grid_c), context.temp_allocator)
+	for &e, i in a_param_grid_c {
+		a_param_grid[i].n_trees = int(e.n_trees)
+		a_param_grid[i].max_features = int(e.max_features)
+		a_param_grid[i].min_samples = int(e.min_samples)
+		a_param_grid[i].max_depth = int(e.max_depth)
+		a_param_grid[i].bootstrap = e.bootstrap != 0
+		a_param_grid[i].oob_score = e.oob_score != 0
+		if e.criterion < min(Ml_TreeCriterion) || e.criterion > max(Ml_TreeCriterion) {return _fail(.Invalid_Argument, "wotan_ml_grid_search_random_forest: param_grid[i].criterion is out of range")}
+		a_param_grid[i].criterion = w_ml.TreeCriterion(e.criterion)
+		if e.class_weight < min(Ml_ClassWeight) || e.class_weight > max(Ml_ClassWeight) {return _fail(.Invalid_Argument, "wotan_ml_grid_search_random_forest: param_grid[i].class_weight is out of range")}
+		a_param_grid[i].class_weight = w_ml.ClassWeight(e.class_weight)
+	}
+	res_result0, res_result1 := w_ml.grid_search_random_forest(X = &a_X, y = a_y, n_splits = int(n_splits), param_grid = a_param_grid)
+	out_result0^ = _ml_rfparams(res_result0)
+	out_result1^ = res_result1
+	return .Ok
+}
+
+// Wraps ml.grid_search_elastic_net. X: X_rows x X_cols values, row-major.
+@(export, link_name = "wotan_ml_grid_search_elastic_net")
+wotan_ml_grid_search_elastic_net :: proc "c" (
+	X: [^]f64,
+	X_rows: i64,
+	X_cols: i64,
+	y: [^]f64,
+	y_len: i64,
+	n_splits: i64,
+	param_grid: [^]Ml_ElasticNetParams,
+	param_grid_len: i64,
+	out_result0: ^Ml_ElasticNetParams,
+	out_result1: ^f64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result0 == nil {return _fail(.Invalid_Argument, "wotan_ml_grid_search_elastic_net: out_result0 is NULL")}
+	if out_result1 == nil {return _fail(.Invalid_Argument, "wotan_ml_grid_search_elastic_net: out_result1 is NULL")}
+	a_X, a_X_ok := _matrix(X, X_rows, X_cols)
+	if !a_X_ok {return _fail(.Invalid_Argument, "wotan_ml_grid_search_elastic_net: X is NULL or its dimensions are negative")}
+	a_y, a_y_ok := _slice(y, y_len)
+	if !a_y_ok {return _fail(.Invalid_Argument, "wotan_ml_grid_search_elastic_net: y is NULL or its length is negative")}
+	a_param_grid_c, a_param_grid_ok := _slice(param_grid, param_grid_len)
+	if !a_param_grid_ok {return _fail(.Invalid_Argument, "wotan_ml_grid_search_elastic_net: param_grid is NULL or its length is negative")}
+	a_param_grid := make([]w_ml.ElasticNetParams, len(a_param_grid_c), context.temp_allocator)
+	for &e, i in a_param_grid_c {
+		a_param_grid[i].lambda = e.lambda
+		a_param_grid[i].l1_ratio = e.l1_ratio
+		a_param_grid[i].max_iter = int(e.max_iter)
+		a_param_grid[i].tol = e.tol
+	}
+	res_result0, res_result1 := w_ml.grid_search_elastic_net(X = &a_X, y = a_y, n_splits = int(n_splits), param_grid = a_param_grid)
+	out_result0^ = _ml_elasticnetparams(res_result0)
+	out_result1^ = res_result1
+	return .Ok
+}
+
+// Wraps ml.grid_search_ridge. X: X_rows x X_cols values, row-major.
+@(export, link_name = "wotan_ml_grid_search_ridge")
+wotan_ml_grid_search_ridge :: proc "c" (
+	X: [^]f64,
+	X_rows: i64,
+	X_cols: i64,
+	y: [^]f64,
+	y_len: i64,
+	n_splits: i64,
+	param_grid: [^]Ml_RidgeParams,
+	param_grid_len: i64,
+	out_result0: ^Ml_RidgeParams,
+	out_result1: ^f64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result0 == nil {return _fail(.Invalid_Argument, "wotan_ml_grid_search_ridge: out_result0 is NULL")}
+	if out_result1 == nil {return _fail(.Invalid_Argument, "wotan_ml_grid_search_ridge: out_result1 is NULL")}
+	a_X, a_X_ok := _matrix(X, X_rows, X_cols)
+	if !a_X_ok {return _fail(.Invalid_Argument, "wotan_ml_grid_search_ridge: X is NULL or its dimensions are negative")}
+	a_y, a_y_ok := _slice(y, y_len)
+	if !a_y_ok {return _fail(.Invalid_Argument, "wotan_ml_grid_search_ridge: y is NULL or its length is negative")}
+	a_param_grid_c, a_param_grid_ok := _slice(param_grid, param_grid_len)
+	if !a_param_grid_ok {return _fail(.Invalid_Argument, "wotan_ml_grid_search_ridge: param_grid is NULL or its length is negative")}
+	a_param_grid := make([]w_ml.RidgeParams, len(a_param_grid_c), context.temp_allocator)
+	for &e, i in a_param_grid_c {
+		a_param_grid[i].lambda = e.lambda
+		if e.method < min(Ml_OLSMethod) || e.method > max(Ml_OLSMethod) {return _fail(.Invalid_Argument, "wotan_ml_grid_search_ridge: param_grid[i].method is out of range")}
+		a_param_grid[i].method = w_ml.OLSMethod(e.method)
+	}
+	res_result0, res_result1 := w_ml.grid_search_ridge(X = &a_X, y = a_y, n_splits = int(n_splits), param_grid = a_param_grid)
+	out_result0^ = _ml_ridgeparams(res_result0)
+	out_result1^ = res_result1
+	return .Ok
+}
+
+// Wraps ml.grid_search_lasso. X: X_rows x X_cols values, row-major.
+@(export, link_name = "wotan_ml_grid_search_lasso")
+wotan_ml_grid_search_lasso :: proc "c" (
+	X: [^]f64,
+	X_rows: i64,
+	X_cols: i64,
+	y: [^]f64,
+	y_len: i64,
+	n_splits: i64,
+	param_grid: [^]Ml_LassoParams,
+	param_grid_len: i64,
+	out_result0: ^Ml_LassoParams,
+	out_result1: ^f64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result0 == nil {return _fail(.Invalid_Argument, "wotan_ml_grid_search_lasso: out_result0 is NULL")}
+	if out_result1 == nil {return _fail(.Invalid_Argument, "wotan_ml_grid_search_lasso: out_result1 is NULL")}
+	a_X, a_X_ok := _matrix(X, X_rows, X_cols)
+	if !a_X_ok {return _fail(.Invalid_Argument, "wotan_ml_grid_search_lasso: X is NULL or its dimensions are negative")}
+	a_y, a_y_ok := _slice(y, y_len)
+	if !a_y_ok {return _fail(.Invalid_Argument, "wotan_ml_grid_search_lasso: y is NULL or its length is negative")}
+	a_param_grid_c, a_param_grid_ok := _slice(param_grid, param_grid_len)
+	if !a_param_grid_ok {return _fail(.Invalid_Argument, "wotan_ml_grid_search_lasso: param_grid is NULL or its length is negative")}
+	a_param_grid := make([]w_ml.LassoParams, len(a_param_grid_c), context.temp_allocator)
+	for &e, i in a_param_grid_c {
+		a_param_grid[i].lambda = e.lambda
+		a_param_grid[i].max_iter = int(e.max_iter)
+		a_param_grid[i].tol = e.tol
+	}
+	res_result0, res_result1 := w_ml.grid_search_lasso(X = &a_X, y = a_y, n_splits = int(n_splits), param_grid = a_param_grid)
+	out_result0^ = _ml_lassoparams(res_result0)
+	out_result1^ = res_result1
+	return .Ok
+}
+
+// Wraps ml.grid_search_linear_svm. X: X_rows x X_cols values, row-major.
+@(export, link_name = "wotan_ml_grid_search_linear_svm")
+wotan_ml_grid_search_linear_svm :: proc "c" (
+	X: [^]f64,
+	X_rows: i64,
+	X_cols: i64,
+	y: [^]f64,
+	y_len: i64,
+	n_splits: i64,
+	param_grid: [^]Ml_SVMParams,
+	param_grid_len: i64,
+	out_result0: ^Ml_SVMParams,
+	out_result1: ^f64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result0 == nil {return _fail(.Invalid_Argument, "wotan_ml_grid_search_linear_svm: out_result0 is NULL")}
+	if out_result1 == nil {return _fail(.Invalid_Argument, "wotan_ml_grid_search_linear_svm: out_result1 is NULL")}
+	a_X, a_X_ok := _matrix(X, X_rows, X_cols)
+	if !a_X_ok {return _fail(.Invalid_Argument, "wotan_ml_grid_search_linear_svm: X is NULL or its dimensions are negative")}
+	a_y, a_y_ok := _slice(y, y_len)
+	if !a_y_ok {return _fail(.Invalid_Argument, "wotan_ml_grid_search_linear_svm: y is NULL or its length is negative")}
+	a_param_grid_c, a_param_grid_ok := _slice(param_grid, param_grid_len)
+	if !a_param_grid_ok {return _fail(.Invalid_Argument, "wotan_ml_grid_search_linear_svm: param_grid is NULL or its length is negative")}
+	a_param_grid := make([]w_ml.SVMParams, len(a_param_grid_c), context.temp_allocator)
+	for &e, i in a_param_grid_c {
+		a_param_grid[i].C = e.C
+		a_param_grid[i].max_iter = int(e.max_iter)
+		a_param_grid[i].tol = e.tol
+		a_param_grid[i].learning_rate = e.learning_rate
+		a_param_grid[i].fit_intercept = e.fit_intercept != 0
+		if e.optimizer_type < min(Optimize_OptimizerType) || e.optimizer_type > max(Optimize_OptimizerType) {return _fail(.Invalid_Argument, "wotan_ml_grid_search_linear_svm: param_grid[i].optimizer_type is out of range")}
+		a_param_grid[i].optimizer_type = w_optimize.OptimizerType(e.optimizer_type)
+		if e.class_weight < min(Ml_ClassWeight) || e.class_weight > max(Ml_ClassWeight) {return _fail(.Invalid_Argument, "wotan_ml_grid_search_linear_svm: param_grid[i].class_weight is out of range")}
+		a_param_grid[i].class_weight = w_ml.ClassWeight(e.class_weight)
+	}
+	res_result0, res_result1 := w_ml.grid_search_linear_svm(X = &a_X, y = a_y, n_splits = int(n_splits), param_grid = a_param_grid)
+	out_result0^ = _ml_svmparams(res_result0)
+	out_result1^ = res_result1
+	return .Ok
+}
+
+// Wraps ml.grid_search_kernel_svm. X: X_rows x X_cols values, row-major.
+@(export, link_name = "wotan_ml_grid_search_kernel_svm")
+wotan_ml_grid_search_kernel_svm :: proc "c" (
+	X: [^]f64,
+	X_rows: i64,
+	X_cols: i64,
+	y: [^]f64,
+	y_len: i64,
+	n_splits: i64,
+	param_grid: [^]Ml_KernelSVMParams,
+	param_grid_len: i64,
+	out_result0: ^Ml_KernelSVMParams,
+	out_result1: ^f64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result0 == nil {return _fail(.Invalid_Argument, "wotan_ml_grid_search_kernel_svm: out_result0 is NULL")}
+	if out_result1 == nil {return _fail(.Invalid_Argument, "wotan_ml_grid_search_kernel_svm: out_result1 is NULL")}
+	a_X, a_X_ok := _matrix(X, X_rows, X_cols)
+	if !a_X_ok {return _fail(.Invalid_Argument, "wotan_ml_grid_search_kernel_svm: X is NULL or its dimensions are negative")}
+	a_y, a_y_ok := _slice(y, y_len)
+	if !a_y_ok {return _fail(.Invalid_Argument, "wotan_ml_grid_search_kernel_svm: y is NULL or its length is negative")}
+	a_param_grid_c, a_param_grid_ok := _slice(param_grid, param_grid_len)
+	if !a_param_grid_ok {return _fail(.Invalid_Argument, "wotan_ml_grid_search_kernel_svm: param_grid is NULL or its length is negative")}
+	a_param_grid := make([]w_ml.KernelSVMParams, len(a_param_grid_c), context.temp_allocator)
+	for &e, i in a_param_grid_c {
+		a_param_grid[i].C = e.C
+		if e.kernel_type < min(Ml_SVMKernelType) || e.kernel_type > max(Ml_SVMKernelType) {return _fail(.Invalid_Argument, "wotan_ml_grid_search_kernel_svm: param_grid[i].kernel_type is out of range")}
+		a_param_grid[i].kernel_type = w_ml.SVMKernelType(e.kernel_type)
+		a_param_grid[i].gamma = e.gamma
+		a_param_grid[i].degree = int(e.degree)
+		a_param_grid[i].coef0 = e.coef0
+		a_param_grid[i].max_iter = int(e.max_iter)
+		a_param_grid[i].tol = e.tol
+		a_param_grid[i].learning_rate = e.learning_rate
+		if e.optimizer_type < min(Optimize_OptimizerType) || e.optimizer_type > max(Optimize_OptimizerType) {return _fail(.Invalid_Argument, "wotan_ml_grid_search_kernel_svm: param_grid[i].optimizer_type is out of range")}
+		a_param_grid[i].optimizer_type = w_optimize.OptimizerType(e.optimizer_type)
+		if e.class_weight < min(Ml_ClassWeight) || e.class_weight > max(Ml_ClassWeight) {return _fail(.Invalid_Argument, "wotan_ml_grid_search_kernel_svm: param_grid[i].class_weight is out of range")}
+		a_param_grid[i].class_weight = w_ml.ClassWeight(e.class_weight)
+	}
+	res_result0, res_result1 := w_ml.grid_search_kernel_svm(X = &a_X, y = a_y, n_splits = int(n_splits), param_grid = a_param_grid)
+	out_result0^ = _ml_kernelsvmparams(res_result0)
+	out_result1^ = res_result1
+	return .Ok
+}
+
+// Wraps ml.grid_search_decision_tree. X: X_rows x X_cols values, row-major.
+@(export, link_name = "wotan_ml_grid_search_decision_tree")
+wotan_ml_grid_search_decision_tree :: proc "c" (
+	X: [^]f64,
+	X_rows: i64,
+	X_cols: i64,
+	y: [^]f64,
+	y_len: i64,
+	n_splits: i64,
+	param_grid: [^]Ml_TreeParams,
+	param_grid_len: i64,
+	out_result0: ^Ml_TreeParams,
+	out_result1: ^f64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result0 == nil {return _fail(.Invalid_Argument, "wotan_ml_grid_search_decision_tree: out_result0 is NULL")}
+	if out_result1 == nil {return _fail(.Invalid_Argument, "wotan_ml_grid_search_decision_tree: out_result1 is NULL")}
+	a_X, a_X_ok := _matrix(X, X_rows, X_cols)
+	if !a_X_ok {return _fail(.Invalid_Argument, "wotan_ml_grid_search_decision_tree: X is NULL or its dimensions are negative")}
+	a_y, a_y_ok := _slice(y, y_len)
+	if !a_y_ok {return _fail(.Invalid_Argument, "wotan_ml_grid_search_decision_tree: y is NULL or its length is negative")}
+	a_param_grid_c, a_param_grid_ok := _slice(param_grid, param_grid_len)
+	if !a_param_grid_ok {return _fail(.Invalid_Argument, "wotan_ml_grid_search_decision_tree: param_grid is NULL or its length is negative")}
+	a_param_grid := make([]w_ml.TreeParams, len(a_param_grid_c), context.temp_allocator)
+	for &e, i in a_param_grid_c {
+		a_param_grid[i].max_depth = int(e.max_depth)
+		a_param_grid[i].min_samples = int(e.min_samples)
+		a_param_grid[i].max_features = int(e.max_features)
+		if e.criterion < min(Ml_TreeCriterion) || e.criterion > max(Ml_TreeCriterion) {return _fail(.Invalid_Argument, "wotan_ml_grid_search_decision_tree: param_grid[i].criterion is out of range")}
+		a_param_grid[i].criterion = w_ml.TreeCriterion(e.criterion)
+		if e.class_weight < min(Ml_ClassWeight) || e.class_weight > max(Ml_ClassWeight) {return _fail(.Invalid_Argument, "wotan_ml_grid_search_decision_tree: param_grid[i].class_weight is out of range")}
+		a_param_grid[i].class_weight = w_ml.ClassWeight(e.class_weight)
+	}
+	res_result0, res_result1 := w_ml.grid_search_decision_tree(X = &a_X, y = a_y, n_splits = int(n_splits), param_grid = a_param_grid)
+	out_result0^ = _ml_treeparams(res_result0)
+	out_result1^ = res_result1
+	return .Ok
+}
+
+// Wraps ml.grid_search_gradient_boosting. X: X_rows x X_cols values, row-major.
+@(export, link_name = "wotan_ml_grid_search_gradient_boosting")
+wotan_ml_grid_search_gradient_boosting :: proc "c" (
+	X: [^]f64,
+	X_rows: i64,
+	X_cols: i64,
+	y: [^]f64,
+	y_len: i64,
+	n_splits: i64,
+	param_grid: [^]Ml_GBParams,
+	param_grid_len: i64,
+	out_result0: ^Ml_GBParams,
+	out_result1: ^f64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result0 == nil {return _fail(.Invalid_Argument, "wotan_ml_grid_search_gradient_boosting: out_result0 is NULL")}
+	if out_result1 == nil {return _fail(.Invalid_Argument, "wotan_ml_grid_search_gradient_boosting: out_result1 is NULL")}
+	a_X, a_X_ok := _matrix(X, X_rows, X_cols)
+	if !a_X_ok {return _fail(.Invalid_Argument, "wotan_ml_grid_search_gradient_boosting: X is NULL or its dimensions are negative")}
+	a_y, a_y_ok := _slice(y, y_len)
+	if !a_y_ok {return _fail(.Invalid_Argument, "wotan_ml_grid_search_gradient_boosting: y is NULL or its length is negative")}
+	a_param_grid_c, a_param_grid_ok := _slice(param_grid, param_grid_len)
+	if !a_param_grid_ok {return _fail(.Invalid_Argument, "wotan_ml_grid_search_gradient_boosting: param_grid is NULL or its length is negative")}
+	a_param_grid := make([]w_ml.GBParams, len(a_param_grid_c), context.temp_allocator)
+	for &e, i in a_param_grid_c {
+		a_param_grid[i].n_estimators = int(e.n_estimators)
+		a_param_grid[i].learning_rate = e.learning_rate
+		a_param_grid[i].max_depth = int(e.max_depth)
+		a_param_grid[i].min_samples = int(e.min_samples)
+		a_param_grid[i].subsample = e.subsample
+		if e.loss < min(Ml_GBLoss) || e.loss > max(Ml_GBLoss) {return _fail(.Invalid_Argument, "wotan_ml_grid_search_gradient_boosting: param_grid[i].loss is out of range")}
+		a_param_grid[i].loss = w_ml.GBLoss(e.loss)
+		a_param_grid[i].n_iter_no_change = int(e.n_iter_no_change)
+		a_param_grid[i].validation_fraction = e.validation_fraction
+		a_param_grid[i].tol = e.tol
+		a_param_grid[i].random_state = int(e.random_state)
+	}
+	res_result0, res_result1 := w_ml.grid_search_gradient_boosting(X = &a_X, y = a_y, n_splits = int(n_splits), param_grid = a_param_grid)
+	out_result0^ = _ml_gbparams(res_result0)
+	out_result1^ = res_result1
 	return .Ok
 }
 

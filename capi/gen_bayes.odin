@@ -6,6 +6,13 @@ package capi
 import "base:runtime"
 import w_bayes "../wotan/bayes"
 
+Bayes_Bma_Method :: enum i32 {
+	Auto,
+	Enumerate,
+	Mc3,
+}
+#assert(len(Bayes_Bma_Method) == len(w_bayes.Bma_Method))
+
 Bayes_Coef_Prior_Kind :: enum i32 {
 	Default,
 	Normal,
@@ -47,6 +54,14 @@ Bayes_Dlm_Trend :: enum i32 {
 	None,
 }
 #assert(len(Bayes_Dlm_Trend) == len(w_bayes.Dlm_Trend))
+
+Bayes_G_Prior_Kind :: enum i32 {
+	Zellner_Siow,
+	Hyper_g,
+	Hyper_g_n,
+	Fixed_g,
+}
+#assert(len(Bayes_G_Prior_Kind) == len(w_bayes.G_Prior_Kind))
 
 Bayes_Garch_Dist :: enum i32 {
 	Normal,
@@ -117,6 +132,13 @@ Bayes_Mixture_Kind :: enum i32 {
 	Dirichlet_Process,
 }
 #assert(len(Bayes_Mixture_Kind) == len(w_bayes.Mixture_Kind))
+
+Bayes_Model_Prior_Kind :: enum i32 {
+	Beta_Binomial,
+	Uniform,
+	Bernoulli,
+}
+#assert(len(Bayes_Model_Prior_Kind) == len(w_bayes.Model_Prior_Kind))
 
 Bayes_Mvreg_Family :: enum i32 {
 	Gaussian,
@@ -279,6 +301,20 @@ _bayes_glm_smooth_index :: proc "contextless" (v: w_bayes.Glm_Smooth_Index) -> (
 	r.ls = i64(v.ls)
 	r.coef = i64(v.coef)
 	r.k = i64(v.k)
+	return
+}
+
+Bayes_Glm_Set :: struct {
+	column: i64,
+	value: f64,
+	shift: i32,
+}
+
+@(private)
+_bayes_glm_set :: proc "contextless" (v: w_bayes.Glm_Set) -> (r: Bayes_Glm_Set) {
+	r.column = i64(v.column)
+	r.value = v.value
+	r.shift = 1 if v.shift else 0
 	return
 }
 
@@ -555,6 +591,33 @@ _bayes_arma_options_in :: proc(p: ^Bayes_Arma_Options) -> (o: w_bayes.Arma_Optio
 	sample_o, sample_msg := _bayes_sample_options_in(m.sample)
 	if sample_msg != "" {return {}, _nested_msg("sample", sample_msg)}
 	o.sample = sample_o
+	return o, ""
+}
+
+// Options: zero the struct and set struct_size (or call wotan_bayes_bma_options_init); a zero field is the default.
+Bayes_Bma_Options :: struct {
+	struct_size: i64,
+	method: Bayes_Bma_Method,
+	iterations: i64, // MC3 steps (0 = 20 000)
+	top: i64, // models listed in the result (0 = 100, -1 = every model with a Bayes factor)
+}
+
+// Sets the options to their defaults (zero) and struct_size.
+@(export, link_name = "wotan_bayes_bma_options_init")
+wotan_bayes_bma_options_init :: proc "c" (out: ^Bayes_Bma_Options) {
+	if out == nil {return}
+	out^ = {}
+	out.struct_size = size_of(Bayes_Bma_Options)
+}
+
+@(private)
+_bayes_bma_options_in :: proc(p: ^Bayes_Bma_Options) -> (o: w_bayes.Bma_Options, msg: string) {
+	m, ok := _read_options(p, Bayes_Bma_Options)
+	if !ok {return {}, "struct_size of the options is not set"}
+	if m.method < min(Bayes_Bma_Method) || m.method > max(Bayes_Bma_Method) {return {}, "options.method is out of range"}
+	o.method = w_bayes.Bma_Method(m.method)
+	o.iterations = int(m.iterations)
+	o.top = int(m.top)
 	return o, ""
 }
 
@@ -5611,6 +5674,74 @@ wotan_bayes_contingency_bf :: proc "c" (
 	return .Ok
 }
 
+// The Bayes factor of a linear model with p predictors (and an intercept)
+// against the intercept-only model, from its R² on n observations: one
+// integral over g, or the closed form for a fixed g. With the Zellner-Siow
+// prior this is BayesFactor's linearReg.R2stat (and regressionBF for one
+// model). Compare two models by the difference of their log Bayes factors.
+// False for p < 1, n ≤ p + 1, R² outside [0, 1), or a prior parameter out
+// of range (r ≤ 0, a ≤ 2, g ≤ 0).
+//
+// Wraps bayes.regression_bf_r2. Defaults in Odin: prior = ZELLNER_SIOW.
+@(export, link_name = "wotan_bayes_regression_bf_r2")
+wotan_bayes_regression_bf_r2 :: proc "c" (
+	r2: f64,
+	n: i64,
+	p: i64,
+	prior_kind: Bayes_G_Prior_Kind,
+	prior_r: f64,
+	prior_a: f64,
+	prior_g: f64,
+	out_log_bf: ^f64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_log_bf == nil {return _fail(.Invalid_Argument, "wotan_bayes_regression_bf_r2: out_log_bf is NULL")}
+	if prior_kind < min(Bayes_G_Prior_Kind) || prior_kind > max(Bayes_G_Prior_Kind) {return _fail(.Invalid_Argument, "wotan_bayes_regression_bf_r2: prior_kind is not a valid bayes_g_prior_kind")}
+	res_log_bf, res_ok := w_bayes.regression_bf_r2(r2 = r2, n = int(n), p = int(p), prior = w_bayes.G_Prior{kind = w_bayes.G_Prior_Kind(prior_kind), r = prior_r, a = prior_a, g = prior_g})
+	if !res_ok {return _fail(.Failed, "wotan_bayes_regression_bf_r2: the input is not valid for bayes.regression_bf_r2")}
+	out_log_bf^ = res_log_bf
+	return .Ok
+}
+
+// The regression Bayes factor from data: x is n x p row-major without the
+// intercept column (n = len(y)). Also returns R². False for p < 1, n ≤ p +
+// 1, values not finite, a constant y or predictors that are collinear
+// (with the intercept), or a prior parameter out of range.
+//
+// Wraps bayes.regression_bf. Defaults in Odin: prior = ZELLNER_SIOW.
+@(export, link_name = "wotan_bayes_regression_bf")
+wotan_bayes_regression_bf :: proc "c" (
+	x: [^]f64,
+	x_len: i64,
+	y: [^]f64,
+	y_len: i64,
+	p: i64,
+	prior_kind: Bayes_G_Prior_Kind,
+	prior_r: f64,
+	prior_a: f64,
+	prior_g: f64,
+	out_log_bf: ^f64,
+	out_r2: ^f64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_log_bf == nil {return _fail(.Invalid_Argument, "wotan_bayes_regression_bf: out_log_bf is NULL")}
+	if out_r2 == nil {return _fail(.Invalid_Argument, "wotan_bayes_regression_bf: out_r2 is NULL")}
+	a_x, a_x_ok := _slice(x, x_len)
+	if !a_x_ok {return _fail(.Invalid_Argument, "wotan_bayes_regression_bf: x is NULL or its length is negative")}
+	a_y, a_y_ok := _slice(y, y_len)
+	if !a_y_ok {return _fail(.Invalid_Argument, "wotan_bayes_regression_bf: y is NULL or its length is negative")}
+	if prior_kind < min(Bayes_G_Prior_Kind) || prior_kind > max(Bayes_G_Prior_Kind) {return _fail(.Invalid_Argument, "wotan_bayes_regression_bf: prior_kind is not a valid bayes_g_prior_kind")}
+	res_log_bf, res_r2, res_ok := w_bayes.regression_bf(x = a_x, y = a_y, p = int(p), prior = w_bayes.G_Prior{kind = w_bayes.G_Prior_Kind(prior_kind), r = prior_r, a = prior_a, g = prior_g})
+	if !res_ok {return _fail(.Failed, "wotan_bayes_regression_bf: the input is not valid for bayes.regression_bf")}
+	out_log_bf^ = res_log_bf
+	out_r2^ = res_r2
+	return .Ok
+}
+
 // The model-averaged prediction for a new observation with predictors
 // x_new (p values): its posterior mean and standard deviation, including
 // the noise σ. The predictive distribution is a mixture of t distributions,
@@ -5636,6 +5767,56 @@ wotan_bayes_bma_predict :: proc "c" (
 	res_mean, res_sd := w_bayes.bma_predict(r = r.value, x_new = a_x_new)
 	out_mean^ = res_mean
 	out_sd^ = res_sd
+	return .Ok
+}
+
+// Model averaging over the predictors in the n x p row-major x (without the
+// intercept column) for y (n = len(y)). The g-prior and the model prior are
+// as in regression_bf; the defaults are Zellner-Siow with BayesFactor's
+// scale √2/4 and the beta-binomial(1, 1) model prior (R's BAS uses r = 1,
+// "ZS-null"). Models with predictors that are collinear (one predictor's R²
+// on the others above 1 - 1e-10) or with n ≤ size + 1 get probability zero.
+// MC3 draws from context.random_generator: a seeded generator repeats the
+// result. ok = false for p outside 1 .. 64 (22 to enumerate), n < 4, sizes
+// that do not match, values not finite, a constant y or predictor, or a
+// prior parameter out of range (Bernoulli p outside (0, 1), beta-binomial
+// a, b ≤ 0).
+//
+// Wraps bayes.regression_bma. Defaults in Odin: prior = ZELLNER_SIOW, model_prior = BETA_BINOMIAL. options NULL = defaults.
+@(export, link_name = "wotan_bayes_regression_bma")
+wotan_bayes_regression_bma :: proc "c" (
+	x: [^]f64,
+	x_len: i64,
+	y: [^]f64,
+	y_len: i64,
+	p: i64,
+	prior_kind: Bayes_G_Prior_Kind,
+	prior_r: f64,
+	prior_a: f64,
+	prior_g: f64,
+	model_prior_kind: Bayes_Model_Prior_Kind,
+	model_prior_a: f64,
+	model_prior_b: f64,
+	model_prior_p: f64,
+	options: ^Bayes_Bma_Options,
+	out_res: ^^Bayes_Bma_Result,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_res == nil {return _fail(.Invalid_Argument, "wotan_bayes_regression_bma: out_res is NULL")}
+	out_res^ = nil
+	a_x, a_x_ok := _slice(x, x_len)
+	if !a_x_ok {return _fail(.Invalid_Argument, "wotan_bayes_regression_bma: x is NULL or its length is negative")}
+	a_y, a_y_ok := _slice(y, y_len)
+	if !a_y_ok {return _fail(.Invalid_Argument, "wotan_bayes_regression_bma: y is NULL or its length is negative")}
+	if prior_kind < min(Bayes_G_Prior_Kind) || prior_kind > max(Bayes_G_Prior_Kind) {return _fail(.Invalid_Argument, "wotan_bayes_regression_bma: prior_kind is not a valid bayes_g_prior_kind")}
+	if model_prior_kind < min(Bayes_Model_Prior_Kind) || model_prior_kind > max(Bayes_Model_Prior_Kind) {return _fail(.Invalid_Argument, "wotan_bayes_regression_bma: model_prior_kind is not a valid bayes_model_prior_kind")}
+	a_options, a_options_msg := _bayes_bma_options_in(options)
+	if a_options_msg != "" {return _fail_in(.Invalid_Argument, "wotan_bayes_regression_bma", a_options_msg)}
+	res_res, res_ok := w_bayes.regression_bma(x = a_x, y = a_y, p = int(p), prior = w_bayes.G_Prior{kind = w_bayes.G_Prior_Kind(prior_kind), r = prior_r, a = prior_a, g = prior_g}, model_prior = w_bayes.Model_Prior{kind = w_bayes.Model_Prior_Kind(model_prior_kind), a = model_prior_a, b = model_prior_b, p = model_prior_p}, options = a_options)
+	if !res_ok {return _fail(.Failed, "wotan_bayes_regression_bma: the input is not valid for bayes.regression_bma")}
+	out_res^ = new_clone(Bayes_Bma_Result{res_res})
 	return .Ok
 }
 
@@ -6804,6 +6985,90 @@ wotan_bayes_bayes_glm_probs :: proc "c" (
 	if fit.value.model.family != .Categorical || len(a_x_new) != fit.value.model.p {return _fail(.Invalid_Argument, "wotan_bayes_bayes_glm_probs: needs a categorical fit and one value of x_new per predictor")}
 	res_result := w_bayes.bayes_glm_probs(fit = fit.value, x_new = a_x_new, group = int(group), more_groups = transmute([]int)a_more_groups)
 	out_result^ = new_clone(Array_F64{res_result})
+	return .Ok
+}
+
+// The average prediction over the rows with the predictors in set held at
+// their values (set nil: the rows as observed, the mean fitted value).
+// ok = false for a column out of range, a value not finite, a row out of
+// range, or prob outside (0, 1).
+//
+// Wraps bayes.bayes_glm_avg_prediction. Defaults in Odin: set = nil. options NULL = defaults.
+@(export, link_name = "wotan_bayes_bayes_glm_avg_prediction")
+wotan_bayes_bayes_glm_avg_prediction :: proc "c" (
+	fit: ^Bayes_Bayes_Glm,
+	set: [^]Bayes_Glm_Set,
+	set_len: i64,
+	options: ^Bayes_Glm_Effect_Options,
+	out_e: ^^Bayes_Glm_Effect,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_e == nil {return _fail(.Invalid_Argument, "wotan_bayes_bayes_glm_avg_prediction: out_e is NULL")}
+	out_e^ = nil
+	if fit == nil {return _fail(.Invalid_Argument, "wotan_bayes_bayes_glm_avg_prediction: fit is NULL")}
+	a_set_c, a_set_ok := _slice(set, set_len)
+	if !a_set_ok {return _fail(.Invalid_Argument, "wotan_bayes_bayes_glm_avg_prediction: set is NULL or its length is negative")}
+	a_set := make([]w_bayes.Glm_Set, len(a_set_c), context.temp_allocator)
+	for &e, i in a_set_c {
+		a_set[i].column = int(e.column)
+		a_set[i].value = e.value
+		a_set[i].shift = e.shift != 0
+	}
+	a_options, a_options_msg := _bayes_glm_effect_options_in(options)
+	if a_options_msg != "" {return _fail_in(.Invalid_Argument, "wotan_bayes_bayes_glm_avg_prediction", a_options_msg)}
+	res_e, res_ok := w_bayes.bayes_glm_avg_prediction(fit = &fit.value, set = a_set, options = a_options)
+	if !res_ok {return _fail(.Failed, "wotan_bayes_bayes_glm_avg_prediction: the input is not valid for bayes.bayes_glm_avg_prediction")}
+	out_e^ = new_clone(Bayes_Glm_Effect{res_e})
+	return .Ok
+}
+
+// The average of the prediction with the predictors set as in to, minus
+// (or with options.ratio, divided by) the average with them set as in
+// from: for example from = {{j, 0, false}}, to = {{j, 1, false}} compares a
+// treatment indicator's two values, to = {{j, 1, true}} alone the change of
+// x_j by one unit from the observed values. ok = false as for
+// bayes_glm_avg_prediction, or ratio on the link scale.
+//
+// Wraps bayes.bayes_glm_avg_comparison. options NULL = defaults.
+@(export, link_name = "wotan_bayes_bayes_glm_avg_comparison")
+wotan_bayes_bayes_glm_avg_comparison :: proc "c" (
+	fit: ^Bayes_Bayes_Glm,
+	from: [^]Bayes_Glm_Set,
+	from_len: i64,
+	to: [^]Bayes_Glm_Set,
+	to_len: i64,
+	options: ^Bayes_Glm_Effect_Options,
+	out_e: ^^Bayes_Glm_Effect,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_e == nil {return _fail(.Invalid_Argument, "wotan_bayes_bayes_glm_avg_comparison: out_e is NULL")}
+	out_e^ = nil
+	if fit == nil {return _fail(.Invalid_Argument, "wotan_bayes_bayes_glm_avg_comparison: fit is NULL")}
+	a_from_c, a_from_ok := _slice(from, from_len)
+	if !a_from_ok {return _fail(.Invalid_Argument, "wotan_bayes_bayes_glm_avg_comparison: from is NULL or its length is negative")}
+	a_from := make([]w_bayes.Glm_Set, len(a_from_c), context.temp_allocator)
+	for &e, i in a_from_c {
+		a_from[i].column = int(e.column)
+		a_from[i].value = e.value
+		a_from[i].shift = e.shift != 0
+	}
+	a_to_c, a_to_ok := _slice(to, to_len)
+	if !a_to_ok {return _fail(.Invalid_Argument, "wotan_bayes_bayes_glm_avg_comparison: to is NULL or its length is negative")}
+	a_to := make([]w_bayes.Glm_Set, len(a_to_c), context.temp_allocator)
+	for &e, i in a_to_c {
+		a_to[i].column = int(e.column)
+		a_to[i].value = e.value
+		a_to[i].shift = e.shift != 0
+	}
+	a_options, a_options_msg := _bayes_glm_effect_options_in(options)
+	if a_options_msg != "" {return _fail_in(.Invalid_Argument, "wotan_bayes_bayes_glm_avg_comparison", a_options_msg)}
+	res_e, res_ok := w_bayes.bayes_glm_avg_comparison(fit = &fit.value, from = a_from, to = a_to, options = a_options)
+	if !res_ok {return _fail(.Failed, "wotan_bayes_bayes_glm_avg_comparison: the input is not valid for bayes.bayes_glm_avg_comparison")}
+	out_e^ = new_clone(Bayes_Glm_Effect{res_e})
 	return .Ok
 }
 
@@ -8582,6 +8847,65 @@ wotan_bayes_params_constrain :: proc "c" (
 	return .Ok
 }
 
+// The gradient by x of log p(values(x)) + log Jacobian, from dvalues, the
+// gradient of log p by the values: grad = Jᵀ dvalues + ∇ log Jacobian
+// (assigned, not added)
+//
+// Wraps bayes.params_gradient.
+@(export, link_name = "wotan_bayes_params_gradient")
+wotan_bayes_params_gradient :: proc "c" (
+	l: ^Bayes_Param_Layout_Result,
+	x: [^]f64,
+	x_len: i64,
+	dvalues: [^]f64,
+	dvalues_len: i64,
+	grad: [^]f64,
+	grad_len: i64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if l == nil {return _fail(.Invalid_Argument, "wotan_bayes_params_gradient: l is NULL")}
+	a_x, a_x_ok := _slice(x, x_len)
+	if !a_x_ok {return _fail(.Invalid_Argument, "wotan_bayes_params_gradient: x is NULL or its length is negative")}
+	a_dvalues, a_dvalues_ok := _slice(dvalues, dvalues_len)
+	if !a_dvalues_ok {return _fail(.Invalid_Argument, "wotan_bayes_params_gradient: dvalues is NULL or its length is negative")}
+	a_grad, a_grad_ok := _slice(grad, grad_len)
+	if !a_grad_ok {return _fail(.Invalid_Argument, "wotan_bayes_params_gradient: grad is NULL or its length is negative")}
+	if x_len != i64(l.value.dim) || dvalues_len != i64(l.value.n_values) || grad_len != i64(l.value.dim) {return _fail(.Invalid_Argument, "wotan_bayes_params_gradient: needs dim values in x and grad and n_values in dvalues")}
+	w_bayes.params_gradient(l = l.value, x = a_x, dvalues = a_dvalues, grad = a_grad)
+	return .Ok
+}
+
+// The sampler's x for the constrained values: the inverse of
+// params_constrain, for initial values. ok = false for values outside
+// their constraint (a non-positive scale, values not increasing, shares not
+// positive or not summing to 1 within 1e-8, a factor that is not a valid
+// Cholesky factor).
+//
+// Wraps bayes.params_unconstrain.
+@(export, link_name = "wotan_bayes_params_unconstrain")
+wotan_bayes_params_unconstrain :: proc "c" (
+	l: ^Bayes_Param_Layout_Result,
+	values: [^]f64,
+	values_len: i64,
+	out_x: [^]f64,
+	out_x_len: i64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if l == nil {return _fail(.Invalid_Argument, "wotan_bayes_params_unconstrain: l is NULL")}
+	a_values, a_values_ok := _slice(values, values_len)
+	if !a_values_ok {return _fail(.Invalid_Argument, "wotan_bayes_params_unconstrain: values is NULL or its length is negative")}
+	a_out_x, a_out_x_ok := _slice(out_x, out_x_len)
+	if !a_out_x_ok {return _fail(.Invalid_Argument, "wotan_bayes_params_unconstrain: out_x is NULL or its length is negative")}
+	if out_x_len != i64(l.value.dim) || values_len != i64(l.value.n_values) {return _fail(.Invalid_Argument, "wotan_bayes_params_unconstrain: needs dim values in x and n_values in values")}
+	res_ok := w_bayes.params_unconstrain(l = l.value, values = a_values, x = a_out_x)
+	if !res_ok {return _fail(.Failed, "wotan_bayes_params_unconstrain: the input is not valid for bayes.params_unconstrain")}
+	return .Ok
+}
+
 // The draws of the constrained values: a Sample_Result with dim =
 // layout.n_values and the chains and draws of r (only samples is set; free
 // it with sample_result_destroy), ready for sample_summary
@@ -8674,6 +8998,26 @@ wotan_bayes_lbfgs_normal :: proc "c" (
 	res_a, res_ok := w_bayes.lbfgs_normal(x = a_x, grad = a_grad, s = a_s, y = a_y, alpha = a_alpha)
 	if !res_ok {return _fail(.Failed, "wotan_bayes_lbfgs_normal: the input is not valid for bayes.lbfgs_normal")}
 	out_a^ = new_clone(Bayes_Lbfgs_Normal_Result{res_a})
+	return .Ok
+}
+
+// The covariance H (dim x dim, row-major) into out
+//
+// Wraps bayes.lbfgs_normal_cov.
+@(export, link_name = "wotan_bayes_lbfgs_normal_cov")
+wotan_bayes_lbfgs_normal_cov :: proc "c" (
+	a: ^Bayes_Lbfgs_Normal_Result,
+	out: [^]f64,
+	out_len: i64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if a == nil {return _fail(.Invalid_Argument, "wotan_bayes_lbfgs_normal_cov: a is NULL")}
+	a_out, a_out_ok := _slice(out, out_len)
+	if !a_out_ok {return _fail(.Invalid_Argument, "wotan_bayes_lbfgs_normal_cov: out is NULL or its length is negative")}
+	if _n2_bad(i64(a.value.dim), out_len) {return _fail(.Invalid_Argument, "wotan_bayes_lbfgs_normal_cov: out needs dim * dim values")}
+	w_bayes.lbfgs_normal_cov(a = a.value, out = a_out)
 	return .Ok
 }
 

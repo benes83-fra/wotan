@@ -517,6 +517,124 @@ wotan_linalg_chol_factor :: proc "c" (
 	return .Ok
 }
 
+// L x = b in place (L lower triangular, row-major)
+//
+// Wraps linalg.lower_solve.
+@(export, link_name = "wotan_linalg_lower_solve")
+wotan_linalg_lower_solve :: proc "c" (
+	l: [^]f64,
+	l_len: i64,
+	n: i64,
+	out_b: [^]f64,
+	out_b_len: i64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	a_l, a_l_ok := _slice(l, l_len)
+	if !a_l_ok {return _fail(.Invalid_Argument, "wotan_linalg_lower_solve: l is NULL or its length is negative")}
+	a_out_b, a_out_b_ok := _slice(out_b, out_b_len)
+	if !a_out_b_ok {return _fail(.Invalid_Argument, "wotan_linalg_lower_solve: out_b is NULL or its length is negative")}
+	if _n2_bad(n, l_len) || out_b_len < n {return _fail(.Invalid_Argument, "wotan_linalg_lower_solve: needs n >= 0, n * n values in l and n in b")}
+	w_linalg.lower_solve(l = a_l, n = int(n), b = a_out_b)
+	return .Ok
+}
+
+// Lᵀ x = b in place
+//
+// Wraps linalg.lower_t_solve.
+@(export, link_name = "wotan_linalg_lower_t_solve")
+wotan_linalg_lower_t_solve :: proc "c" (
+	l: [^]f64,
+	l_len: i64,
+	n: i64,
+	out_b: [^]f64,
+	out_b_len: i64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	a_l, a_l_ok := _slice(l, l_len)
+	if !a_l_ok {return _fail(.Invalid_Argument, "wotan_linalg_lower_t_solve: l is NULL or its length is negative")}
+	a_out_b, a_out_b_ok := _slice(out_b, out_b_len)
+	if !a_out_b_ok {return _fail(.Invalid_Argument, "wotan_linalg_lower_t_solve: out_b is NULL or its length is negative")}
+	if _n2_bad(n, l_len) || out_b_len < n {return _fail(.Invalid_Argument, "wotan_linalg_lower_t_solve: needs n >= 0, n * n values in l and n in b")}
+	w_linalg.lower_t_solve(l = a_l, n = int(n), b = a_out_b)
+	return .Ok
+}
+
+// L X = B in place for B with ncol columns (row-major n x ncol)
+//
+// Wraps linalg.lower_solve_matrix.
+@(export, link_name = "wotan_linalg_lower_solve_matrix")
+wotan_linalg_lower_solve_matrix :: proc "c" (
+	l: [^]f64,
+	l_len: i64,
+	n: i64,
+	out_b: [^]f64,
+	out_b_len: i64,
+	ncol: i64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	a_l, a_l_ok := _slice(l, l_len)
+	if !a_l_ok {return _fail(.Invalid_Argument, "wotan_linalg_lower_solve_matrix: l is NULL or its length is negative")}
+	a_out_b, a_out_b_ok := _slice(out_b, out_b_len)
+	if !a_out_b_ok {return _fail(.Invalid_Argument, "wotan_linalg_lower_solve_matrix: out_b is NULL or its length is negative")}
+	if _n2_bad(n, l_len) || _nk_bad(n, ncol, out_b_len) {return _fail(.Invalid_Argument, "wotan_linalg_lower_solve_matrix: needs n >= 0, ncol >= 0, n * n values in l and n * ncol in b")}
+	w_linalg.lower_solve_matrix(l = a_l, n = int(n), b = a_out_b, ncol = int(ncol))
+	return .Ok
+}
+
+// (L Lᵀ) x = b in place, from the factor of chol_factor
+//
+// Wraps linalg.chol_solve.
+@(export, link_name = "wotan_linalg_chol_solve")
+wotan_linalg_chol_solve :: proc "c" (
+	l: [^]f64,
+	l_len: i64,
+	n: i64,
+	out_b: [^]f64,
+	out_b_len: i64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	a_l, a_l_ok := _slice(l, l_len)
+	if !a_l_ok {return _fail(.Invalid_Argument, "wotan_linalg_chol_solve: l is NULL or its length is negative")}
+	a_out_b, a_out_b_ok := _slice(out_b, out_b_len)
+	if !a_out_b_ok {return _fail(.Invalid_Argument, "wotan_linalg_chol_solve: out_b is NULL or its length is negative")}
+	if _n2_bad(n, l_len) || out_b_len < n {return _fail(.Invalid_Argument, "wotan_linalg_chol_solve: needs n >= 0, n * n values in l and n in b")}
+	w_linalg.chol_solve(l = a_l, n = int(n), b = a_out_b)
+	return .Ok
+}
+
+// (L Lᵀ)⁻¹ into inv (n x n), exactly symmetric: W = L⁻¹ by substitution,
+// then inv = Wᵀ W over the lower triangle, about n³/3 multiply-adds. Temp
+// allocator for W.
+//
+// Wraps linalg.chol_inverse.
+@(export, link_name = "wotan_linalg_chol_inverse")
+wotan_linalg_chol_inverse :: proc "c" (
+	l: [^]f64,
+	l_len: i64,
+	n: i64,
+	out_inv: [^]f64,
+	out_inv_len: i64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	a_l, a_l_ok := _slice(l, l_len)
+	if !a_l_ok {return _fail(.Invalid_Argument, "wotan_linalg_chol_inverse: l is NULL or its length is negative")}
+	a_out_inv, a_out_inv_ok := _slice(out_inv, out_inv_len)
+	if !a_out_inv_ok {return _fail(.Invalid_Argument, "wotan_linalg_chol_inverse: out_inv is NULL or its length is negative")}
+	if _n2_bad(n, l_len) || _n2_bad(n, out_inv_len) {return _fail(.Invalid_Argument, "wotan_linalg_chol_inverse: needs n >= 0 and n * n values in l and out_inv")}
+	w_linalg.chol_inverse(l = a_l, n = int(n), inv = a_out_inv)
+	return .Ok
+}
+
 // P A = L U in place: the multipliers of L below the diagonal, U on and above
 // it, piv[c] the row swapped with row c at step c. False when a pivot is not
 // above rel_tol * max|a| (rel_tol = 0: when it is zero).
@@ -543,6 +661,33 @@ wotan_linalg_lu_factor :: proc "c" (
 	if n < 1 || out_a_len < n * n || out_piv_len < n {return _fail(.Invalid_Argument, "wotan_linalg_lu_factor: needs n >= 1, n * n values in out_a and n in out_piv")}
 	res_result := w_linalg.lu_factor(a = a_out_a, n = int(n), piv = transmute([]int)a_out_piv, rel_tol = rel_tol)
 	out_result^ = 1 if res_result else 0
+	return .Ok
+}
+
+// A x = b in place from the factors of lu_factor
+//
+// Wraps linalg.lu_solve_factored.
+@(export, link_name = "wotan_linalg_lu_solve_factored")
+wotan_linalg_lu_solve_factored :: proc "c" (
+	lu: [^]f64,
+	lu_len: i64,
+	n: i64,
+	piv: [^]i64,
+	piv_len: i64,
+	out_b: [^]f64,
+	out_b_len: i64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	a_lu, a_lu_ok := _slice(lu, lu_len)
+	if !a_lu_ok {return _fail(.Invalid_Argument, "wotan_linalg_lu_solve_factored: lu is NULL or its length is negative")}
+	a_piv, a_piv_ok := _slice(piv, piv_len)
+	if !a_piv_ok {return _fail(.Invalid_Argument, "wotan_linalg_lu_solve_factored: piv is NULL or its length is negative")}
+	a_out_b, a_out_b_ok := _slice(out_b, out_b_len)
+	if !a_out_b_ok {return _fail(.Invalid_Argument, "wotan_linalg_lu_solve_factored: out_b is NULL or its length is negative")}
+	if _n2_bad(n, lu_len) || piv_len < n || out_b_len < n || _idx_bad(transmute([]int)a_piv[:n], n) {return _fail(.Invalid_Argument, "wotan_linalg_lu_solve_factored: needs n >= 0, n * n values in lu, n in b and n pivots in [0, n)")}
+	w_linalg.lu_solve_factored(lu = a_lu, n = int(n), piv = transmute([]int)a_piv, b = a_out_b)
 	return .Ok
 }
 
@@ -1254,6 +1399,104 @@ wotan_linalg_matmul_dyn_simd :: proc "c" (
 	return .Ok
 }
 
+// matmul_nn_acc_simd: out += A @ B
+// A: [M, K], B: [K, N], out: [M, N]
+// out[i, :] += A[i, k] * B[k, :] for k in order; threads split the rows of A.
+// Products with at least _PACK_MIN_ROWS rows use the packed kernel (see
+// _matmul_packed).
+//
+// Wraps linalg.matmul_nn_acc_simd. a: a_rows x a_cols values, row-major; b: b_rows x b_cols values, row-major; out: out_rows x out_cols values, row-major.
+@(export, link_name = "wotan_linalg_matmul_nn_acc_simd")
+wotan_linalg_matmul_nn_acc_simd :: proc "c" (
+	a: [^]f64,
+	a_rows: i64,
+	a_cols: i64,
+	b: [^]f64,
+	b_rows: i64,
+	b_cols: i64,
+	out: [^]f64,
+	out_rows: i64,
+	out_cols: i64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	a_a, a_a_ok := _matrix(a, a_rows, a_cols)
+	if !a_a_ok {return _fail(.Invalid_Argument, "wotan_linalg_matmul_nn_acc_simd: a is NULL or its dimensions are negative")}
+	a_b, a_b_ok := _matrix(b, b_rows, b_cols)
+	if !a_b_ok {return _fail(.Invalid_Argument, "wotan_linalg_matmul_nn_acc_simd: b is NULL or its dimensions are negative")}
+	a_out, a_out_ok := _matrix(out, out_rows, out_cols, view = true)
+	if !a_out_ok {return _fail(.Invalid_Argument, "wotan_linalg_matmul_nn_acc_simd: out is NULL or its dimensions are negative")}
+	if a_cols != b_rows || out_rows != a_rows || out_cols != b_cols {return _fail(.Invalid_Argument, "wotan_linalg_matmul_nn_acc_simd: needs a.cols == b.rows and out of a.rows x b.cols")}
+	w_linalg.matmul_nn_acc_simd(a = &a_a, b = &a_b, out = &a_out)
+	return .Ok
+}
+
+// matmul_nt_acc_simd: out += A @ B^T
+// A: [M, K], B: [N, K], out: [M, N]
+// Every output element is a dot product of two contiguous rows, computed
+// exactly as dot_simd does it (see _nt_tile).
+//
+// Wraps linalg.matmul_nt_acc_simd. a: a_rows x a_cols values, row-major; b: b_rows x b_cols values, row-major; out: out_rows x out_cols values, row-major.
+@(export, link_name = "wotan_linalg_matmul_nt_acc_simd")
+wotan_linalg_matmul_nt_acc_simd :: proc "c" (
+	a: [^]f64,
+	a_rows: i64,
+	a_cols: i64,
+	b: [^]f64,
+	b_rows: i64,
+	b_cols: i64,
+	out: [^]f64,
+	out_rows: i64,
+	out_cols: i64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	a_a, a_a_ok := _matrix(a, a_rows, a_cols)
+	if !a_a_ok {return _fail(.Invalid_Argument, "wotan_linalg_matmul_nt_acc_simd: a is NULL or its dimensions are negative")}
+	a_b, a_b_ok := _matrix(b, b_rows, b_cols)
+	if !a_b_ok {return _fail(.Invalid_Argument, "wotan_linalg_matmul_nt_acc_simd: b is NULL or its dimensions are negative")}
+	a_out, a_out_ok := _matrix(out, out_rows, out_cols, view = true)
+	if !a_out_ok {return _fail(.Invalid_Argument, "wotan_linalg_matmul_nt_acc_simd: out is NULL or its dimensions are negative")}
+	if a_cols != b_cols || out_rows != a_rows || out_cols != b_rows {return _fail(.Invalid_Argument, "wotan_linalg_matmul_nt_acc_simd: needs a.cols == b.cols and out of a.rows x b.rows")}
+	w_linalg.matmul_nt_acc_simd(a = &a_a, b = &a_b, out = &a_out)
+	return .Ok
+}
+
+// matmul_tn_acc_simd: out += A^T @ B
+// A: [M, K], B: [M, N], out: [K, N]
+// Sum of rank-1 updates: out[k, :] += A[i, k] * B[i, :] for i in order.
+// Threads split the K output rows. Products with at least _PACK_MIN_ROWS
+// output rows use the packed kernel (see _matmul_packed).
+//
+// Wraps linalg.matmul_tn_acc_simd. a: a_rows x a_cols values, row-major; b: b_rows x b_cols values, row-major; out: out_rows x out_cols values, row-major.
+@(export, link_name = "wotan_linalg_matmul_tn_acc_simd")
+wotan_linalg_matmul_tn_acc_simd :: proc "c" (
+	a: [^]f64,
+	a_rows: i64,
+	a_cols: i64,
+	b: [^]f64,
+	b_rows: i64,
+	b_cols: i64,
+	out: [^]f64,
+	out_rows: i64,
+	out_cols: i64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	a_a, a_a_ok := _matrix(a, a_rows, a_cols)
+	if !a_a_ok {return _fail(.Invalid_Argument, "wotan_linalg_matmul_tn_acc_simd: a is NULL or its dimensions are negative")}
+	a_b, a_b_ok := _matrix(b, b_rows, b_cols)
+	if !a_b_ok {return _fail(.Invalid_Argument, "wotan_linalg_matmul_tn_acc_simd: b is NULL or its dimensions are negative")}
+	a_out, a_out_ok := _matrix(out, out_rows, out_cols, view = true)
+	if !a_out_ok {return _fail(.Invalid_Argument, "wotan_linalg_matmul_tn_acc_simd: out is NULL or its dimensions are negative")}
+	if a_rows != b_rows || out_rows != a_cols || out_cols != b_cols {return _fail(.Invalid_Argument, "wotan_linalg_matmul_tn_acc_simd: needs a.rows == b.rows and out of a.cols x b.cols")}
+	w_linalg.matmul_tn_acc_simd(a = &a_a, b = &a_b, out = &a_out)
+	return .Ok
+}
+
 // Wraps linalg.matvec_dyn_simd. m: m_rows x m_cols values, row-major.
 @(export, link_name = "wotan_linalg_matvec_dyn_simd")
 wotan_linalg_matvec_dyn_simd :: proc "c" (
@@ -1364,6 +1607,55 @@ wotan_linalg_lu_solve_simd :: proc "c" (
 	return .Ok
 }
 
+// Wraps linalg.ger_simd. out_A: out_A_rows x out_A_cols values, row-major.
+@(export, link_name = "wotan_linalg_ger_simd")
+wotan_linalg_ger_simd :: proc "c" (
+	alpha: f64,
+	x: [^]f64,
+	x_len: i64,
+	y: [^]f64,
+	y_len: i64,
+	out_A: [^]f64,
+	out_A_rows: i64,
+	out_A_cols: i64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	a_x, a_x_ok := _slice(x, x_len)
+	if !a_x_ok {return _fail(.Invalid_Argument, "wotan_linalg_ger_simd: x is NULL or its length is negative")}
+	a_y, a_y_ok := _slice(y, y_len)
+	if !a_y_ok {return _fail(.Invalid_Argument, "wotan_linalg_ger_simd: y is NULL or its length is negative")}
+	a_out_A, a_out_A_ok := _matrix(out_A, out_A_rows, out_A_cols, view = true)
+	if !a_out_A_ok {return _fail(.Invalid_Argument, "wotan_linalg_ger_simd: out_A is NULL or its dimensions are negative")}
+	if x_len != out_A_rows || y_len != out_A_cols {return _fail(.Invalid_Argument, "wotan_linalg_ger_simd: needs len(x) rows and len(y) columns in A")}
+	w_linalg.ger_simd(alpha = alpha, x = a_x, y = a_y, A = &a_out_A)
+	return .Ok
+}
+
+// Wraps linalg.rotate_pair_simd.
+@(export, link_name = "wotan_linalg_rotate_pair_simd")
+wotan_linalg_rotate_pair_simd :: proc "c" (
+	c: f64,
+	s: f64,
+	out_col_p: [^]f64,
+	out_col_p_len: i64,
+	out_col_q: [^]f64,
+	out_col_q_len: i64,
+	length: i64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	a_out_col_p, a_out_col_p_ok := _slice(out_col_p, out_col_p_len)
+	if !a_out_col_p_ok {return _fail(.Invalid_Argument, "wotan_linalg_rotate_pair_simd: out_col_p is NULL or its length is negative")}
+	a_out_col_q, a_out_col_q_ok := _slice(out_col_q, out_col_q_len)
+	if !a_out_col_q_ok {return _fail(.Invalid_Argument, "wotan_linalg_rotate_pair_simd: out_col_q is NULL or its length is negative")}
+	if length < 0 || length > out_col_p_len || length > out_col_q_len {return _fail(.Invalid_Argument, "wotan_linalg_rotate_pair_simd: needs 0 <= length <= the lengths of col_p and col_q")}
+	w_linalg.rotate_pair_simd(c = c, s = s, col_p = a_out_col_p, col_q = a_out_col_q, length = int(length))
+	return .Ok
+}
+
 // Wraps linalg.xtx_simd. A: A_rows x A_cols values, row-major.
 @(export, link_name = "wotan_linalg_xtx_simd")
 wotan_linalg_xtx_simd :: proc "c" (
@@ -1455,6 +1747,385 @@ wotan_linalg_sum_simd :: proc "c" (
 	if !a_a_ok {return _fail(.Invalid_Argument, "wotan_linalg_sum_simd: a is NULL or its length is negative")}
 	res_result := w_linalg.sum_simd(a = a_a)
 	out_result^ = res_result
+	return .Ok
+}
+
+// y += alpha * x  (SIMD, f64)
+//
+// Wraps linalg.axpy_simd.
+@(export, link_name = "wotan_linalg_axpy_simd")
+wotan_linalg_axpy_simd :: proc "c" (
+	alpha: f64,
+	x: [^]f64,
+	x_len: i64,
+	out_y: [^]f64,
+	out_y_len: i64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	a_x, a_x_ok := _slice(x, x_len)
+	if !a_x_ok {return _fail(.Invalid_Argument, "wotan_linalg_axpy_simd: x is NULL or its length is negative")}
+	a_out_y, a_out_y_ok := _slice(out_y, out_y_len)
+	if !a_out_y_ok {return _fail(.Invalid_Argument, "wotan_linalg_axpy_simd: out_y is NULL or its length is negative")}
+	if x_len != out_y_len {return _fail(.Invalid_Argument, "wotan_linalg_axpy_simd: x and y need the same length")}
+	w_linalg.axpy_simd(alpha = alpha, x = a_x, y = a_out_y)
+	return .Ok
+}
+
+// out = a - b (element-wise, f64)
+//
+// Wraps linalg.vec_sub_simd.
+@(export, link_name = "wotan_linalg_vec_sub_simd")
+wotan_linalg_vec_sub_simd :: proc "c" (
+	a: [^]f64,
+	a_len: i64,
+	b: [^]f64,
+	b_len: i64,
+	out: [^]f64,
+	out_len: i64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	a_a, a_a_ok := _slice(a, a_len)
+	if !a_a_ok {return _fail(.Invalid_Argument, "wotan_linalg_vec_sub_simd: a is NULL or its length is negative")}
+	a_b, a_b_ok := _slice(b, b_len)
+	if !a_b_ok {return _fail(.Invalid_Argument, "wotan_linalg_vec_sub_simd: b is NULL or its length is negative")}
+	a_out, a_out_ok := _slice(out, out_len)
+	if !a_out_ok {return _fail(.Invalid_Argument, "wotan_linalg_vec_sub_simd: out is NULL or its length is negative")}
+	if a_len != b_len || a_len != out_len {return _fail(.Invalid_Argument, "wotan_linalg_vec_sub_simd: a, b and out need the same length")}
+	w_linalg.vec_sub_simd(a = a_a, b = a_b, out = a_out)
+	return .Ok
+}
+
+// a -= b (element-wise, f64)
+//
+// Wraps linalg.vec_sub_inplace_simd.
+@(export, link_name = "wotan_linalg_vec_sub_inplace_simd")
+wotan_linalg_vec_sub_inplace_simd :: proc "c" (
+	out_a: [^]f64,
+	out_a_len: i64,
+	b: [^]f64,
+	b_len: i64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	a_out_a, a_out_a_ok := _slice(out_a, out_a_len)
+	if !a_out_a_ok {return _fail(.Invalid_Argument, "wotan_linalg_vec_sub_inplace_simd: out_a is NULL or its length is negative")}
+	a_b, a_b_ok := _slice(b, b_len)
+	if !a_b_ok {return _fail(.Invalid_Argument, "wotan_linalg_vec_sub_inplace_simd: b is NULL or its length is negative")}
+	if out_a_len != b_len {return _fail(.Invalid_Argument, "wotan_linalg_vec_sub_inplace_simd: a and b need the same length")}
+	w_linalg.vec_sub_inplace_simd(a = a_out_a, b = a_b)
+	return .Ok
+}
+
+// out = a + b (element-wise, f64)
+//
+// Wraps linalg.vec_add_simd.
+@(export, link_name = "wotan_linalg_vec_add_simd")
+wotan_linalg_vec_add_simd :: proc "c" (
+	a: [^]f64,
+	a_len: i64,
+	b: [^]f64,
+	b_len: i64,
+	out: [^]f64,
+	out_len: i64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	a_a, a_a_ok := _slice(a, a_len)
+	if !a_a_ok {return _fail(.Invalid_Argument, "wotan_linalg_vec_add_simd: a is NULL or its length is negative")}
+	a_b, a_b_ok := _slice(b, b_len)
+	if !a_b_ok {return _fail(.Invalid_Argument, "wotan_linalg_vec_add_simd: b is NULL or its length is negative")}
+	a_out, a_out_ok := _slice(out, out_len)
+	if !a_out_ok {return _fail(.Invalid_Argument, "wotan_linalg_vec_add_simd: out is NULL or its length is negative")}
+	if a_len != b_len || a_len != out_len {return _fail(.Invalid_Argument, "wotan_linalg_vec_add_simd: a, b and out need the same length")}
+	w_linalg.vec_add_simd(a = a_a, b = a_b, out = a_out)
+	return .Ok
+}
+
+// out = a * b (element-wise, f64)
+//
+// Wraps linalg.vec_mul_simd.
+@(export, link_name = "wotan_linalg_vec_mul_simd")
+wotan_linalg_vec_mul_simd :: proc "c" (
+	a: [^]f64,
+	a_len: i64,
+	b: [^]f64,
+	b_len: i64,
+	out: [^]f64,
+	out_len: i64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	a_a, a_a_ok := _slice(a, a_len)
+	if !a_a_ok {return _fail(.Invalid_Argument, "wotan_linalg_vec_mul_simd: a is NULL or its length is negative")}
+	a_b, a_b_ok := _slice(b, b_len)
+	if !a_b_ok {return _fail(.Invalid_Argument, "wotan_linalg_vec_mul_simd: b is NULL or its length is negative")}
+	a_out, a_out_ok := _slice(out, out_len)
+	if !a_out_ok {return _fail(.Invalid_Argument, "wotan_linalg_vec_mul_simd: out is NULL or its length is negative")}
+	if a_len != b_len || a_len != out_len {return _fail(.Invalid_Argument, "wotan_linalg_vec_mul_simd: a, b and out need the same length")}
+	w_linalg.vec_mul_simd(a = a_a, b = a_b, out = a_out)
+	return .Ok
+}
+
+// c += a * b (element-wise, f64)
+//
+// Wraps linalg.vec_fma_inplace_simd.
+@(export, link_name = "wotan_linalg_vec_fma_inplace_simd")
+wotan_linalg_vec_fma_inplace_simd :: proc "c" (
+	a: [^]f64,
+	a_len: i64,
+	b: [^]f64,
+	b_len: i64,
+	out_c: [^]f64,
+	out_c_len: i64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	a_a, a_a_ok := _slice(a, a_len)
+	if !a_a_ok {return _fail(.Invalid_Argument, "wotan_linalg_vec_fma_inplace_simd: a is NULL or its length is negative")}
+	a_b, a_b_ok := _slice(b, b_len)
+	if !a_b_ok {return _fail(.Invalid_Argument, "wotan_linalg_vec_fma_inplace_simd: b is NULL or its length is negative")}
+	a_out_c, a_out_c_ok := _slice(out_c, out_c_len)
+	if !a_out_c_ok {return _fail(.Invalid_Argument, "wotan_linalg_vec_fma_inplace_simd: out_c is NULL or its length is negative")}
+	if a_len != b_len || a_len != out_c_len {return _fail(.Invalid_Argument, "wotan_linalg_vec_fma_inplace_simd: a, b and c need the same length")}
+	w_linalg.vec_fma_inplace_simd(a = a_a, b = a_b, c = a_out_c)
+	return .Ok
+}
+
+// out = max(0, a)
+//
+// Wraps linalg.vec_relu_simd.
+@(export, link_name = "wotan_linalg_vec_relu_simd")
+wotan_linalg_vec_relu_simd :: proc "c" (
+	a: [^]f64,
+	a_len: i64,
+	out: [^]f64,
+	out_len: i64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	a_a, a_a_ok := _slice(a, a_len)
+	if !a_a_ok {return _fail(.Invalid_Argument, "wotan_linalg_vec_relu_simd: a is NULL or its length is negative")}
+	a_out, a_out_ok := _slice(out, out_len)
+	if !a_out_ok {return _fail(.Invalid_Argument, "wotan_linalg_vec_relu_simd: out is NULL or its length is negative")}
+	if a_len != out_len {return _fail(.Invalid_Argument, "wotan_linalg_vec_relu_simd: a and out need the same length")}
+	w_linalg.vec_relu_simd(a = a_a, out = a_out)
+	return .Ok
+}
+
+// grad_in += grad_out * (a_in > 0)
+//
+// Wraps linalg.vec_relu_backward_simd.
+@(export, link_name = "wotan_linalg_vec_relu_backward_simd")
+wotan_linalg_vec_relu_backward_simd :: proc "c" (
+	grad_out: [^]f64,
+	grad_out_len: i64,
+	a_in: [^]f64,
+	a_in_len: i64,
+	out_grad_in: [^]f64,
+	out_grad_in_len: i64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	a_grad_out, a_grad_out_ok := _slice(grad_out, grad_out_len)
+	if !a_grad_out_ok {return _fail(.Invalid_Argument, "wotan_linalg_vec_relu_backward_simd: grad_out is NULL or its length is negative")}
+	a_a_in, a_a_in_ok := _slice(a_in, a_in_len)
+	if !a_a_in_ok {return _fail(.Invalid_Argument, "wotan_linalg_vec_relu_backward_simd: a_in is NULL or its length is negative")}
+	a_out_grad_in, a_out_grad_in_ok := _slice(out_grad_in, out_grad_in_len)
+	if !a_out_grad_in_ok {return _fail(.Invalid_Argument, "wotan_linalg_vec_relu_backward_simd: out_grad_in is NULL or its length is negative")}
+	if grad_out_len != a_in_len || grad_out_len != out_grad_in_len {return _fail(.Invalid_Argument, "wotan_linalg_vec_relu_backward_simd: grad_out, a_in and grad_in need the same length")}
+	w_linalg.vec_relu_backward_simd(grad_out = a_grad_out, a_in = a_a_in, grad_in = a_out_grad_in)
+	return .Ok
+}
+
+// out = -a (element-wise, f64)
+//
+// Wraps linalg.vec_neg_simd.
+@(export, link_name = "wotan_linalg_vec_neg_simd")
+wotan_linalg_vec_neg_simd :: proc "c" (
+	a: [^]f64,
+	a_len: i64,
+	out: [^]f64,
+	out_len: i64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	a_a, a_a_ok := _slice(a, a_len)
+	if !a_a_ok {return _fail(.Invalid_Argument, "wotan_linalg_vec_neg_simd: a is NULL or its length is negative")}
+	a_out, a_out_ok := _slice(out, out_len)
+	if !a_out_ok {return _fail(.Invalid_Argument, "wotan_linalg_vec_neg_simd: out is NULL or its length is negative")}
+	if a_len != out_len {return _fail(.Invalid_Argument, "wotan_linalg_vec_neg_simd: a and out need the same length")}
+	w_linalg.vec_neg_simd(a = a_a, out = a_out)
+	return .Ok
+}
+
+// out = a * scalar (element-wise, f64)
+//
+// Wraps linalg.vec_scale_simd.
+@(export, link_name = "wotan_linalg_vec_scale_simd")
+wotan_linalg_vec_scale_simd :: proc "c" (
+	a: [^]f64,
+	a_len: i64,
+	scalar: f64,
+	out: [^]f64,
+	out_len: i64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	a_a, a_a_ok := _slice(a, a_len)
+	if !a_a_ok {return _fail(.Invalid_Argument, "wotan_linalg_vec_scale_simd: a is NULL or its length is negative")}
+	a_out, a_out_ok := _slice(out, out_len)
+	if !a_out_ok {return _fail(.Invalid_Argument, "wotan_linalg_vec_scale_simd: out is NULL or its length is negative")}
+	if a_len != out_len {return _fail(.Invalid_Argument, "wotan_linalg_vec_scale_simd: a and out need the same length")}
+	w_linalg.vec_scale_simd(a = a_a, scalar = scalar, out = a_out)
+	return .Ok
+}
+
+// out = 1 / (1 + exp(-a)) (element-wise, f64)
+//
+// Wraps linalg.vec_sigmoid_simd.
+@(export, link_name = "wotan_linalg_vec_sigmoid_simd")
+wotan_linalg_vec_sigmoid_simd :: proc "c" (
+	a: [^]f64,
+	a_len: i64,
+	out: [^]f64,
+	out_len: i64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	a_a, a_a_ok := _slice(a, a_len)
+	if !a_a_ok {return _fail(.Invalid_Argument, "wotan_linalg_vec_sigmoid_simd: a is NULL or its length is negative")}
+	a_out, a_out_ok := _slice(out, out_len)
+	if !a_out_ok {return _fail(.Invalid_Argument, "wotan_linalg_vec_sigmoid_simd: out is NULL or its length is negative")}
+	if a_len != out_len {return _fail(.Invalid_Argument, "wotan_linalg_vec_sigmoid_simd: a and out need the same length")}
+	w_linalg.vec_sigmoid_simd(a = a_a, out = a_out)
+	return .Ok
+}
+
+// out = tanh(a) (element-wise, f64)
+//
+// Wraps linalg.vec_tanh_simd.
+@(export, link_name = "wotan_linalg_vec_tanh_simd")
+wotan_linalg_vec_tanh_simd :: proc "c" (
+	a: [^]f64,
+	a_len: i64,
+	out: [^]f64,
+	out_len: i64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	a_a, a_a_ok := _slice(a, a_len)
+	if !a_a_ok {return _fail(.Invalid_Argument, "wotan_linalg_vec_tanh_simd: a is NULL or its length is negative")}
+	a_out, a_out_ok := _slice(out, out_len)
+	if !a_out_ok {return _fail(.Invalid_Argument, "wotan_linalg_vec_tanh_simd: out is NULL or its length is negative")}
+	if a_len != out_len {return _fail(.Invalid_Argument, "wotan_linalg_vec_tanh_simd: a and out need the same length")}
+	w_linalg.vec_tanh_simd(a = a_a, out = a_out)
+	return .Ok
+}
+
+// out = max(alpha*a, a) (element-wise, f64)
+//
+// Wraps linalg.vec_leaky_relu_simd.
+@(export, link_name = "wotan_linalg_vec_leaky_relu_simd")
+wotan_linalg_vec_leaky_relu_simd :: proc "c" (
+	a: [^]f64,
+	a_len: i64,
+	alpha: f64,
+	out: [^]f64,
+	out_len: i64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	a_a, a_a_ok := _slice(a, a_len)
+	if !a_a_ok {return _fail(.Invalid_Argument, "wotan_linalg_vec_leaky_relu_simd: a is NULL or its length is negative")}
+	a_out, a_out_ok := _slice(out, out_len)
+	if !a_out_ok {return _fail(.Invalid_Argument, "wotan_linalg_vec_leaky_relu_simd: out is NULL or its length is negative")}
+	if a_len != out_len {return _fail(.Invalid_Argument, "wotan_linalg_vec_leaky_relu_simd: a and out need the same length")}
+	w_linalg.vec_leaky_relu_simd(a = a_a, alpha = alpha, out = a_out)
+	return .Ok
+}
+
+// out += grad * sigmoid(a) * (1 - sigmoid(a))
+//
+// Wraps linalg.vec_sigmoid_backward_simd.
+@(export, link_name = "wotan_linalg_vec_sigmoid_backward_simd")
+wotan_linalg_vec_sigmoid_backward_simd :: proc "c" (
+	grad: [^]f64,
+	grad_len: i64,
+	a: [^]f64,
+	a_len: i64,
+	out: [^]f64,
+	out_len: i64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	a_grad, a_grad_ok := _slice(grad, grad_len)
+	if !a_grad_ok {return _fail(.Invalid_Argument, "wotan_linalg_vec_sigmoid_backward_simd: grad is NULL or its length is negative")}
+	a_a, a_a_ok := _slice(a, a_len)
+	if !a_a_ok {return _fail(.Invalid_Argument, "wotan_linalg_vec_sigmoid_backward_simd: a is NULL or its length is negative")}
+	a_out, a_out_ok := _slice(out, out_len)
+	if !a_out_ok {return _fail(.Invalid_Argument, "wotan_linalg_vec_sigmoid_backward_simd: out is NULL or its length is negative")}
+	if grad_len != a_len || grad_len != out_len {return _fail(.Invalid_Argument, "wotan_linalg_vec_sigmoid_backward_simd: grad, a and out need the same length")}
+	w_linalg.vec_sigmoid_backward_simd(grad = a_grad, a = a_a, out = a_out)
+	return .Ok
+}
+
+// out += grad * (1 - tanh(a)^2)
+//
+// Wraps linalg.vec_tanh_backward_simd.
+@(export, link_name = "wotan_linalg_vec_tanh_backward_simd")
+wotan_linalg_vec_tanh_backward_simd :: proc "c" (
+	grad: [^]f64,
+	grad_len: i64,
+	a: [^]f64,
+	a_len: i64,
+	out: [^]f64,
+	out_len: i64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	a_grad, a_grad_ok := _slice(grad, grad_len)
+	if !a_grad_ok {return _fail(.Invalid_Argument, "wotan_linalg_vec_tanh_backward_simd: grad is NULL or its length is negative")}
+	a_a, a_a_ok := _slice(a, a_len)
+	if !a_a_ok {return _fail(.Invalid_Argument, "wotan_linalg_vec_tanh_backward_simd: a is NULL or its length is negative")}
+	a_out, a_out_ok := _slice(out, out_len)
+	if !a_out_ok {return _fail(.Invalid_Argument, "wotan_linalg_vec_tanh_backward_simd: out is NULL or its length is negative")}
+	if grad_len != a_len || grad_len != out_len {return _fail(.Invalid_Argument, "wotan_linalg_vec_tanh_backward_simd: grad, a and out need the same length")}
+	w_linalg.vec_tanh_backward_simd(grad = a_grad, a = a_a, out = a_out)
+	return .Ok
+}
+
+// out[i] += scalar for all i (f64)
+//
+// Wraps linalg.vec_broadcast_add_simd.
+@(export, link_name = "wotan_linalg_vec_broadcast_add_simd")
+wotan_linalg_vec_broadcast_add_simd :: proc "c" (
+	scalar: f64,
+	out: [^]f64,
+	out_len: i64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	a_out, a_out_ok := _slice(out, out_len)
+	if !a_out_ok {return _fail(.Invalid_Argument, "wotan_linalg_vec_broadcast_add_simd: out is NULL or its length is negative")}
+	w_linalg.vec_broadcast_add_simd(scalar = scalar, out = a_out)
 	return .Ok
 }
 

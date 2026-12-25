@@ -291,6 +291,48 @@ wotan_array_i64_free :: proc "c" (h: ^Array_I64) {
 	free(h)
 }
 
+// Arrays of values a function returned, one per row (a signal per asset):
+// read them with wotan_array_array_f64_count and wotan_array_array_f64_row,
+// free them with wotan_array_array_f64_free. Rows may differ in length.
+Array_Array_F64 :: struct {
+	rows: [][]f64,
+}
+
+// The number of rows (0 for NULL).
+@(export, link_name = "wotan_array_array_f64_count")
+wotan_array_array_f64_count :: proc "c" (h: ^Array_Array_F64) -> i64 {
+	return 0 if h == nil else i64(len(h.rows))
+}
+
+// Row i and its length; borrowed until the arrays are freed. NULL (and a
+// length of 0) for NULL or an index out of range.
+@(export, link_name = "wotan_array_array_f64_row")
+wotan_array_array_f64_row :: proc "c" (h: ^Array_Array_F64, i: i64, out_len: ^i64) -> [^]f64 {
+	if out_len != nil {out_len^ = 0}
+	if h == nil || i < 0 || i >= i64(len(h.rows)) {return nil}
+	if out_len != nil {out_len^ = i64(len(h.rows[i]))}
+	return raw_data(h.rows[i])
+}
+
+// Frees the rows and the handle (NULL is ignored).
+@(export, link_name = "wotan_array_array_f64_free")
+wotan_array_array_f64_free :: proc "c" (h: ^Array_Array_F64) {
+	if h == nil {return}
+	context = runtime.default_context()
+	for r in h.rows {delete(r)}
+	delete(h.rows)
+	free(h)
+}
+
+// a []bool result as 0 and 1, the []bool freed
+@(private)
+_bools_out :: proc(v: []bool) -> []i64 {
+	out := make([]i64, len(v))
+	for x, i in v {out[i] = 1 if x else 0}
+	delete(v)
+	return out
+}
+
 // A list of texts a function returned (the sheet names of a workbook): read
 // it with wotan_string_list_count and wotan_string_list_get, free it with
 // wotan_string_list_free.

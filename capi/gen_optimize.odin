@@ -781,6 +781,26 @@ _optimize_objectivefunc_tramp :: proc(x: []f64, user_data: rawptr) -> f64 {
 	return ctx.fn(raw_data(x), i64(len(x)), ctx.user_data)
 }
 
+// f at x with its gradient written to grad; ok = false where f is not
+// defined
+//
+// The C form of optimize.Gradient_Func. It may be called from several threads at once when the procedure runs in parallel.
+Optimize_Gradient_Func :: #type proc "c" (x: [^]f64, x_len: i64, grad: [^]f64, grad_len: i64, out_ok: ^i32, user_data: rawptr) -> f64
+
+@(private)
+_Optimize_Gradient_Func_Ctx :: struct {
+	fn:        Optimize_Gradient_Func,
+	user_data: rawptr,
+}
+
+@(private)
+_optimize_gradient_func_tramp :: proc(x: []f64, grad: []f64, user_data: rawptr) -> (f64, bool) {
+	ctx := (^_Optimize_Gradient_Func_Ctx)(user_data)
+	ok: i32 = 1
+	f := ctx.fn(raw_data(x), i64(len(x)), raw_data(grad), i64(len(grad)), &ok, ctx.user_data)
+	return f, ok != 0
+}
+
 // Objective and gradient at x: writes the gradient to grad, returns the objective
 //
 // The C form of optimize.ValueGradFunc. It may be called from several threads at once when the procedure runs in parallel.
@@ -897,6 +917,44 @@ wotan_optimize_optimizer_adam_init_mat :: proc "c" (
 	out_result^ = nil
 	res_result := w_optimize.optimizer_adam_init_mat(rows = int(rows), cols = int(cols), lr = lr, beta1 = beta1, beta2 = beta2, epsilon = epsilon, weight_decay = weight_decay)
 	out_result^ = new_clone(Optimize_OptimizerAdam{res_result})
+	return .Ok
+}
+
+// One Adam step on a block of parameters with its moment buffers (t ≥ 1), as
+// torch.optim.Adam / AdamW. Weight decay is decoupled (AdamW, Loshchilov &
+// Hutter): w ← (1 − lr·λ) w before the update. Shared with nn.Adam.
+//
+// Wraps optimize.adam_update.
+@(export, link_name = "wotan_optimize_adam_update")
+wotan_optimize_adam_update :: proc "c" (
+	out_w: [^]f64,
+	out_w_len: i64,
+	g: [^]f64,
+	g_len: i64,
+	out_m: [^]f64,
+	out_m_len: i64,
+	out_v: [^]f64,
+	out_v_len: i64,
+	lr: f64,
+	beta1: f64,
+	beta2: f64,
+	epsilon: f64,
+	weight_decay: f64,
+	t: i64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	a_out_w, a_out_w_ok := _slice(out_w, out_w_len)
+	if !a_out_w_ok {return _fail(.Invalid_Argument, "wotan_optimize_adam_update: out_w is NULL or its length is negative")}
+	a_g, a_g_ok := _slice(g, g_len)
+	if !a_g_ok {return _fail(.Invalid_Argument, "wotan_optimize_adam_update: g is NULL or its length is negative")}
+	a_out_m, a_out_m_ok := _slice(out_m, out_m_len)
+	if !a_out_m_ok {return _fail(.Invalid_Argument, "wotan_optimize_adam_update: out_m is NULL or its length is negative")}
+	a_out_v, a_out_v_ok := _slice(out_v, out_v_len)
+	if !a_out_v_ok {return _fail(.Invalid_Argument, "wotan_optimize_adam_update: out_v is NULL or its length is negative")}
+	if g_len < out_w_len || out_m_len < out_w_len || out_v_len < out_w_len {return _fail(.Invalid_Argument, "wotan_optimize_adam_update: g, m and v need at least len(w) values")}
+	w_optimize.adam_update(w = a_out_w, g = a_g, m = a_out_m, v = a_out_v, lr = lr, beta1 = beta1, beta2 = beta2, epsilon = epsilon, weight_decay = weight_decay, t = int(t))
 	return .Ok
 }
 
@@ -1017,6 +1075,45 @@ wotan_optimize_calibrate :: proc "c" (
 	if a_config_msg != "" {return _fail_in(.Invalid_Argument, "wotan_optimize_calibrate", a_config_msg)}
 	res_result := w_optimize.calibrate(params = a_params, objective = _optimize_objectivefunc_tramp, user_data = &a_objective, config = a_config)
 	out_result^ = new_clone(Optimize_Calibration_Result{res_result})
+	return .Ok
+}
+
+// The Hessian of f at x (n x n, row-major, written to hess) from central
+// differences of its gradient: column j is (g(x + h_j e_j) - g(x - h_j e_j))
+// / (2 h_j), with the step h_j = steps[j]. With richardson = true the
+// differences at h_j and h_j / 2 are combined as (4 D(h/2) - D(h)) / 3,
+// which cancels the h² error term, so the error falls as h⁴. The result is
+// symmetrised. ok = false when f is
+// undefined or not finite at a point used; hess is then incomplete.
+// Choose each step near the scale on which f's curvature changes: 1e-4 to
+// 1e-3 times the parameter's typical size with Richardson, 1e-5 without.
+//
+// Wraps optimize.hessian_from_gradient. Defaults in Odin: richardson = 1.
+@(export, link_name = "wotan_optimize_hessian_from_gradient")
+wotan_optimize_hessian_from_gradient :: proc "c" (
+	g: Optimize_Gradient_Func,
+	x: [^]f64,
+	x_len: i64,
+	steps: [^]f64,
+	steps_len: i64,
+	out_hess: [^]f64,
+	out_hess_len: i64,
+	user_data: rawptr,
+	richardson: i32,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if g == nil {return _fail(.Invalid_Argument, "wotan_optimize_hessian_from_gradient: g is NULL")}
+	a_g := _Optimize_Gradient_Func_Ctx{g, user_data}
+	a_x, a_x_ok := _slice(x, x_len)
+	if !a_x_ok {return _fail(.Invalid_Argument, "wotan_optimize_hessian_from_gradient: x is NULL or its length is negative")}
+	a_steps, a_steps_ok := _slice(steps, steps_len)
+	if !a_steps_ok {return _fail(.Invalid_Argument, "wotan_optimize_hessian_from_gradient: steps is NULL or its length is negative")}
+	a_out_hess, a_out_hess_ok := _slice(out_hess, out_hess_len)
+	if !a_out_hess_ok {return _fail(.Invalid_Argument, "wotan_optimize_hessian_from_gradient: out_hess is NULL or its length is negative")}
+	res_ok := w_optimize.hessian_from_gradient(g = _optimize_gradient_func_tramp, x = a_x, steps = a_steps, hess = a_out_hess, user_data = &a_g, richardson = richardson != 0)
+	if !res_ok {return _fail(.Failed, "wotan_optimize_hessian_from_gradient: the input is not valid for optimize.hessian_from_gradient")}
 	return .Ok
 }
 
@@ -1351,6 +1448,39 @@ wotan_optimize_optimizer_rmsprop_init_mat :: proc "c" (
 	return .Ok
 }
 
+// One RMSprop step on a block of parameters with its square average, as
+// torch.optim.RMSprop (no momentum, not centered): weight decay is an L2 term
+// of the gradient (as torch, not decoupled), d = g + λw;
+// v ← αv + (1 − α)d², w ← w − lr·d / (√v + ε).
+//
+// Wraps optimize.rmsprop_update.
+@(export, link_name = "wotan_optimize_rmsprop_update")
+wotan_optimize_rmsprop_update :: proc "c" (
+	out_w: [^]f64,
+	out_w_len: i64,
+	g: [^]f64,
+	g_len: i64,
+	out_v: [^]f64,
+	out_v_len: i64,
+	lr: f64,
+	alpha: f64,
+	epsilon: f64,
+	weight_decay: f64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	a_out_w, a_out_w_ok := _slice(out_w, out_w_len)
+	if !a_out_w_ok {return _fail(.Invalid_Argument, "wotan_optimize_rmsprop_update: out_w is NULL or its length is negative")}
+	a_g, a_g_ok := _slice(g, g_len)
+	if !a_g_ok {return _fail(.Invalid_Argument, "wotan_optimize_rmsprop_update: g is NULL or its length is negative")}
+	a_out_v, a_out_v_ok := _slice(out_v, out_v_len)
+	if !a_out_v_ok {return _fail(.Invalid_Argument, "wotan_optimize_rmsprop_update: out_v is NULL or its length is negative")}
+	if g_len < out_w_len || out_v_len < out_w_len {return _fail(.Invalid_Argument, "wotan_optimize_rmsprop_update: g and v need at least len(w) values")}
+	w_optimize.rmsprop_update(w = a_out_w, g = a_g, v = a_out_v, lr = lr, alpha = alpha, epsilon = epsilon, weight_decay = weight_decay)
+	return .Ok
+}
+
 // ============================================================================
 // Slice API
 // ============================================================================
@@ -1672,6 +1802,38 @@ wotan_optimize_optimizer_sgd_init_mat :: proc "c" (
 	out_result^ = nil
 	res_result := w_optimize.optimizer_sgd_init_mat(rows = int(rows), cols = int(cols), lr = lr, momentum = momentum, weight_decay = weight_decay)
 	out_result^ = new_clone(Optimize_OptimizerSGD{res_result})
+	return .Ok
+}
+
+// One SGD step on a block of parameters, as torch.optim.SGD (dampening 0):
+// d = g + λw; with momentum μ > 0, v ← μv + d and d = v (Nesterov: d + μv);
+// w ← w − lr·d. `velocity` may be nil when μ = 0. Shared with nn.SGD.
+//
+// Wraps optimize.sgd_update. Defaults in Odin: nesterov = 0.
+@(export, link_name = "wotan_optimize_sgd_update")
+wotan_optimize_sgd_update :: proc "c" (
+	out_w: [^]f64,
+	out_w_len: i64,
+	g: [^]f64,
+	g_len: i64,
+	out_velocity: [^]f64,
+	out_velocity_len: i64,
+	lr: f64,
+	momentum: f64,
+	weight_decay: f64,
+	nesterov: i32,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	a_out_w, a_out_w_ok := _slice(out_w, out_w_len)
+	if !a_out_w_ok {return _fail(.Invalid_Argument, "wotan_optimize_sgd_update: out_w is NULL or its length is negative")}
+	a_g, a_g_ok := _slice(g, g_len)
+	if !a_g_ok {return _fail(.Invalid_Argument, "wotan_optimize_sgd_update: g is NULL or its length is negative")}
+	a_out_velocity, a_out_velocity_ok := _slice(out_velocity, out_velocity_len)
+	if !a_out_velocity_ok {return _fail(.Invalid_Argument, "wotan_optimize_sgd_update: out_velocity is NULL or its length is negative")}
+	if g_len < out_w_len || out_velocity_len < out_w_len {return _fail(.Invalid_Argument, "wotan_optimize_sgd_update: g and velocity need at least len(w) values")}
+	w_optimize.sgd_update(w = a_out_w, g = a_g, velocity = a_out_velocity, lr = lr, momentum = momentum, weight_decay = weight_decay, nesterov = nesterov != 0)
 	return .Ok
 }
 
