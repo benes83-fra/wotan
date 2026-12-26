@@ -34436,6 +34436,381 @@ WOTAN_API wotan_status wotan_tensor_cross_entropy_loss(
 /* The negative Sharpe ratio (mean - risk_free_rate) / std of the returns */
 WOTAN_API wotan_status wotan_tensor_sharpe_loss(wotan_tensor *returns, double risk_free_rate, wotan_tensor **out);
 
+/*
+ * How wotan_tensor_pad_time fills the new steps (torch's pad modes): zeros,
+ * the mirror image without the edge step, or copies of the edge step
+ */
+typedef int32_t wotan_tensor_time_pad;
+enum {
+    WOTAN_TENSOR_TIME_PAD_ZERO = 0,
+    WOTAN_TENSOR_TIME_PAD_REFLECT = 1,
+    WOTAN_TENSOR_TIME_PAD_REPLICATE = 2,
+};
+
+/* How wotan_tensor_ctc_loss reduces the losses of a batch (torch's reduction) */
+typedef int32_t wotan_tensor_loss_reduction;
+enum {
+    WOTAN_TENSOR_LOSS_REDUCTION_MEAN = 0,
+    WOTAN_TENSOR_LOSS_REDUCTION_SUM = 1,
+    WOTAN_TENSOR_LOSS_REDUCTION_NONE = 2,
+};
+
+/*
+ * Max pooling of [n, c, h, w] with a kh x kw kernel: [n, c, (h - kh) / stride
+ * + 1, (w - kw) / stride + 1]
+ */
+WOTAN_API wotan_status wotan_tensor_max_pool2d(
+    wotan_tensor *input,
+    int64_t kh,
+    int64_t kw,
+    int64_t stride,
+    wotan_tensor **out);
+
+/* Average pooling of [n, c, h, w], as wotan_tensor_max_pool2d */
+WOTAN_API wotan_status wotan_tensor_avg_pool2d(
+    wotan_tensor *input,
+    int64_t kh,
+    int64_t kw,
+    int64_t stride,
+    wotan_tensor **out);
+
+/*
+ * 2-D convolution of input [n, c_in, h, w] with weight [c_out, c_in, kh, kw]
+ * and bias [1, c_out] (or NULL): strides at least 1, paddings not negative;
+ * [n, c_out, (h + 2 pad_h - kh) / stride_h + 1, (w + 2 pad_w - kw) / stride_w + 1]
+ */
+WOTAN_API wotan_status wotan_tensor_conv2d(
+    wotan_tensor *input,
+    wotan_tensor *weight,
+    wotan_tensor *bias,
+    int64_t stride_h,
+    int64_t stride_w,
+    int64_t pad_h,
+    int64_t pad_w,
+    wotan_tensor **out);
+
+/*
+ * 1-D convolution of a channels-last sequence x [batch, t, c_in] with weight
+ * [c_out, c_in / groups, k] (torch's layout) and bias [1, c_out] (or NULL);
+ * [batch, t_out, c_out] with t_out = (t + pad_left + pad_right - dilation (k -
+ * 1) - 1) / stride + 1, as torch's conv1d
+ */
+WOTAN_API wotan_status wotan_tensor_conv1d(
+    wotan_tensor *x,
+    wotan_tensor *weight,
+    wotan_tensor *bias,
+    int64_t dilation,
+    int64_t pad_left,
+    int64_t pad_right,
+    int64_t stride,
+    int64_t groups,
+    wotan_tensor **out);
+
+/*
+ * Batch normalisation of [n, c, h, w] per channel with weight, bias,
+ * running_mean and running_var of c values each. training non-zero uses the
+ * batch statistics and updates the running ones in place (momentum, torch's
+ * unbiased running variance); otherwise the running statistics are used.
+ */
+WOTAN_API wotan_status wotan_tensor_batch_norm_2d(
+    wotan_tensor *input,
+    wotan_tensor *weight,
+    wotan_tensor *bias,
+    wotan_tensor *running_mean,
+    wotan_tensor *running_var,
+    int32_t training,
+    double momentum,
+    double eps,
+    wotan_tensor **out);
+
+/*
+ * Layer normalisation of every row of d values, with gamma and beta [1, d]:
+ * input has d columns, or is one row of a multiple of d values.
+ */
+WOTAN_API wotan_status wotan_tensor_layer_norm(
+    wotan_tensor *input,
+    wotan_tensor *gamma,
+    wotan_tensor *beta,
+    double eps,
+    wotan_tensor **out);
+
+/*
+ * RMS normalisation of every d values with gamma [1, d] (the number of values
+ * of input a multiple of d)
+ */
+WOTAN_API wotan_status wotan_tensor_rms_norm(
+    wotan_tensor *input,
+    wotan_tensor *gamma,
+    double eps,
+    wotan_tensor **out);
+
+/*
+ * The rows of weight [vocab, dim] picked by the indices in input [batch, seq]
+ * (values 0 ..< vocab): [1, batch * seq * dim], logical [batch, seq, dim]
+ */
+WOTAN_API wotan_status wotan_tensor_embedding(wotan_tensor *input, wotan_tensor *weight, wotan_tensor **out);
+
+/*
+ * An Elman RNN over x [batch, seq, in]: h_t = tanh(x_t w_ih + h_{t-1} w_hh +
+ * bias) with w_ih [in, H], w_hh [H, H], bias H values and h_0 [batch, H]; the
+ * states [batch, seq, H]
+ */
+WOTAN_API wotan_status wotan_tensor_rnn(
+    wotan_tensor *x,
+    wotan_tensor *h_0,
+    wotan_tensor *w_ih,
+    wotan_tensor *w_hh,
+    wotan_tensor *bias,
+    wotan_tensor **out);
+
+/*
+ * A GRU over x [batch, seq, in] with w_ih [in, 3H], w_hh [H, 3H] (gates r, z,
+ * n), bias 3H values, bias_hn H values (torch's b_hn inside r ⊙ (...); NULL:
+ * none) and h_0 [batch, H]; the states [batch, seq, H]
+ */
+WOTAN_API wotan_status wotan_tensor_gru(
+    wotan_tensor *x,
+    wotan_tensor *h_0,
+    wotan_tensor *w_ih,
+    wotan_tensor *w_hh,
+    wotan_tensor *bias,
+    wotan_tensor *bias_hn,
+    wotan_tensor **out);
+
+/*
+ * An LSTM over x [batch, seq, in] with w_ih [in, 4H], w_hh [H, 4H] (gates i,
+ * f, g, o), bias 4H values, h_0 and c_0 [batch, H]; the hidden states [batch,
+ * seq, H]
+ */
+WOTAN_API wotan_status wotan_tensor_lstm(
+    wotan_tensor *x,
+    wotan_tensor *h_0,
+    wotan_tensor *c_0,
+    wotan_tensor *w_ih,
+    wotan_tensor *w_hh,
+    wotan_tensor *bias,
+    wotan_tensor **out);
+
+/*
+ * A selective state-space scan (Mamba): x and delta [batch, seq, d_model], a
+ * [d_model, d_state], b and c [batch, seq, d_state], h_0 batch·d_model·d_state
+ * values, d d_model values; y [batch, seq, d_model]
+ */
+WOTAN_API wotan_status wotan_tensor_ssm(
+    wotan_tensor *x,
+    wotan_tensor *h_0,
+    wotan_tensor *a,
+    wotan_tensor *b,
+    wotan_tensor *c,
+    wotan_tensor *delta,
+    wotan_tensor *d,
+    wotan_tensor **out);
+
+/*
+ * softmax(q kᵀ / √d_k) v for q [batch, seq_q, d_k], k [batch, seq_k, d_k] and
+ * v [batch, seq_k, d_v]: [batch, seq_q, d_v]
+ */
+WOTAN_API wotan_status wotan_tensor_scaled_dot_product_attention(wotan_tensor *q, wotan_tensor *k, wotan_tensor *v, wotan_tensor **out);
+
+/*
+ * Attention with an additive mask added to the scaled scores: seq_q·seq_k
+ * values for every sequence, or batch·seq_q·seq_k (-1e9 hides a key)
+ */
+WOTAN_API wotan_status wotan_tensor_masked_scaled_dot_product_attention(
+    wotan_tensor *q,
+    wotan_tensor *k,
+    wotan_tensor *v,
+    const double *mask,
+    int64_t mask_len,
+    wotan_tensor **out);
+
+/*
+ * Attention computed in tiles with an online softmax (the same values, less
+ * memory); causal non-zero hides the keys after each query.
+ */
+WOTAN_API wotan_status wotan_tensor_flash_attention(
+    wotan_tensor *q,
+    wotan_tensor *k,
+    wotan_tensor *v,
+    int32_t causal,
+    wotan_tensor **out);
+
+/*
+ * The attention step of multi-head attention on projected q [batch, seq_q,
+ * heads·head_dim] and k, v [batch, seq_k, heads·head_dim]; head h is columns
+ * h·head_dim ..< (h + 1)·head_dim. Optional (NULL, 0 for none): an additive
+ * mask of seq_q·seq_k or batch·heads·seq_q·seq_k values, or key_padding of
+ * batch·seq_k values (1 attend, 0 hidden), not both. flash uses tiled
+ * attention (no mask); causal needs flash or key_padding.
+ */
+WOTAN_API wotan_status wotan_tensor_multi_head_attention(
+    wotan_tensor *q,
+    wotan_tensor *k,
+    wotan_tensor *v,
+    int64_t batch,
+    int64_t seq_q,
+    int64_t seq_k,
+    int64_t num_heads,
+    int64_t head_dim,
+    const double *mask,
+    int64_t mask_len,
+    int32_t flash,
+    int32_t causal,
+    const double *key_padding,
+    int64_t key_padding_len,
+    wotan_tensor **out);
+
+/*
+ * [batch, seq, heads·head_dim] to [batch·heads, seq, head_dim] (each head a
+ * sequence of its own)
+ */
+WOTAN_API wotan_status wotan_tensor_permute_mha(
+    wotan_tensor *x,
+    int64_t batch,
+    int64_t seq_len,
+    int64_t num_heads,
+    int64_t head_dim,
+    wotan_tensor **out);
+
+/*
+ * The inverse of wotan_tensor_permute_mha: [batch·heads, seq, head_dim] to
+ * [batch, seq, heads·head_dim]
+ */
+WOTAN_API wotan_status wotan_tensor_permute_mha_inverse(
+    wotan_tensor *x,
+    int64_t batch,
+    int64_t seq_len,
+    int64_t num_heads,
+    int64_t head_dim,
+    wotan_tensor **out);
+
+/*
+ * The feature maps of a convolution over a limit order book, [batch, c_out,
+ * t_out, l_out], as a sequence [batch, t_out, c_out·l_out] (DeepLOB)
+ */
+WOTAN_API wotan_status wotan_tensor_permute_lob(
+    wotan_tensor *x,
+    int64_t batch,
+    int64_t c_out,
+    int64_t t_out,
+    int64_t l_out,
+    wotan_tensor **out);
+
+/*
+ * The values as a true rows x cols matrix (sequence tensors are stored as one
+ * row); gradients flow back to x
+ */
+WOTAN_API wotan_status wotan_tensor_as_matrix(wotan_tensor *x, int64_t rows, int64_t cols, wotan_tensor **out);
+
+/* Z-scores along the time axis (dim 2) of [batch, channels, time, levels] */
+WOTAN_API wotan_status wotan_tensor_normalize_time(wotan_tensor *input, double eps, wotan_tensor **out);
+
+/*
+ * The time steps of x picked by indices: out[b, t] = x[b, indices[t]], or
+ * x[b, indices[b·t_out + t]] when per_sequence is non-zero; -1 gives a zero
+ * step. Indices may repeat.
+ */
+WOTAN_API wotan_status wotan_tensor_index_select_time(
+    wotan_tensor *x,
+    const int64_t *indices,
+    int64_t indices_len,
+    int32_t per_sequence,
+    wotan_tensor **out);
+
+/* The time steps start ..< start + length of x: [batch, length, c] */
+WOTAN_API wotan_status wotan_tensor_slice_time(wotan_tensor *x, int64_t start, int64_t length, wotan_tensor **out);
+
+/*
+ * x with left steps before and right after: [batch, left + t + right, c];
+ * reflect needs left and right below t.
+ */
+WOTAN_API wotan_status wotan_tensor_pad_time(
+    wotan_tensor *x,
+    int64_t left,
+    int64_t right,
+    wotan_tensor_time_pad mode,
+    wotan_tensor **out);
+
+/*
+ * Every step of x [batch, t, c] repeated by its duration (t values per
+ * sequence, not negative), padded with zero steps to the longest sequence or
+ * cut / padded to max_len (-1: the longest); out_lengths receives each
+ * sequence's length (an array handle).
+ */
+WOTAN_API wotan_status wotan_tensor_length_regulate(
+    wotan_tensor *x,
+    const int64_t *durations,
+    int64_t durations_len,
+    int64_t max_len,
+    wotan_tensor **out,
+    wotan_array_i64 **out_lengths);
+
+/*
+ * Weighted overlap-add of frames [batch, f, n] (frame i starts at sample i·hop)
+ * into signals [batch, length]: the synthesis step of an inverse STFT. window
+ * holds n values (NULL, 0: unweighted, no normalisation); the window and hop
+ * must leave no gap. The output starts at sample start (-1: 0, or n / 2 with
+ * center non-zero); length -1 drops as many samples at the end as at the start.
+ */
+WOTAN_API wotan_status wotan_tensor_overlap_add(
+    wotan_tensor *frames,
+    int64_t hop,
+    const double *window,
+    int64_t window_len,
+    int32_t center,
+    int64_t length,
+    int64_t start,
+    wotan_tensor **out);
+
+/*
+ * The [batch, t] 0/1 mask of a padded batch: mask[b·t + i] = 1 for i <
+ * lengths[b], for wotan_tensor_masked_sum and _mean (an array handle)
+ */
+WOTAN_API wotan_status wotan_tensor_sequence_mask(
+    const int64_t *lengths,
+    int64_t lengths_len,
+    int64_t t,
+    wotan_array_f64 **out);
+
+/*
+ * The CTC loss (torch's ctc_loss) of log-probabilities log_probs [batch, t, c]:
+ * sample b uses its first input_lengths[b] steps (1 ..= t) and the next
+ * target_lengths[b] labels of targets (all samples one after the other; labels
+ * in 0 ..< c, not blank). zero_infinity non-zero turns impossible alignments
+ * into 0.
+ */
+WOTAN_API wotan_status wotan_tensor_ctc_loss(
+    wotan_tensor *log_probs,
+    const int64_t *targets,
+    int64_t targets_len,
+    const int64_t *input_lengths,
+    int64_t input_lengths_len,
+    const int64_t *target_lengths,
+    int64_t target_lengths_len,
+    int64_t blank,
+    wotan_tensor_loss_reduction reduction,
+    int32_t zero_infinity,
+    wotan_tensor **out);
+
+/* v(x) = x^alpha for gains, -lambda (-x)^beta for losses (0.88, 0.88, 2.25) */
+WOTAN_API wotan_status wotan_tensor_prospect_value(
+    wotan_tensor *returns,
+    double alpha,
+    double beta,
+    double lambda,
+    wotan_tensor **out);
+
+/* w(p) = p^γ / (p^γ + (1 - p)^γ)^(1/γ) (γ: 0.61 for gains, 0.69 for losses) */
+WOTAN_API wotan_status wotan_tensor_prob_weighting(wotan_tensor *p, double gamma, wotan_tensor **out);
+
+/* -mean v(r) over the returns: a loss whose minimum trades like prospect theory */
+WOTAN_API wotan_status wotan_tensor_prospect_utility(
+    wotan_tensor *returns,
+    double alpha,
+    double beta,
+    double lambda,
+    wotan_tensor **out);
+
 #ifdef __cplusplus
 }
 #endif

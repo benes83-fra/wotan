@@ -852,3 +852,640 @@ wotan_tensor_sharpe_loss :: proc "c" (returns: ^Tensor, risk_free_rate: f64, out
 	out^ = _th(wt.tensor_sharpe_loss(_tt(returns), risk_free_rate))
 	return .Ok
 }
+
+// ---------------------------------------------------------------------------
+// Layers
+// ---------------------------------------------------------------------------
+
+// The most values an op may create from integer arguments (2^28, 2 GiB):
+// paddings, lengths and the work buffers of convolutions above it are refused,
+// as an allocation that fails would end the process.
+TENSOR_MAX_NUMEL :: 1 << 28
+
+// whether every factor is in 0 ..= TENSOR_MAX_NUMEL and so is their product
+@(private = "file")
+_fits :: proc(xs: ..i64) -> bool {
+	p: i64 = 1
+	for x in xs {
+		if x < 0 || x > TENSOR_MAX_NUMEL {return false}
+		p *= x
+		if p > TENSOR_MAX_NUMEL {return false}
+	}
+	return true
+}
+
+@(private = "file")
+_shape :: proc(t: ^Tensor) -> [4]i64 {
+	s := t.value.shape
+	return {i64(s[0]), i64(s[1]), i64(s[2]), i64(s[3])}
+}
+
+// How wotan_tensor_pad_time fills the new steps (torch's pad modes): zeros,
+// the mirror image without the edge step, or copies of the edge step
+Tensor_Time_Pad :: enum i32 {
+	Zero      = 0,
+	Reflect   = 1,
+	Replicate = 2,
+}
+
+// How wotan_tensor_ctc_loss reduces the losses of a batch (torch's reduction)
+Tensor_Loss_Reduction :: enum i32 {
+	Mean = 0, // each loss divided by its target length, then averaged
+	Sum  = 1,
+	None = 2, // the losses [batch]
+}
+
+@(private = "file")
+_pool :: proc(fn: string, input: ^Tensor, kh, kw, stride: i64, out: ^^Tensor, avg: bool) -> Status {
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	if s := _begin(fn, out, input); s != .Ok {return s}
+	sh := _shape(input)
+	if kh < 1 || kw < 1 || stride < 1 || kh > sh[2] || kw > sh[3] {
+		return _fail_in(.Invalid_Argument, fn, "the kernel must be 1 ..= H by 1 ..= W and the stride at least 1")
+	}
+	k, s := int(kh), int(stride)
+	out^ = _th(wt.tensor_avg_pool2d(_tt(input), k, int(kw), s) if avg else wt.tensor_max_pool2d(_tt(input), k, int(kw), s))
+	return .Ok
+}
+
+// Max pooling of [n, c, h, w] with a kh x kw kernel: [n, c, (h - kh) / stride
+// + 1, (w - kw) / stride + 1]
+@(export, link_name = "wotan_tensor_max_pool2d")
+wotan_tensor_max_pool2d :: proc "c" (input: ^Tensor, kh, kw, stride: i64, out: ^^Tensor) -> Status {
+	context = _context()
+	return _pool("wotan_tensor_max_pool2d", input, kh, kw, stride, out, false)
+}
+
+// Average pooling of [n, c, h, w], as wotan_tensor_max_pool2d
+@(export, link_name = "wotan_tensor_avg_pool2d")
+wotan_tensor_avg_pool2d :: proc "c" (input: ^Tensor, kh, kw, stride: i64, out: ^^Tensor) -> Status {
+	context = _context()
+	return _pool("wotan_tensor_avg_pool2d", input, kh, kw, stride, out, true)
+}
+
+// 2-D convolution of input [n, c_in, h, w] with weight [c_out, c_in, kh, kw]
+// and bias [1, c_out] (or NULL): strides at least 1, paddings not negative;
+// [n, c_out, (h + 2 pad_h - kh) / stride_h + 1, (w + 2 pad_w - kw) / stride_w + 1]
+@(export, link_name = "wotan_tensor_conv2d")
+wotan_tensor_conv2d :: proc "c" (input, weight, bias: ^Tensor, stride_h, stride_w, pad_h, pad_w: i64, out: ^^Tensor) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	fn :: "wotan_tensor_conv2d"
+	if s := _begin(fn, out, input, weight); s != .Ok {return s}
+	x, w := _shape(input), _shape(weight)
+	if w[1] != x[1] {return _fail_in(.Invalid_Argument, fn, "weight must be [c_out, c_in, kh, kw] with the c_in of input")}
+	if bias != nil && i64(_numel(bias)) != w[0] {return _fail_in(.Invalid_Argument, fn, "bias must hold c_out values")}
+	if stride_h < 1 || stride_w < 1 || pad_h < 0 || pad_w < 0 || !_fits(pad_h, pad_w) || x[2] + 2 * pad_h < w[2] || x[3] + 2 * pad_w < w[3] {
+		return _fail_in(.Invalid_Argument, fn, "strides must be at least 1, paddings 0 ..= 2^28, and the padded input at least the kernel")
+	}
+	oh, ow := (x[2] + 2 * pad_h - w[2]) / stride_h + 1, (x[3] + 2 * pad_w - w[3]) / stride_w + 1
+	if !_fits(x[0], x[1] * w[2] * w[3], oh, ow) || !_fits(x[0], w[0], oh, ow) {
+		return _fail_in(.Invalid_Argument, fn, "the output or its work buffer exceeds 2^28 values")
+	}
+	out^ = _th(wt.tensor_conv2d(_tt(input), _tt(weight), _tt(bias), int(stride_h), int(pad_h), stride_w = int(stride_w), pad_w = int(pad_w)))
+	return .Ok
+}
+
+// 1-D convolution of a channels-last sequence x [batch, t, c_in] with weight
+// [c_out, c_in / groups, k] (torch's layout) and bias [1, c_out] (or NULL);
+// [batch, t_out, c_out] with t_out = (t + pad_left + pad_right - dilation (k -
+// 1) - 1) / stride + 1, as torch's conv1d
+@(export, link_name = "wotan_tensor_conv1d")
+wotan_tensor_conv1d :: proc "c" (x, weight, bias: ^Tensor, dilation, pad_left, pad_right, stride, groups: i64, out: ^^Tensor) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	fn :: "wotan_tensor_conv1d"
+	if s := _begin(fn, out, x, weight); s != .Ok {return s}
+	xs, ws := _shape(x), _shape(weight)
+	B, T, C_in, C_out, K := xs[0], xs[1], xs[2], ws[0], ws[2]
+	if xs[3] != 1 {return _fail_in(.Invalid_Argument, fn, "x must be [batch, t, c_in]")}
+	if groups < 1 || C_in % groups != 0 || C_out % groups != 0 {return _fail_in(.Invalid_Argument, fn, "groups must divide c_in and c_out")}
+	if ws[1] != C_in / groups || ws[3] != 1 {return _fail_in(.Invalid_Argument, fn, "weight must be [c_out, c_in / groups, k]")}
+	if bias != nil && i64(_numel(bias)) != C_out {return _fail_in(.Invalid_Argument, fn, "bias must hold c_out values")}
+	if dilation < 1 || stride < 1 || pad_left < 0 || pad_right < 0 || !_fits(dilation, K) || !_fits(pad_left) || !_fits(pad_right) {
+		return _fail_in(.Invalid_Argument, fn, "dilation and stride must be at least 1, paddings 0 ..= 2^28")
+	}
+	span := T + pad_left + pad_right - dilation * (K - 1)
+	if span < 1 {return _fail_in(.Invalid_Argument, fn, "the padded sequence is shorter than the receptive field")}
+	t_out := (span - 1) / stride + 1
+	if !_fits(B, t_out, C_out) || !_fits(B, t_out, K, C_in) || !_fits(B, T + pad_left + pad_right, C_in) {
+		return _fail_in(.Invalid_Argument, fn, "the output or its work buffer exceeds 2^28 values")
+	}
+	out^ = _th(wt.tensor_conv1d(_tt(x), _tt(weight), _tt(bias), int(dilation), int(pad_left), int(pad_right), int(stride), int(groups)))
+	return .Ok
+}
+
+// Batch normalisation of [n, c, h, w] per channel with weight, bias,
+// running_mean and running_var of c values each. training non-zero uses the
+// batch statistics and updates the running ones in place (momentum, torch's
+// unbiased running variance); otherwise the running statistics are used.
+@(export, link_name = "wotan_tensor_batch_norm_2d")
+wotan_tensor_batch_norm_2d :: proc "c" (input, weight, bias, running_mean, running_var: ^Tensor, training: i32, momentum, eps: f64, out: ^^Tensor) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	fn :: "wotan_tensor_batch_norm_2d"
+	if s := _begin(fn, out, input, weight, bias, running_mean, running_var); s != .Ok {return s}
+	C := input.value.shape[1]
+	for p in ([]^Tensor{weight, bias, running_mean, running_var}) {
+		if _numel(p) != C {return _fail_in(.Invalid_Argument, fn, "weight, bias, running_mean and running_var must hold c values each")}
+	}
+	out^ = _th(wt.tensor_batch_norm_2d(_tt(input), _tt(weight), _tt(bias), _tt(running_mean), _tt(running_var), training != 0, momentum, eps))
+	return .Ok
+}
+
+// Layer normalisation of every row of d values, with gamma and beta [1, d]:
+// input has d columns, or is one row of a multiple of d values.
+@(export, link_name = "wotan_tensor_layer_norm")
+wotan_tensor_layer_norm :: proc "c" (input, gamma, beta: ^Tensor, eps: f64, out: ^^Tensor) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	fn :: "wotan_tensor_layer_norm"
+	if s := _begin(fn, out, input, gamma, beta); s != .Ok {return s}
+	d := gamma.value.data.cols
+	ic := input.value.data.cols
+	if gamma.value.data.rows != 1 || beta.value.data.rows != 1 || beta.value.data.cols != d || !(ic == d || (input.value.data.rows == 1 && ic % d == 0)) {
+		return _fail_in(.Invalid_Argument, fn, "gamma and beta must be [1, d] and input have d columns (or one row of a multiple of d)")
+	}
+	out^ = _th(wt.tensor_layer_norm(_tt(input), _tt(gamma), _tt(beta), eps))
+	return .Ok
+}
+
+// RMS normalisation of every d values with gamma [1, d] (the number of values
+// of input a multiple of d)
+@(export, link_name = "wotan_tensor_rms_norm")
+wotan_tensor_rms_norm :: proc "c" (input, gamma: ^Tensor, eps: f64, out: ^^Tensor) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	fn :: "wotan_tensor_rms_norm"
+	if s := _begin(fn, out, input, gamma); s != .Ok {return s}
+	if gamma.value.data.rows != 1 || _numel(input) % gamma.value.data.cols != 0 {
+		return _fail_in(.Invalid_Argument, fn, "gamma must be [1, d] and the values of input a multiple of d")
+	}
+	out^ = _th(wt.tensor_rms_norm(_tt(input), _tt(gamma), eps))
+	return .Ok
+}
+
+// The rows of weight [vocab, dim] picked by the indices in input [batch, seq]
+// (values 0 ..< vocab): [1, batch * seq * dim], logical [batch, seq, dim]
+@(export, link_name = "wotan_tensor_embedding")
+wotan_tensor_embedding :: proc "c" (input, weight: ^Tensor, out: ^^Tensor) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	fn :: "wotan_tensor_embedding"
+	if s := _begin(fn, out, input, weight); s != .Ok {return s}
+	ws := weight.value.shape
+	if ws[2] != 1 || ws[3] != 1 {return _fail_in(.Invalid_Argument, fn, "weight must be [vocab, dim]")}
+	n := input.value.shape[0] * input.value.shape[1]
+	for v in wt.tensor_values(_tt(input))[:n] {
+		if !(v >= 0 && v < f64(ws[0])) {return _fail_in(.Invalid_Argument, fn, "an index is outside 0 ..< vocab")}
+	}
+	out^ = _th(wt.tensor_embedding(_tt(input), _tt(weight)))
+	return .Ok
+}
+
+// the sizes of a recurrent cell with G gates: x [batch, seq, in], w_ih [in,
+// G·H], w_hh [H, G·H], bias G·H (an RNN: H) values, h_0 (and c_0) batch·H
+@(private = "file")
+_recurrent_bad :: proc(x, h_0, c_0, w_ih, w_hh, bias: ^Tensor, G, bias_n: int) -> bool {
+	xs, ws := x.value.shape, w_ih.value.shape
+	if xs[3] != 1 || ws[0] != xs[2] || ws[2] != 1 || ws[3] != 1 || ws[1] % G != 0 {return true}
+	H := ws[1] / G
+	if _numel(w_hh) != H * G * H || _numel(bias) != bias_n * H || _numel(h_0) != xs[0] * H {return true}
+	return c_0 != nil && _numel(c_0) != xs[0] * H
+}
+
+// An Elman RNN over x [batch, seq, in]: h_t = tanh(x_t w_ih + h_{t-1} w_hh +
+// bias) with w_ih [in, H], w_hh [H, H], bias H values and h_0 [batch, H]; the
+// states [batch, seq, H]
+@(export, link_name = "wotan_tensor_rnn")
+wotan_tensor_rnn :: proc "c" (x, h_0, w_ih, w_hh, bias: ^Tensor, out: ^^Tensor) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	fn :: "wotan_tensor_rnn"
+	if s := _begin(fn, out, x, h_0, w_ih, w_hh, bias); s != .Ok {return s}
+	if _recurrent_bad(x, h_0, nil, w_ih, w_hh, bias, 1, 1) {return _fail_in(.Invalid_Argument, fn, "the sizes of x, h_0, w_ih, w_hh and bias do not agree")}
+	out^ = _th(wt.tensor_rnn(_tt(x), _tt(h_0), _tt(w_ih), _tt(w_hh), _tt(bias)))
+	return .Ok
+}
+
+// A GRU over x [batch, seq, in] with w_ih [in, 3H], w_hh [H, 3H] (gates r, z,
+// n), bias 3H values, bias_hn H values (torch's b_hn inside r ⊙ (...); NULL:
+// none) and h_0 [batch, H]; the states [batch, seq, H]
+@(export, link_name = "wotan_tensor_gru")
+wotan_tensor_gru :: proc "c" (x, h_0, w_ih, w_hh, bias, bias_hn: ^Tensor, out: ^^Tensor) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	fn :: "wotan_tensor_gru"
+	if s := _begin(fn, out, x, h_0, w_ih, w_hh, bias); s != .Ok {return s}
+	if _recurrent_bad(x, h_0, nil, w_ih, w_hh, bias, 3, 3) || (bias_hn != nil && _numel(bias_hn) != w_ih.value.shape[1] / 3) {
+		return _fail_in(.Invalid_Argument, fn, "the sizes of x, h_0, w_ih, w_hh, bias and bias_hn do not agree")
+	}
+	out^ = _th(wt.tensor_gru(_tt(x), _tt(h_0), _tt(w_ih), _tt(w_hh), _tt(bias), _tt(bias_hn)))
+	return .Ok
+}
+
+// An LSTM over x [batch, seq, in] with w_ih [in, 4H], w_hh [H, 4H] (gates i,
+// f, g, o), bias 4H values, h_0 and c_0 [batch, H]; the hidden states [batch,
+// seq, H]
+@(export, link_name = "wotan_tensor_lstm")
+wotan_tensor_lstm :: proc "c" (x, h_0, c_0, w_ih, w_hh, bias: ^Tensor, out: ^^Tensor) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	fn :: "wotan_tensor_lstm"
+	if s := _begin(fn, out, x, h_0, c_0, w_ih, w_hh, bias); s != .Ok {return s}
+	if _recurrent_bad(x, h_0, c_0, w_ih, w_hh, bias, 4, 4) {return _fail_in(.Invalid_Argument, fn, "the sizes of x, h_0, c_0, w_ih, w_hh and bias do not agree")}
+	out^ = _th(wt.tensor_lstm(_tt(x), _tt(h_0), _tt(c_0), _tt(w_ih), _tt(w_hh), _tt(bias)))
+	return .Ok
+}
+
+// A selective state-space scan (Mamba): x and delta [batch, seq, d_model], a
+// [d_model, d_state], b and c [batch, seq, d_state], h_0 batch·d_model·d_state
+// values, d d_model values; y [batch, seq, d_model]
+@(export, link_name = "wotan_tensor_ssm")
+wotan_tensor_ssm :: proc "c" (x, h_0, a, b, c, delta, d: ^Tensor, out: ^^Tensor) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	fn :: "wotan_tensor_ssm"
+	if s := _begin(fn, out, x, h_0, a, b, c, delta, d); s != .Ok {return s}
+	xs, as := x.value.shape, a.value.shape
+	B, S, D, N := xs[0], xs[1], xs[2], as[1]
+	if xs[3] != 1 || as[0] != D || as[2] != 1 || as[3] != 1 || _numel(h_0) != B * D * N || _numel(b) != B * S * N ||
+	   _numel(c) != B * S * N || _numel(delta) != B * S * D || _numel(d) != D {
+		return _fail_in(.Invalid_Argument, fn, "the sizes of x, h_0, a, b, c, delta and d do not agree")
+	}
+	if !_fits(i64(B), i64(S), i64(D), i64(N)) {return _fail_in(.Invalid_Argument, fn, "the saved states exceed TENSOR_MAX_NUMEL values")}
+	out^ = _th(wt.tensor_ssm(_tt(x), _tt(h_0), _tt(a), _tt(b), _tt(c), _tt(delta), _tt(d)))
+	return .Ok
+}
+
+// q [batch, seq_q, d_k], k [batch, seq_k, d_k], v [batch, seq_k, d_v]
+@(private = "file")
+_qkv_bad :: proc(q, k, v: ^Tensor) -> bool {
+	qs, ks, vs := q.value.shape, k.value.shape, v.value.shape
+	return qs[3] != 1 || ks[3] != 1 || vs[3] != 1 || ks[0] != qs[0] || vs[0] != qs[0] || ks[2] != qs[2] || vs[1] != ks[1]
+}
+
+// softmax(q kᵀ / √d_k) v for q [batch, seq_q, d_k], k [batch, seq_k, d_k] and
+// v [batch, seq_k, d_v]: [batch, seq_q, d_v]
+@(export, link_name = "wotan_tensor_scaled_dot_product_attention")
+wotan_tensor_scaled_dot_product_attention :: proc "c" (q, k, v: ^Tensor, out: ^^Tensor) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	fn :: "wotan_tensor_scaled_dot_product_attention"
+	if s := _begin(fn, out, q, k, v); s != .Ok {return s}
+	if _qkv_bad(q, k, v) {return _fail_in(.Invalid_Argument, fn, "q, k and v must be [batch, seq_q, d_k], [batch, seq_k, d_k] and [batch, seq_k, d_v]")}
+	out^ = _th(wt.tensor_scaled_dot_product_attention(_tt(q), _tt(k), _tt(v)))
+	return .Ok
+}
+
+// Attention with an additive mask added to the scaled scores: seq_q·seq_k
+// values for every sequence, or batch·seq_q·seq_k (-1e9 hides a key)
+@(export, link_name = "wotan_tensor_masked_scaled_dot_product_attention")
+wotan_tensor_masked_scaled_dot_product_attention :: proc "c" (q, k, v: ^Tensor, mask: [^]f64, mask_len: i64, out: ^^Tensor) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	fn :: "wotan_tensor_masked_scaled_dot_product_attention"
+	if s := _begin(fn, out, q, k, v); s != .Ok {return s}
+	if _qkv_bad(q, k, v) {return _fail_in(.Invalid_Argument, fn, "q, k and v must be [batch, seq_q, d_k], [batch, seq_k, d_k] and [batch, seq_k, d_v]")}
+	m, ok := _slice(mask, mask_len)
+	n := q.value.shape[1] * k.value.shape[1]
+	if !ok || (len(m) != n && len(m) != q.value.shape[0] * n) {return _fail_in(.Invalid_Argument, fn, "mask must hold seq_q * seq_k or batch * seq_q * seq_k values")}
+	out^ = _th(wt.tensor_masked_scaled_dot_product_attention(_tt(q), _tt(k), _tt(v), m))
+	return .Ok
+}
+
+// Attention computed in tiles with an online softmax (the same values, less
+// memory); causal non-zero hides the keys after each query.
+@(export, link_name = "wotan_tensor_flash_attention")
+wotan_tensor_flash_attention :: proc "c" (q, k, v: ^Tensor, causal: i32, out: ^^Tensor) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	fn :: "wotan_tensor_flash_attention"
+	if s := _begin(fn, out, q, k, v); s != .Ok {return s}
+	if _qkv_bad(q, k, v) {return _fail_in(.Invalid_Argument, fn, "q, k and v must be [batch, seq_q, d_k], [batch, seq_k, d_k] and [batch, seq_k, d_v]")}
+	out^ = _th(wt.tensor_flash_attention(_tt(q), _tt(k), _tt(v), causal != 0))
+	return .Ok
+}
+
+// The attention step of multi-head attention on projected q [batch, seq_q,
+// heads·head_dim] and k, v [batch, seq_k, heads·head_dim]; head h is columns
+// h·head_dim ..< (h + 1)·head_dim. Optional (NULL, 0 for none): an additive
+// mask of seq_q·seq_k or batch·heads·seq_q·seq_k values, or key_padding of
+// batch·seq_k values (1 attend, 0 hidden), not both. flash uses tiled
+// attention (no mask); causal needs flash or key_padding.
+@(export, link_name = "wotan_tensor_multi_head_attention")
+wotan_tensor_multi_head_attention :: proc "c" (
+	q, k, v: ^Tensor,
+	batch, seq_q, seq_k, num_heads, head_dim: i64,
+	mask: [^]f64,
+	mask_len: i64,
+	flash, causal: i32,
+	key_padding: [^]f64,
+	key_padding_len: i64,
+	out: ^^Tensor,
+) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	fn :: "wotan_tensor_multi_head_attention"
+	if s := _begin(fn, out, q, k, v); s != .Ok {return s}
+	if batch < 1 || seq_q < 1 || seq_k < 1 || num_heads < 1 || head_dim < 1 || !_fits(batch, num_heads, seq_q, seq_k) || !_fits(batch, max(seq_q, seq_k), num_heads, head_dim) {
+		return _fail_in(.Invalid_Argument, fn, "the sizes must be at least 1 and the scores at most 2^28 values")
+	}
+	d := num_heads * head_dim
+	if i64(_numel(q)) != batch * seq_q * d || i64(_numel(k)) != batch * seq_k * d || i64(_numel(v)) != batch * seq_k * d {
+		return _fail_in(.Invalid_Argument, fn, "q must hold batch * seq_q * heads * head_dim values, k and v batch * seq_k * heads * head_dim")
+	}
+	m, mok := _slice(mask, mask_len)
+	kp, kok := _slice(key_padding, key_padding_len)
+	if !mok || !kok {return _fail_in(.Invalid_Argument, fn, "mask or key_padding is NULL with a length, or its length is negative")}
+	n := seq_q * seq_k
+	switch {
+	case m != nil && kp != nil:
+		return _fail_in(.Invalid_Argument, fn, "give mask or key_padding, not both")
+	case flash != 0 && (m != nil || kp != nil):
+		return _fail_in(.Invalid_Argument, fn, "flash attention takes no mask")
+	case causal != 0 && flash == 0 && kp == nil:
+		return _fail_in(.Invalid_Argument, fn, "causal needs flash or key_padding (pass a causal mask as mask otherwise)")
+	case kp != nil && i64(len(kp)) != batch * seq_k:
+		return _fail_in(.Invalid_Argument, fn, "key_padding must hold batch * seq_k values")
+	case m != nil && i64(len(m)) != n && i64(len(m)) != batch * num_heads * n:
+		return _fail_in(.Invalid_Argument, fn, "mask must hold seq_q * seq_k or batch * heads * seq_q * seq_k values")
+	}
+	out^ = _th(wt.tensor_multi_head_attention(_tt(q), _tt(k), _tt(v), int(batch), int(seq_q), int(seq_k), int(num_heads), int(head_dim), m, flash != 0, causal != 0, kp))
+	return .Ok
+}
+
+@(private = "file")
+_permute :: proc(fn: string, x: ^Tensor, dims: [4]i64, out: ^^Tensor, f: proc(x: ^wt.Tensor, a, b, c, d: int) -> ^wt.Tensor) -> Status {
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	if s := _begin(fn, out, x); s != .Ok {return s}
+	if dims[0] < 1 || dims[1] < 1 || dims[2] < 1 || dims[3] < 1 || !_fits(dims[0], dims[1], dims[2], dims[3]) || dims[0] * dims[1] * dims[2] * dims[3] != i64(_numel(x)) {
+		return _fail_in(.Invalid_Argument, fn, "the sizes must be at least 1 and multiply to the number of values")
+	}
+	out^ = _th(f(_tt(x), int(dims[0]), int(dims[1]), int(dims[2]), int(dims[3])))
+	return .Ok
+}
+
+// [batch, seq, heads·head_dim] to [batch·heads, seq, head_dim] (each head a
+// sequence of its own)
+@(export, link_name = "wotan_tensor_permute_mha")
+wotan_tensor_permute_mha :: proc "c" (x: ^Tensor, batch, seq_len, num_heads, head_dim: i64, out: ^^Tensor) -> Status {
+	context = _context()
+	return _permute("wotan_tensor_permute_mha", x, {batch, seq_len, num_heads, head_dim}, out, wt.tensor_permute_mha)
+}
+
+// The inverse of wotan_tensor_permute_mha: [batch·heads, seq, head_dim] to
+// [batch, seq, heads·head_dim]
+@(export, link_name = "wotan_tensor_permute_mha_inverse")
+wotan_tensor_permute_mha_inverse :: proc "c" (x: ^Tensor, batch, seq_len, num_heads, head_dim: i64, out: ^^Tensor) -> Status {
+	context = _context()
+	return _permute("wotan_tensor_permute_mha_inverse", x, {batch, seq_len, num_heads, head_dim}, out, wt.tensor_permute_mha_inverse)
+}
+
+// The feature maps of a convolution over a limit order book, [batch, c_out,
+// t_out, l_out], as a sequence [batch, t_out, c_out·l_out] (DeepLOB)
+@(export, link_name = "wotan_tensor_permute_lob")
+wotan_tensor_permute_lob :: proc "c" (x: ^Tensor, batch, c_out, t_out, l_out: i64, out: ^^Tensor) -> Status {
+	context = _context()
+	return _permute("wotan_tensor_permute_lob", x, {batch, c_out, t_out, l_out}, out, proc(x: ^wt.Tensor, a, b, c, d: int) -> ^wt.Tensor {
+		return wt.tensor_permute_lob(x, a, b, c, d, context.allocator)
+	})
+}
+
+// The values as a true rows x cols matrix (sequence tensors are stored as one
+// row); gradients flow back to x
+@(export, link_name = "wotan_tensor_as_matrix")
+wotan_tensor_as_matrix :: proc "c" (x: ^Tensor, rows, cols: i64, out: ^^Tensor) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	fn :: "wotan_tensor_as_matrix"
+	if s := _begin(fn, out, x); s != .Ok {return s}
+	if rows < 1 || cols < 1 || !_fits(rows, cols) || rows * cols != i64(_numel(x)) {return _fail_in(.Invalid_Argument, fn, "rows * cols must be the number of values")}
+	out^ = _th(wt.tensor_as_matrix(_tt(x), int(rows), int(cols)))
+	return .Ok
+}
+
+// Z-scores along the time axis (dim 2) of [batch, channels, time, levels]
+@(export, link_name = "wotan_tensor_normalize_time")
+wotan_tensor_normalize_time :: proc "c" (input: ^Tensor, eps: f64, out: ^^Tensor) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	if s := _begin("wotan_tensor_normalize_time", out, input); s != .Ok {return s}
+	out^ = _th(wt.tensor_normalize_time(_tt(input), eps))
+	return .Ok
+}
+
+// ---------------------------------------------------------------------------
+// Sequences [batch, t, c] (channels last)
+// ---------------------------------------------------------------------------
+
+// The time steps of x picked by indices: out[b, t] = x[b, indices[t]], or
+// x[b, indices[b·t_out + t]] when per_sequence is non-zero; -1 gives a zero
+// step. Indices may repeat.
+@(export, link_name = "wotan_tensor_index_select_time")
+wotan_tensor_index_select_time :: proc "c" (x: ^Tensor, indices: [^]i64, indices_len: i64, per_sequence: i32, out: ^^Tensor) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	fn :: "wotan_tensor_index_select_time"
+	if s := _begin(fn, out, x); s != .Ok {return s}
+	idx, ok := _slice(indices, indices_len)
+	rows := x.value.shape[0] if per_sequence != 0 else 1
+	if !ok || len(idx) < rows || len(idx) % rows != 0 {return _fail_in(.Invalid_Argument, fn, "needs t_out indices (per sequence: batch * t_out)")}
+	T := i64(x.value.shape[1])
+	for i in idx {if i < -1 || i >= T {return _fail_in(.Invalid_Argument, fn, "an index is outside -1 ..< t")}}
+	if !_fits(i64(len(idx) / rows), i64(_numel(x)) / T) {return _fail_in(.Invalid_Argument, fn, "the output exceeds 2^28 values")}
+	out^ = _th(wt.tensor_index_select_time(_tt(x), transmute([]int)idx, per_sequence != 0))
+	return .Ok
+}
+
+// The time steps start ..< start + length of x: [batch, length, c]
+@(export, link_name = "wotan_tensor_slice_time")
+wotan_tensor_slice_time :: proc "c" (x: ^Tensor, start, length: i64, out: ^^Tensor) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	fn :: "wotan_tensor_slice_time"
+	if s := _begin(fn, out, x); s != .Ok {return s}
+	if start < 0 || length < 1 || start + length > i64(x.value.shape[1]) {return _fail_in(.Invalid_Argument, fn, "the steps are outside the sequence")}
+	out^ = _th(wt.tensor_slice_time(_tt(x), int(start), int(length)))
+	return .Ok
+}
+
+// x with left steps before and right after: [batch, left + t + right, c];
+// reflect needs left and right below t.
+@(export, link_name = "wotan_tensor_pad_time")
+wotan_tensor_pad_time :: proc "c" (x: ^Tensor, left, right: i64, mode: Tensor_Time_Pad, out: ^^Tensor) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	fn :: "wotan_tensor_pad_time"
+	if s := _begin(fn, out, x); s != .Ok {return s}
+	T := i64(x.value.shape[1])
+	if mode < .Zero || mode > .Replicate {return _fail_in(.Invalid_Argument, fn, "mode is not a wotan_tensor_time_pad")}
+	if left < 0 || right < 0 || !_fits(left) || !_fits(right) || (mode == .Reflect && (left >= T || right >= T)) {
+		return _fail_in(.Invalid_Argument, fn, "the paddings must not be negative (reflect: below t)")
+	}
+	if !_fits(left + T + right, i64(_numel(x)) / T) {return _fail_in(.Invalid_Argument, fn, "the output exceeds 2^28 values")}
+	out^ = _th(wt.tensor_pad_time(_tt(x), int(left), int(right), wt.Time_Pad(mode)))
+	return .Ok
+}
+
+// Every step of x [batch, t, c] repeated by its duration (t values per
+// sequence, not negative), padded with zero steps to the longest sequence or
+// cut / padded to max_len (-1: the longest); out_lengths receives each
+// sequence's length (an array handle).
+@(export, link_name = "wotan_tensor_length_regulate")
+wotan_tensor_length_regulate :: proc "c" (x: ^Tensor, durations: [^]i64, durations_len: i64, max_len: i64, out: ^^Tensor, out_lengths: ^^Array_I64) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	fn :: "wotan_tensor_length_regulate"
+	if out_lengths == nil {_clear_error(); return _fail_in(.Invalid_Argument, fn, "out_lengths is NULL")}
+	out_lengths^ = nil
+	if s := _begin(fn, out, x); s != .Ok {return s}
+	dur, ok := _slice(durations, durations_len)
+	B, T := i64(x.value.shape[0]), i64(x.value.shape[1])
+	if !ok || i64(len(dur)) != B * T {return _fail_in(.Invalid_Argument, fn, "needs batch * t durations")}
+	t_out: i64 = 0
+	for b in 0 ..< B {
+		total: i64 = 0
+		for d in dur[b * T:][:T] {
+			if d < 0 || d > TENSOR_MAX_NUMEL {return _fail_in(.Invalid_Argument, fn, "a duration is negative or above 2^28")}
+			total += d
+		}
+		t_out = max(t_out, total)
+	}
+	if max_len >= 0 {t_out = max_len}
+	if t_out < 1 || !_fits(B, t_out, i64(_numel(x)) / (B * T)) {return _fail_in(.Invalid_Argument, fn, "the output is empty or exceeds 2^28 values")}
+	o, lengths := wt.tensor_length_regulate(_tt(x), transmute([]int)dur, int(max_len))
+	out^ = _th(o)
+	out_lengths^ = new_clone(Array_I64{transmute([]i64)lengths})
+	return .Ok
+}
+
+// Weighted overlap-add of frames [batch, f, n] (frame i starts at sample i·hop)
+// into signals [batch, length]: the synthesis step of an inverse STFT. window
+// holds n values (NULL, 0: unweighted, no normalisation); the window and hop
+// must leave no gap. The output starts at sample start (-1: 0, or n / 2 with
+// center non-zero); length -1 drops as many samples at the end as at the start.
+@(export, link_name = "wotan_tensor_overlap_add")
+wotan_tensor_overlap_add :: proc "c" (frames: ^Tensor, hop: i64, window: [^]f64, window_len: i64, center: i32, length, start: i64, out: ^^Tensor) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	fn :: "wotan_tensor_overlap_add"
+	if s := _begin(fn, out, frames); s != .Ok {return s}
+	fs := _shape(frames)
+	B, F, N := fs[0], fs[1], fs[2]
+	w, ok := _slice(window, window_len)
+	if fs[3] != 1 {return _fail_in(.Invalid_Argument, fn, "frames must be [batch, f, n]")}
+	if hop < 1 || !_fits(hop, F) {return _fail_in(.Invalid_Argument, fn, "hop must be 1 ..= 2^28")}
+	if !ok || (w != nil && i64(len(w)) != N) {return _fail_in(.Invalid_Argument, fn, "window must hold n values")}
+	full := (F - 1) * hop + N
+	st := start
+	if st < 0 {st = N / 2 if center != 0 else 0}
+	L := length if length >= 0 else full - 2 * st
+	if st >= full || L < 1 || !_fits(B, L) {return _fail_in(.Invalid_Argument, fn, "start is past the signal, or the output is empty or exceeds 2^28 values")}
+	if w != nil {
+		// the summed squared window must not vanish on a sample the output covers
+		for t in 0 ..< L {
+			s := t + st
+			if s >= full {break}
+			env := 0.0
+			f_lo: i64 = 0 if s < N else (s - N) / hop + 1
+			for f in f_lo ..= min(F - 1, s / hop) {env += w[s - f * hop] * w[s - f * hop]}
+			if !(env > 1e-11) {return _fail_in(.Invalid_Argument, fn, "the window and hop leave a gap")}
+		}
+	}
+	out^ = _th(wt.tensor_overlap_add(_tt(frames), int(hop), w, center != 0, int(length), int(start)))
+	return .Ok
+}
+
+// The [batch, t] 0/1 mask of a padded batch: mask[b·t + i] = 1 for i <
+// lengths[b], for wotan_tensor_masked_sum and _mean (an array handle)
+@(export, link_name = "wotan_tensor_sequence_mask")
+wotan_tensor_sequence_mask :: proc "c" (lengths: [^]i64, lengths_len: i64, t: i64, out: ^^Array_F64) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	fn :: "wotan_tensor_sequence_mask"
+	if out == nil {return _fail_in(.Invalid_Argument, fn, "out is NULL")}
+	out^ = nil
+	l, ok := _slice(lengths, lengths_len)
+	if !ok || t < 1 || !_fits(i64(len(l)), t) {return _fail_in(.Invalid_Argument, fn, "lengths is NULL, or t is below 1 or too large")}
+	out^ = new_clone(Array_F64{wt.sequence_mask(transmute([]int)l, int(t))})
+	return .Ok
+}
+
+// The CTC loss (torch's ctc_loss) of log-probabilities log_probs [batch, t, c]:
+// sample b uses its first input_lengths[b] steps (1 ..= t) and the next
+// target_lengths[b] labels of targets (all samples one after the other; labels
+// in 0 ..< c, not blank). zero_infinity non-zero turns impossible alignments
+// into 0.
+@(export, link_name = "wotan_tensor_ctc_loss")
+wotan_tensor_ctc_loss :: proc "c" (
+	log_probs: ^Tensor,
+	targets: [^]i64,
+	targets_len: i64,
+	input_lengths: [^]i64,
+	input_lengths_len: i64,
+	target_lengths: [^]i64,
+	target_lengths_len: i64,
+	blank: i64,
+	reduction: Tensor_Loss_Reduction,
+	zero_infinity: i32,
+	out: ^^Tensor,
+) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	fn :: "wotan_tensor_ctc_loss"
+	if s := _begin(fn, out, log_probs); s != .Ok {return s}
+	tg, tok := _slice(targets, targets_len)
+	il, iok := _slice(input_lengths, input_lengths_len)
+	tl, lok := _slice(target_lengths, target_lengths_len)
+	if !tok || !iok || !lok {return _fail_in(.Invalid_Argument, fn, "an array is NULL or its length is negative")}
+	ps := _shape(log_probs)
+	B, T, C := ps[0], ps[1], ps[2] * ps[3]
+	if reduction < .Mean || reduction > .None {return _fail_in(.Invalid_Argument, fn, "reduction is not a wotan_tensor_loss_reduction")}
+	if i64(len(il)) != B || i64(len(tl)) != B {return _fail_in(.Invalid_Argument, fn, "needs batch input and target lengths")}
+	if blank < 0 || blank >= C {return _fail_in(.Invalid_Argument, fn, "blank is outside 0 ..< c")}
+	n: i64 = 0
+	for b in 0 ..< B {
+		if il[b] < 1 || il[b] > T || tl[b] < 0 || tl[b] > TENSOR_MAX_NUMEL {return _fail_in(.Invalid_Argument, fn, "an input length is outside 1 ..= t or a target length is negative")}
+		n += tl[b]
+	}
+	if i64(len(tg)) != n {return _fail_in(.Invalid_Argument, fn, "the target lengths must add up to the number of targets")}
+	for v in tg {if v < 0 || v >= C || v == blank {return _fail_in(.Invalid_Argument, fn, "a label is outside 0 ..< c or the blank")}}
+	out^ = _th(wt.tensor_ctc_loss(_tt(log_probs), transmute([]int)tg, transmute([]int)il, transmute([]int)tl, int(blank), wt.Loss_Reduction(reduction), zero_infinity != 0))
+	return .Ok
+}
+
+// ---------------------------------------------------------------------------
+// Prospect theory (Tversky and Kahneman 1992), differentiable
+// ---------------------------------------------------------------------------
+
+// v(x) = x^alpha for gains, -lambda (-x)^beta for losses (0.88, 0.88, 2.25)
+@(export, link_name = "wotan_tensor_prospect_value")
+wotan_tensor_prospect_value :: proc "c" (returns: ^Tensor, alpha, beta, lambda: f64, out: ^^Tensor) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	if s := _begin("wotan_tensor_prospect_value", out, returns); s != .Ok {return s}
+	out^ = _th(wt.tensor_prospect_value(_tt(returns), alpha, beta, lambda))
+	return .Ok
+}
+
+// w(p) = p^γ / (p^γ + (1 - p)^γ)^(1/γ) (γ: 0.61 for gains, 0.69 for losses)
+@(export, link_name = "wotan_tensor_prob_weighting")
+wotan_tensor_prob_weighting :: proc "c" (p: ^Tensor, gamma: f64, out: ^^Tensor) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	if s := _begin("wotan_tensor_prob_weighting", out, p); s != .Ok {return s}
+	out^ = _th(wt.tensor_prob_weighting(_tt(p), gamma))
+	return .Ok
+}
+
+// -mean v(r) over the returns: a loss whose minimum trades like prospect theory
+@(export, link_name = "wotan_tensor_prospect_utility")
+wotan_tensor_prospect_utility :: proc "c" (returns: ^Tensor, alpha, beta, lambda: f64, out: ^^Tensor) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	if s := _begin("wotan_tensor_prospect_utility", out, returns); s != .Ok {return s}
+	out^ = _th(wt.tensor_prospect_utility(_tt(returns), alpha, beta, lambda))
+	return .Ok
+}

@@ -1259,5 +1259,205 @@ capi_test :: proc(allocator: mem.Allocator) {
 		ok &&= wt.global_tensors_created - wt.global_tensors_freed == live // every node freed
 		expect(&passed, &total, ok, "tensor: gradients of sum(x @ w) match the closed form; a dense layer with tanh and MSE, softmax/cross-entropy and a Cholesky solve in a graph scope give the direct calls' values and gradients bit for bit; wrong shapes, targets, scope misuse are refused; every node is freed")
 	}
+	// 19. tensor layers: each layer from C and from Odin on the same inputs,
+	// then sum + backward: the outputs and the gradients of every input agree
+	// bit for bit (convolutions, pooling, normalisations, embeddings, recurrent
+	// cells, the SSM, attention, sequence ops, CTC, prospect theory); wrong
+	// shapes, indices, labels and sizes are refused, and every node is freed
+	{
+		ok := true
+		live := wt.global_tensors_created - wt.global_tensors_freed
+		Input :: struct {
+			shape: [4]int,
+			grad:  bool,
+			ints:  []f64, // fixed values (indices, log-probabilities), else generated
+		}
+		C_Op :: proc(x: []^c.Tensor, out: ^^c.Tensor) -> c.Status
+		O_Op :: proc(x: []^wt.Tensor) -> ^wt.Tensor
+		agree :: proc(name: string, ins: []Input, cf: C_Op, of: O_Op) -> bool {
+			cx := make([]^c.Tensor, len(ins), context.temp_allocator)
+			ox := make([]^wt.Tensor, len(ins), context.temp_allocator)
+			for in_, i in ins {
+				s := in_.shape
+				n := s[0] * s[1] * s[2] * s[3]
+				d := make([]f64, n, context.temp_allocator)
+				for &v, j in d {v = 0.5 * math.sin(f64(j) * 0.37 + f64(i) * 1.3) + 0.1}
+				if in_.ints != nil {copy(d, in_.ints)}
+				c.wotan_tensor_new_4d(raw_data(d), i64(n), i64(s[0]), i64(s[1]), i64(s[2]), i64(s[3]), 1 if in_.grad else 0, &cx[i])
+				ox[i] = wt.tensor_new_4d(s[0], s[1], s[2], s[3], in_.grad)
+				copy(ox[i].data.data, d)
+			}
+			good := true
+			cy, cs: ^c.Tensor
+			if cf(cx, &cy) != .Ok {
+				fmt.println("  refused:", name, string(c.wotan_last_error()))
+				good = false
+			} else {
+				oy := of(ox)
+				good &&= c.wotan_tensor_sum(cy, &cs) == .Ok && c.wotan_tensor_backward(cs) == .Ok
+				os_ := wt.tensor_sum(oy)
+				wt.tensor_backward(os_)
+				vals := make([]f64, c.wotan_tensor_numel(cy), context.temp_allocator)
+				c.wotan_tensor_values(cy, raw_data(vals), i64(len(vals)))
+				good &&= _bits_equal(vals, wt.tensor_values(oy))
+				for in_, i in ins {
+					if !in_.grad {continue}
+					g := make([]f64, c.wotan_tensor_numel(cx[i]), context.temp_allocator)
+					good &&= c.wotan_tensor_grad(cx[i], raw_data(g), i64(len(g))) == i64(len(g))
+					good &&= _bits_equal(g, ox[i].grad.data)
+				}
+				if !good {fmt.println("  differs:", name)}
+				c.wotan_tensor_free_graph(&cs, 1)
+				wt.tensor_free_graph(os_)
+			}
+			for t in cx {c.wotan_tensor_free(t)}
+			for t in ox {wt.tensor_free(t)}
+			return good
+		}
+		// convolutions and pooling
+		ok &&= agree("conv2d", {{{2, 3, 6, 5}, true, nil}, {{4, 3, 3, 2}, true, nil}, {{1, 4, 1, 1}, true, nil}},
+			proc(x: []^c.Tensor, o: ^^c.Tensor) -> c.Status {return c.wotan_tensor_conv2d(x[0], x[1], x[2], 2, 1, 1, 0, o)},
+			proc(x: []^wt.Tensor) -> ^wt.Tensor {return wt.tensor_conv2d(x[0], x[1], x[2], 2, 1, stride_w = 1, pad_w = 0)})
+		ok &&= agree("conv1d", {{{2, 9, 4, 1}, true, nil}, {{6, 2, 3, 1}, true, nil}, {{1, 6, 1, 1}, true, nil}},
+			proc(x: []^c.Tensor, o: ^^c.Tensor) -> c.Status {return c.wotan_tensor_conv1d(x[0], x[1], x[2], 2, 4, 0, 1, 2, o)},
+			proc(x: []^wt.Tensor) -> ^wt.Tensor {return wt.tensor_conv1d(x[0], x[1], x[2], 2, 4, 0, 1, 2)})
+		ok &&= agree("max_pool2d", {{{2, 2, 5, 6}, true, nil}},
+			proc(x: []^c.Tensor, o: ^^c.Tensor) -> c.Status {return c.wotan_tensor_max_pool2d(x[0], 2, 3, 2, o)},
+			proc(x: []^wt.Tensor) -> ^wt.Tensor {return wt.tensor_max_pool2d(x[0], 2, 3, 2)})
+		ok &&= agree("avg_pool2d", {{{2, 2, 5, 6}, true, nil}},
+			proc(x: []^c.Tensor, o: ^^c.Tensor) -> c.Status {return c.wotan_tensor_avg_pool2d(x[0], 3, 2, 1, o)},
+			proc(x: []^wt.Tensor) -> ^wt.Tensor {return wt.tensor_avg_pool2d(x[0], 3, 2, 1)})
+		// normalisations and embeddings
+		ok &&= agree("batch_norm_2d", {{{3, 2, 2, 3}, true, nil}, {{1, 2, 1, 1}, true, nil}, {{1, 2, 1, 1}, true, nil}, {{1, 2, 1, 1}, false, nil}, {{1, 2, 1, 1}, false, {1, 1}}},
+			proc(x: []^c.Tensor, o: ^^c.Tensor) -> c.Status {return c.wotan_tensor_batch_norm_2d(x[0], x[1], x[2], x[3], x[4], 1, 0.1, 1e-5, o)},
+			proc(x: []^wt.Tensor) -> ^wt.Tensor {return wt.tensor_batch_norm_2d(x[0], x[1], x[2], x[3], x[4], true, 0.1, 1e-5)})
+		ok &&= agree("layer_norm", {{{2, 3, 4, 1}, true, nil}, {{1, 4, 1, 1}, true, nil}, {{1, 4, 1, 1}, true, nil}},
+			proc(x: []^c.Tensor, o: ^^c.Tensor) -> c.Status {return c.wotan_tensor_layer_norm(x[0], x[1], x[2], 1e-5, o)},
+			proc(x: []^wt.Tensor) -> ^wt.Tensor {return wt.tensor_layer_norm(x[0], x[1], x[2], 1e-5)})
+		ok &&= agree("rms_norm", {{{2, 3, 4, 1}, true, nil}, {{1, 4, 1, 1}, true, nil}},
+			proc(x: []^c.Tensor, o: ^^c.Tensor) -> c.Status {return c.wotan_tensor_rms_norm(x[0], x[1], 1e-6, o)},
+			proc(x: []^wt.Tensor) -> ^wt.Tensor {return wt.tensor_rms_norm(x[0], x[1], 1e-6)})
+		ok &&= agree("embedding", {{{2, 3, 1, 1}, false, {0, 4, 2, 2, 1, 3}}, {{5, 3, 1, 1}, true, nil}},
+			proc(x: []^c.Tensor, o: ^^c.Tensor) -> c.Status {return c.wotan_tensor_embedding(x[0], x[1], o)},
+			proc(x: []^wt.Tensor) -> ^wt.Tensor {return wt.tensor_embedding(x[0], x[1])})
+		// recurrent cells (batch 2, 4 steps, 3 inputs, H = 2) and the SSM
+		ok &&= agree("rnn", {{{2, 4, 3, 1}, true, nil}, {{2, 2, 1, 1}, true, nil}, {{3, 2, 1, 1}, true, nil}, {{2, 2, 1, 1}, true, nil}, {{1, 2, 1, 1}, true, nil}},
+			proc(x: []^c.Tensor, o: ^^c.Tensor) -> c.Status {return c.wotan_tensor_rnn(x[0], x[1], x[2], x[3], x[4], o)},
+			proc(x: []^wt.Tensor) -> ^wt.Tensor {return wt.tensor_rnn(x[0], x[1], x[2], x[3], x[4])})
+		ok &&= agree("gru", {{{2, 4, 3, 1}, true, nil}, {{2, 2, 1, 1}, true, nil}, {{3, 6, 1, 1}, true, nil}, {{2, 6, 1, 1}, true, nil}, {{1, 6, 1, 1}, true, nil}, {{1, 2, 1, 1}, true, nil}},
+			proc(x: []^c.Tensor, o: ^^c.Tensor) -> c.Status {return c.wotan_tensor_gru(x[0], x[1], x[2], x[3], x[4], x[5], o)},
+			proc(x: []^wt.Tensor) -> ^wt.Tensor {return wt.tensor_gru(x[0], x[1], x[2], x[3], x[4], x[5])})
+		ok &&= agree("lstm", {{{2, 4, 3, 1}, true, nil}, {{2, 2, 1, 1}, true, nil}, {{2, 2, 1, 1}, true, nil}, {{3, 8, 1, 1}, true, nil}, {{2, 8, 1, 1}, true, nil}, {{1, 8, 1, 1}, true, nil}},
+			proc(x: []^c.Tensor, o: ^^c.Tensor) -> c.Status {return c.wotan_tensor_lstm(x[0], x[1], x[2], x[3], x[4], x[5], o)},
+			proc(x: []^wt.Tensor) -> ^wt.Tensor {return wt.tensor_lstm(x[0], x[1], x[2], x[3], x[4], x[5])})
+		ok &&= agree("ssm", {{{2, 3, 2, 1}, true, nil}, {{2, 2, 3, 1}, true, nil}, {{2, 3, 1, 1}, true, nil}, {{2, 3, 3, 1}, true, nil}, {{2, 3, 3, 1}, true, nil}, {{2, 3, 2, 1}, true, nil}, {{1, 2, 1, 1}, true, nil}},
+			proc(x: []^c.Tensor, o: ^^c.Tensor) -> c.Status {return c.wotan_tensor_ssm(x[0], x[1], x[2], x[3], x[4], x[5], x[6], o)},
+			proc(x: []^wt.Tensor) -> ^wt.Tensor {return wt.tensor_ssm(x[0], x[1], x[2], x[3], x[4], x[5], x[6])})
+		// attention: batch 2, 3 queries, 4 keys, 2 heads of 2
+		qkv := []Input{{{2, 3, 4, 1}, true, nil}, {{2, 4, 4, 1}, true, nil}, {{2, 4, 4, 1}, true, nil}}
+		ok &&= agree("scaled_dot_product_attention", qkv,
+			proc(x: []^c.Tensor, o: ^^c.Tensor) -> c.Status {return c.wotan_tensor_scaled_dot_product_attention(x[0], x[1], x[2], o)},
+			proc(x: []^wt.Tensor) -> ^wt.Tensor {return wt.tensor_scaled_dot_product_attention(x[0], x[1], x[2])})
+		ok &&= agree("flash_attention", qkv,
+			proc(x: []^c.Tensor, o: ^^c.Tensor) -> c.Status {return c.wotan_tensor_flash_attention(x[0], x[1], x[2], 1, o)},
+			proc(x: []^wt.Tensor) -> ^wt.Tensor {return wt.tensor_flash_attention(x[0], x[1], x[2], true)})
+		ok &&= agree("masked attention", qkv,
+			proc(x: []^c.Tensor, o: ^^c.Tensor) -> c.Status {
+				m := [12]f64{0, -1e9, 0, 0, 0, 0, -1e9, 0, 0, 0, 0, -1e9}
+				return c.wotan_tensor_masked_scaled_dot_product_attention(x[0], x[1], x[2], &m[0], 12, o)
+			},
+			proc(x: []^wt.Tensor) -> ^wt.Tensor {
+				m := [12]f64{0, -1e9, 0, 0, 0, 0, -1e9, 0, 0, 0, 0, -1e9}
+				return wt.tensor_masked_scaled_dot_product_attention(x[0], x[1], x[2], m[:])
+			})
+		ok &&= agree("multi_head_attention", qkv,
+			proc(x: []^c.Tensor, o: ^^c.Tensor) -> c.Status {
+				kp := [8]f64{1, 1, 1, 0, 1, 1, 0, 0}
+				return c.wotan_tensor_multi_head_attention(x[0], x[1], x[2], 2, 3, 4, 2, 2, nil, 0, 0, 1, &kp[0], 8, o)
+			},
+			proc(x: []^wt.Tensor) -> ^wt.Tensor {
+				kp := [8]f64{1, 1, 1, 0, 1, 1, 0, 0}
+				return wt.tensor_multi_head_attention(x[0], x[1], x[2], 2, 3, 4, 2, 2, causal = true, key_padding = kp[:])
+			})
+		ok &&= agree("permute_mha", {{{2, 3, 4, 1}, true, nil}},
+			proc(x: []^c.Tensor, o: ^^c.Tensor) -> c.Status {return c.wotan_tensor_permute_mha(x[0], 2, 3, 2, 2, o)},
+			proc(x: []^wt.Tensor) -> ^wt.Tensor {return wt.tensor_permute_mha(x[0], 2, 3, 2, 2)})
+		// sequences, CTC, prospect theory
+		ok &&= agree("pad_time", {{{2, 4, 3, 1}, true, nil}},
+			proc(x: []^c.Tensor, o: ^^c.Tensor) -> c.Status {return c.wotan_tensor_pad_time(x[0], 2, 3, .Reflect, o)},
+			proc(x: []^wt.Tensor) -> ^wt.Tensor {return wt.tensor_pad_time(x[0], 2, 3, .Reflect)})
+		ok &&= agree("index_select_time", {{{2, 4, 3, 1}, true, nil}},
+			proc(x: []^c.Tensor, o: ^^c.Tensor) -> c.Status {i := [5]i64{3, -1, 0, 0, 2}; return c.wotan_tensor_index_select_time(x[0], &i[0], 5, 0, o)},
+			proc(x: []^wt.Tensor) -> ^wt.Tensor {return wt.tensor_index_select_time(x[0], {3, -1, 0, 0, 2})})
+		ok &&= agree("length_regulate", {{{2, 3, 2, 1}, true, nil}},
+			proc(x: []^c.Tensor, o: ^^c.Tensor) -> c.Status {
+				d := [6]i64{2, 0, 3, 1, 1, 1}
+				lens: ^c.Array_I64
+				s := c.wotan_tensor_length_regulate(x[0], &d[0], 6, -1, o, &lens)
+				n: i64
+				p := c.wotan_array_i64_data(lens, &n)
+				if s == .Ok && (n != 2 || p[0] != 5 || p[1] != 3) {s = .Failed}
+				c.wotan_array_i64_free(lens)
+				return s
+			},
+			proc(x: []^wt.Tensor) -> ^wt.Tensor {
+				y, lens := wt.tensor_length_regulate(x[0], {2, 0, 3, 1, 1, 1})
+				delete(lens)
+				return y
+			})
+		ok &&= agree("overlap_add", {{{2, 5, 4, 1}, true, nil}},
+			proc(x: []^c.Tensor, o: ^^c.Tensor) -> c.Status {w := [4]f64{0.25, 0.75, 0.75, 0.25}; return c.wotan_tensor_overlap_add(x[0], 2, &w[0], 4, 1, -1, -1, o)},
+			proc(x: []^wt.Tensor) -> ^wt.Tensor {return wt.tensor_overlap_add(x[0], 2, {0.25, 0.75, 0.75, 0.25}, center = true)})
+		ok &&= agree("ctc_loss", {{{2, 5, 4, 1}, true, nil}},
+			proc(x: []^c.Tensor, o: ^^c.Tensor) -> c.Status {
+				lp: ^c.Tensor
+				if s := c.wotan_tensor_log_softmax(x[0], &lp); s != .Ok {return s}
+				tg := [5]i64{1, 2, 2, 3, 1}
+				il := [2]i64{5, 4}
+				tl := [2]i64{3, 2}
+				return c.wotan_tensor_ctc_loss(lp, &tg[0], 5, &il[0], 2, &tl[0], 2, 0, .Mean, 0, o)
+			},
+			proc(x: []^wt.Tensor) -> ^wt.Tensor {return wt.tensor_ctc_loss(wt.tensor_log_softmax(x[0]), {1, 2, 2, 3, 1}, {5, 4}, {3, 2})})
+		ok &&= agree("prospect_utility", {{{1, 8, 1, 1}, true, {0.1, -0.05, 0.2, -0.3, 0.02, 0.07, -0.01, 0.15}}},
+			proc(x: []^c.Tensor, o: ^^c.Tensor) -> c.Status {return c.wotan_tensor_prospect_utility(x[0], 0.88, 0.88, 2.25, o)},
+			proc(x: []^wt.Tensor) -> ^wt.Tensor {return wt.tensor_prospect_utility(x[0])})
+		// refusals
+		{
+			d := [64]f64{}
+			x, w, bad: ^c.Tensor
+			c.wotan_tensor_new_4d(&d[0], 24, 2, 3, 2, 2, 1, &x)
+			c.wotan_tensor_new_4d(&d[0], 16, 2, 2, 2, 2, 1, &w)
+			ok &&= c.wotan_tensor_conv2d(x, w, nil, 1, 1, 0, 0, &bad) == .Invalid_Argument && bad == nil
+			ok &&= c.wotan_tensor_max_pool2d(x, 3, 1, 1, &bad) == .Invalid_Argument
+			ok &&= c.wotan_tensor_lstm(x, w, w, w, w, w, &bad) == .Invalid_Argument
+			ok &&= c.wotan_tensor_pad_time(x, 3, 0, .Reflect, &bad) == .Invalid_Argument
+			ok &&= c.wotan_tensor_pad_time(x, 1 << 30, 0, .Zero, &bad) == .Invalid_Argument
+			ok &&= c.wotan_tensor_pad_time(x, 1, 0, c.Tensor_Time_Pad(7), &bad) == .Invalid_Argument
+			ok &&= c.wotan_tensor_multi_head_attention(x, x, x, 2, 3, 3, 2, 2, nil, 0, 0, 1, nil, 0, &bad) == .Invalid_Argument
+			ok &&= c.wotan_tensor_as_matrix(x, 5, 5, &bad) == .Invalid_Argument
+			idx := [2]f64{0, 9}
+			e, vocab: ^c.Tensor
+			c.wotan_tensor_new(&idx[0], 2, 1, 2, 0, &e)
+			c.wotan_tensor_new(&d[0], 6, 3, 2, 1, &vocab)
+			ok &&= c.wotan_tensor_embedding(e, vocab, &bad) == .Invalid_Argument
+			win := [2]f64{1, 0}
+			ok &&= c.wotan_tensor_overlap_add(x, 2, &win[0], 2, 0, -1, -1, &bad) == .Invalid_Argument
+			tg := [2]i64{0, 1}
+			il := [2]i64{3, 3}
+			tl := [2]i64{1, 1}
+			ok &&= c.wotan_tensor_ctc_loss(x, &tg[0], 2, &il[0], 2, &tl[0], 2, 0, .Mean, 0, &bad) == .Invalid_Argument
+			for t in ([]^c.Tensor{x, w, e, vocab}) {c.wotan_tensor_free(t)}
+		}
+		ok &&= wt.global_tensors_created - wt.global_tensors_freed == live // every node freed
+		expect(&passed, &total, ok, "tensor layers: conv2d, conv1d, pooling, batch/layer/RMS norm, embedding, RNN, GRU, LSTM, SSM, attention (plain, flash, masked, multi-head with key padding), permutes, padding, index selection, length regulation, overlap-add, CTC and prospect utility give the direct calls' outputs and gradients bit for bit; bad shapes, indices, labels and sizes are refused; every node is freed")
+	}
 	fmt.printf("capi: %d/%d passed\n", passed, total)
+}
+
+// the same bits (NaN payloads included)
+@(private = "file")
+_bits_equal :: proc(a, b: []f64) -> bool {
+	if len(a) != len(b) {return false}
+	for v, i in a {if transmute(u64)v != transmute(u64)b[i] {return false}}
+	return true
 }
