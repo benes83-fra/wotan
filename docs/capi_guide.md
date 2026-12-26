@@ -2,7 +2,7 @@
 
 `capi` turns Wotan into a shared library with a C interface, `wotan.dll` (`wotan.so`, `wotan.dylib`), described by one header, [`capi/wotan.h`](../capi/wotan.h). Every language that can call C can use it: C and C++ directly, Python through `ctypes` (or cffi), Rust through `extern "C"`, Java through the Foreign Function & Memory API, and others such as C#, Go, Julia and R in the same way.
 
-The header declares 4196 functions:
+The header declares 4246 functions:
 
 - **The `stats` package, generated from its source:** 673 procedures, which is all of `stats` except about 80 (section 12 says which). They cover distributions, hypothesis tests, ANOVA, GLMs, survival analysis, mixed models, multivariate methods, smoothing, meta-analysis, power analysis and more. A fitted model is a *handle*, read through generated functions and freed with its `_free`; there are 65 kinds, from `wotan_stats_glm_result` to `wotan_stats_cox_result`.
 - **The `finance` and `analytics` packages, generated the same way:** 275 procedures of `finance` (option pricing and Greeks, implied volatility, Heston and SABR calibration to a volatility surface, Heston and Merton prices of a strike grid by COS, local and rough volatility, Monte Carlo paths, bonds, variance swaps, Value at Risk, factor models, portfolio measures, mean-variance, constrained, minimum-CVaR and Black-Litterman portfolios, yield, CDS and inflation curves, copula fits, dated bonds, swaps and CDS, Sobol sequences) and 107 of `analytics` (returns, stationarity, unit-root and cointegration tests, the HP filter, seasonal and STL decompositions, Holt-Winters, GARCH, Kalman filtering, ARIMA, SARIMA and ARIMAX fits and forecasts, regime-switching GARCH, PCA, VAR fits, regression diagnostics, rolling covariance matrices of a DataFrame). Section 12 says what is left out.
@@ -14,6 +14,7 @@ The header declares 4196 functions:
 - **The `ml_finance` package, generated the same way:** 139 procedures: backtest statistics (probabilistic and deflated Sharpe ratios, minimum track record length, the probability of backtest overfitting), hierarchical risk parity, labeling (CUSUM filter, daily volatility, triple-barrier labels, sample uniqueness and sequential bootstrap, time-decay weights, fractional differentiation), feature importance from fitted importances and scores, feature clustering, IPCA, hidden Markov regimes, Kalman pairs trading, the volatility risk premium and dispersion backtests, Almgren-Chriss execution and Avellaneda-Stoikov quotes, transaction costs, rank IC, probabilistic forecast scores (pinball, coverage, CRPS, VaR and ES of Gaussian and Student t forecasts), and the procedures of the deep models whose arguments are numbers and handles (creating a deep Heston calibrator or a CQL trading network and applying it, switching a model's training mode). Training these models takes tensors, which the C interface does not have, so from C they stay at their initial weights. The deep models built from tensor configurations (DeepLOB, N-BEATS, PatchTST, PPO, TimeGAN, ...) are left out.
 - **The `plot` package, generated the same way:** 35 procedures: PNG charts written to a path (line, multi-line, scatter and bar charts, histograms, heatmaps, Q-Q plots, forest and funnel plots of meta-analyses, and the Bayesian plots: traces, rank histograms, autocorrelation, pairs, posterior densities and intervals, energy, posterior predictive densities and statistics, Pareto k, PIT ECDF, power-scaling), each with a `wotan_plot_plotconfig` (NULL: the default chart), and a small raster API (`wotan_plot_image_new`, lines, rectangles, text, `wotan_plot_image_save_png`). Images are at most 16384 pixels a side.
 - **Tensors (`tensor`), hand-written:** 104 functions: tensors as nodes of a computation graph, about 80 differentiable ops and layers (element-wise, reductions, matrix products, Cholesky solves, losses, convolutions, pooling, normalisations, embeddings, RNN, GRU and LSTM cells, a state-space scan, attention, sequence ops, CTC), back-propagation, and graph scopes (section 4, [Tensors](#tensors-gradients-from-c)).
+- **Neural networks (`nn`), hand-written:** 50 functions: Sequential models of 22 kinds of layers (dense, convolutional, recurrent, attention, Transformer encoders, Mamba, mixtures of experts, graph attention, TCN), the Adam and SGD optimizers, parameter files and probabilistic losses (section 4, [Neural networks](#neural-networks-from-c)).
 - **DataFrames:** build one column by column or read a CSV, Excel, JSON, JSON Lines, HTML or Parquet file, pass it to any `*_from_df` function, and write it back in any of these formats.
 - **Hand-written functions:** MCMC on a log density written in your language, and fitting a Bayesian GLM, which return handles of the generated `bayes` types; the calibrations of prospect theory to option prices (log-normal and Heston), `prospect_portfolio_optimize`, `mental_account_portfolio` and `generate_behavioral_signal` of `behavioral_finance`; the event study (`wotan_ml_finance_compute_car`) and the dispersion and volatility-risk-premium signals of `ml_finance`; and the maximum likelihood fits of 18 distributions (`wotan_stats_fit_normal`, `_fit_gamma`, `_fit_weibull`, ...), which return one struct, `wotan_stats_distribution_fit`: the fitted parameters in the order the distribution's functions take them, their standard errors and covariance (NaN for a parameter that is fixed or unused), the log-likelihood, AIC, BIC and whether the fit converged.
 
@@ -394,6 +395,96 @@ The ops:
 - **Sequences `[batch, t, c]`:** steps picked by index, sliced, padded (`wotan_tensor_time_pad`), repeated by durations (a length regulator), overlap-added into signals (an inverse STFT), and masks of padded batches.
 
 The shapes each op expects are in its header comment. Ops that build their output from integer arguments, such as paddings, lengths and the work buffers of convolutions, refuse more than 2²⁸ values, since an allocation that fails would end the process. `wotan_tensor_detach` copies values into a new leaf without a gradient.
+
+### Neural networks from C
+
+`wotan_nn_sequential` is a model of the `nn` package: layers applied in order, each added with a `wotan_nn_sequential_add_...` function. The model owns the layers' parameters, which start from the library's random initialisation; `wotan_set_seed` fixes it. The layers are:
+- dense layers and activations (`wotan_nn_activation`);
+- dropout and flatten;
+- 2-D convolutions, max and average pooling, and batch normalisation;
+- RNN, GRU and LSTM layers, starting from zero states;
+- embeddings;
+- multi-head self-attention, layer and RMS normalisation, feed-forward blocks, and Transformer encoders;
+- graph attention, which keeps its own copy of the adjacency matrix;
+- Mamba blocks and mixtures of experts;
+- 1-D convolutions and TCN blocks.
+
+`wotan_nn_sequential_forward(model, x, &out)` runs the model and returns a node of the graph, as an op does, so a loss built on it back-propagates into the parameters. It checks each layer's input before running that layer. An input that does not fit fails with a message that names the layer, and the partial results are freed. Sequences go in as `[batch, seq, features]`, made with `wotan_tensor_new_4d`. Layers that add their input to their result (Transformer encoders, Mamba, graph attention, a TCN block whose channels do not change) need the sequence stored that way, as one row.
+
+`wotan_nn_adam` and `wotan_nn_sgd` update the parameters registered with them. `wotan_nn_sequential_add_to_adam` registers a model's trainable parameters, and `wotan_nn_adam_add_param` registers any tensor, optionally with its own learning rate. `_step` updates every registered parameter that holds a gradient. `_set_learning_rate` serves schedules, and `_clip_grad_norm` limits the joint norm of the gradients.
+
+Other functions:
+- `wotan_nn_sequential_set_frozen` freezes or unfreezes a range of layers.
+- `wotan_nn_sequential_parameters` lists the parameters (borrowed tensors).
+- `wotan_nn_save_parameters` and `wotan_nn_load_parameters` write and read them, with Adam's state if you pass the optimizer. Loading into tensors of other shapes changes nothing and reports `out_ok = 0`.
+- `wotan_nn_gaussian_nll_loss`, `wotan_nn_student_t_nll_loss` and `wotan_nn_quantile_loss` give the losses of probabilistic forecasts.
+
+Fitting sin(3x) with one hidden layer:
+
+```c
+#include <math.h>
+#include <stdio.h>
+#include "wotan.h"
+
+int main(void) {
+    /* y = sin(3x) at 64 points of [-1, 1] */
+    double x[64], y[64];
+    for (int i = 0; i < 64; i++) {
+        x[i] = -1 + 2.0 * i / 63;
+        y[i] = sin(3 * x[i]);
+    }
+    wotan_tensor *X, *Y;
+    wotan_tensor_new(x, 64, 64, 1, 0, &X);
+    wotan_tensor_new(y, 64, 64, 1, 0, &Y);
+
+    wotan_set_seed(1); /* the initial weights */
+    wotan_nn_sequential *model = wotan_nn_sequential_new();
+    wotan_nn_sequential_add_linear(model, 1, 16);
+    wotan_nn_sequential_add_activation(model, WOTAN_NN_ACTIVATION_TANH);
+    wotan_nn_sequential_add_linear(model, 16, 1);
+
+    wotan_nn_adam *opt;
+    wotan_nn_adam_new(0.01, 0.9, 0.999, 1e-8, 0, &opt);
+    wotan_nn_sequential_add_to_adam(model, opt);
+
+    wotan_tensor_scope *scope = wotan_tensor_scope_new();
+    for (int epoch = 0; epoch <= 2000; epoch++) {
+        wotan_tensor_scope_begin(scope, 0);
+        wotan_tensor *pred, *loss;
+        wotan_nn_adam_zero_grad(opt);
+        wotan_nn_sequential_forward(model, X, &pred);
+        wotan_tensor_mse_loss(pred, Y, &loss);
+        wotan_tensor_backward(loss);
+        double l;
+        wotan_tensor_item(loss, &l);
+        wotan_tensor_scope_end(scope);
+        wotan_nn_adam_step(opt);
+        if (epoch % 500 == 0) printf("epoch %4d  loss %.6f\n", epoch, l);
+    }
+
+    /* two features per row: the first layer takes one */
+    double two[4] = {0};
+    wotan_tensor *bad, *out;
+    wotan_tensor_new(two, 4, 2, 2, 0, &bad);
+    if (wotan_nn_sequential_forward(model, bad, &out) != WOTAN_STATUS_OK)
+        printf("refused: %s\n", wotan_last_error());
+
+    wotan_tensor_scope_free(scope);
+    wotan_nn_adam_free(opt);
+    wotan_nn_sequential_free(model);
+    wotan_tensor_free(X); wotan_tensor_free(Y); wotan_tensor_free(bad);
+    return 0;
+}
+```
+
+```
+epoch    0  loss 0.346136
+epoch  500  loss 0.004809
+epoch 1000  loss 0.001570
+epoch 1500  loss 0.000782
+epoch 2000  loss 0.000451
+refused: wotan_nn_sequential_forward: layer 0: the input does not match the in_features (1) of a linear layer
+```
 
 ## 5. Python
 
@@ -818,7 +909,7 @@ The generator fails with a message when two declarations would get the same C na
 
 - **The interface changes no bit.** Five programs ran the same computations: native Odin calling Wotan directly, and C (gcc), Python (`ctypes`), Rust (`rustc`) and Java 21 through the DLL. They printed the raw bits of every result: the t-test, the draws, summaries and posterior means of a seeded Bayesian GLM, and NUTS draws of a log density written in each language. All five printed the same bits. The callbacks of the other languages ran on Wotan's worker threads.
 - **The values are right.** The t-test matches scipy's `ttest_ind(equal_var = False)` within 7e-16. The Bayesian GLM's posterior means and standard deviations on the Challenger data are within 0.84 Monte Carlo standard errors of the exact posterior (from quadrature), with R-hat below 1.001.
-- **Invalid input does not crash.** A sweep called each of the 4196 functions in its own process, four times. The arguments were:
+- **Invalid input does not crash.** A sweep called each of the 4246 functions in its own process, four times. The arguments were:
   1. empty arrays and zeros;
   2. one element of 1.0;
   3. three NaNs;
@@ -846,6 +937,7 @@ The generator fails with a message when two declarations would get the same C na
   - `ml_finance`: HRP weights with a linkage enum backed by `u8`, triple-barrier labels as an array of C structs, the probability of backtest overfitting with its metric left at `nil`, time-decay weights in place, an event study (CARs and the matched dates as copies) and the VRP signal's text, each with the direct call's bits; an asset without variance, an event outside the targets, an odd number of blocks and an index past the labels are refused;
   - `plot`: a line chart with the default config (NULL) and with texts, `u8` colours, a grid and a dashed line, a forest plot with its summary, and lines drawn on an image of the raster API (also past its edges) write the same PNG bytes as the direct calls; an image of 20000 pixels and a negative size are refused;
   - `tensor`: gradients of sum(x @ w) against their closed form; a dense layer with tanh and an MSE loss, softmax and cross-entropy, and a Cholesky solve in a graph scope give the direct calls' values and gradients bit for bit; wrong shapes, targets out of range and scope misuse are refused, and every node is freed. Every layer (convolutions, pooling, normalisations, embeddings, recurrent cells, the state-space scan, attention, sequence ops, CTC, prospect utility) gives the direct call's output and input gradients bit for bit, and bad shapes, indices, labels and sizes are refused. A fuzz run outside the suite called the layers 38,000 times with random and slightly wrong shapes and arguments, without a crash;
+  - `nn`: a CNN, a text model with Transformer encoders, a recurrent stack (LSTM, GRU, RNN, Mamba, mixture of experts, attention) and a temporal model (conv1d, TCN, graph attention) built from C give the outputs and parameter gradients of the library's own forward bit for bit. Adam fits a regression, an SGD step is p − lr·g, parameter files round-trip and refuse other shapes, frozen layers leave the trainable parameters, and the losses match. Bad inputs and settings are refused, and every node is freed. A fuzz run outside the suite ran 24,000 random stacks of layers on random inputs without a crash;
   - C callbacks: L-BFGS and Nelder-Mead on Rosenbrock's function, a root, and least squares of a curve with user data (also checked against scipy), `out_ok = 0`, and a NULL callback;
   - every error path and the versioning of options structs.
 
@@ -879,7 +971,7 @@ The generator fails with a message when two declarations would get the same C na
 
   In `optimize`, the procedures left out take a matrix (`optimizer_*_step_mat`). Options fields that are callbacks, such as the analytic Jacobian of `least_squares` and the `stop` test of `newton_minimize`, are not in the C structs, so Wotan's defaults apply (central differences, no early stop).
 
-  Of the other packages, the interface has DataFrames and their files, and of `tensor` the graph, back-propagation, scopes, the ops and the layers (hand-written). Left out are the GPU backend, the in-place writes of a key-value cache (`tensor_write_steps`), and `nn`: its modules and optimizers, and model files. From C a model is built from the ops and its parameters updated with `wotan_tensor_set_values`.
+  Of the other packages, the interface has DataFrames and their files, and of `tensor` the graph, back-propagation, scopes, the ops and the layers (hand-written). Left out are the GPU backend and the in-place writes of a key-value cache (`tensor_write_steps`). Of `nn`, the interface has Sequential models with every layer kind, the optimizers, parameter files and losses (hand-written); left out are the ready-made models (GPT with its key-value cache and sampling, BERT, VAEs, GANs, the MLP), layers used on their own outside a Sequential, Transformer decoders and cross-attention, checkpoints of whole models, learning-rate schedule types, image augmentation and the tokenizers.
 
   In `plot`, those left out are the internals of the renderer (axes, fonts, the PNG and deflate encoders, coverage masks); every chart is wrapped.
 - **Crashes instead of errors.** Inputs are checked at the boundary (with `PRECHECKS` where a procedure would panic), and the sweep found no crash. A bug in Wotan that asserts or indexes out of bounds would still end the calling process, as it ends an Odin program. Functions that take a handle check the handle, but the sweep tried them with valid handles and mismatched data only for GLM fits, samples and DataFrames.
@@ -971,6 +1063,20 @@ The generator fails with a message when two declarations would get the same C na
 | `wotan_tensor_zero_grad(t)`, `_detach(t, &out)` | reset a gradient, copy without one |
 | `wotan_tensor_scope_new()`, `_begin(s, no_grad)`, `_end(s)`, `_free(s)` | one arena per graph |
 | `wotan_tensor_free(t)`, `wotan_tensor_free_graph(roots, n)` | free a leaf, free the op results of graphs |
+
+**Neural networks**
+
+| Function | Purpose |
+|---|---|
+| `wotan_nn_sequential_new()`, `_add_<layer>(m, ...)`, `_free(m)` | build a model |
+| `wotan_nn_sequential_forward(m, x, &out)` | run it (each layer's input checked) |
+| `wotan_nn_sequential_set_training(m, on)`, `_set_frozen(m, start, end, on)` | modes, freezing |
+| `wotan_nn_sequential_parameters(m, all, &list)`, `wotan_tensor_list_count` / `_get` / `_free` | the parameters |
+| `wotan_nn_adam_new(lr, b1, b2, eps, wd, &o)`, `wotan_nn_sgd_new(lr, momentum, wd, nesterov, &o)` | optimizers |
+| `wotan_nn_<opt>_add_param` / `_step` / `_zero_grad` / `_set_learning_rate` / `_clip_grad_norm` / `_free` | training |
+| `wotan_nn_sequential_add_to_adam` / `_add_to_sgd(m, o)` | register a model |
+| `wotan_nn_save_parameters` / `_load_parameters(path, params, n, adam, &ok)` | parameter files |
+| `wotan_nn_gaussian_nll_loss`, `_student_t_nll_loss`, `_quantile_loss` | probabilistic losses |
 
 **Generated (`finance`)**
 

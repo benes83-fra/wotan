@@ -33417,659 +33417,6 @@ WOTAN_API wotan_status wotan_plot_qq_png(
     const wotan_plot_plotconfig *config,
     int32_t *out_result);
 
-/* ---- bayes ---- */
-
-/*
- * Draws from the distribution with log density f (wotan_bayes_log_density,
- * generated) over dim coordinates; user is passed to f. With has_gradient
- * set, f writes the gradient into grad when grad_len > 0; grad is NULL when
- * only the value is needed. f is called from several threads at once (one per
- * chain) unless serial is set. options NULL = defaults (NUTS, 4 chains of 1000 draws after
- * 1000 warmup iterations); seed with wotan_set_seed. Free the result with
- * wotan_bayes_sample_result_free.
- */
-WOTAN_API wotan_status wotan_bayes_sample(
-    wotan_bayes_log_density f,
-    void *user,
-    int64_t dim,
-    const wotan_bayes_sample_options *options,
-    wotan_bayes_sample_result **out);
-
-/* The summary and diagnostics of coordinate j over all chains; prob 0 = 0.95. */
-WOTAN_API wotan_status wotan_bayes_sample_summary(
-    wotan_bayes_sample_result *h,
-    int64_t j,
-    double prob,
-    wotan_bayes_chain_summary *out);
-
-typedef struct wotan_bayes_glm_options {
-    int64_t struct_size;
-    const double *trials; /* binomial: n trials per row, or NULL (y in {0, 1}) */
-    const double *offset; /* n values added to the linear predictor, or NULL */
-    const int64_t *groups; /* n group indices 0 .. G-1 for a varying intercept, or NULL */
-    const wotan_bayes_sample_options *sample; /* the sampler's options, or NULL for its defaults */
-} wotan_bayes_glm_options;
-
-/* Sets the options to their defaults (zero) and struct_size. */
-WOTAN_API void wotan_bayes_glm_options_init(wotan_bayes_glm_options *out);
-
-/*
- * A Bayesian GLM sampled by NUTS with wotan's default priors. x: n x p
- * predictors, row-major, without an intercept column; y: n values. options
- * NULL = defaults. Free the fit with wotan_bayes_bayes_glm_free.
- */
-WOTAN_API wotan_status wotan_bayes_glm(
-    const double *x,
-    const double *y,
-    int64_t n,
-    int64_t p,
-    wotan_bayes_glm_family family,
-    const wotan_bayes_glm_options *options,
-    wotan_bayes_bayes_glm **out);
-
-/* ---- behavioral_finance ---- */
-
-/*
- * The parameters of cumulative prospect theory (behavioral_finance's
- * Prospect_Params): gain and loss curvature, loss aversion, probability
- * weighting of gains and of losses (0 = gamma) and the weighting function.
- */
-typedef struct wotan_behavioral_finance_prospect_values {
-    double alpha;
-    double beta;
-    double lambda;
-    double gamma;
-    double gamma_minus;
-    wotan_behavioral_finance_cpt_weighting weighting;
-} wotan_behavioral_finance_prospect_values;
-
-/* A parameter of the calibrations: bit (1 << value) of the fixed mask holds it. */
-typedef int32_t wotan_behavioral_finance_prospect_param;
-enum {
-    WOTAN_BEHAVIORAL_FINANCE_PROSPECT_PARAM_ALPHA = 0,
-    WOTAN_BEHAVIORAL_FINANCE_PROSPECT_PARAM_BETA = 1,
-    WOTAN_BEHAVIORAL_FINANCE_PROSPECT_PARAM_LAMBDA = 2,
-    WOTAN_BEHAVIORAL_FINANCE_PROSPECT_PARAM_GAMMA = 3,
-    WOTAN_BEHAVIORAL_FINANCE_PROSPECT_PARAM_GAMMA_MINUS = 4,
-};
-
-/*
- * Options of the calibrations: zero the struct and set struct_size (or call
- * wotan_behavioral_finance_prospect_calibration_setup_init); a zero field is
- * the default.
- */
-typedef struct wotan_behavioral_finance_prospect_calibration_setup {
-    int64_t struct_size;
-    wotan_behavioral_finance_cpt_side side;
-    wotan_behavioral_finance_cpt_frame frame;
-    wotan_behavioral_finance_prospect_values init; /* start and the value of fixed parameters; alpha 0 = Tversky and Kahneman (1992) */
-    int64_t fixed; /* bit (1 << wotan_behavioral_finance_prospect_param): held at init */
-    int64_t max_iter; /* 0 = 200 */
-    int64_t n_points; /* grid cells (0 = 1000 log-normal, 4000 Heston); else at least 2 */
-} wotan_behavioral_finance_prospect_calibration_setup;
-
-/* The result of a calibration. */
-typedef struct wotan_behavioral_finance_prospect_calibration {
-    wotan_behavioral_finance_prospect_values params;
-    double rmse;
-    int32_t converged;
-    int64_t iterations;
-} wotan_behavioral_finance_prospect_calibration;
-
-/* The signal of generate_behavioral_signal; the texts go to the buffers. */
-typedef struct wotan_behavioral_finance_behavioral_signal {
-    double conviction; /* 0 .. 1 */
-    double bvrp; /* implied minus historical volatility */
-    int64_t regime_len; /* the full length of the regime text */
-    int64_t action_len; /* the full length of the action text */
-} wotan_behavioral_finance_behavioral_signal;
-
-/* The scalars of a mental account's portfolio; the weights are an array. */
-typedef struct wotan_behavioral_finance_mental_account_result {
-    double gamma; /* implied risk aversion */
-    double expected_return;
-    double volatility;
-    wotan_behavioral_finance_mental_account_status status;
-} wotan_behavioral_finance_mental_account_result;
-
-/* Sets the options to their defaults (zero) and struct_size. */
-WOTAN_API void wotan_behavioral_finance_prospect_calibration_setup_init(wotan_behavioral_finance_prospect_calibration_setup *out);
-
-/*
- * Calibrates cumulative prospect theory to option prices under a log-normal
- * distribution (mu, sigma above 0) of the underlying. setup NULL: the
- * defaults; opt_types NULL: calls.
- */
-WOTAN_API wotan_status wotan_behavioral_finance_calibrate_prospect_theory(
-    const wotan_finance_volsurfacepoint *market_data,
-    int64_t market_data_len,
-    double S,
-    double r,
-    double mu,
-    double sigma,
-    const wotan_behavioral_finance_prospect_calibration_setup *setup,
-    const wotan_finance_optiontype *opt_types,
-    int64_t opt_types_len,
-    wotan_behavioral_finance_prospect_calibration *out);
-
-/*
- * Calibrates cumulative prospect theory to option prices under Heston's
- * model (finance's Heston_Params as v0, kappa, theta, sigma, rho). setup NULL:
- * the defaults; opt_types NULL: calls.
- */
-WOTAN_API wotan_status wotan_behavioral_finance_calibrate_behavioral_heston(
-    const wotan_finance_volsurfacepoint *market_data,
-    int64_t market_data_len,
-    double S,
-    double r,
-    double v0,
-    double kappa,
-    double theta,
-    double sigma,
-    double rho,
-    const wotan_behavioral_finance_prospect_calibration_setup *setup,
-    const wotan_finance_optiontype *opt_types,
-    int64_t opt_types_len,
-    wotan_behavioral_finance_prospect_calibration *out);
-
-/*
- * The weights that maximise the prospect-theory value of a portfolio's period
- * returns (returns_data: rows = periods, cols = assets, row-major) relative to
- * reference. constraints NULL: no short selling (Odin's default).
- */
-WOTAN_API wotan_status wotan_behavioral_finance_prospect_portfolio_optimize(
-    const double *returns_data,
-    int64_t returns_data_rows,
-    int64_t returns_data_cols,
-    const wotan_behavioral_finance_prospect_values *params,
-    double reference,
-    const wotan_finance_portfolioconstraints *constraints,
-    wotan_array_f64 **out_weights);
-
-/*
- * The regime, the suggested action and their conviction from prospect-theory
- * parameters and historical against implied volatility. The texts are copied
- * into the buffers (see the text convention); out receives their full lengths.
- */
-WOTAN_API wotan_status wotan_behavioral_finance_generate_behavioral_signal(
-    const wotan_behavioral_finance_prospect_values *market_params,
-    double hist_vol,
-    double avg_implied_vol,
-    char *out_regime_buf,
-    int64_t regime_buf_len,
-    char *out_action_buf,
-    int64_t action_buf_len,
-    wotan_behavioral_finance_behavioral_signal *out);
-
-/*
- * The portfolio of one mental account (Shefrin and Statman's behavioral
- * portfolio theory): mean-variance with the account's shortfall constraint.
- * cov: positive definite, n x n for n means, row-major. account.share is
- * not used.
- */
-WOTAN_API wotan_status wotan_behavioral_finance_mental_account_portfolio(
-    const double *mu,
-    int64_t mu_len,
-    const double *cov,
-    int64_t cov_rows,
-    int64_t cov_cols,
-    const wotan_behavioral_finance_mental_account *account,
-    int32_t long_only,
-    wotan_array_f64 **out_weights,
-    wotan_behavioral_finance_mental_account_result *out);
-
-/* ---- checks ---- */
-
-/*
- * the largest image side the C interface draws (16384 x 16384 RGBA is 1 GiB):
- * an allocation that fails is not reported by plot, whose drawing then
- * indexes an empty image
- */
-#define WOTAN_PLOT_MAX_SIDE 16384
-
-/* ---- importer ---- */
-
-/*
- * Reads a CSV file (comma-separated, a header row, types inferred) into a
- * new DataFrame.
- */
-WOTAN_API wotan_status wotan_importer_csv_load(const char *path, wotan_core_dataframe **out);
-
-/* Reads a Parquet file into a new DataFrame. */
-WOTAN_API wotan_status wotan_importer_parquet_load(const char *path, wotan_core_dataframe **out);
-
-/* Writes the DataFrame as a CSV file (comma-separated, a header row). */
-WOTAN_API wotan_status wotan_exporter_csv_save(wotan_core_dataframe *h, const char *path);
-
-/* Writes the DataFrame as a Parquet file (Snappy compression). */
-WOTAN_API wotan_status wotan_exporter_parquet_save(wotan_core_dataframe *h, const char *path);
-
-/*
- * Reads a CSV file with a separator sep (',' for commas), column types given
- * (one per header field, in order; types NULL infers them) and the texts read
- * as null (null_tokens NULL: "NA", "null", "None" and the empty field).
- */
-WOTAN_API wotan_status wotan_importer_csv_load_with(
-    const char *path,
-    uint8_t sep,
-    const wotan_core_column_type *types,
-    int64_t types_len,
-    const char * const *null_tokens,
-    int64_t null_tokens_len,
-    wotan_core_dataframe **out);
-
-/* Reads CSV text held in memory, as wotan_importer_csv_load_with reads a file. */
-WOTAN_API wotan_status wotan_importer_csv_load_from_string(
-    const char *text,
-    uint8_t sep,
-    const wotan_core_column_type *types,
-    int64_t types_len,
-    const char * const *null_tokens,
-    int64_t null_tokens_len,
-    wotan_core_dataframe **out);
-
-/*
- * Reads a sheet of an Excel workbook (.xlsx): the sheet named sheet, or the
- * first sheet if sheet is NULL. The first row holds the column names; types
- * are inferred, and date-formatted cells become Date or Datetime columns.
- */
-WOTAN_API wotan_status wotan_importer_xlsx_load(const char *path, const char *sheet, wotan_core_dataframe **out);
-
-/* The names of the sheets of an Excel workbook (.xlsx), in workbook order. */
-WOTAN_API wotan_status wotan_importer_xlsx_sheet_names(const char *path, wotan_string_list **out);
-
-/*
- * Reads a <table> of an HTML file: the one whose id attribute is id, or, if
- * id is NULL, table number index (0 for the first). The header row (<th>
- * cells) gives the column names; types are inferred.
- */
-WOTAN_API wotan_status wotan_importer_html_load(
-    const char *path,
-    int64_t index,
-    const char *id,
-    wotan_core_dataframe **out);
-
-/* Reads the first <table> of HTML text held in memory. */
-WOTAN_API wotan_status wotan_importer_html_load_from_string(const char *html, wotan_core_dataframe **out);
-
-/*
- * Reads a JSON file holding an array of objects (one row each, the keys
- * naming the columns); null_tokens as for wotan_importer_csv_load_with.
- */
-WOTAN_API wotan_status wotan_importer_json_load(
-    const char *path,
-    const char * const *null_tokens,
-    int64_t null_tokens_len,
-    wotan_core_dataframe **out);
-
-/* Reads a JSON Lines file (one object per line). */
-WOTAN_API wotan_status wotan_importer_jsonl_load(
-    const char *path,
-    const char * const *null_tokens,
-    int64_t null_tokens_len,
-    wotan_core_dataframe **out);
-
-/*
- * Reads only the named columns of a Parquet file (in the order given), which
- * skips the others' data.
- */
-WOTAN_API wotan_status wotan_importer_parquet_load_columns(
-    const char *path,
-    const char * const *columns,
-    int64_t columns_len,
-    wotan_core_dataframe **out);
-
-/*
- * The footer of a Parquet file: its row count, its columns (name, type in a
- * DataFrame, type as stored, whether nullable, and why Wotan cannot load it
- * if it cannot), its row groups and the writing library. Read it with the
- * wotan_importer_parquet_info_* functions, free it with
- * wotan_importer_parquet_info_free.
- */
-typedef struct wotan_importer_parquet_info wotan_importer_parquet_info;
-
-/* Reads the footer of the Parquet file at path (the data is not read). */
-WOTAN_API wotan_status wotan_importer_parquet_info_read(const char *path, wotan_importer_parquet_info **out);
-
-/* Frees the footer (NULL is ignored). */
-WOTAN_API void wotan_importer_parquet_info_free(wotan_importer_parquet_info *h);
-
-/* The number of rows (0 for NULL). */
-WOTAN_API int64_t wotan_importer_parquet_info_rows(wotan_importer_parquet_info *h);
-
-/* The number of top-level columns (0 for NULL). */
-WOTAN_API int64_t wotan_importer_parquet_info_columns(wotan_importer_parquet_info *h);
-
-/* The number of row groups (0 for NULL). */
-WOTAN_API int64_t wotan_importer_parquet_info_row_groups(wotan_importer_parquet_info *h);
-
-/* The rows of row group g; -1 for NULL or g out of range. */
-WOTAN_API int64_t wotan_importer_parquet_info_row_group_rows(wotan_importer_parquet_info *h, int64_t g);
-
-/* The name of column j, copied into buf; -1 for NULL or j out of range. */
-WOTAN_API int64_t wotan_importer_parquet_info_column_name(
-    wotan_importer_parquet_info *h,
-    int64_t j,
-    char *out_buf,
-    int64_t buf_len);
-
-/*
- * The type column j gets in a DataFrame; INVALID if Wotan cannot load it (see
- * wotan_importer_parquet_info_column_reason), for NULL or j out of range.
- */
-WOTAN_API wotan_core_column_type wotan_importer_parquet_info_column_type(wotan_importer_parquet_info *h, int64_t j);
-
-/*
- * The type of column j as stored, such as "INT64 TIMESTAMP(MICROS, UTC)",
- * copied into buf; -1 for NULL or j out of range.
- */
-WOTAN_API int64_t wotan_importer_parquet_info_column_parquet_type(
-    wotan_importer_parquet_info *h,
-    int64_t j,
-    char *out_buf,
-    int64_t buf_len);
-
-/* 1 if column j may hold nulls, else 0 (also for NULL or j out of range). */
-WOTAN_API int32_t wotan_importer_parquet_info_column_nullable(wotan_importer_parquet_info *h, int64_t j);
-
-/*
- * Why Wotan cannot load column j ("" if it can), copied into buf; -1 for
- * NULL or j out of range.
- */
-WOTAN_API int64_t wotan_importer_parquet_info_column_reason(
-    wotan_importer_parquet_info *h,
-    int64_t j,
-    char *out_buf,
-    int64_t buf_len);
-
-/*
- * The library that wrote the file, if it says ("" otherwise), copied into
- * buf; -1 for NULL.
- */
-WOTAN_API int64_t wotan_importer_parquet_info_created_by(wotan_importer_parquet_info *h, char *out_buf, int64_t buf_len);
-
-/* Writes the DataFrame as a CSV file with the separator sep (',' for commas). */
-WOTAN_API wotan_status wotan_exporter_csv_save_with(wotan_core_dataframe *h, const char *path, uint8_t sep);
-
-/*
- * The DataFrame as CSV text with the separator sep, copied into buf (see the
- * text convention); -1 for a NULL DataFrame.
- */
-WOTAN_API int64_t wotan_exporter_csv_string(wotan_core_dataframe *h, uint8_t sep, char *out_buf, int64_t buf_len);
-
-/*
- * Writes the DataFrame as an Excel workbook (.xlsx) with one sheet; Date and
- * Datetime columns get date formats.
- */
-WOTAN_API wotan_status wotan_exporter_xlsx_save(wotan_core_dataframe *h, const char *path);
-
-/* Writes the DataFrame as an HTML <table> (cell text escaped, nulls empty). */
-WOTAN_API wotan_status wotan_exporter_html_save(wotan_core_dataframe *h, const char *path);
-
-/* Writes the DataFrame as a JSON array of objects, one per row. */
-WOTAN_API wotan_status wotan_exporter_json_save(wotan_core_dataframe *h, const char *path);
-
-/* Writes the DataFrame as JSON Lines, one object per row. */
-WOTAN_API wotan_status wotan_exporter_jsonl_save(wotan_core_dataframe *h, const char *path);
-
-/* The codec of Parquet pages */
-typedef int32_t wotan_exporter_parquet_compression;
-enum {
-    WOTAN_EXPORTER_PARQUET_COMPRESSION_NONE = 0,
-    WOTAN_EXPORTER_PARQUET_COMPRESSION_SNAPPY = 1,
-    WOTAN_EXPORTER_PARQUET_COMPRESSION_GZIP = 2,
-    WOTAN_EXPORTER_PARQUET_COMPRESSION_LZ4 = 3,
-    WOTAN_EXPORTER_PARQUET_COMPRESSION_ZSTD = 4,
-};
-
-/*
- * Writes the DataFrame as a Parquet file with the codec compression, at
- * compression_level for Zstd (1 to 12) or Gzip (1 to 9; 0 takes the codec's
- * default, levels out of range are clamped), row_group_rows rows per row group
- * (0: 1048576), and String columns dictionary-encoded if dictionary is 1
- * while the dictionary stays under 1 MiB.
- */
-WOTAN_API wotan_status wotan_exporter_parquet_save_with(
-    wotan_core_dataframe *h,
-    const char *path,
-    wotan_exporter_parquet_compression compression,
-    int64_t compression_level,
-    int64_t row_group_rows,
-    int32_t dictionary);
-
-/* ---- ml_finance ---- */
-
-/* The numbers of an event study; the CARs and dates are separate results. */
-typedef struct wotan_ml_finance_event_study {
-    int64_t event_window_start;
-    int64_t event_window_end;
-    double mean_car;
-    double t_statistic;
-    int64_t num_events;
-} wotan_ml_finance_event_study;
-
-/* The numbers of a dispersion signal; the recommendation goes to a buffer. */
-typedef struct wotan_ml_finance_dispersion_signal {
-    double index_iv;
-    double index_rv;
-    double avg_comp_iv;
-    double avg_comp_rv;
-    double implied_corr;
-    double realized_corr;
-    double correlation_premium;
-    double signal;
-    int64_t recommendation_len; /* the full length of the recommendation */
-} wotan_ml_finance_dispersion_signal;
-
-/*
- * The numbers of a volatility-risk-premium signal; the recommendation goes to
- * a buffer.
- */
-typedef struct wotan_ml_finance_vrp_signal {
-    double vix_annualized; /* implied volatility (VIX) in % */
-    double rv_annualized; /* forecast realized volatility in % */
-    double vrp; /* implied minus realized, in volatility points */
-    double z_score; /* historical z-score of the VRP */
-    double signal; /* in [-1, 1] */
-    int64_t recommendation_len; /* the full length of the recommendation */
-} wotan_ml_finance_vrp_signal;
-
-/*
- * Cumulative abnormal returns around events (a constant-mean model): returns
- * per date of all_dates, each event date looked up in all_dates; estimation
- * window [est_start, est_end) and event window [evt_start, evt_end] relative
- * to the event. out_cars receives the CAR of each event used, out_dates its
- * date (events not found, near the edges or with non-finite returns are
- * skipped).
- */
-WOTAN_API wotan_status wotan_ml_finance_compute_car(
-    const char * const *all_dates,
-    int64_t all_dates_len,
-    const double *returns,
-    int64_t returns_len,
-    const char * const *event_dates,
-    int64_t event_dates_len,
-    int64_t est_start,
-    int64_t est_end,
-    int64_t evt_start,
-    int64_t evt_end,
-    wotan_ml_finance_event_study *out,
-    wotan_array_f64 **out_cars,
-    wotan_string_list **out_dates);
-
-/*
- * The implied-against-realized correlation signal of an index and its
- * components (one realized volatility and one weight per implied volatility).
- * The recommendation is copied into buf (see the text convention).
- */
-WOTAN_API wotan_status wotan_ml_finance_compute_dispersion_signal(
-    double index_iv,
-    double index_rv,
-    const double *comp_ivs,
-    int64_t comp_ivs_len,
-    const double *comp_rvs,
-    int64_t comp_rvs_len,
-    const double *weights,
-    int64_t weights_len,
-    double hist_corr_mean,
-    double hist_corr_std,
-    char *out_recommendation_buf,
-    int64_t recommendation_buf_len,
-    wotan_ml_finance_dispersion_signal *out);
-
-/*
- * The volatility risk premium of the VIX against a forecast of daily realized
- * volatility, as a z-score against its history and a signal in [-1, 1]. The
- * recommendation is copied into buf (see the text convention).
- */
-WOTAN_API wotan_status wotan_ml_finance_compute_vrp(
-    double vix_level,
-    double forecast_rv_daily,
-    double hist_vrp_mean,
-    double hist_vrp_std,
-    char *out_recommendation_buf,
-    int64_t recommendation_buf_len,
-    wotan_ml_finance_vrp_signal *out);
-
-/* ---- stats ---- */
-
-/*
- * A maximum likelihood fit of a distribution. params holds the fitted
- * parameters in the order of the distribution's functions
- * (wotan_stats_<distribution>_pdf and the others take them first, in that
- * order); unused entries are 0. Standard errors and covariances of a
- * parameter that is fixed (the binomial's n, the generalized Pareto's loc)
- * or unused are NaN.
- */
-typedef struct wotan_stats_distribution_fit {
-    double params[3];
-    int64_t n_params; /* the entries of params in use */
-    double se[3]; /* standard errors of params */
-    double cov[9]; /* their covariance matrix, 3 x 3, row-major */
-    double log_likelihood;
-    double aic; /* -2 log L + 2k */
-    double bic; /* -2 log L + k log n */
-    int64_t n; /* observations */
-    int64_t k; /* estimated parameters */
-    int32_t converged; /* 1: the gradient vanishes and the Hessian is negative definite */
-} wotan_stats_distribution_fit;
-
-/*
- * The maximum likelihood fit of a normal distribution to x; params: mu, sigma.
- * FAILED if x does not fit the distribution (too few, or outside its support).
- */
-WOTAN_API wotan_status wotan_stats_fit_normal(const double *x, int64_t x_len, wotan_stats_distribution_fit *out);
-
-/*
- * The maximum likelihood fit of a log normal distribution to x; params: mu, sigma (of the logarithm).
- * FAILED if x does not fit the distribution (too few, or outside its support).
- */
-WOTAN_API wotan_status wotan_stats_fit_log_normal(const double *x, int64_t x_len, wotan_stats_distribution_fit *out);
-
-/*
- * The maximum likelihood fit of a exponential distribution to x; params: rate.
- * FAILED if x does not fit the distribution (too few, or outside its support).
- */
-WOTAN_API wotan_status wotan_stats_fit_exponential(const double *x, int64_t x_len, wotan_stats_distribution_fit *out);
-
-/*
- * The maximum likelihood fit of a uniform distribution to x; params: low, high.
- * FAILED if x does not fit the distribution (too few, or outside its support).
- */
-WOTAN_API wotan_status wotan_stats_fit_uniform(const double *x, int64_t x_len, wotan_stats_distribution_fit *out);
-
-/*
- * The maximum likelihood fit of a laplace distribution to x; params: loc, scale.
- * FAILED if x does not fit the distribution (too few, or outside its support).
- */
-WOTAN_API wotan_status wotan_stats_fit_laplace(const double *x, int64_t x_len, wotan_stats_distribution_fit *out);
-
-/*
- * The maximum likelihood fit of a pareto distribution to x; params: shape, scale.
- * FAILED if x does not fit the distribution (too few, or outside its support).
- */
-WOTAN_API wotan_status wotan_stats_fit_pareto(const double *x, int64_t x_len, wotan_stats_distribution_fit *out);
-
-/*
- * The maximum likelihood fit of a poisson distribution to x; params: lambda.
- * FAILED if x does not fit the distribution (too few, or outside its support).
- */
-WOTAN_API wotan_status wotan_stats_fit_poisson(const double *x, int64_t x_len, wotan_stats_distribution_fit *out);
-
-/*
- * The maximum likelihood fit of a geometric distribution to x; params: p.
- * FAILED if x does not fit the distribution (too few, or outside its support).
- */
-WOTAN_API wotan_status wotan_stats_fit_geometric(const double *x, int64_t x_len, wotan_stats_distribution_fit *out);
-
-/*
- * The maximum likelihood fit of a binomial distribution to x; params: n (= trials), p. trials: the number of trials of each observation.
- * FAILED if x does not fit the distribution (too few, or outside its support).
- */
-WOTAN_API wotan_status wotan_stats_fit_binomial(
-    const double *x,
-    int64_t x_len,
-    int64_t trials,
-    wotan_stats_distribution_fit *out);
-
-/*
- * The maximum likelihood fit of a gamma distribution to x; params: shape, scale.
- * FAILED if x does not fit the distribution (too few, or outside its support).
- */
-WOTAN_API wotan_status wotan_stats_fit_gamma(const double *x, int64_t x_len, wotan_stats_distribution_fit *out);
-
-/*
- * The maximum likelihood fit of a beta distribution to x; params: a, b.
- * FAILED if x does not fit the distribution (too few, or outside its support).
- */
-WOTAN_API wotan_status wotan_stats_fit_beta(const double *x, int64_t x_len, wotan_stats_distribution_fit *out);
-
-/*
- * The maximum likelihood fit of a weibull distribution to x; params: shape, scale.
- * FAILED if x does not fit the distribution (too few, or outside its support).
- */
-WOTAN_API wotan_status wotan_stats_fit_weibull(const double *x, int64_t x_len, wotan_stats_distribution_fit *out);
-
-/*
- * The maximum likelihood fit of a gumbel distribution to x; params: loc, scale.
- * FAILED if x does not fit the distribution (too few, or outside its support).
- */
-WOTAN_API wotan_status wotan_stats_fit_gumbel(const double *x, int64_t x_len, wotan_stats_distribution_fit *out);
-
-/*
- * The maximum likelihood fit of a logistic distribution to x; params: loc, scale.
- * FAILED if x does not fit the distribution (too few, or outside its support).
- */
-WOTAN_API wotan_status wotan_stats_fit_logistic(const double *x, int64_t x_len, wotan_stats_distribution_fit *out);
-
-/*
- * The maximum likelihood fit of a cauchy distribution to x; params: loc, scale.
- * FAILED if x does not fit the distribution (too few, or outside its support).
- */
-WOTAN_API wotan_status wotan_stats_fit_cauchy(const double *x, int64_t x_len, wotan_stats_distribution_fit *out);
-
-/*
- * The maximum likelihood fit of a gen extreme distribution to x; params: shape, loc, scale.
- * FAILED if x does not fit the distribution (too few, or outside its support).
- */
-WOTAN_API wotan_status wotan_stats_fit_gen_extreme(const double *x, int64_t x_len, wotan_stats_distribution_fit *out);
-
-/*
- * The maximum likelihood fit of a gen pareto distribution to x; params: shape, loc (= the loc given), scale. loc: the known location (0 in Odin), below every observation.
- * FAILED if x does not fit the distribution (too few, or outside its support).
- */
-WOTAN_API wotan_status wotan_stats_fit_gen_pareto(
-    const double *x,
-    int64_t x_len,
-    double loc,
-    wotan_stats_distribution_fit *out);
-
-/*
- * The maximum likelihood fit of a negative binomial distribution to x; params: n, p.
- * FAILED if x does not fit the distribution (too few, or outside its support).
- */
-WOTAN_API wotan_status wotan_stats_fit_negative_binomial(const double *x, int64_t x_len, wotan_stats_distribution_fit *out);
-
 /* ---- tensor ---- */
 
 /*
@@ -34810,6 +34157,1046 @@ WOTAN_API wotan_status wotan_tensor_prospect_utility(
     double beta,
     double lambda,
     wotan_tensor **out);
+
+/* ---- bayes ---- */
+
+/*
+ * Draws from the distribution with log density f (wotan_bayes_log_density,
+ * generated) over dim coordinates; user is passed to f. With has_gradient
+ * set, f writes the gradient into grad when grad_len > 0; grad is NULL when
+ * only the value is needed. f is called from several threads at once (one per
+ * chain) unless serial is set. options NULL = defaults (NUTS, 4 chains of 1000 draws after
+ * 1000 warmup iterations); seed with wotan_set_seed. Free the result with
+ * wotan_bayes_sample_result_free.
+ */
+WOTAN_API wotan_status wotan_bayes_sample(
+    wotan_bayes_log_density f,
+    void *user,
+    int64_t dim,
+    const wotan_bayes_sample_options *options,
+    wotan_bayes_sample_result **out);
+
+/* The summary and diagnostics of coordinate j over all chains; prob 0 = 0.95. */
+WOTAN_API wotan_status wotan_bayes_sample_summary(
+    wotan_bayes_sample_result *h,
+    int64_t j,
+    double prob,
+    wotan_bayes_chain_summary *out);
+
+typedef struct wotan_bayes_glm_options {
+    int64_t struct_size;
+    const double *trials; /* binomial: n trials per row, or NULL (y in {0, 1}) */
+    const double *offset; /* n values added to the linear predictor, or NULL */
+    const int64_t *groups; /* n group indices 0 .. G-1 for a varying intercept, or NULL */
+    const wotan_bayes_sample_options *sample; /* the sampler's options, or NULL for its defaults */
+} wotan_bayes_glm_options;
+
+/* Sets the options to their defaults (zero) and struct_size. */
+WOTAN_API void wotan_bayes_glm_options_init(wotan_bayes_glm_options *out);
+
+/*
+ * A Bayesian GLM sampled by NUTS with wotan's default priors. x: n x p
+ * predictors, row-major, without an intercept column; y: n values. options
+ * NULL = defaults. Free the fit with wotan_bayes_bayes_glm_free.
+ */
+WOTAN_API wotan_status wotan_bayes_glm(
+    const double *x,
+    const double *y,
+    int64_t n,
+    int64_t p,
+    wotan_bayes_glm_family family,
+    const wotan_bayes_glm_options *options,
+    wotan_bayes_bayes_glm **out);
+
+/* ---- behavioral_finance ---- */
+
+/*
+ * The parameters of cumulative prospect theory (behavioral_finance's
+ * Prospect_Params): gain and loss curvature, loss aversion, probability
+ * weighting of gains and of losses (0 = gamma) and the weighting function.
+ */
+typedef struct wotan_behavioral_finance_prospect_values {
+    double alpha;
+    double beta;
+    double lambda;
+    double gamma;
+    double gamma_minus;
+    wotan_behavioral_finance_cpt_weighting weighting;
+} wotan_behavioral_finance_prospect_values;
+
+/* A parameter of the calibrations: bit (1 << value) of the fixed mask holds it. */
+typedef int32_t wotan_behavioral_finance_prospect_param;
+enum {
+    WOTAN_BEHAVIORAL_FINANCE_PROSPECT_PARAM_ALPHA = 0,
+    WOTAN_BEHAVIORAL_FINANCE_PROSPECT_PARAM_BETA = 1,
+    WOTAN_BEHAVIORAL_FINANCE_PROSPECT_PARAM_LAMBDA = 2,
+    WOTAN_BEHAVIORAL_FINANCE_PROSPECT_PARAM_GAMMA = 3,
+    WOTAN_BEHAVIORAL_FINANCE_PROSPECT_PARAM_GAMMA_MINUS = 4,
+};
+
+/*
+ * Options of the calibrations: zero the struct and set struct_size (or call
+ * wotan_behavioral_finance_prospect_calibration_setup_init); a zero field is
+ * the default.
+ */
+typedef struct wotan_behavioral_finance_prospect_calibration_setup {
+    int64_t struct_size;
+    wotan_behavioral_finance_cpt_side side;
+    wotan_behavioral_finance_cpt_frame frame;
+    wotan_behavioral_finance_prospect_values init; /* start and the value of fixed parameters; alpha 0 = Tversky and Kahneman (1992) */
+    int64_t fixed; /* bit (1 << wotan_behavioral_finance_prospect_param): held at init */
+    int64_t max_iter; /* 0 = 200 */
+    int64_t n_points; /* grid cells (0 = 1000 log-normal, 4000 Heston); else at least 2 */
+} wotan_behavioral_finance_prospect_calibration_setup;
+
+/* The result of a calibration. */
+typedef struct wotan_behavioral_finance_prospect_calibration {
+    wotan_behavioral_finance_prospect_values params;
+    double rmse;
+    int32_t converged;
+    int64_t iterations;
+} wotan_behavioral_finance_prospect_calibration;
+
+/* The signal of generate_behavioral_signal; the texts go to the buffers. */
+typedef struct wotan_behavioral_finance_behavioral_signal {
+    double conviction; /* 0 .. 1 */
+    double bvrp; /* implied minus historical volatility */
+    int64_t regime_len; /* the full length of the regime text */
+    int64_t action_len; /* the full length of the action text */
+} wotan_behavioral_finance_behavioral_signal;
+
+/* The scalars of a mental account's portfolio; the weights are an array. */
+typedef struct wotan_behavioral_finance_mental_account_result {
+    double gamma; /* implied risk aversion */
+    double expected_return;
+    double volatility;
+    wotan_behavioral_finance_mental_account_status status;
+} wotan_behavioral_finance_mental_account_result;
+
+/* Sets the options to their defaults (zero) and struct_size. */
+WOTAN_API void wotan_behavioral_finance_prospect_calibration_setup_init(wotan_behavioral_finance_prospect_calibration_setup *out);
+
+/*
+ * Calibrates cumulative prospect theory to option prices under a log-normal
+ * distribution (mu, sigma above 0) of the underlying. setup NULL: the
+ * defaults; opt_types NULL: calls.
+ */
+WOTAN_API wotan_status wotan_behavioral_finance_calibrate_prospect_theory(
+    const wotan_finance_volsurfacepoint *market_data,
+    int64_t market_data_len,
+    double S,
+    double r,
+    double mu,
+    double sigma,
+    const wotan_behavioral_finance_prospect_calibration_setup *setup,
+    const wotan_finance_optiontype *opt_types,
+    int64_t opt_types_len,
+    wotan_behavioral_finance_prospect_calibration *out);
+
+/*
+ * Calibrates cumulative prospect theory to option prices under Heston's
+ * model (finance's Heston_Params as v0, kappa, theta, sigma, rho). setup NULL:
+ * the defaults; opt_types NULL: calls.
+ */
+WOTAN_API wotan_status wotan_behavioral_finance_calibrate_behavioral_heston(
+    const wotan_finance_volsurfacepoint *market_data,
+    int64_t market_data_len,
+    double S,
+    double r,
+    double v0,
+    double kappa,
+    double theta,
+    double sigma,
+    double rho,
+    const wotan_behavioral_finance_prospect_calibration_setup *setup,
+    const wotan_finance_optiontype *opt_types,
+    int64_t opt_types_len,
+    wotan_behavioral_finance_prospect_calibration *out);
+
+/*
+ * The weights that maximise the prospect-theory value of a portfolio's period
+ * returns (returns_data: rows = periods, cols = assets, row-major) relative to
+ * reference. constraints NULL: no short selling (Odin's default).
+ */
+WOTAN_API wotan_status wotan_behavioral_finance_prospect_portfolio_optimize(
+    const double *returns_data,
+    int64_t returns_data_rows,
+    int64_t returns_data_cols,
+    const wotan_behavioral_finance_prospect_values *params,
+    double reference,
+    const wotan_finance_portfolioconstraints *constraints,
+    wotan_array_f64 **out_weights);
+
+/*
+ * The regime, the suggested action and their conviction from prospect-theory
+ * parameters and historical against implied volatility. The texts are copied
+ * into the buffers (see the text convention); out receives their full lengths.
+ */
+WOTAN_API wotan_status wotan_behavioral_finance_generate_behavioral_signal(
+    const wotan_behavioral_finance_prospect_values *market_params,
+    double hist_vol,
+    double avg_implied_vol,
+    char *out_regime_buf,
+    int64_t regime_buf_len,
+    char *out_action_buf,
+    int64_t action_buf_len,
+    wotan_behavioral_finance_behavioral_signal *out);
+
+/*
+ * The portfolio of one mental account (Shefrin and Statman's behavioral
+ * portfolio theory): mean-variance with the account's shortfall constraint.
+ * cov: positive definite, n x n for n means, row-major. account.share is
+ * not used.
+ */
+WOTAN_API wotan_status wotan_behavioral_finance_mental_account_portfolio(
+    const double *mu,
+    int64_t mu_len,
+    const double *cov,
+    int64_t cov_rows,
+    int64_t cov_cols,
+    const wotan_behavioral_finance_mental_account *account,
+    int32_t long_only,
+    wotan_array_f64 **out_weights,
+    wotan_behavioral_finance_mental_account_result *out);
+
+/* ---- checks ---- */
+
+/*
+ * the largest image side the C interface draws (16384 x 16384 RGBA is 1 GiB):
+ * an allocation that fails is not reported by plot, whose drawing then
+ * indexes an empty image
+ */
+#define WOTAN_PLOT_MAX_SIDE 16384
+
+/* ---- importer ---- */
+
+/*
+ * Reads a CSV file (comma-separated, a header row, types inferred) into a
+ * new DataFrame.
+ */
+WOTAN_API wotan_status wotan_importer_csv_load(const char *path, wotan_core_dataframe **out);
+
+/* Reads a Parquet file into a new DataFrame. */
+WOTAN_API wotan_status wotan_importer_parquet_load(const char *path, wotan_core_dataframe **out);
+
+/* Writes the DataFrame as a CSV file (comma-separated, a header row). */
+WOTAN_API wotan_status wotan_exporter_csv_save(wotan_core_dataframe *h, const char *path);
+
+/* Writes the DataFrame as a Parquet file (Snappy compression). */
+WOTAN_API wotan_status wotan_exporter_parquet_save(wotan_core_dataframe *h, const char *path);
+
+/*
+ * Reads a CSV file with a separator sep (',' for commas), column types given
+ * (one per header field, in order; types NULL infers them) and the texts read
+ * as null (null_tokens NULL: "NA", "null", "None" and the empty field).
+ */
+WOTAN_API wotan_status wotan_importer_csv_load_with(
+    const char *path,
+    uint8_t sep,
+    const wotan_core_column_type *types,
+    int64_t types_len,
+    const char * const *null_tokens,
+    int64_t null_tokens_len,
+    wotan_core_dataframe **out);
+
+/* Reads CSV text held in memory, as wotan_importer_csv_load_with reads a file. */
+WOTAN_API wotan_status wotan_importer_csv_load_from_string(
+    const char *text,
+    uint8_t sep,
+    const wotan_core_column_type *types,
+    int64_t types_len,
+    const char * const *null_tokens,
+    int64_t null_tokens_len,
+    wotan_core_dataframe **out);
+
+/*
+ * Reads a sheet of an Excel workbook (.xlsx): the sheet named sheet, or the
+ * first sheet if sheet is NULL. The first row holds the column names; types
+ * are inferred, and date-formatted cells become Date or Datetime columns.
+ */
+WOTAN_API wotan_status wotan_importer_xlsx_load(const char *path, const char *sheet, wotan_core_dataframe **out);
+
+/* The names of the sheets of an Excel workbook (.xlsx), in workbook order. */
+WOTAN_API wotan_status wotan_importer_xlsx_sheet_names(const char *path, wotan_string_list **out);
+
+/*
+ * Reads a <table> of an HTML file: the one whose id attribute is id, or, if
+ * id is NULL, table number index (0 for the first). The header row (<th>
+ * cells) gives the column names; types are inferred.
+ */
+WOTAN_API wotan_status wotan_importer_html_load(
+    const char *path,
+    int64_t index,
+    const char *id,
+    wotan_core_dataframe **out);
+
+/* Reads the first <table> of HTML text held in memory. */
+WOTAN_API wotan_status wotan_importer_html_load_from_string(const char *html, wotan_core_dataframe **out);
+
+/*
+ * Reads a JSON file holding an array of objects (one row each, the keys
+ * naming the columns); null_tokens as for wotan_importer_csv_load_with.
+ */
+WOTAN_API wotan_status wotan_importer_json_load(
+    const char *path,
+    const char * const *null_tokens,
+    int64_t null_tokens_len,
+    wotan_core_dataframe **out);
+
+/* Reads a JSON Lines file (one object per line). */
+WOTAN_API wotan_status wotan_importer_jsonl_load(
+    const char *path,
+    const char * const *null_tokens,
+    int64_t null_tokens_len,
+    wotan_core_dataframe **out);
+
+/*
+ * Reads only the named columns of a Parquet file (in the order given), which
+ * skips the others' data.
+ */
+WOTAN_API wotan_status wotan_importer_parquet_load_columns(
+    const char *path,
+    const char * const *columns,
+    int64_t columns_len,
+    wotan_core_dataframe **out);
+
+/*
+ * The footer of a Parquet file: its row count, its columns (name, type in a
+ * DataFrame, type as stored, whether nullable, and why Wotan cannot load it
+ * if it cannot), its row groups and the writing library. Read it with the
+ * wotan_importer_parquet_info_* functions, free it with
+ * wotan_importer_parquet_info_free.
+ */
+typedef struct wotan_importer_parquet_info wotan_importer_parquet_info;
+
+/* Reads the footer of the Parquet file at path (the data is not read). */
+WOTAN_API wotan_status wotan_importer_parquet_info_read(const char *path, wotan_importer_parquet_info **out);
+
+/* Frees the footer (NULL is ignored). */
+WOTAN_API void wotan_importer_parquet_info_free(wotan_importer_parquet_info *h);
+
+/* The number of rows (0 for NULL). */
+WOTAN_API int64_t wotan_importer_parquet_info_rows(wotan_importer_parquet_info *h);
+
+/* The number of top-level columns (0 for NULL). */
+WOTAN_API int64_t wotan_importer_parquet_info_columns(wotan_importer_parquet_info *h);
+
+/* The number of row groups (0 for NULL). */
+WOTAN_API int64_t wotan_importer_parquet_info_row_groups(wotan_importer_parquet_info *h);
+
+/* The rows of row group g; -1 for NULL or g out of range. */
+WOTAN_API int64_t wotan_importer_parquet_info_row_group_rows(wotan_importer_parquet_info *h, int64_t g);
+
+/* The name of column j, copied into buf; -1 for NULL or j out of range. */
+WOTAN_API int64_t wotan_importer_parquet_info_column_name(
+    wotan_importer_parquet_info *h,
+    int64_t j,
+    char *out_buf,
+    int64_t buf_len);
+
+/*
+ * The type column j gets in a DataFrame; INVALID if Wotan cannot load it (see
+ * wotan_importer_parquet_info_column_reason), for NULL or j out of range.
+ */
+WOTAN_API wotan_core_column_type wotan_importer_parquet_info_column_type(wotan_importer_parquet_info *h, int64_t j);
+
+/*
+ * The type of column j as stored, such as "INT64 TIMESTAMP(MICROS, UTC)",
+ * copied into buf; -1 for NULL or j out of range.
+ */
+WOTAN_API int64_t wotan_importer_parquet_info_column_parquet_type(
+    wotan_importer_parquet_info *h,
+    int64_t j,
+    char *out_buf,
+    int64_t buf_len);
+
+/* 1 if column j may hold nulls, else 0 (also for NULL or j out of range). */
+WOTAN_API int32_t wotan_importer_parquet_info_column_nullable(wotan_importer_parquet_info *h, int64_t j);
+
+/*
+ * Why Wotan cannot load column j ("" if it can), copied into buf; -1 for
+ * NULL or j out of range.
+ */
+WOTAN_API int64_t wotan_importer_parquet_info_column_reason(
+    wotan_importer_parquet_info *h,
+    int64_t j,
+    char *out_buf,
+    int64_t buf_len);
+
+/*
+ * The library that wrote the file, if it says ("" otherwise), copied into
+ * buf; -1 for NULL.
+ */
+WOTAN_API int64_t wotan_importer_parquet_info_created_by(wotan_importer_parquet_info *h, char *out_buf, int64_t buf_len);
+
+/* Writes the DataFrame as a CSV file with the separator sep (',' for commas). */
+WOTAN_API wotan_status wotan_exporter_csv_save_with(wotan_core_dataframe *h, const char *path, uint8_t sep);
+
+/*
+ * The DataFrame as CSV text with the separator sep, copied into buf (see the
+ * text convention); -1 for a NULL DataFrame.
+ */
+WOTAN_API int64_t wotan_exporter_csv_string(wotan_core_dataframe *h, uint8_t sep, char *out_buf, int64_t buf_len);
+
+/*
+ * Writes the DataFrame as an Excel workbook (.xlsx) with one sheet; Date and
+ * Datetime columns get date formats.
+ */
+WOTAN_API wotan_status wotan_exporter_xlsx_save(wotan_core_dataframe *h, const char *path);
+
+/* Writes the DataFrame as an HTML <table> (cell text escaped, nulls empty). */
+WOTAN_API wotan_status wotan_exporter_html_save(wotan_core_dataframe *h, const char *path);
+
+/* Writes the DataFrame as a JSON array of objects, one per row. */
+WOTAN_API wotan_status wotan_exporter_json_save(wotan_core_dataframe *h, const char *path);
+
+/* Writes the DataFrame as JSON Lines, one object per row. */
+WOTAN_API wotan_status wotan_exporter_jsonl_save(wotan_core_dataframe *h, const char *path);
+
+/* The codec of Parquet pages */
+typedef int32_t wotan_exporter_parquet_compression;
+enum {
+    WOTAN_EXPORTER_PARQUET_COMPRESSION_NONE = 0,
+    WOTAN_EXPORTER_PARQUET_COMPRESSION_SNAPPY = 1,
+    WOTAN_EXPORTER_PARQUET_COMPRESSION_GZIP = 2,
+    WOTAN_EXPORTER_PARQUET_COMPRESSION_LZ4 = 3,
+    WOTAN_EXPORTER_PARQUET_COMPRESSION_ZSTD = 4,
+};
+
+/*
+ * Writes the DataFrame as a Parquet file with the codec compression, at
+ * compression_level for Zstd (1 to 12) or Gzip (1 to 9; 0 takes the codec's
+ * default, levels out of range are clamped), row_group_rows rows per row group
+ * (0: 1048576), and String columns dictionary-encoded if dictionary is 1
+ * while the dictionary stays under 1 MiB.
+ */
+WOTAN_API wotan_status wotan_exporter_parquet_save_with(
+    wotan_core_dataframe *h,
+    const char *path,
+    wotan_exporter_parquet_compression compression,
+    int64_t compression_level,
+    int64_t row_group_rows,
+    int32_t dictionary);
+
+/* ---- ml_finance ---- */
+
+/* The numbers of an event study; the CARs and dates are separate results. */
+typedef struct wotan_ml_finance_event_study {
+    int64_t event_window_start;
+    int64_t event_window_end;
+    double mean_car;
+    double t_statistic;
+    int64_t num_events;
+} wotan_ml_finance_event_study;
+
+/* The numbers of a dispersion signal; the recommendation goes to a buffer. */
+typedef struct wotan_ml_finance_dispersion_signal {
+    double index_iv;
+    double index_rv;
+    double avg_comp_iv;
+    double avg_comp_rv;
+    double implied_corr;
+    double realized_corr;
+    double correlation_premium;
+    double signal;
+    int64_t recommendation_len; /* the full length of the recommendation */
+} wotan_ml_finance_dispersion_signal;
+
+/*
+ * The numbers of a volatility-risk-premium signal; the recommendation goes to
+ * a buffer.
+ */
+typedef struct wotan_ml_finance_vrp_signal {
+    double vix_annualized; /* implied volatility (VIX) in % */
+    double rv_annualized; /* forecast realized volatility in % */
+    double vrp; /* implied minus realized, in volatility points */
+    double z_score; /* historical z-score of the VRP */
+    double signal; /* in [-1, 1] */
+    int64_t recommendation_len; /* the full length of the recommendation */
+} wotan_ml_finance_vrp_signal;
+
+/*
+ * Cumulative abnormal returns around events (a constant-mean model): returns
+ * per date of all_dates, each event date looked up in all_dates; estimation
+ * window [est_start, est_end) and event window [evt_start, evt_end] relative
+ * to the event. out_cars receives the CAR of each event used, out_dates its
+ * date (events not found, near the edges or with non-finite returns are
+ * skipped).
+ */
+WOTAN_API wotan_status wotan_ml_finance_compute_car(
+    const char * const *all_dates,
+    int64_t all_dates_len,
+    const double *returns,
+    int64_t returns_len,
+    const char * const *event_dates,
+    int64_t event_dates_len,
+    int64_t est_start,
+    int64_t est_end,
+    int64_t evt_start,
+    int64_t evt_end,
+    wotan_ml_finance_event_study *out,
+    wotan_array_f64 **out_cars,
+    wotan_string_list **out_dates);
+
+/*
+ * The implied-against-realized correlation signal of an index and its
+ * components (one realized volatility and one weight per implied volatility).
+ * The recommendation is copied into buf (see the text convention).
+ */
+WOTAN_API wotan_status wotan_ml_finance_compute_dispersion_signal(
+    double index_iv,
+    double index_rv,
+    const double *comp_ivs,
+    int64_t comp_ivs_len,
+    const double *comp_rvs,
+    int64_t comp_rvs_len,
+    const double *weights,
+    int64_t weights_len,
+    double hist_corr_mean,
+    double hist_corr_std,
+    char *out_recommendation_buf,
+    int64_t recommendation_buf_len,
+    wotan_ml_finance_dispersion_signal *out);
+
+/*
+ * The volatility risk premium of the VIX against a forecast of daily realized
+ * volatility, as a z-score against its history and a signal in [-1, 1]. The
+ * recommendation is copied into buf (see the text convention).
+ */
+WOTAN_API wotan_status wotan_ml_finance_compute_vrp(
+    double vix_level,
+    double forecast_rv_daily,
+    double hist_vrp_mean,
+    double hist_vrp_std,
+    char *out_recommendation_buf,
+    int64_t recommendation_buf_len,
+    wotan_ml_finance_vrp_signal *out);
+
+/* ---- nn ---- */
+
+/*
+ * A model: layers applied in order (wotan_nn_sequential_add_...). It owns the
+ * parameters of its layers; free it with wotan_nn_sequential_free.
+ */
+typedef struct wotan_nn_sequential wotan_nn_sequential;
+
+/*
+ * The Adam optimizer (AdamW with a weight decay); free it with
+ * wotan_nn_adam_free.
+ */
+typedef struct wotan_nn_adam wotan_nn_adam;
+
+/* Stochastic gradient descent with momentum; free it with wotan_nn_sgd_free. */
+typedef struct wotan_nn_sgd wotan_nn_sgd;
+
+/*
+ * Tensors a function returned (the parameters of a model): borrowed, valid
+ * while their owner lives; free only the list with wotan_tensor_list_free.
+ */
+typedef struct wotan_tensor_list wotan_tensor_list;
+
+/* An activation layer of wotan_nn_sequential_add_activation */
+typedef int32_t wotan_nn_activation;
+enum {
+    WOTAN_NN_ACTIVATION_NONE = 0,
+    WOTAN_NN_ACTIVATION_RELU = 1,
+    WOTAN_NN_ACTIVATION_SIGMOID = 2,
+    WOTAN_NN_ACTIVATION_TANH = 3,
+    WOTAN_NN_ACTIVATION_LEAKY_RELU = 4,
+    WOTAN_NN_ACTIVATION_GELU = 5,
+    WOTAN_NN_ACTIVATION_SOFTMAX = 6,
+    WOTAN_NN_ACTIVATION_SOFTPLUS = 7,
+    WOTAN_NN_ACTIVATION_GELU_TANH = 8,
+};
+
+/* The number of tensors (0 for NULL) */
+WOTAN_API int64_t wotan_tensor_list_count(wotan_tensor_list *h);
+
+/* Tensor i (borrowed: do not free it), or NULL when i is out of range */
+WOTAN_API struct wotan_tensor *wotan_tensor_list_get(wotan_tensor_list *h, int64_t i);
+
+/* Frees the list, not the tensors (NULL is ignored). */
+WOTAN_API void wotan_tensor_list_free(wotan_tensor_list *h);
+
+/* A new empty model in training mode */
+WOTAN_API struct wotan_nn_sequential *wotan_nn_sequential_new(void);
+
+/*
+ * Frees the model with its layers and parameters (NULL is ignored). Results of
+ * earlier forward passes must be freed first; optimizers holding its
+ * parameters must not step afterwards.
+ */
+WOTAN_API void wotan_nn_sequential_free(wotan_nn_sequential *h);
+
+/* The number of layers (0 for NULL) */
+WOTAN_API int64_t wotan_nn_sequential_len(wotan_nn_sequential *h);
+
+/*
+ * Training mode (non-zero: dropout active, batch norm on batch statistics) or
+ * evaluation mode (0)
+ */
+WOTAN_API wotan_status wotan_nn_sequential_set_training(wotan_nn_sequential *h, int32_t training);
+
+/*
+ * A dense layer x @ W + b with W [in_features, out_features] (Xavier) and b
+ * [1, out_features]
+ */
+WOTAN_API wotan_status wotan_nn_sequential_add_linear(wotan_nn_sequential *h, int64_t in_features, int64_t out_features);
+
+/* An activation applied to every value (softmax: over the last dimension) */
+WOTAN_API wotan_status wotan_nn_sequential_add_activation(wotan_nn_sequential *h, wotan_nn_activation activation);
+
+/*
+ * Inverted dropout with probability drop_prob in [0, 1), active in training
+ * mode
+ */
+WOTAN_API wotan_status wotan_nn_sequential_add_dropout(wotan_nn_sequential *h, double drop_prob);
+
+/* [n, c, h, w] to [n, c·h·w] */
+WOTAN_API wotan_status wotan_nn_sequential_add_flatten(wotan_nn_sequential *h);
+
+/*
+ * A 2-D convolution of [n, in_channels, h, w] with a kernel_h x kernel_w
+ * kernel, strides and zero paddings per axis, and a bias when use_bias is
+ * non-zero
+ */
+WOTAN_API wotan_status wotan_nn_sequential_add_conv2d(
+    wotan_nn_sequential *h,
+    int64_t in_channels,
+    int64_t out_channels,
+    int64_t kernel_h,
+    int64_t kernel_w,
+    int64_t stride_h,
+    int64_t stride_w,
+    int64_t pad_h,
+    int64_t pad_w,
+    int32_t use_bias);
+
+/* Max pooling with a kernel x kernel window */
+WOTAN_API wotan_status wotan_nn_sequential_add_max_pool2d(wotan_nn_sequential *h, int64_t kernel, int64_t stride);
+
+/* Average pooling with a kernel x kernel window */
+WOTAN_API wotan_status wotan_nn_sequential_add_avg_pool2d(wotan_nn_sequential *h, int64_t kernel, int64_t stride);
+
+/*
+ * Batch normalisation of [n, num_features, h, w] (running statistics updated
+ * with momentum in training mode)
+ */
+WOTAN_API wotan_status wotan_nn_sequential_add_batch_norm_2d(
+    wotan_nn_sequential *h,
+    int64_t num_features,
+    double eps,
+    double momentum);
+
+/*
+ * A recurrent layer over [batch, seq, input_size] starting from zero states:
+ * kind 0 an Elman RNN, 1 a GRU, 2 an LSTM; [batch, seq, hidden_size]
+ */
+WOTAN_API wotan_status wotan_nn_sequential_add_recurrent(
+    wotan_nn_sequential *h,
+    int64_t kind,
+    int64_t input_size,
+    int64_t hidden_size);
+
+/*
+ * A lookup table of num_embeddings rows of embedding_dim: input [batch, seq]
+ * holds indices 0 ..< num_embeddings; [batch, seq, embedding_dim]
+ */
+WOTAN_API wotan_status wotan_nn_sequential_add_embedding(wotan_nn_sequential *h, int64_t num_embeddings, int64_t embedding_dim);
+
+/*
+ * Multi-head self-attention over [batch, seq, d_model] with num_heads heads
+ * (dividing d_model); flash non-zero computes it in tiles, causal non-zero
+ * hides later positions
+ */
+WOTAN_API wotan_status wotan_nn_sequential_add_multi_head_attention(
+    wotan_nn_sequential *h,
+    int64_t d_model,
+    int64_t num_heads,
+    int32_t flash,
+    int32_t causal);
+
+/*
+ * Layer normalisation over the last d_model values (rms non-zero: RMS
+ * normalisation, no bias)
+ */
+WOTAN_API wotan_status wotan_nn_sequential_add_layer_norm(wotan_nn_sequential *h, int64_t d_model, double eps, int32_t rms);
+
+/*
+ * A position-wise feed-forward block: linear d_model → d_ff, GELU (gelu_tanh
+ * non-zero: the tanh approximation), linear d_ff → d_model
+ */
+WOTAN_API wotan_status wotan_nn_sequential_add_ffn(
+    wotan_nn_sequential *h,
+    int64_t d_model,
+    int64_t d_ff,
+    int32_t gelu_tanh);
+
+/*
+ * num_layers post-norm Transformer encoder blocks (self-attention and a
+ * feed-forward block, each with a residual and layer norm) over [batch, seq,
+ * d_model]; num_layers 1 adds a single block
+ */
+WOTAN_API wotan_status wotan_nn_sequential_add_transformer_encoder(
+    wotan_nn_sequential *h,
+    int64_t num_layers,
+    int64_t d_model,
+    int64_t num_heads,
+    int64_t d_ff);
+
+/*
+ * A graph attention layer over [batch, nodes, in_features]: a linear map to
+ * hidden_dim, then attention of each node over its neighbours, weighted by
+ * log(adjacency) (adjacency [nodes, nodes], 0: no edge). The model keeps a
+ * copy of adjacency.
+ */
+WOTAN_API wotan_status wotan_nn_sequential_add_gat(
+    wotan_nn_sequential *h,
+    int64_t in_features,
+    int64_t hidden_dim,
+    int64_t num_heads,
+    wotan_tensor *adjacency);
+
+/*
+ * A Mamba block over [batch, seq, d_model] (layer norm, input-dependent state
+ * space scan with d_state states per channel, residual)
+ */
+WOTAN_API wotan_status wotan_nn_sequential_add_mamba(wotan_nn_sequential *h, int64_t d_model, int64_t d_state);
+
+/*
+ * A mixture of num_experts feed-forward experts over [batch, seq, d_model],
+ * each position routed to its top_k experts (1 ..= num_experts)
+ */
+WOTAN_API wotan_status wotan_nn_sequential_add_moe(
+    wotan_nn_sequential *h,
+    int64_t d_model,
+    int64_t d_ff,
+    int64_t num_experts,
+    int64_t top_k);
+
+/*
+ * A 1-D convolution of channels-last sequences [batch, t, in_channels]: kernel
+ * size, dilation, zero padding on both sides (causal non-zero: dilation·(k -
+ * 1) on the left only), a bias when use_bias is non-zero, stride and groups
+ */
+WOTAN_API wotan_status wotan_nn_sequential_add_conv1d(
+    wotan_nn_sequential *h,
+    int64_t in_channels,
+    int64_t out_channels,
+    int64_t kernel_size,
+    int64_t dilation,
+    int64_t padding,
+    int32_t causal,
+    int32_t use_bias,
+    int64_t stride,
+    int64_t groups);
+
+/*
+ * A temporal convolution block over [batch, t, in_channels]: two causal
+ * dilated convolutions with ReLU and dropout, and a residual (a 1 x 1
+ * convolution when the channels differ)
+ */
+WOTAN_API wotan_status wotan_nn_sequential_add_tcn_block(
+    wotan_nn_sequential *h,
+    int64_t in_channels,
+    int64_t out_channels,
+    int64_t kernel_size,
+    int64_t dilation,
+    double dropout);
+
+/*
+ * The model applied to x: a new node of x's graph. Each layer's input is
+ * checked before it runs; on a refusal the partial results are freed and the
+ * message names the layer.
+ */
+WOTAN_API wotan_status wotan_nn_sequential_forward(wotan_nn_sequential *h, wotan_tensor *x, wotan_tensor **out);
+
+/*
+ * The parameters of the model in layer order (all non-zero: also frozen ones);
+ * borrowed tensors in a list
+ */
+WOTAN_API wotan_status wotan_nn_sequential_parameters(wotan_nn_sequential *h, int32_t all, wotan_tensor_list **out);
+
+/*
+ * Freezes (no gradient) the layers start ..< end, or unfreezes them with
+ * frozen 0
+ */
+WOTAN_API wotan_status wotan_nn_sequential_set_frozen(wotan_nn_sequential *h, int64_t start, int64_t end, int32_t frozen);
+
+/* Registers every trainable parameter of the model with the optimizer */
+WOTAN_API wotan_status wotan_nn_sequential_add_to_adam(wotan_nn_sequential *h, wotan_nn_adam *opt);
+
+/* Registers every trainable parameter of the model with the optimizer */
+WOTAN_API wotan_status wotan_nn_sequential_add_to_sgd(wotan_nn_sequential *h, wotan_nn_sgd *opt);
+
+/*
+ * A new Adam optimizer: learning rate > 0, betas in [0, 1), epsilon > 0,
+ * weight_decay >= 0 (decoupled, AdamW; 0 is Adam). PyTorch's defaults are
+ * 0.001, 0.9, 0.999, 1e-8, 0.
+ */
+WOTAN_API wotan_status wotan_nn_adam_new(
+    double learning_rate,
+    double beta_1,
+    double beta_2,
+    double epsilon,
+    double weight_decay,
+    wotan_nn_adam **out);
+
+/* Frees the optimizer, not the parameters (NULL is ignored). */
+WOTAN_API void wotan_nn_adam_free(wotan_nn_adam *opt);
+
+/*
+ * Registers a parameter; lr > 0 gives it its own learning rate (it then
+ * scales with later changes of the optimizer's rate), lr 0 the optimizer's
+ */
+WOTAN_API wotan_status wotan_nn_adam_add_param(wotan_nn_adam *opt, wotan_tensor *param, double lr);
+
+/* One update of every registered parameter that holds a gradient */
+WOTAN_API wotan_status wotan_nn_adam_step(wotan_nn_adam *opt);
+
+/* Sets the gradients of the registered parameters to zero */
+WOTAN_API wotan_status wotan_nn_adam_zero_grad(wotan_nn_adam *opt);
+
+/* Changes the learning rate (> 0), e.g. for a schedule */
+WOTAN_API wotan_status wotan_nn_adam_set_learning_rate(wotan_nn_adam *opt, double learning_rate);
+
+/*
+ * Scales the gradients of the registered parameters so that their joint norm
+ * is at most max_norm (> 0); out_norm receives the norm before (may be NULL)
+ */
+WOTAN_API wotan_status wotan_nn_adam_clip_grad_norm(wotan_nn_adam *opt, double max_norm, double *out_norm);
+
+/*
+ * A new SGD optimizer: learning rate > 0, momentum in [0, 1), weight_decay >=
+ * 0 (an L2 penalty), nesterov non-zero for Nesterov momentum
+ */
+WOTAN_API wotan_status wotan_nn_sgd_new(
+    double learning_rate,
+    double momentum,
+    double weight_decay,
+    int32_t nesterov,
+    wotan_nn_sgd **out);
+
+/* Frees the optimizer, not the parameters (NULL is ignored). */
+WOTAN_API void wotan_nn_sgd_free(wotan_nn_sgd *opt);
+
+/* Registers a parameter */
+WOTAN_API wotan_status wotan_nn_sgd_add_param(wotan_nn_sgd *opt, wotan_tensor *param);
+
+/* One update of every registered parameter that holds a gradient */
+WOTAN_API wotan_status wotan_nn_sgd_step(wotan_nn_sgd *opt);
+
+/* Sets the gradients of the registered parameters to zero */
+WOTAN_API wotan_status wotan_nn_sgd_zero_grad(wotan_nn_sgd *opt);
+
+/* Changes the learning rate (> 0) */
+WOTAN_API wotan_status wotan_nn_sgd_set_learning_rate(wotan_nn_sgd *opt, double learning_rate);
+
+/*
+ * Scales the gradients of the registered parameters so that their joint norm
+ * is at most max_norm (> 0); out_norm receives the norm before (may be NULL)
+ */
+WOTAN_API wotan_status wotan_nn_sgd_clip_grad_norm(wotan_nn_sgd *opt, double max_norm, double *out_norm);
+
+/*
+ * Saves the values of the tensors in order with their frozen flags and, when
+ * opt is not NULL, the Adam state of those registered in it. out_ok is 1, or
+ * 0 when the file cannot be written.
+ */
+WOTAN_API wotan_status wotan_nn_save_parameters(
+    const char *path,
+    wotan_tensor * const *params,
+    int64_t params_len,
+    wotan_nn_adam *opt,
+    int32_t *out_ok);
+
+/*
+ * Loads a file of wotan_nn_save_parameters into the tensors, which must have
+ * the stored count and shapes, and their frozen flags; with opt, the Adam
+ * state of the parameters registered in it (registered as when saving).
+ * out_ok is 0, and nothing changes, for a missing or foreign file or a count
+ * or shape that does not match.
+ */
+WOTAN_API wotan_status wotan_nn_load_parameters(
+    const char *path,
+    wotan_tensor * const *params,
+    int64_t params_len,
+    wotan_nn_adam *opt,
+    int32_t *out_ok);
+
+/*
+ * The Gaussian negative log-likelihood ½·mean(log v + (target - mu)² / v), v =
+ * max(var, eps) (mu, var and target: the same rows and columns)
+ */
+WOTAN_API wotan_status wotan_nn_gaussian_nll_loss(
+    wotan_tensor *mu,
+    wotan_tensor *var_,
+    wotan_tensor *target,
+    double eps,
+    wotan_tensor **out);
+
+/*
+ * The Student-t negative log-likelihood (with all constants) of target under
+ * location mu, scale sigma > 0 and nu > 0 degrees of freedom, averaged (all
+ * four: the same rows and columns; nu may be learned)
+ */
+WOTAN_API wotan_status wotan_nn_student_t_nll_loss(
+    wotan_tensor *mu,
+    wotan_tensor *sigma,
+    wotan_tensor *nu,
+    wotan_tensor *target,
+    wotan_tensor **out);
+
+/*
+ * The pinball loss of predicted quantiles pred (len(quantiles) values per
+ * target, column j at level quantiles[j] in (0, 1)) for the targets
+ */
+WOTAN_API wotan_status wotan_nn_quantile_loss(
+    wotan_tensor *pred,
+    const double *target,
+    int64_t target_len,
+    const double *quantiles,
+    int64_t quantiles_len,
+    wotan_tensor **out);
+
+/* ---- stats ---- */
+
+/*
+ * A maximum likelihood fit of a distribution. params holds the fitted
+ * parameters in the order of the distribution's functions
+ * (wotan_stats_<distribution>_pdf and the others take them first, in that
+ * order); unused entries are 0. Standard errors and covariances of a
+ * parameter that is fixed (the binomial's n, the generalized Pareto's loc)
+ * or unused are NaN.
+ */
+typedef struct wotan_stats_distribution_fit {
+    double params[3];
+    int64_t n_params; /* the entries of params in use */
+    double se[3]; /* standard errors of params */
+    double cov[9]; /* their covariance matrix, 3 x 3, row-major */
+    double log_likelihood;
+    double aic; /* -2 log L + 2k */
+    double bic; /* -2 log L + k log n */
+    int64_t n; /* observations */
+    int64_t k; /* estimated parameters */
+    int32_t converged; /* 1: the gradient vanishes and the Hessian is negative definite */
+} wotan_stats_distribution_fit;
+
+/*
+ * The maximum likelihood fit of a normal distribution to x; params: mu, sigma.
+ * FAILED if x does not fit the distribution (too few, or outside its support).
+ */
+WOTAN_API wotan_status wotan_stats_fit_normal(const double *x, int64_t x_len, wotan_stats_distribution_fit *out);
+
+/*
+ * The maximum likelihood fit of a log normal distribution to x; params: mu, sigma (of the logarithm).
+ * FAILED if x does not fit the distribution (too few, or outside its support).
+ */
+WOTAN_API wotan_status wotan_stats_fit_log_normal(const double *x, int64_t x_len, wotan_stats_distribution_fit *out);
+
+/*
+ * The maximum likelihood fit of a exponential distribution to x; params: rate.
+ * FAILED if x does not fit the distribution (too few, or outside its support).
+ */
+WOTAN_API wotan_status wotan_stats_fit_exponential(const double *x, int64_t x_len, wotan_stats_distribution_fit *out);
+
+/*
+ * The maximum likelihood fit of a uniform distribution to x; params: low, high.
+ * FAILED if x does not fit the distribution (too few, or outside its support).
+ */
+WOTAN_API wotan_status wotan_stats_fit_uniform(const double *x, int64_t x_len, wotan_stats_distribution_fit *out);
+
+/*
+ * The maximum likelihood fit of a laplace distribution to x; params: loc, scale.
+ * FAILED if x does not fit the distribution (too few, or outside its support).
+ */
+WOTAN_API wotan_status wotan_stats_fit_laplace(const double *x, int64_t x_len, wotan_stats_distribution_fit *out);
+
+/*
+ * The maximum likelihood fit of a pareto distribution to x; params: shape, scale.
+ * FAILED if x does not fit the distribution (too few, or outside its support).
+ */
+WOTAN_API wotan_status wotan_stats_fit_pareto(const double *x, int64_t x_len, wotan_stats_distribution_fit *out);
+
+/*
+ * The maximum likelihood fit of a poisson distribution to x; params: lambda.
+ * FAILED if x does not fit the distribution (too few, or outside its support).
+ */
+WOTAN_API wotan_status wotan_stats_fit_poisson(const double *x, int64_t x_len, wotan_stats_distribution_fit *out);
+
+/*
+ * The maximum likelihood fit of a geometric distribution to x; params: p.
+ * FAILED if x does not fit the distribution (too few, or outside its support).
+ */
+WOTAN_API wotan_status wotan_stats_fit_geometric(const double *x, int64_t x_len, wotan_stats_distribution_fit *out);
+
+/*
+ * The maximum likelihood fit of a binomial distribution to x; params: n (= trials), p. trials: the number of trials of each observation.
+ * FAILED if x does not fit the distribution (too few, or outside its support).
+ */
+WOTAN_API wotan_status wotan_stats_fit_binomial(
+    const double *x,
+    int64_t x_len,
+    int64_t trials,
+    wotan_stats_distribution_fit *out);
+
+/*
+ * The maximum likelihood fit of a gamma distribution to x; params: shape, scale.
+ * FAILED if x does not fit the distribution (too few, or outside its support).
+ */
+WOTAN_API wotan_status wotan_stats_fit_gamma(const double *x, int64_t x_len, wotan_stats_distribution_fit *out);
+
+/*
+ * The maximum likelihood fit of a beta distribution to x; params: a, b.
+ * FAILED if x does not fit the distribution (too few, or outside its support).
+ */
+WOTAN_API wotan_status wotan_stats_fit_beta(const double *x, int64_t x_len, wotan_stats_distribution_fit *out);
+
+/*
+ * The maximum likelihood fit of a weibull distribution to x; params: shape, scale.
+ * FAILED if x does not fit the distribution (too few, or outside its support).
+ */
+WOTAN_API wotan_status wotan_stats_fit_weibull(const double *x, int64_t x_len, wotan_stats_distribution_fit *out);
+
+/*
+ * The maximum likelihood fit of a gumbel distribution to x; params: loc, scale.
+ * FAILED if x does not fit the distribution (too few, or outside its support).
+ */
+WOTAN_API wotan_status wotan_stats_fit_gumbel(const double *x, int64_t x_len, wotan_stats_distribution_fit *out);
+
+/*
+ * The maximum likelihood fit of a logistic distribution to x; params: loc, scale.
+ * FAILED if x does not fit the distribution (too few, or outside its support).
+ */
+WOTAN_API wotan_status wotan_stats_fit_logistic(const double *x, int64_t x_len, wotan_stats_distribution_fit *out);
+
+/*
+ * The maximum likelihood fit of a cauchy distribution to x; params: loc, scale.
+ * FAILED if x does not fit the distribution (too few, or outside its support).
+ */
+WOTAN_API wotan_status wotan_stats_fit_cauchy(const double *x, int64_t x_len, wotan_stats_distribution_fit *out);
+
+/*
+ * The maximum likelihood fit of a gen extreme distribution to x; params: shape, loc, scale.
+ * FAILED if x does not fit the distribution (too few, or outside its support).
+ */
+WOTAN_API wotan_status wotan_stats_fit_gen_extreme(const double *x, int64_t x_len, wotan_stats_distribution_fit *out);
+
+/*
+ * The maximum likelihood fit of a gen pareto distribution to x; params: shape, loc (= the loc given), scale. loc: the known location (0 in Odin), below every observation.
+ * FAILED if x does not fit the distribution (too few, or outside its support).
+ */
+WOTAN_API wotan_status wotan_stats_fit_gen_pareto(
+    const double *x,
+    int64_t x_len,
+    double loc,
+    wotan_stats_distribution_fit *out);
+
+/*
+ * The maximum likelihood fit of a negative binomial distribution to x; params: n, p.
+ * FAILED if x does not fit the distribution (too few, or outside its support).
+ */
+WOTAN_API wotan_status wotan_stats_fit_negative_binomial(const double *x, int64_t x_len, wotan_stats_distribution_fit *out);
 
 #ifdef __cplusplus
 }

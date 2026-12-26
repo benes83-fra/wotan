@@ -1043,7 +1043,8 @@ _header :: proc(dir: string, overrides: map[string]string) -> (header: string, o
 	h: Header_State
 	// C needs a type declared before its use: the library (capi.odin), the
 	// DataFrame (core.odin) the generated files use, the generated files, then
-	// the other hand-written files, which may use generated types
+	// the other hand-written files, which may use generated types (tensor.odin
+	// first: nn.odin uses its tensors)
 	files := _sorted_files(pkg, "capi.odin")
 	slice.stable_sort_by(files[1:], proc(a, b: ^ast.File) -> bool {
 		rank :: proc(f: ^ast.File) -> int {
@@ -1054,7 +1055,8 @@ _header :: proc(dir: string, overrides: map[string]string) -> (header: string, o
 					if base == fmt.tprintf("gen_%s.odin", p.name) {return 1 + i}
 				}
 			}
-			return 1 + len(PACKAGES)
+			if base == "tensor.odin" {return 1 + len(PACKAGES)}
+			return 2 + len(PACKAGES)
 		}
 		return rank(a) < rank(b)
 	})

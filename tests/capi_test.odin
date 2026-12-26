@@ -9,6 +9,7 @@ import fin "../wotan/finance"
 import la "../wotan/linalg"
 import ml "../wotan/analytics/ML"
 import mlf "../wotan/ml_finance"
+import nn "../wotan/nn"
 import opt "../wotan/optimize"
 import pl "../wotan/plot"
 import wt "../wotan/tensor"
@@ -1450,6 +1451,222 @@ capi_test :: proc(allocator: mem.Allocator) {
 		}
 		ok &&= wt.global_tensors_created - wt.global_tensors_freed == live // every node freed
 		expect(&passed, &total, ok, "tensor layers: conv2d, conv1d, pooling, batch/layer/RMS norm, embedding, RNN, GRU, LSTM, SSM, attention (plain, flash, masked, multi-head with key padding), permutes, padding, index selection, length regulation, overlap-add, CTC and prospect utility give the direct calls' outputs and gradients bit for bit; bad shapes, indices, labels and sizes are refused; every node is freed")
+	}
+	// 20. nn: Sequential models built from C (a CNN with batch norm, a text
+	// model with embeddings and Transformer encoders, a recurrent stack with
+	// LSTM, GRU, RNN, Mamba, mixture of experts and attention, and a temporal
+	// model with conv1d, a TCN block and graph attention) give the outputs and
+	// gradients of the library's own forward bit for bit; Adam fits a
+	// regression, an SGD step is p - lr g, parameter files round-trip, frozen
+	// layers drop out of the parameters, the losses match; bad inputs and
+	// settings are refused (the message names the layer); every node is freed
+	{
+		ok := true
+		live := wt.global_tensors_created - wt.global_tensors_freed
+		tt :: proc(x: ^c.Tensor) -> ^wt.Tensor {return (^wt.Tensor)(rawptr(x))}
+		grads :: proc(ps: ^c.Tensor_List) -> []f64 {
+			out := make([dynamic]f64, context.temp_allocator)
+			for i in 0 ..< c.wotan_tensor_list_count(ps) {
+				p := tt(c.wotan_tensor_list_get(ps, i))
+				append(&out, ..wt.tensor_grad_values(p))
+			}
+			return out[:]
+		}
+		zero :: proc(ps: ^c.Tensor_List) {for i in 0 ..< c.wotan_tensor_list_count(ps) {c.wotan_tensor_zero_grad(c.wotan_tensor_list_get(ps, i))}}
+		as_library :: proc(name: string, m: ^c.Nn_Sequential, x: ^c.Tensor) -> bool {
+			ps: ^c.Tensor_List
+			c.wotan_nn_sequential_parameters(m, 0, &ps)
+			defer c.wotan_tensor_list_free(ps)
+			zero(ps)
+			y, s: ^c.Tensor
+			if c.wotan_nn_sequential_forward(m, x, &y) != .Ok {
+				fmt.println("  refused:", name, string(c.wotan_last_error()))
+				return false
+			}
+			c.wotan_tensor_sum(y, &s)
+			c.wotan_tensor_backward(s)
+			cv := slice.clone(wt.tensor_values(tt(y)), context.temp_allocator)
+			cg := grads(ps)
+			c.wotan_tensor_free_graph(&s, 1)
+			zero(ps)
+			oy := nn.sequential_forward(m.seq, tt(x))
+			os_ := wt.tensor_sum(oy)
+			wt.tensor_backward(os_)
+			good := len(cg) > 0 && _bits_equal(cv, wt.tensor_values(oy)) && _bits_equal(cg, grads(ps))
+			wt.tensor_free_graph(os_)
+			if !good {fmt.println("  differs:", name)}
+			return good
+		}
+		data :: proc(n: int, k: f64 = 0) -> []f64 {
+			d := make([]f64, n, context.temp_allocator)
+			for &v, i in d {v = 0.5 * math.sin(f64(i) * 0.41 + k) + 0.05 * f64(i % 3)}
+			return d
+		}
+		// a CNN: [2, 1, 6, 6] → conv2d 3x3 (pad 1) → batch norm → ReLU → max pool → flatten → linear
+		cnn := c.wotan_nn_sequential_new()
+		ok &&= c.wotan_nn_sequential_add_conv2d(cnn, 1, 3, 3, 3, 1, 1, 1, 1, 1) == .Ok
+		ok &&= c.wotan_nn_sequential_add_batch_norm_2d(cnn, 3, 1e-5, 0.1) == .Ok
+		ok &&= c.wotan_nn_sequential_add_activation(cnn, .ReLU) == .Ok
+		ok &&= c.wotan_nn_sequential_add_max_pool2d(cnn, 2, 2) == .Ok
+		ok &&= c.wotan_nn_sequential_add_flatten(cnn) == .Ok
+		ok &&= c.wotan_nn_sequential_add_linear(cnn, 27, 4) == .Ok
+		img: ^c.Tensor
+		c.wotan_tensor_new_4d(raw_data(data(72)), 72, 2, 1, 6, 6, 0, &img)
+		ok &&= as_library("cnn", cnn, img)
+		// a text model: token ids [2, 5] → embedding → 2 encoder blocks → RMS norm → FFN → linear
+		txt := c.wotan_nn_sequential_new()
+		ok &&= c.wotan_nn_sequential_add_embedding(txt, 10, 8) == .Ok
+		ok &&= c.wotan_nn_sequential_add_transformer_encoder(txt, 2, 8, 2, 16) == .Ok
+		ok &&= c.wotan_nn_sequential_add_layer_norm(txt, 8, 1e-5, 1) == .Ok
+		ok &&= c.wotan_nn_sequential_add_ffn(txt, 8, 16, 1) == .Ok
+		ok &&= c.wotan_nn_sequential_add_linear(txt, 8, 3) == .Ok
+		ids := [10]f64{1, 4, 9, 0, 2, 3, 3, 7, 5, 8}
+		tok: ^c.Tensor
+		c.wotan_tensor_new(&ids[0], 10, 2, 5, 0, &tok)
+		ok &&= as_library("text", txt, tok)
+		// a recurrent stack over [2, 5, 3]
+		rec := c.wotan_nn_sequential_new()
+		ok &&= c.wotan_nn_sequential_add_recurrent(rec, 2, 3, 4) == .Ok
+		ok &&= c.wotan_nn_sequential_add_recurrent(rec, 1, 4, 4) == .Ok
+		ok &&= c.wotan_nn_sequential_add_recurrent(rec, 0, 4, 4) == .Ok
+		ok &&= c.wotan_nn_sequential_add_mamba(rec, 4, 3) == .Ok
+		ok &&= c.wotan_nn_sequential_add_moe(rec, 4, 8, 3, 2) == .Ok
+		ok &&= c.wotan_nn_sequential_add_multi_head_attention(rec, 4, 2, 0, 1) == .Ok
+		ok &&= c.wotan_nn_sequential_add_linear(rec, 4, 1) == .Ok
+		seq: ^c.Tensor
+		c.wotan_tensor_new_4d(raw_data(data(30, 1)), 30, 2, 5, 3, 1, 0, &seq)
+		ok &&= as_library("recurrent", rec, seq)
+		// a temporal model over 4 nodes / steps: conv1d → TCN block → graph attention → linear
+		adj_d := [16]f64{1, 1, 0, 1, 1, 1, 1, 0, 0, 1, 1, 1, 1, 0, 1, 1}
+		adj: ^c.Tensor
+		c.wotan_tensor_new(&adj_d[0], 16, 4, 4, 0, &adj)
+		tmp := c.wotan_nn_sequential_new()
+		ok &&= c.wotan_nn_sequential_add_conv1d(tmp, 3, 4, 2, 1, 0, 1, 1, 1, 1) == .Ok
+		ok &&= c.wotan_nn_sequential_add_tcn_block(tmp, 4, 4, 2, 2, 0) == .Ok
+		ok &&= c.wotan_nn_sequential_add_gat(tmp, 4, 4, 2, adj) == .Ok
+		ok &&= c.wotan_nn_sequential_add_linear(tmp, 4, 2) == .Ok
+		c.wotan_tensor_free(adj) // the model keeps its own copy
+		tsx: ^c.Tensor
+		c.wotan_tensor_new_4d(raw_data(data(24, 2)), 24, 2, 4, 3, 1, 0, &tsx)
+		ok &&= as_library("temporal", tmp, tsx)
+		// a refusal names the layer: the CNN on 2 channels
+		bad: ^c.Tensor
+		img2: ^c.Tensor
+		c.wotan_tensor_new_4d(raw_data(data(144)), 144, 2, 2, 6, 6, 0, &img2)
+		ok &&= c.wotan_nn_sequential_forward(cnn, img2, &bad) == .Invalid_Argument && bad == nil && strings.contains(last_error(), "layer 0")
+		ok &&= c.wotan_nn_sequential_forward(rec, img, &bad) == .Invalid_Argument
+		// frozen layers: the CNN without its conv2d and batch norm
+		all_ps, train_ps: ^c.Tensor_List
+		ok &&= c.wotan_nn_sequential_set_frozen(cnn, 0, 2, 1) == .Ok
+		c.wotan_nn_sequential_parameters(cnn, 1, &all_ps)
+		c.wotan_nn_sequential_parameters(cnn, 0, &train_ps)
+		ok &&= c.wotan_tensor_list_count(all_ps) == 6 && c.wotan_tensor_list_count(train_ps) == 2
+		ok &&= c.wotan_nn_sequential_set_frozen(cnn, 0, 2, 0) == .Ok && c.wotan_nn_sequential_set_frozen(cnn, 2, 9, 1) == .Invalid_Argument
+		// a parameter file round-trips; a model of other shapes is refused
+		saved := make([dynamic]f64, context.temp_allocator)
+		for i in 0 ..< c.wotan_tensor_list_count(all_ps) {append(&saved, ..wt.tensor_values(tt(c.wotan_tensor_list_get(all_ps, i))))}
+		fok: i32
+		ok &&= c.wotan_nn_save_parameters("demo_files/capi_nn_params.bin", raw_data(all_ps.items), 6, nil, &fok) == .Ok && fok == 1
+		w0 := c.wotan_tensor_list_get(all_ps, 0)
+		ok &&= c.wotan_tensor_set_values(w0, raw_data(data(27, 5)), 27) == .Ok
+		ok &&= c.wotan_nn_load_parameters("demo_files/capi_nn_params.bin", raw_data(all_ps.items), 6, nil, &fok) == .Ok && fok == 1
+		loaded := make([dynamic]f64, context.temp_allocator)
+		for i in 0 ..< c.wotan_tensor_list_count(all_ps) {append(&loaded, ..wt.tensor_values(tt(c.wotan_tensor_list_get(all_ps, i))))}
+		ok &&= _bits_equal(saved[:], loaded[:])
+		ok &&= c.wotan_nn_load_parameters("demo_files/capi_nn_params.bin", raw_data(all_ps.items), 5, nil, &fok) == .Ok && fok == 0
+		c.wotan_tensor_list_free(all_ps)
+		c.wotan_tensor_list_free(train_ps)
+		// Adam fits y = x1 - 2 x2 + 0.5 x3 with linear → tanh → linear
+		{
+			reg := c.wotan_nn_sequential_new()
+			c.wotan_nn_sequential_add_linear(reg, 3, 8)
+			c.wotan_nn_sequential_add_activation(reg, .Tanh)
+			c.wotan_nn_sequential_add_linear(reg, 8, 1)
+			opt: ^c.Nn_Adam
+			ok &&= c.wotan_nn_adam_new(0.02, 0.9, 0.999, 1e-8, 0, &opt) == .Ok
+			ok &&= c.wotan_nn_sequential_add_to_adam(reg, opt) == .Ok
+			xd := data(48, 3)
+			yd := make([]f64, 16, context.temp_allocator)
+			for i in 0 ..< 16 {yd[i] = xd[3 * i] - 2 * xd[3 * i + 1] + 0.5 * xd[3 * i + 2]}
+			x, y: ^c.Tensor
+			c.wotan_tensor_new(raw_data(xd), 48, 16, 3, 0, &x)
+			c.wotan_tensor_new(raw_data(yd), 16, 16, 1, 0, &y)
+			scope := c.wotan_tensor_scope_new()
+			first, last: f64
+			for step in 0 ..< 300 {
+				c.wotan_tensor_scope_begin(scope, 0)
+				p, l: ^c.Tensor
+				c.wotan_nn_adam_zero_grad(opt)
+				c.wotan_nn_sequential_forward(reg, x, &p)
+				c.wotan_tensor_mse_loss(p, y, &l)
+				c.wotan_tensor_backward(l)
+				c.wotan_tensor_item(l, &last)
+				if step == 0 {first = last}
+				c.wotan_tensor_scope_end(scope)
+				c.wotan_nn_adam_step(opt)
+			}
+			ok &&= last < first / 20
+			norm: f64
+			ok &&= c.wotan_nn_adam_clip_grad_norm(opt, 1, &norm) == .Ok && norm > 0
+			ok &&= c.wotan_nn_adam_set_learning_rate(opt, 0) == .Invalid_Argument
+			c.wotan_tensor_scope_free(scope)
+			c.wotan_nn_adam_free(opt)
+			c.wotan_tensor_free(x)
+			c.wotan_tensor_free(y)
+			c.wotan_nn_sequential_free(reg)
+		}
+		// an SGD step: p - lr · g with g = 2 p for sum(p²)
+		{
+			pd := [2]f64{1, -3}
+			p, sq, s: ^c.Tensor
+			c.wotan_tensor_new(&pd[0], 2, 1, 2, 1, &p)
+			opt: ^c.Nn_SGD
+			ok &&= c.wotan_nn_sgd_new(0.1, 0, 0, 0, &opt) == .Ok && c.wotan_nn_sgd_add_param(opt, p) == .Ok
+			c.wotan_tensor_mul(p, p, &sq)
+			c.wotan_tensor_sum(sq, &s)
+			c.wotan_tensor_backward(s)
+			c.wotan_tensor_free_graph(&s, 1)
+			ok &&= c.wotan_nn_sgd_step(opt) == .Ok
+			v: [2]f64
+			c.wotan_tensor_values(p, &v[0], 2)
+			ok &&= v[0] == 1 - 0.1 * 2 && v[1] == -3 - 0.1 * -6
+			ok &&= c.wotan_nn_sgd_new(0.1, 1, 0, 0, &opt) == .Invalid_Argument && opt == nil
+			c.wotan_tensor_free(p)
+		}
+		// the losses against the direct calls
+		{
+			mu, va, tg, l1, q: ^c.Tensor
+			c.wotan_tensor_new(raw_data(data(6)), 6, 3, 2, 1, &mu)
+			vd := data(6, 1)
+			for &v in vd {v = v * v + 0.1}
+			c.wotan_tensor_new(raw_data(vd), 6, 3, 2, 0, &va)
+			c.wotan_tensor_new(raw_data(data(6, 2)), 6, 3, 2, 0, &tg)
+			ok &&= c.wotan_nn_gaussian_nll_loss(mu, va, tg, 1e-6, &l1) == .Ok
+			o1 := nn.gaussian_nll_loss(tt(mu), tt(va), tt(tg))
+			ok &&= _bits_equal(wt.tensor_values(tt(l1)), wt.tensor_values(o1))
+			levels := [2]f64{0.1, 0.9}
+			ok &&= c.wotan_nn_quantile_loss(mu, raw_data(data(3, 4)), 3, &levels[0], 2, &q) == .Ok
+			oq := nn.quantile_loss(tt(mu), data(3, 4), levels[:])
+			ok &&= _bits_equal(wt.tensor_values(tt(q)), wt.tensor_values(oq))
+			levels[1] = 1
+			ok &&= c.wotan_nn_quantile_loss(mu, raw_data(data(3, 4)), 3, &levels[0], 2, &bad) == .Invalid_Argument
+			ok &&= c.wotan_nn_gaussian_nll_loss(mu, va, img, 1e-6, &bad) == .Invalid_Argument
+			pair := [4]^c.Tensor{l1, q, nil, nil}
+			c.wotan_tensor_free_graph(&pair[0], 2)
+			wt.tensor_free_graph(o1, oq)
+			for t in ([]^c.Tensor{mu, va, tg}) {c.wotan_tensor_free(t)}
+		}
+		// settings that are refused
+		ok &&= c.wotan_nn_sequential_add_multi_head_attention(rec, 6, 4, 0, 0) == .Invalid_Argument
+		ok &&= c.wotan_nn_sequential_add_dropout(rec, 1) == .Invalid_Argument
+		ok &&= c.wotan_nn_sequential_add_activation(rec, c.Nn_Activation(42)) == .Invalid_Argument
+		ok &&= c.wotan_nn_sequential_add_moe(rec, 4, 8, 3, 4) == .Invalid_Argument
+		ok &&= c.wotan_nn_sequential_add_linear(rec, 1 << 20, 1 << 20) == .Invalid_Argument
+		ok &&= c.wotan_nn_sequential_len(rec) == 7
+		for t in ([]^c.Tensor{img, img2, tok, seq, tsx}) {c.wotan_tensor_free(t)}
+		for m in ([]^c.Nn_Sequential{cnn, txt, rec, tmp}) {c.wotan_nn_sequential_free(m)}
+		ok &&= wt.global_tensors_created - wt.global_tensors_freed == live // every node freed
+		expect(&passed, &total, ok, "nn: a CNN, a text model with Transformer encoders, a recurrent stack (LSTM, GRU, RNN, Mamba, MoE, attention) and a temporal model (conv1d, TCN, GAT) built from C give the library forward's outputs and gradients bit for bit; Adam fits a regression, an SGD step is p - lr g, parameter files round-trip, freezing and the losses work; bad inputs and settings are refused; every node is freed")
 	}
 	fmt.printf("capi: %d/%d passed\n", passed, total)
 }

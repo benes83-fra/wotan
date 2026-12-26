@@ -22,13 +22,13 @@ Tensor_Scope :: struct {
 	value: wt.Graph_Scope,
 }
 
-@(private = "file")
+@(private)
 _tt :: #force_inline proc "contextless" (h: ^Tensor) -> ^wt.Tensor {return (^wt.Tensor)(rawptr(h))}
 
-@(private = "file")
+@(private)
 _th :: #force_inline proc "contextless" (t: ^wt.Tensor) -> ^Tensor {return (^Tensor)(rawptr(t))}
 
-@(private = "file")
+@(private)
 _begin :: proc(fn: string, out: ^^Tensor, inputs: ..^Tensor) -> Status {
 	_clear_error()
 	if out == nil {return _fail_in(.Invalid_Argument, fn, "out is NULL")}
@@ -37,15 +37,15 @@ _begin :: proc(fn: string, out: ^^Tensor, inputs: ..^Tensor) -> Status {
 	return .Ok
 }
 
-@(private = "file")
+@(private)
 _same :: proc(a, b: ^Tensor) -> bool {
 	return a.value.data.rows == b.value.data.rows && a.value.data.cols == b.value.data.cols
 }
 
-@(private = "file")
+@(private)
 _numel :: proc(a: ^Tensor) -> int {return wt.tensor_numel(&a.value)}
 
-@(private = "file")
+@(private)
 _unary :: proc(fn: string, a: ^Tensor, out: ^^Tensor, f: proc(a: ^wt.Tensor) -> ^wt.Tensor) -> Status {
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	if s := _begin(fn, out, a); s != .Ok {return s}
@@ -53,13 +53,13 @@ _unary :: proc(fn: string, a: ^Tensor, out: ^^Tensor, f: proc(a: ^wt.Tensor) -> 
 	return .Ok
 }
 
-@(private = "file")
+@(private)
 Same :: enum {
 	Matrix, // the same rows and columns
 	Numel, // the same number of elements
 }
 
-@(private = "file")
+@(private)
 _binary :: proc(fn: string, a, b: ^Tensor, out: ^^Tensor, same: Same, f: proc(a, b: ^wt.Tensor) -> ^wt.Tensor) -> Status {
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	if s := _begin(fn, out, a, b); s != .Ok {return s}
@@ -624,7 +624,7 @@ wotan_tensor_masked_mean :: proc "c" (x: ^Tensor, mask: [^]f64, mask_len: i64, o
 	return _masked("wotan_tensor_masked_mean", x, mask, mask_len, out, true)
 }
 
-@(private = "file")
+@(private)
 _masked :: proc(fn: string, x: ^Tensor, mask: [^]f64, mask_len: i64, out: ^^Tensor, mean: bool) -> Status {
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	if s := _begin(fn, out, x); s != .Ok {return s}
@@ -672,7 +672,7 @@ wotan_tensor_matmul :: proc "c" (a, b: ^Tensor, out: ^^Tensor) -> Status {
 	return .Ok
 }
 
-@(private = "file")
+@(private)
 _inner_ok :: proc(a, b: ^Tensor) -> bool {
 	k, ac := b.value.data.rows, a.value.data.cols
 	return ac == k || (a.value.data.rows == 1 && ac % k == 0)
@@ -863,7 +863,7 @@ wotan_tensor_sharpe_loss :: proc "c" (returns: ^Tensor, risk_free_rate: f64, out
 TENSOR_MAX_NUMEL :: 1 << 28
 
 // whether every factor is in 0 ..= TENSOR_MAX_NUMEL and so is their product
-@(private = "file")
+@(private)
 _fits :: proc(xs: ..i64) -> bool {
 	p: i64 = 1
 	for x in xs {
@@ -874,7 +874,7 @@ _fits :: proc(xs: ..i64) -> bool {
 	return true
 }
 
-@(private = "file")
+@(private)
 _shape :: proc(t: ^Tensor) -> [4]i64 {
 	s := t.value.shape
 	return {i64(s[0]), i64(s[1]), i64(s[2]), i64(s[3])}
@@ -895,7 +895,7 @@ Tensor_Loss_Reduction :: enum i32 {
 	None = 2, // the losses [batch]
 }
 
-@(private = "file")
+@(private)
 _pool :: proc(fn: string, input: ^Tensor, kh, kw, stride: i64, out: ^^Tensor, avg: bool) -> Status {
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	if s := _begin(fn, out, input); s != .Ok {return s}
@@ -1045,7 +1045,7 @@ wotan_tensor_embedding :: proc "c" (input, weight: ^Tensor, out: ^^Tensor) -> St
 
 // the sizes of a recurrent cell with G gates: x [batch, seq, in], w_ih [in,
 // G·H], w_hh [H, G·H], bias G·H (an RNN: H) values, h_0 (and c_0) batch·H
-@(private = "file")
+@(private)
 _recurrent_bad :: proc(x, h_0, c_0, w_ih, w_hh, bias: ^Tensor, G, bias_n: int) -> bool {
 	xs, ws := x.value.shape, w_ih.value.shape
 	if xs[3] != 1 || ws[0] != xs[2] || ws[2] != 1 || ws[3] != 1 || ws[1] % G != 0 {return true}
@@ -1119,7 +1119,7 @@ wotan_tensor_ssm :: proc "c" (x, h_0, a, b, c, delta, d: ^Tensor, out: ^^Tensor)
 }
 
 // q [batch, seq_q, d_k], k [batch, seq_k, d_k], v [batch, seq_k, d_v]
-@(private = "file")
+@(private)
 _qkv_bad :: proc(q, k, v: ^Tensor) -> bool {
 	qs, ks, vs := q.value.shape, k.value.shape, v.value.shape
 	return qs[3] != 1 || ks[3] != 1 || vs[3] != 1 || ks[0] != qs[0] || vs[0] != qs[0] || ks[2] != qs[2] || vs[1] != ks[1]
@@ -1215,7 +1215,7 @@ wotan_tensor_multi_head_attention :: proc "c" (
 	return .Ok
 }
 
-@(private = "file")
+@(private)
 _permute :: proc(fn: string, x: ^Tensor, dims: [4]i64, out: ^^Tensor, f: proc(x: ^wt.Tensor, a, b, c, d: int) -> ^wt.Tensor) -> Status {
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	if s := _begin(fn, out, x); s != .Ok {return s}
