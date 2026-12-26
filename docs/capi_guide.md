@@ -2,7 +2,7 @@
 
 `capi` turns Wotan into a shared library with a C interface, `wotan.dll` (`wotan.so`, `wotan.dylib`), described by one header, [`capi/wotan.h`](../capi/wotan.h). Every language that can call C can use it: C and C++ directly, Python through `ctypes` (or cffi), Rust through `extern "C"`, Java through the Foreign Function & Memory API, and others such as C#, Go, Julia and R in the same way.
 
-The header declares 4092 functions:
+The header declares 4165 functions:
 
 - **The `stats` package, generated from its source:** 673 procedures, which is all of `stats` except about 80 (section 12 says which). They cover distributions, hypothesis tests, ANOVA, GLMs, survival analysis, mixed models, multivariate methods, smoothing, meta-analysis, power analysis and more. A fitted model is a *handle*, read through generated functions and freed with its `_free`; there are 65 kinds, from `wotan_stats_glm_result` to `wotan_stats_cox_result`.
 - **The `finance` and `analytics` packages, generated the same way:** 275 procedures of `finance` (option pricing and Greeks, implied volatility, Heston and SABR calibration to a volatility surface, Heston and Merton prices of a strike grid by COS, local and rough volatility, Monte Carlo paths, bonds, variance swaps, Value at Risk, factor models, portfolio measures, mean-variance, constrained, minimum-CVaR and Black-Litterman portfolios, yield, CDS and inflation curves, copula fits, dated bonds, swaps and CDS, Sobol sequences) and 107 of `analytics` (returns, stationarity, unit-root and cointegration tests, the HP filter, seasonal and STL decompositions, Holt-Winters, GARCH, Kalman filtering, ARIMA, SARIMA and ARIMAX fits and forecasts, regime-switching GARCH, PCA, VAR fits, regression diagnostics, rolling covariance matrices of a DataFrame). Section 12 says what is left out.
@@ -13,6 +13,7 @@ The header declares 4092 functions:
 - **The `behavioral_finance` package, generated the same way:** 82 procedures: prospect theory (values, decision weights, option prices under a log-normal or Heston distribution, Tversky-Kahneman values of return series), behavioral portfolio theory with mental accounts, the models of Barberis-Shleifer-Vishny, Hong-Stein, De Long-Shleifer-Summers-Waldmann and extrapolative CAPM (solutions and simulations), anchoring and the 52-week-high signal, the disposition effect (reference prices, capital-gains overhang, Odean's counts from trades), herding (cross-sectional dispersion, Christie-Huang and Chang-Cheng-Khorana regressions), investor sentiment (Baker-Wurgler index), lottery and salience measures, momentum, information discreteness and double sorts. Cross-sectional signals come back as a `wotan_array_array_f64`, one row per asset.
 - **The `ml_finance` package, generated the same way:** 139 procedures: backtest statistics (probabilistic and deflated Sharpe ratios, minimum track record length, the probability of backtest overfitting), hierarchical risk parity, labeling (CUSUM filter, daily volatility, triple-barrier labels, sample uniqueness and sequential bootstrap, time-decay weights, fractional differentiation), feature importance from fitted importances and scores, feature clustering, IPCA, hidden Markov regimes, Kalman pairs trading, the volatility risk premium and dispersion backtests, Almgren-Chriss execution and Avellaneda-Stoikov quotes, transaction costs, rank IC, probabilistic forecast scores (pinball, coverage, CRPS, VaR and ES of Gaussian and Student t forecasts), and the procedures of the deep models whose arguments are numbers and handles (creating a deep Heston calibrator or a CQL trading network and applying it, switching a model's training mode). Training these models takes tensors, which the C interface does not have, so from C they stay at their initial weights. The deep models built from tensor configurations (DeepLOB, N-BEATS, PatchTST, PPO, TimeGAN, ...) are left out.
 - **The `plot` package, generated the same way:** 35 procedures: PNG charts written to a path (line, multi-line, scatter and bar charts, histograms, heatmaps, Q-Q plots, forest and funnel plots of meta-analyses, and the Bayesian plots: traces, rank histograms, autocorrelation, pairs, posterior densities and intervals, energy, posterior predictive densities and statistics, Pareto k, PIT ECDF, power-scaling), each with a `wotan_plot_plotconfig` (NULL: the default chart), and a small raster API (`wotan_plot_image_new`, lines, rectangles, text, `wotan_plot_image_save_png`). Images are at most 16384 pixels a side.
+- **Tensors (`tensor`), hand-written:** 73 functions: tensors as nodes of a computation graph, about 50 differentiable ops (element-wise, reductions, matrix products, Cholesky solves, losses), back-propagation, and graph scopes (section 4, [Tensors](#tensors-gradients-from-c)).
 - **DataFrames:** build one column by column or read a CSV, Excel, JSON, JSON Lines, HTML or Parquet file, pass it to any `*_from_df` function, and write it back in any of these formats.
 - **Hand-written functions:** MCMC on a log density written in your language, and fitting a Bayesian GLM, which return handles of the generated `bayes` types; the calibrations of prospect theory to option prices (log-normal and Heston), `prospect_portfolio_optimize`, `mental_account_portfolio` and `generate_behavioral_signal` of `behavioral_finance`; the event study (`wotan_ml_finance_compute_car`) and the dispersion and volatility-risk-premium signals of `ml_finance`; and the maximum likelihood fits of 18 distributions (`wotan_stats_fit_normal`, `_fit_gamma`, `_fit_weibull`, ...), which return one struct, `wotan_stats_distribution_fit`: the fitted parameters in the order the distribution's functions take them, their standard errors and covariance (NaN for a parameter that is fixed or unused), the log-likelihood, AIC, BIC and whether the fit converged.
 
@@ -299,6 +300,92 @@ P(failure at 31 F) = 0.988 over 4000 draws
 ```
 
 This is the logistic regression of the [Bayesian statistics guide](bayes_guide.md#a-first-model), sampled by NUTS with 4 chains of 1000 draws after 1000 warmup iterations. `wotan_set_seed` makes the run reproducible (section 3). The sampler's settings are a `wotan_bayes_sample_options` that `o.sample` can point to; NULL takes the defaults. A summary nests the summary of the draws (`s.draws.mean`, `s.draws.lower`) with the diagnostics (`s.rhat`, `s.ess_bulk`). `wotan_bayes_bayes_glm_get_draws(fit, &len)` returns the draws themselves, `wotan_bayes_bayes_glm_get_q(fit)` parameters per draw with draw `s`, parameter `j` at `[s * q + j]`, borrowed like every array an accessor returns. `wotan_bayes_bayes_glm_mean` takes the new predictors and, for models that have them, the predictors of zero-inflation, the smooth terms and the auxiliary parameter; pass NULL and 0 for those the model lacks, and a wrong count is refused.
+
+### Tensors: gradients from C
+
+`wotan_tensor` gives C the reverse-mode autodiff engine of the `tensor` package. A tensor is a node of a computation graph, and the pointer you hold is the node itself, not a copy. An op such as `wotan_tensor_linear` returns a new node that refers to its inputs, and `wotan_tensor_backward` walks those references back to the tensors that require a gradient.
+
+**Values and shapes.** A tensor holds a matrix of `rows x cols` doubles in row-major order, read with `wotan_tensor_values` and written with `wotan_tensor_set_values`. It also has a logical shape `[n, c, h, w]` (`wotan_tensor_shape`), which the ops that treat a tensor as a batch read. For a tensor made by `wotan_tensor_new`, the shape is `[rows, cols, 1, 1]`. Softmax and the log-softmax work over the last dimension of the logical shape that is not 1. Every op checks its shapes first. A wrong shape fails with `WOTAN_STATUS_INVALID_ARGUMENT`, a message, and `*out` set to NULL.
+
+**Gradients.** Make the parameters with `requires_grad` set to 1, build the loss from them, and call `wotan_tensor_backward(loss)`. `wotan_tensor_grad` then copies d loss / d parameter. It returns 0 when a tensor holds no gradient. Gradients add up over backward passes, so call `wotan_tensor_zero_grad` before each one.
+
+**Who frees what.**
+- **Leaves:** tensors made by `wotan_tensor_new` or `wotan_tensor_new_4d`. Free each with `wotan_tensor_free`.
+- **Op results:** free them all in one call, `wotan_tensor_free_graph(roots, n)`, which frees every op result reachable from the roots and keeps the leaves. Free roots that share nodes in the same call.
+- **Ops whose inputs need no gradient:** they record no graph, so the result is a leaf; free it with `wotan_tensor_free`.
+- **A graph scope:** the simpler way for a training loop. Between `wotan_tensor_scope_begin` and `wotan_tensor_scope_end`, every op result made on the calling thread lives in the scope's arena, and `_end` releases all of them at once. The memory is kept for the next step.
+- **After a free:** a node must not be used once it or one of its inputs is freed. As with any C pointer, the library cannot detect this.
+
+Gradient descent on a straight line:
+
+```c
+#include <stdio.h>
+#include "wotan.h"
+
+int main(void) {
+    /* y = 2x + 1 at five points; fit w and b by gradient descent */
+    double x[5] = {0, 1, 2, 3, 4}, y[5] = {1, 3, 5, 7, 9};
+    double w0 = 0, b0 = 0;
+    wotan_tensor *X, *Y, *W, *B;
+    wotan_tensor_new(x, 5, 5, 1, 0, &X);
+    wotan_tensor_new(y, 5, 5, 1, 0, &Y);
+    wotan_tensor_new(&w0, 1, 1, 1, 1, &W); /* requires_grad = 1 */
+    wotan_tensor_new(&b0, 1, 1, 1, 1, &B);
+
+    wotan_tensor_scope *scope = wotan_tensor_scope_new();
+    double loss = 0;
+    for (int step = 0; step < 500; step++) {
+        wotan_tensor_scope_begin(scope, 0);
+        wotan_tensor *pred, *l;
+        wotan_tensor_linear(X, W, B, &pred); /* X @ W + B */
+        wotan_tensor_mse_loss(pred, Y, &l);
+        wotan_tensor_zero_grad(W);
+        wotan_tensor_zero_grad(B);
+        wotan_tensor_backward(l);
+        wotan_tensor_item(l, &loss);
+        wotan_tensor_scope_end(scope); /* pred and l are gone */
+
+        double w, b, gw, gb;
+        wotan_tensor_values(W, &w, 1);
+        wotan_tensor_values(B, &b, 1);
+        wotan_tensor_grad(W, &gw, 1);
+        wotan_tensor_grad(B, &gb, 1);
+        w -= 0.05 * gw;
+        b -= 0.05 * gb;
+        wotan_tensor_set_values(W, &w, 1);
+        wotan_tensor_set_values(B, &b, 1);
+    }
+    double w, b;
+    wotan_tensor_values(W, &w, 1);
+    wotan_tensor_values(B, &b, 1);
+    printf("w = %.6f, b = %.6f, loss = %.2e\n", w, b, loss);
+
+    wotan_tensor *bad;
+    if (wotan_tensor_matmul(W, X, &bad) != WOTAN_STATUS_OK)
+        printf("refused: %s\n", wotan_last_error());
+
+    wotan_tensor_scope_free(scope);
+    wotan_tensor_free(X); wotan_tensor_free(Y);
+    wotan_tensor_free(W); wotan_tensor_free(B);
+    return 0;
+}
+```
+
+```
+w = 2.000000, b = 1.000000, loss = 1.75e-15
+refused: wotan_tensor_matmul: the columns of a must match the rows of b
+```
+
+The ops:
+- **Element-wise:**
+  - arithmetic (`add`, `sub`, `mul`, `div`, a bias row, scaling, clamping);
+  - activations (ReLU, leaky ReLU, GELU, sigmoid, tanh, softplus, dropout);
+  - `exp`, `log`, `sqrt`, `abs`, `sin`, `cos`, `sign`, `lgamma` and the normal CDF.
+- **Reductions:** sums, means, row sums, log-sum-exp, softmax and log-softmax, entropy, masked sums and means, a top-k mask.
+- **Matrices:** products, a dense layer, transpose, reshape, flatten, column slices, concatenation, and a Cholesky factor and triangular solve that gradients pass through.
+- **Losses:** MSE, L1, binary cross-entropy, cross-entropy over class indices, the KL divergence of a Gaussian, and the negative Sharpe ratio.
+
+`wotan_tensor_detach` copies values into a new leaf without a gradient. The layers of the `tensor` package (convolutions, pooling, recurrent cells, attention, normalisations, embeddings, sequence ops and CTC) are not in the C interface yet.
 
 ## 5. Python
 
@@ -723,7 +810,7 @@ The generator fails with a message when two declarations would get the same C na
 
 - **The interface changes no bit.** Five programs ran the same computations: native Odin calling Wotan directly, and C (gcc), Python (`ctypes`), Rust (`rustc`) and Java 21 through the DLL. They printed the raw bits of every result: the t-test, the draws, summaries and posterior means of a seeded Bayesian GLM, and NUTS draws of a log density written in each language. All five printed the same bits. The callbacks of the other languages ran on Wotan's worker threads.
 - **The values are right.** The t-test matches scipy's `ttest_ind(equal_var = False)` within 7e-16. The Bayesian GLM's posterior means and standard deviations on the Challenger data are within 0.84 Monte Carlo standard errors of the exact posterior (from quadrature), with R-hat below 1.001.
-- **Invalid input does not crash.** A sweep called each of the 4092 functions in its own process, four times. The arguments were:
+- **Invalid input does not crash.** A sweep called each of the 4165 functions in its own process, four times. The arguments were:
   1. empty arrays and zeros;
   2. one element of 1.0;
   3. three NaNs;
@@ -750,6 +837,7 @@ The generator fails with a message when two declarations would get the same C na
   - `behavioral_finance`: BSV beliefs with the values of the default constant, past returns as a `wotan_array_array_f64`, Odean's disposition counts from trades given as C structs, `double_sort` into the caller's arrays, sentiment lags as 0/1, a behavioral Heston price, a prospect-theory calibration with one parameter held, a mental account and the behavioral signal's texts, each with the direct call's bits; lookback 0, a sale larger than the position, an expiry of 0 and a probability of 1 are refused;
   - `ml_finance`: HRP weights with a linkage enum backed by `u8`, triple-barrier labels as an array of C structs, the probability of backtest overfitting with its metric left at `nil`, time-decay weights in place, an event study (CARs and the matched dates as copies) and the VRP signal's text, each with the direct call's bits; an asset without variance, an event outside the targets, an odd number of blocks and an index past the labels are refused;
   - `plot`: a line chart with the default config (NULL) and with texts, `u8` colours, a grid and a dashed line, a forest plot with its summary, and lines drawn on an image of the raster API (also past its edges) write the same PNG bytes as the direct calls; an image of 20000 pixels and a negative size are refused;
+  - `tensor`: gradients of sum(x @ w) against their closed form; a dense layer with tanh and an MSE loss, softmax and cross-entropy, and a Cholesky solve in a graph scope give the direct calls' values and gradients bit for bit; wrong shapes, targets out of range and scope misuse are refused, and every node is freed;
   - C callbacks: L-BFGS and Nelder-Mead on Rosenbrock's function, a root, and least squares of a curve with user data (also checked against scipy), `out_ok = 0`, and a NULL callback;
   - every error path and the versioning of options structs.
 
@@ -783,7 +871,7 @@ The generator fails with a message when two declarations would get the same C na
 
   In `optimize`, the procedures left out take a matrix (`optimizer_*_step_mat`). Options fields that are callbacks, such as the analytic Jacobian of `least_squares` and the `stop` test of `newton_minimize`, are not in the C structs, so Wotan's defaults apply (central differences, no early stop).
 
-  Of the other packages, the interface has DataFrames and their files. `tensor` and `nn` are not wrapped.
+  Of the other packages, the interface has DataFrames and their files, and of `tensor` the graph, back-propagation, scopes and about 50 ops (hand-written); the layers of `tensor` (convolutions, pooling, recurrent cells, attention, normalisations, embeddings, sequence ops, CTC), the GPU backend and `nn` are not wrapped.
 
   In `plot`, those left out are the internals of the renderer (axes, fonts, the PNG and deflate encoders, coverage masks); every chart is wrapped.
 - **Crashes instead of errors.** Inputs are checked at the boundary (with `PRECHECKS` where a procedure would panic), and the sweep found no crash. A bug in Wotan that asserts or indexes out of bounds would still end the calling process, as it ends an Odin program. Functions that take a handle check the handle, but the sweep tried them with valid handles and mismatched data only for GLM fits, samples and DataFrames.
@@ -862,6 +950,19 @@ The generator fails with a message when two declarations would get the same C na
 | `wotan_bayes_bayes_glm_get_summary(h, j, &s)` | the summary of parameter `j` |
 | `wotan_bayes_bayes_glm_mean(h, x_new, p, group, ..., &a)` | draws of the mean response at `x_new` (array handle) |
 | `wotan_bayes_bayes_glm_free(h)` | free the handle |
+
+**Tensors**
+
+| Function | Purpose |
+|---|---|
+| `wotan_tensor_new(data, n, rows, cols, requires_grad, &t)`, `_new_4d` | a leaf |
+| `wotan_tensor_<op>(a, [b,] ..., &out)` | an op: a new node of the graph |
+| `wotan_tensor_backward(root)`, `_backward_with_grad(root, g, n)` | back-propagation |
+| `wotan_tensor_values` / `_grad(t, out, len)`, `_set_values(t, data, n)`, `_item(t, &v)` | read and write values, read gradients |
+| `wotan_tensor_rows` / `_cols` / `_numel(t)`, `_shape(t, out4)` | the matrix and the logical shape |
+| `wotan_tensor_zero_grad(t)`, `_detach(t, &out)` | reset a gradient, copy without one |
+| `wotan_tensor_scope_new()`, `_begin(s, no_grad)`, `_end(s)`, `_free(s)` | one arena per graph |
+| `wotan_tensor_free(t)`, `wotan_tensor_free_graph(roots, n)` | free a leaf, free the op results of graphs |
 
 **Generated (`finance`)**
 

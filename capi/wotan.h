@@ -34070,6 +34070,372 @@ WOTAN_API wotan_status wotan_stats_fit_gen_pareto(
  */
 WOTAN_API wotan_status wotan_stats_fit_negative_binomial(const double *x, int64_t x_len, wotan_stats_distribution_fit *out);
 
+/* ---- tensor ---- */
+
+/*
+ * A tensor: a node of a computation graph. Created by wotan_tensor_new (a
+ * leaf) or by an op (a node that refers to its inputs); see the tensor section
+ * of the guide for who frees what.
+ */
+typedef struct wotan_tensor wotan_tensor;
+
+/*
+ * A graph scope: one arena for all op results made while it is active (see
+ * wotan_tensor_scope_begin).
+ */
+typedef struct wotan_tensor_scope wotan_tensor_scope;
+
+/*
+ * A new leaf tensor of rows x cols values (row-major, copied); requires_grad
+ * non-zero gives it a gradient that wotan_tensor_backward fills. Free it with
+ * wotan_tensor_free.
+ */
+WOTAN_API wotan_status wotan_tensor_new(
+    const double *data,
+    int64_t data_len,
+    int64_t rows,
+    int64_t cols,
+    int32_t requires_grad,
+    wotan_tensor **out);
+
+/*
+ * A new leaf tensor of logical shape [n, c, h, w] (a 1 x n*c*h*w matrix, as
+ * the convolution and sequence ops expect) holding data (copied).
+ */
+WOTAN_API wotan_status wotan_tensor_new_4d(
+    const double *data,
+    int64_t data_len,
+    int64_t n,
+    int64_t c,
+    int64_t h,
+    int64_t w,
+    int32_t requires_grad,
+    wotan_tensor **out);
+
+/*
+ * Frees one tensor (NULL is ignored): a leaf, or an op result nothing else
+ * refers to any more. To free a whole graph use wotan_tensor_free_graph.
+ */
+WOTAN_API void wotan_tensor_free(wotan_tensor *t);
+
+/*
+ * Frees every op result reachable from the roots (NULL roots are skipped) in
+ * one pass; leaves made by wotan_tensor_new stay. Roots that share nodes must
+ * be freed in the same call. An op none of whose inputs requires a gradient
+ * records no graph: its result is a leaf, freed with wotan_tensor_free.
+ */
+WOTAN_API wotan_status wotan_tensor_free_graph(wotan_tensor * const *roots, int64_t roots_len);
+
+/* The rows of the tensor's matrix (0 for NULL) */
+WOTAN_API int64_t wotan_tensor_rows(wotan_tensor *t);
+
+/* The columns of the tensor's matrix (0 for NULL) */
+WOTAN_API int64_t wotan_tensor_cols(wotan_tensor *t);
+
+/* The number of values (0 for NULL) */
+WOTAN_API int64_t wotan_tensor_numel(wotan_tensor *t);
+
+/* The logical shape [n, c, h, w] into out_shape (4 values) */
+WOTAN_API wotan_status wotan_tensor_shape(wotan_tensor *t, int64_t *out_shape);
+
+/* 1 if the tensor records gradients, else 0 */
+WOTAN_API int32_t wotan_tensor_requires_grad(wotan_tensor *t);
+
+/*
+ * Copies up to out_len values (row-major) into out and returns the number of
+ * values the tensor holds (0 for NULL).
+ */
+WOTAN_API int64_t wotan_tensor_values(wotan_tensor *t, double *out, int64_t out_len);
+
+/*
+ * Copies up to out_len gradient values into out and returns the number of
+ * gradient values: 0 when the tensor holds no gradient (no backward pass reached
+ * it, or it does not require one).
+ */
+WOTAN_API int64_t wotan_tensor_grad(wotan_tensor *t, double *out, int64_t out_len);
+
+/*
+ * Overwrites the values of the tensor (data_len must be its number of values),
+ * e.g. a parameter after an optimizer step. Results computed from it before
+ * keep the old values; compute them again.
+ */
+WOTAN_API wotan_status wotan_tensor_set_values(wotan_tensor *t, const double *data, int64_t data_len);
+
+/* The value of a one-element tensor (a loss) */
+WOTAN_API wotan_status wotan_tensor_item(wotan_tensor *t, double *out);
+
+/*
+ * Back-propagates from root: every tensor of its graph that requires a
+ * gradient adds d root / d tensor to its gradient (a root with several values
+ * is seeded with ones). Does nothing when root requires no gradient.
+ */
+WOTAN_API wotan_status wotan_tensor_backward(wotan_tensor *root);
+
+/*
+ * Back-propagates from root with grad (one value per value of root) as the
+ * upstream gradient.
+ */
+WOTAN_API wotan_status wotan_tensor_backward_with_grad(wotan_tensor *root, double *grad, int64_t grad_len);
+
+/* Sets the gradient to zeros (gradients accumulate over backward passes) */
+WOTAN_API wotan_status wotan_tensor_zero_grad(wotan_tensor *t);
+
+/* A copy of the values as a new leaf that requires no gradient */
+WOTAN_API wotan_status wotan_tensor_detach(wotan_tensor *t, wotan_tensor **out);
+
+/* A new graph scope (inactive); free it with wotan_tensor_scope_free. */
+WOTAN_API struct wotan_tensor_scope *wotan_tensor_scope_new(void);
+
+/*
+ * Makes the scope the active one of the calling thread: until
+ * wotan_tensor_scope_end, every op result made on this thread lives in its
+ * arena. no_grad non-zero records no graph (inference). Fails if the scope is
+ * already active.
+ */
+WOTAN_API wotan_status wotan_tensor_scope_begin(wotan_tensor_scope *scope, int32_t no_grad);
+
+/*
+ * Ends the scope and releases every op result made in it at once (they must
+ * not be used or freed afterwards; leaves stay). Fails unless the scope is the
+ * innermost active scope of the calling thread.
+ */
+WOTAN_API wotan_status wotan_tensor_scope_end(wotan_tensor_scope *scope);
+
+/*
+ * Returns the scope's memory and frees it (NULL is ignored). Fails while the
+ * scope is active.
+ */
+WOTAN_API wotan_status wotan_tensor_scope_free(wotan_tensor_scope *scope);
+
+/* a + b (same rows and columns) */
+WOTAN_API wotan_status wotan_tensor_add(wotan_tensor *a, wotan_tensor *b, wotan_tensor **out);
+
+/* a - b (same rows and columns) */
+WOTAN_API wotan_status wotan_tensor_sub(wotan_tensor *a, wotan_tensor *b, wotan_tensor **out);
+
+/* a * b element-wise (same rows and columns) */
+WOTAN_API wotan_status wotan_tensor_mul(wotan_tensor *a, wotan_tensor *b, wotan_tensor **out);
+
+/* a / b element-wise (same rows and columns) */
+WOTAN_API wotan_status wotan_tensor_div(wotan_tensor *a, wotan_tensor *b, wotan_tensor **out);
+
+/*
+ * a plus a 1 x D bias row added to every row: a has D columns, or is one row
+ * of a multiple of D values (a flattened sequence).
+ */
+WOTAN_API wotan_status wotan_tensor_add_bias(wotan_tensor *a, wotan_tensor *bias, wotan_tensor **out);
+
+/* x * gate[n] for every row n of x ([N, D]); gate holds at least N values */
+WOTAN_API wotan_status wotan_tensor_gate_mul(wotan_tensor *x, wotan_tensor *gate, wotan_tensor **out);
+
+/* a * scalar */
+WOTAN_API wotan_status wotan_tensor_scale(wotan_tensor *a, double scalar, wotan_tensor **out);
+
+/* Each value clamped to [lo, hi] */
+WOTAN_API wotan_status wotan_tensor_clamp(wotan_tensor *a, double lo, double hi, wotan_tensor **out);
+
+/* max(x, alpha x) (alpha: 0.01 in PyTorch) */
+WOTAN_API wotan_status wotan_tensor_leaky_relu(wotan_tensor *a, double alpha, wotan_tensor **out);
+
+/*
+ * Inverted dropout: when training is non-zero, zeroes each value with
+ * probability drop_prob in [0, 1) and scales the rest by 1 / (1 - drop_prob);
+ * otherwise a copy. The random stream follows wotan_seed.
+ */
+WOTAN_API wotan_status wotan_tensor_dropout(
+    wotan_tensor *a,
+    double drop_prob,
+    int32_t training,
+    wotan_tensor **out);
+
+/* max(x, 0) */
+WOTAN_API wotan_status wotan_tensor_relu(wotan_tensor *a, wotan_tensor **out);
+
+/* GELU with the exact normal CDF */
+WOTAN_API wotan_status wotan_tensor_gelu(wotan_tensor *a, wotan_tensor **out);
+
+/* GELU with the tanh approximation */
+WOTAN_API wotan_status wotan_tensor_gelu_tanh(wotan_tensor *a, wotan_tensor **out);
+
+/* 1 / (1 + exp(-x)) */
+WOTAN_API wotan_status wotan_tensor_sigmoid(wotan_tensor *a, wotan_tensor **out);
+
+/* tanh(x) */
+WOTAN_API wotan_status wotan_tensor_tanh(wotan_tensor *a, wotan_tensor **out);
+
+/* log(1 + exp(x)) */
+WOTAN_API wotan_status wotan_tensor_softplus(wotan_tensor *a, wotan_tensor **out);
+
+/* -x */
+WOTAN_API wotan_status wotan_tensor_neg(wotan_tensor *a, wotan_tensor **out);
+
+/* exp(x) */
+WOTAN_API wotan_status wotan_tensor_exp(wotan_tensor *a, wotan_tensor **out);
+
+/* log(x) */
+WOTAN_API wotan_status wotan_tensor_log(wotan_tensor *a, wotan_tensor **out);
+
+/* sqrt(x) */
+WOTAN_API wotan_status wotan_tensor_sqrt(wotan_tensor *a, wotan_tensor **out);
+
+/* |x| */
+WOTAN_API wotan_status wotan_tensor_abs(wotan_tensor *a, wotan_tensor **out);
+
+/* sin(x) */
+WOTAN_API wotan_status wotan_tensor_sin(wotan_tensor *a, wotan_tensor **out);
+
+/* cos(x) */
+WOTAN_API wotan_status wotan_tensor_cos(wotan_tensor *a, wotan_tensor **out);
+
+/* sign(x) (gradient 0) */
+WOTAN_API wotan_status wotan_tensor_sign(wotan_tensor *a, wotan_tensor **out);
+
+/* log Γ(x) (gradient: digamma) */
+WOTAN_API wotan_status wotan_tensor_lgamma(wotan_tensor *a, wotan_tensor **out);
+
+/* The standard normal CDF Φ(x) */
+WOTAN_API wotan_status wotan_tensor_norm_cdf(wotan_tensor *a, wotan_tensor **out);
+
+/* The sum of all values (1 x 1) */
+WOTAN_API wotan_status wotan_tensor_sum(wotan_tensor *a, wotan_tensor **out);
+
+/* The mean of all values (1 x 1) */
+WOTAN_API wotan_status wotan_tensor_mean(wotan_tensor *a, wotan_tensor **out);
+
+/* The row sums of an [N, D] tensor (N x 1) */
+WOTAN_API wotan_status wotan_tensor_sum_dim1(wotan_tensor *a, wotan_tensor **out);
+
+/*
+ * log Σ exp over each row of num_actions values of a [batch, num_actions]
+ * tensor (batch x 1)
+ */
+WOTAN_API wotan_status wotan_tensor_logsumexp_dim1(wotan_tensor *q, int64_t num_actions, wotan_tensor **out);
+
+/* Softmax over the last dimension of the logical shape */
+WOTAN_API wotan_status wotan_tensor_softmax(wotan_tensor *a, wotan_tensor **out);
+
+/* Log-softmax over the last dimension of the logical shape */
+WOTAN_API wotan_status wotan_tensor_log_softmax(wotan_tensor *a, wotan_tensor **out);
+
+/* -Σ p log p over all values with p > 1e-10 (1 x 1) */
+WOTAN_API wotan_status wotan_tensor_entropy(wotan_tensor *a, wotan_tensor **out);
+
+/*
+ * Σ mask[i] · x over the values of x grouped by mask position: x holds a
+ * multiple of mask_len values, consecutive blocks belong to one mask entry
+ * (1 x 1).
+ */
+WOTAN_API wotan_status wotan_tensor_masked_sum(
+    wotan_tensor *x,
+    const double *mask,
+    int64_t mask_len,
+    wotan_tensor **out);
+
+/*
+ * The masked sum divided by Σ mask times the block size; the mask must sum to
+ * more than 0.
+ */
+WOTAN_API wotan_status wotan_tensor_masked_mean(
+    wotan_tensor *x,
+    const double *mask,
+    int64_t mask_len,
+    wotan_tensor **out);
+
+/*
+ * A 0/1 mask of the k largest values in each row of an [N, E] tensor
+ * (1 <= k <= E); no gradient flows through it.
+ */
+WOTAN_API wotan_status wotan_tensor_top_k_mask(wotan_tensor *probs, int64_t k, wotan_tensor **out);
+
+/*
+ * a @ b: a has as many columns as b has rows, or is one row of a multiple of
+ * b's rows (a flattened sequence, each block multiplied).
+ */
+WOTAN_API wotan_status wotan_tensor_matmul(wotan_tensor *a, wotan_tensor *b, wotan_tensor **out);
+
+/* x @ w + b: a dense layer; b is a 1 x out row, or NULL for none. */
+WOTAN_API wotan_status wotan_tensor_linear(wotan_tensor *x, wotan_tensor *w, wotan_tensor *b, wotan_tensor **out);
+
+/* The transpose of the matrix */
+WOTAN_API wotan_status wotan_tensor_transpose(wotan_tensor *a, wotan_tensor **out);
+
+/* [n, c, h, w] to [n, c*h*w] */
+WOTAN_API wotan_status wotan_tensor_flatten(wotan_tensor *a, wotan_tensor **out);
+
+/* The same values under the logical shape [n, c, h, w] (same number of values) */
+WOTAN_API wotan_status wotan_tensor_reshape(
+    wotan_tensor *a,
+    int64_t n,
+    int64_t c,
+    int64_t h,
+    int64_t w,
+    wotan_tensor **out);
+
+/* The columns start ..< start + count of an [N, C] matrix */
+WOTAN_API wotan_status wotan_tensor_slice_cols(wotan_tensor *a, int64_t start, int64_t count, wotan_tensor **out);
+
+/*
+ * The tensors joined along dimension dim (0 ..= 3) of their logical shapes;
+ * the other dimensions must agree. The result is one row of all values with
+ * the joined logical shape.
+ */
+WOTAN_API wotan_status wotan_tensor_concat(
+    wotan_tensor * const *tensors,
+    int64_t tensors_len,
+    int64_t dim,
+    wotan_tensor **out);
+
+/*
+ * The lower Cholesky factor of a square symmetric matrix (NaN everywhere when
+ * it is not positive definite)
+ */
+WOTAN_API wotan_status wotan_tensor_cholesky(wotan_tensor *a, wotan_tensor **out);
+
+/*
+ * Solves L X = B (transpose non-zero: Lᵀ X = B) for a lower-triangular n x n L
+ * and an n x m B.
+ */
+WOTAN_API wotan_status wotan_tensor_triangular_solve(
+    wotan_tensor *lt,
+    wotan_tensor *b,
+    int32_t transpose,
+    wotan_tensor **out);
+
+/* The mean squared error (same rows and columns) */
+WOTAN_API wotan_status wotan_tensor_mse_loss(wotan_tensor *pred, wotan_tensor *target, wotan_tensor **out);
+
+/* The mean absolute error (same number of values) */
+WOTAN_API wotan_status wotan_tensor_l1_loss(wotan_tensor *pred, wotan_tensor *target, wotan_tensor **out);
+
+/*
+ * The binary cross-entropy of probabilities pred against 0/1 targets (same
+ * rows and columns; pred clipped to [1e-7, 1 - 1e-7])
+ */
+WOTAN_API wotan_status wotan_tensor_binary_cross_entropy(wotan_tensor *pred, wotan_tensor *target, wotan_tensor **out);
+
+/* The binary cross-entropy as in tensor_bce_loss (same number of values) */
+WOTAN_API wotan_status wotan_tensor_bce_loss(wotan_tensor *prediction, wotan_tensor *target, wotan_tensor **out);
+
+/*
+ * The KL divergence of N(mu, exp(log_var)) from N(0, 1), summed over the last
+ * dimension and averaged over the rest (same number of values)
+ */
+WOTAN_API wotan_status wotan_tensor_kl_divergence(wotan_tensor *mu, wotan_tensor *log_var, wotan_tensor **out);
+
+/*
+ * The cross-entropy of logits [N, C] against class indices (one per row, each
+ * in 0 ..< C), averaged over the rows; a single row of N * C values is read as
+ * N rows.
+ */
+WOTAN_API wotan_status wotan_tensor_cross_entropy_loss(
+    wotan_tensor *logits,
+    const int64_t *targets,
+    int64_t targets_len,
+    wotan_tensor **out);
+
+/* The negative Sharpe ratio (mean - risk_free_rate) / std of the returns */
+WOTAN_API wotan_status wotan_tensor_sharpe_loss(wotan_tensor *returns, double risk_free_rate, wotan_tensor **out);
+
 #ifdef __cplusplus
 }
 #endif

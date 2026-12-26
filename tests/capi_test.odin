@@ -11,6 +11,7 @@ import ml "../wotan/analytics/ML"
 import mlf "../wotan/ml_finance"
 import opt "../wotan/optimize"
 import pl "../wotan/plot"
+import wt "../wotan/tensor"
 import st "../wotan/stats"
 import "core:fmt"
 import "core:math"
@@ -18,6 +19,7 @@ import "core:math/rand"
 import "core:mem"
 import "core:mem/virtual"
 import "core:os"
+import "core:slice"
 import "core:strings"
 
 // The C interface (capi), called from Odin through its exported "c"
@@ -1137,6 +1139,125 @@ capi_test :: proc(allocator: mem.Allocator) {
 		ok &&= same("demo_files/capi_plot_image.png", "demo_files/capi_plot_image_odin.png")
 		ok &&= c.wotan_plot_image_new(-1, 40, &im) == .Invalid_Argument && im == nil
 		expect(&passed, &total, ok, "plot: a line chart with the default config (NULL) and with texts, u8 colours, a grid and a dashed line, a forest plot with its summary and lines drawn on an image (also past its edges) write the same PNG bytes as the direct calls; an image of 20000 pixels and a negative size are refused")
+	}
+	// 18. tensor: a wotan_tensor is the graph node itself. Gradients of
+	// sum(x @ w) match the closed form; a dense layer with tanh and an MSE loss,
+	// a classifier (softmax, cross-entropy) and a Cholesky solve give the same
+	// values and gradients as the direct calls, bit for bit; a graph scope
+	// releases its op results; wrong shapes, targets and scope misuse are refused
+	{
+		ok := true
+		live := wt.global_tensors_created - wt.global_tensors_freed
+		bits_eq :: proc(a, b: []f64) -> bool {
+			if len(a) != len(b) {return false}
+			for v, i in a {if transmute(u64)v != transmute(u64)b[i] {return false}}
+			return true
+		}
+		vals :: proc(t: ^c.Tensor, grad := false) -> []f64 {
+			n := c.wotan_tensor_grad(t, nil, 0) if grad else c.wotan_tensor_values(t, nil, 0)
+			out := make([]f64, n, context.temp_allocator)
+			if grad {c.wotan_tensor_grad(t, raw_data(out), n)} else {c.wotan_tensor_values(t, raw_data(out), n)}
+			return out
+		}
+		xd := [6]f64{0.5, -1, 2, 0.25, -0.75, 1.5}
+		wd := [4]f64{0.3, -0.2, 0.8, 0.1}
+		bd := [2]f64{0.05, -0.1}
+		td := [6]f64{0.2, -0.4, 0.9, 0.1, -0.3, 0.6}
+		x, w, b, tg, h, y, loss: ^c.Tensor
+		ok &&= c.wotan_tensor_new(&xd[0], 6, 3, 2, 0, &x) == .Ok
+		ok &&= c.wotan_tensor_new(&wd[0], 4, 2, 2, 1, &w) == .Ok
+		ok &&= c.wotan_tensor_new(&bd[0], 2, 1, 2, 1, &b) == .Ok
+		ok &&= c.wotan_tensor_new(&td[0], 6, 3, 2, 0, &tg) == .Ok
+		// d sum(x @ w) / d w[i][j] = Σ_r x[r][i]
+		s: ^c.Tensor
+		ok &&= c.wotan_tensor_matmul(x, w, &h) == .Ok && c.wotan_tensor_sum(h, &s) == .Ok
+		ok &&= c.wotan_tensor_backward(s) == .Ok
+		g := vals(w, true)
+		col0, col1 := xd[0] + xd[2] + xd[4], xd[1] + xd[3] + xd[5]
+		ok &&= len(g) == 4 && g[0] == col0 && g[1] == col0 && g[2] == col1 && g[3] == col1
+		roots := [2]^c.Tensor{s, nil}
+		ok &&= c.wotan_tensor_free_graph(&roots[0], 2) == .Ok
+		ok &&= c.wotan_tensor_zero_grad(w) == .Ok
+		// a dense layer: tanh(x @ w + b), MSE against the target
+		ok &&= c.wotan_tensor_linear(x, w, b, &h) == .Ok && c.wotan_tensor_tanh(h, &y) == .Ok
+		ok &&= c.wotan_tensor_mse_loss(y, tg, &loss) == .Ok && c.wotan_tensor_backward(loss) == .Ok
+		lv: f64
+		ok &&= c.wotan_tensor_item(loss, &lv) == .Ok
+		{
+			ox := wt.tensor_new(la.matrix_from_flat(xd[:], 3, 2))
+			ow := wt.tensor_new(la.matrix_from_flat(wd[:], 2, 2), true)
+			ob := wt.tensor_new(la.matrix_from_flat(bd[:], 1, 2), true)
+			ot := wt.tensor_new(la.matrix_from_flat(td[:], 3, 2))
+			ol := wt.tensor_mse_loss(wt.tensor_tanh(wt.tensor_linear(ox, ow, ob)), ot)
+			wt.tensor_backward(ol)
+			ok &&= transmute(u64)lv == transmute(u64)wt.tensor_item(ol)
+			ok &&= bits_eq(vals(w, true), ow.grad.data) && bits_eq(vals(b, true), ob.grad.data)
+			wt.tensor_free_graph(ol)
+			for t in ([]^wt.Tensor{ox, ow, ob, ot}) {wt.tensor_free(t)}
+		}
+		ok &&= c.wotan_tensor_free_graph(&loss, 1) == .Ok
+		// a classifier: softmax probabilities and the cross-entropy of the logits
+		targets := [3]i64{1, 0, 1}
+		p, ce: ^c.Tensor
+		ok &&= c.wotan_tensor_softmax(x, &p) == .Ok && c.wotan_tensor_cross_entropy_loss(x, &targets[0], 3, &ce) == .Ok
+		{
+			ox := wt.tensor_new(la.matrix_from_flat(xd[:], 3, 2))
+			op := wt.tensor_softmax(ox)
+			oc := wt.tensor_cross_entropy_loss(ox, []int{1, 0, 1})
+			ok &&= bits_eq(vals(p), op.data.data) && bits_eq(vals(ce), oc.data.data)
+			for t in ([]^wt.Tensor{op, oc, ox}) {wt.tensor_free(t)}
+		}
+		// x requires no gradient: p and ce record no graph and are freed one by one
+		c.wotan_tensor_free(p)
+		c.wotan_tensor_free(ce)
+		// a Cholesky solve L⁻¹ B through a graph scope: op results go with the scope
+		ad := [4]f64{4, 2, 2, 3}
+		a, l, z: ^c.Tensor
+		ok &&= c.wotan_tensor_new(&ad[0], 4, 2, 2, 1, &a) == .Ok
+		scope := c.wotan_tensor_scope_new()
+		ok &&= c.wotan_tensor_scope_begin(scope, 0) == .Ok
+		ok &&= c.wotan_tensor_scope_begin(scope, 0) == .Invalid_Argument
+		ok &&= c.wotan_tensor_scope_free(scope) == .Invalid_Argument
+		ok &&= c.wotan_tensor_cholesky(a, &l) == .Ok && c.wotan_tensor_triangular_solve(l, tg, 0, &z) == .Invalid_Argument
+		ok &&= c.wotan_tensor_triangular_solve(l, w, 0, &z) == .Ok && c.wotan_tensor_sum(z, &s) == .Ok
+		ok &&= c.wotan_tensor_zero_grad(w) == .Ok && c.wotan_tensor_backward(s) == .Ok
+		zv := slice.clone(vals(z), context.temp_allocator)
+		ok &&= c.wotan_tensor_scope_end(scope) == .Ok && c.wotan_tensor_scope_end(scope) == .Invalid_Argument
+		{
+			oa := wt.tensor_new(la.matrix_from_flat(ad[:], 2, 2), true)
+			ow := wt.tensor_new(la.matrix_from_flat(wd[:], 2, 2), true)
+			oz := wt.tensor_triangular_solve(wt.tensor_cholesky(oa), ow)
+			os_ := wt.tensor_sum(oz)
+			wt.tensor_backward(os_)
+			ok &&= bits_eq(zv, oz.data.data) && bits_eq(vals(a, true), oa.grad.data) && bits_eq(vals(w, true), ow.grad.data)
+			wt.tensor_free_graph(os_)
+			wt.tensor_free(oa)
+			wt.tensor_free(ow)
+		}
+		ok &&= c.wotan_tensor_scope_free(scope) == .Ok
+		// refusals
+		bad: ^c.Tensor
+		ok &&= c.wotan_tensor_add(x, w, &bad) == .Invalid_Argument && bad == nil
+		ok &&= c.wotan_tensor_matmul(w, x, &bad) == .Invalid_Argument
+		targets[2] = 2
+		ok &&= c.wotan_tensor_cross_entropy_loss(x, &targets[0], 3, &bad) == .Invalid_Argument
+		ok &&= c.wotan_tensor_cross_entropy_loss(x, &targets[0], 2, &bad) == .Invalid_Argument
+		ok &&= c.wotan_tensor_reshape(x, 2, 2, 1, 1, &bad) == .Invalid_Argument
+		ok &&= c.wotan_tensor_item(x, &lv) == .Invalid_Argument
+		ok &&= c.wotan_tensor_slice_cols(x, 1, 2, &bad) == .Invalid_Argument
+		ok &&= c.wotan_tensor_top_k_mask(x, 0, &bad) == .Invalid_Argument
+		zero := [3]f64{}
+		ok &&= c.wotan_tensor_masked_mean(x, &zero[0], 3, &bad) == .Invalid_Argument
+		ok &&= c.wotan_tensor_linear(x, w, tg, &bad) == .Invalid_Argument
+		cat := [2]^c.Tensor{x, w}
+		ok &&= c.wotan_tensor_concat(&cat[0], 2, 1, &bad) == .Invalid_Argument
+		shape: [4]i64
+		ok &&= c.wotan_tensor_concat(&cat[0], 2, 0, &bad) == .Ok && c.wotan_tensor_shape(bad, &shape[0]) == .Ok && shape == {5, 2, 1, 1}
+		c.wotan_tensor_free(bad)
+		ok &&= c.wotan_tensor_new(&xd[0], 6, 2, 2, 0, &bad) == .Invalid_Argument && bad == nil
+		for t in ([]^c.Tensor{x, w, b, tg, a}) {c.wotan_tensor_free(t)}
+		ok &&= wt.global_tensors_created - wt.global_tensors_freed == live // every node freed
+		expect(&passed, &total, ok, "tensor: gradients of sum(x @ w) match the closed form; a dense layer with tanh and MSE, softmax/cross-entropy and a Cholesky solve in a graph scope give the direct calls' values and gradients bit for bit; wrong shapes, targets, scope misuse are refused; every node is freed")
 	}
 	fmt.printf("capi: %d/%d passed\n", passed, total)
 }
