@@ -914,6 +914,31 @@ nn_fixes_test :: proc(allocator: mem.Allocator) {
 		nn.adam_free(&opt)
 		nn.sequential_free(s)
 	}
+	{ 	// stored weights of another size than the layer's configuration: a corrupt
+		// file (loading would leave a linear(3 -> 2) layer with 1 x 2 weights)
+		path := "model_checkpoints/nn_fixes_sizes.ckpt"
+		os.make_directory("model_checkpoints")
+		s := nn.sequential_new()
+		nn.sequential_add(s, nn.linear_layer_new(3, 2))
+		lin := &s.layers[0].(nn.LinearLayer)
+		t.tensor_free(lin.weights)
+		lin.weights = t.tensor_new(l.matrix_new(f64, 1, 2), true) // the header still says 3 -> 2
+		opt := nn.adam_new()
+		saved := nn.save_checkpoint(s, &opt, path, 1)
+		before := len(track.allocation_map)
+		m, o, _, ok := nn.load_checkpoint(path)
+		good := saved && !ok && m == nil && o == nil && len(track.allocation_map) == before
+		fresh := nn.sequential_new()
+		nn.sequential_add(fresh, nn.linear_layer_new(3, 2))
+		w := nn.sequential_parameters(fresh, context.temp_allocator, all = true)[0]
+		_, _, pok := nn.sequential_load_partial(fresh, path)
+		good = good && !pok && w.data.rows == 3 && w.data.cols == 2 // the model's weights kept their size
+		report("checkpoint whose tensor sizes differ from the layer configuration: load_checkpoint and load_partial fail", good, &passed, &total)
+		_ = os.remove(path)
+		nn.adam_free(&opt)
+		nn.sequential_free(s)
+		nn.sequential_free(fresh)
+	}
 
 	{ 	// WordPiece drops private-use and unassigned characters, as BertTokenizer
 		path := "model_checkpoints/nn_fixes_vocab.txt"

@@ -5,7 +5,8 @@ package capi
 // Transformer decoder blocks, GPT models with cached generation and
 // sampling, BERT models, the GPT-2, WordPiece and time-series tokenizers,
 // VAEs, GANs and MLPs, the training of ml_finance's token forecaster, the
-// Adam and SGD optimizers, parameter files and the probabilistic losses. A
+// Adam (also on a learning-rate schedule) and SGD optimizers, parameter files
+// and checkpoints, and the probabilistic losses. A
 // forward pass checks the input of every layer before running it, so a shape
 // that does not fit fails with WOTAN_INVALID_ARGUMENT instead of stopping the
 // process.
@@ -20,6 +21,7 @@ import tk "../wotan/nn/tokenizers"
 import mlf "../wotan/ml_finance"
 import la "../wotan/linalg"
 import wt "../wotan/tensor"
+import wopt "../wotan/optimize"
 
 // A model: layers applied in order (wotan_nn_sequential_add_...). It owns the
 // parameters of its layers; free it with wotan_nn_sequential_free.
@@ -2980,5 +2982,111 @@ wotan_nn_decoder_block_parameters :: proc "c" (h: ^Nn_Decoder_Block, out: ^^Tens
 	items := make([]^Tensor, len(ps))
 	for p, k in ps {items[k] = _th(p)}
 	out^ = new_clone(Tensor_List{items})
+	return .Ok
+}
+
+// ---------------------------------------------------------------------------
+// Checkpoints and scheduled Adam steps
+// ---------------------------------------------------------------------------
+
+// Saves a whole training state: the model (every layer's configuration,
+// weights and frozen flags), the Adam optimizer's state (its settings, step
+// counts and moments; opt NULL: none) and an epoch (0 ..< 2^31). out_ok is 0
+// when the file cannot be written.
+@(export, link_name = "wotan_nn_save_checkpoint")
+wotan_nn_save_checkpoint :: proc "c" (h: ^Nn_Sequential, opt: ^Nn_Adam, path: cstring, epoch: i64, out_ok: ^i32) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	fn :: "wotan_nn_save_checkpoint"
+	if h == nil || path == nil || out_ok == nil {return _fail_in(.Invalid_Argument, fn, "h, path or out_ok is NULL")}
+	if epoch < 0 || epoch > i64(max(i32)) {return _fail_in(.Invalid_Argument, fn, "epoch must be in 0 ..< 2^31")}
+	if opt != nil {
+		out_ok^ = 1 if nn.save_checkpoint(h.seq, &opt.value, string(path), int(epoch)) else 0
+	} else {
+		none := nn.adam_new()
+		defer nn.adam_free(&none)
+		out_ok^ = 1 if nn.save_checkpoint(h.seq, &none, string(path), int(epoch)) else 0
+	}
+	return .Ok
+}
+
+// Loads a checkpoint of wotan_nn_save_checkpoint: a new model (in
+// evaluation mode: wotan_nn_sequential_set_training to resume training;
+// frozen parameters frozen again), a new Adam optimizer with the model's
+// trainable parameters registered and its state restored (moments that do
+// not fit the model start from zero), and the epoch. Fails for a missing,
+// foreign, truncated or damaged file (a tensor whose size differs from its
+// layer's configuration). Free them with wotan_nn_sequential_free and
+// wotan_nn_adam_free.
+@(export, link_name = "wotan_nn_load_checkpoint")
+wotan_nn_load_checkpoint :: proc "c" (path: cstring, out_model: ^^Nn_Sequential, out_opt: ^^Nn_Adam, out_epoch: ^i64) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	fn :: "wotan_nn_load_checkpoint"
+	if out_model == nil || out_opt == nil || out_epoch == nil {return _fail_in(.Invalid_Argument, fn, "an out pointer is NULL")}
+	out_model^, out_opt^, out_epoch^ = nil, nil, 0
+	if path == nil {return _fail_in(.Invalid_Argument, fn, "path is NULL")}
+	m, o, epoch, ok := nn.load_checkpoint(string(path))
+	if !ok {return _fail_in(.Failed, fn, "the file is missing, not a checkpoint, truncated or damaged")}
+	out_model^ = new_clone(Nn_Sequential{m})
+	out_opt^ = new_clone(Nn_Adam{o^}) // the optimizer's struct moves into the handle
+	free(o)
+	out_epoch^ = i64(epoch)
+	return .Ok
+}
+
+// Loads the layers of a checkpoint into the model where they match (same
+// position, kind and configuration) and leaves the others as they are, as
+// for a new output head: out_loaded and out_skipped count them (either may be
+// NULL). Fails for a missing, foreign, truncated or damaged file; layers
+// before the damage may then be loaded already.
+@(export, link_name = "wotan_nn_sequential_load_partial")
+wotan_nn_sequential_load_partial :: proc "c" (h: ^Nn_Sequential, path: cstring, out_loaded, out_skipped: ^i64) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	fn :: "wotan_nn_sequential_load_partial"
+	if h == nil || path == nil {return _fail_in(.Invalid_Argument, fn, "h or path is NULL")}
+	loaded, skipped, ok := nn.sequential_load_partial(h.seq, string(path))
+	if out_loaded != nil {out_loaded^ = i64(loaded)}
+	if out_skipped != nil {out_skipped^ = i64(skipped)}
+	if !ok {return _fail_in(.Failed, fn, "the file is missing, not a checkpoint, truncated or damaged")}
+	return .Ok
+}
+
+// wotan_nn_adam_step at step `step` (0, 1, ...) of a learning-rate schedule
+// (wotan_optimize_lr_constant / _step_decay / _linear_decay / _cosine): every
+// parameter is scheduled as its own torch param group from its base rate
+// (the schedule's base_lr times its rate / the optimizer's rate when it was
+// added; wotan_nn_adam_add_param with its own rate). Warmup, step and linear
+// decay scale all rates alike; a cosine takes each to the same final_lr. Sets
+// the optimizer's learning rate to the schedule's. For SGD, set
+// wotan_optimize_lr_schedule_at's rate with wotan_nn_sgd_set_learning_rate.
+@(export, link_name = "wotan_nn_adam_step_scheduled")
+wotan_nn_adam_step_scheduled :: proc "c" (opt: ^Nn_Adam, schedule: ^Optimize_LR_Schedule, step: i64) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	fn :: "wotan_nn_adam_step_scheduled"
+	if opt == nil || schedule == nil {return _fail_in(.Invalid_Argument, fn, "opt or schedule is NULL")}
+	s := schedule^
+	if s.decay < .Constant || s.decay > .Cosine {return _fail_in(.Invalid_Argument, fn, "schedule.decay is not a wotan_optimize_lr_decay")}
+	if !(s.base_lr > 0) || math.is_inf(s.base_lr) || !(s.final_lr >= 0) || math.is_inf(s.final_lr) {return _fail_in(.Invalid_Argument, fn, "base_lr must be positive and final_lr not negative (finite)")}
+	if s.warmup_steps < 0 || !(s.warmup_start >= 0 && s.warmup_start <= 1) || step < 0 {return _fail_in(.Invalid_Argument, fn, "warmup_steps and step must not be negative, warmup_start in [0, 1]")}
+	if s.decay == .Step && (s.step_size < 1 || !(s.gamma > 0)) {return _fail_in(.Invalid_Argument, fn, "a step decay needs step_size >= 1 and gamma > 0")}
+	if (s.decay == .Linear || s.decay == .Cosine) && s.total_steps <= s.warmup_steps {return _fail_in(.Invalid_Argument, fn, "total_steps must exceed warmup_steps")}
+	ls := wopt.LR_Schedule {
+		decay        = wopt.LR_Decay(s.decay),
+		base_lr      = s.base_lr,
+		final_lr     = s.final_lr,
+		total_steps  = int(s.total_steps),
+		step_size    = int(s.step_size),
+		gamma        = s.gamma,
+		warmup_steps = int(s.warmup_steps),
+		warmup_start = s.warmup_start,
+	}
+	nn.adam_step_scheduled(&opt.value, ls, int(step))
 	return .Ok
 }

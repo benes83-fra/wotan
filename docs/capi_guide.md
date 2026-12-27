@@ -2,7 +2,7 @@
 
 `capi` turns Wotan into a shared library with a C interface, `wotan.dll` (`wotan.so`, `wotan.dylib`), described by one header, [`capi/wotan.h`](../capi/wotan.h). Every language that can call C can use it: C and C++ directly, Python through `ctypes` (or cffi), Rust through `extern "C"`, Java through the Foreign Function & Memory API, and others such as C#, Go, Julia and R in the same way.
 
-The header declares 4381 functions:
+The header declares 4385 functions:
 
 - **The `stats` package, generated from its source:** 673 procedures, which is all of `stats` except about 80 (section 12 says which). They cover distributions, hypothesis tests, ANOVA, GLMs, survival analysis, mixed models, multivariate methods, smoothing, meta-analysis, power analysis and more. A fitted model is a *handle*, read through generated functions and freed with its `_free`; there are 65 kinds, from `wotan_stats_glm_result` to `wotan_stats_cox_result`.
 - **The `finance` and `analytics` packages, generated the same way:** 275 procedures of `finance` (option pricing and Greeks, implied volatility, Heston and SABR calibration to a volatility surface, Heston and Merton prices of a strike grid by COS, local and rough volatility, Monte Carlo paths, bonds, variance swaps, Value at Risk, factor models, portfolio measures, mean-variance, constrained, minimum-CVaR and Black-Litterman portfolios, yield, CDS and inflation curves, copula fits, dated bonds, swaps and CDS, Sobol sequences) and 107 of `analytics` (returns, stationarity, unit-root and cointegration tests, the HP filter, seasonal and STL decompositions, Holt-Winters, GARCH, Kalman filtering, ARIMA, SARIMA and ARIMAX fits and forecasts, regime-switching GARCH, PCA, VAR fits, regression diagnostics, rolling covariance matrices of a DataFrame). Section 12 says what is left out.
@@ -22,7 +22,7 @@ The header declares 4381 functions:
   N-BEATS, PatchTST and PPO agents can be created and read, but their forward passes take tensors and are not wrapped. DeepLOB is left out.
 - **The `plot` package, generated the same way:** 35 procedures: PNG charts written to a path (line, multi-line, scatter and bar charts, histograms, heatmaps, Q-Q plots, forest and funnel plots of meta-analyses, and the Bayesian plots: traces, rank histograms, autocorrelation, pairs, posterior densities and intervals, energy, posterior predictive densities and statistics, Pareto k, PIT ECDF, power-scaling), each with a `wotan_plot_plotconfig` (NULL: the default chart), and a small raster API (`wotan_plot_image_new`, lines, rectangles, text, `wotan_plot_image_save_png`). Images are at most 16384 pixels a side.
 - **Tensors (`tensor`), hand-written:** 104 functions: tensors as nodes of a computation graph, about 80 differentiable ops and layers (element-wise, reductions, matrix products, Cholesky solves, losses, convolutions, pooling, normalisations, embeddings, RNN, GRU and LSTM cells, a state-space scan, attention, sequence ops, CTC), back-propagation, and graph scopes (section 4, [Tensors](#tensors-gradients-from-c)).
-- **Neural networks (`nn`), hand-written:** 157 functions: Sequential models of 22 kinds of layers (dense, convolutional, recurrent, attention, Transformer encoders, Mamba, mixtures of experts, graph attention, TCN) and their layers on their own, positional encodings, cross-attention and Transformer decoder blocks, GPT models with cached generation and sampling, BERT models, the GPT-2, WordPiece and time-series tokenizers, VAEs, GANs and MLPs, the Adam and SGD optimizers, parameter and model files, and probabilistic losses (section 4, [Neural networks](#neural-networks-from-c), [GPT](#gpt-from-c), [the GPT-2 tokenizer](#the-gpt-2-tokenizer-from-c), [BERT and WordPiece](#bert-and-wordpiece-from-c), [VAEs, GANs and MLPs](#vaes-gans-and-mlps-from-c), [time series as tokens](#time-series-as-tokens-from-c) and [layers on their own](#layers-on-their-own-from-c)).
+- **Neural networks (`nn`), hand-written:** 161 functions: Sequential models of 22 kinds of layers (dense, convolutional, recurrent, attention, Transformer encoders, Mamba, mixtures of experts, graph attention, TCN) and their layers on their own, positional encodings, cross-attention and Transformer decoder blocks, GPT models with cached generation and sampling, BERT models, the GPT-2, WordPiece and time-series tokenizers, VAEs, GANs and MLPs, the Adam (also on a learning-rate schedule) and SGD optimizers, parameter and model files, checkpoints of whole training states, and probabilistic losses (section 4, [Neural networks](#neural-networks-from-c), [GPT](#gpt-from-c), [the GPT-2 tokenizer](#the-gpt-2-tokenizer-from-c), [BERT and WordPiece](#bert-and-wordpiece-from-c), [VAEs, GANs and MLPs](#vaes-gans-and-mlps-from-c), [time series as tokens](#time-series-as-tokens-from-c), [layers on their own](#layers-on-their-own-from-c) and [checkpoints and schedules](#checkpoints-and-learning-rate-schedules-from-c)).
 - **DataFrames:** build one column by column or read a CSV, Excel, JSON, JSON Lines, HTML or Parquet file, pass it to any `*_from_df` function, and write it back in any of these formats.
 - **Hand-written functions:** MCMC on a log density written in your language, and fitting a Bayesian GLM, which return handles of the generated `bayes` types; the calibrations of prospect theory to option prices (log-normal and Heston), `prospect_portfolio_optimize`, `mental_account_portfolio` and `generate_behavioral_signal` of `behavioral_finance`; the event study (`wotan_ml_finance_compute_car`), the dispersion and volatility-risk-premium signals and the token forecaster's loss and optimizer registration of `ml_finance`; and the maximum likelihood fits of 18 distributions (`wotan_stats_fit_normal`, `_fit_gamma`, `_fit_weibull`, ...), which return one struct, `wotan_stats_distribution_fit`: the fitted parameters in the order the distribution's functions take them, their standard errors and covariance (NaN for a parameter that is fixed or unused), the log-likelihood, AIC, BIC and whether the fit converged.
 
@@ -1072,6 +1072,111 @@ decoder output: [1, 3, 8]
 refused: wotan_nn_sequential_forward: layer 0: a Mamba layer needs batch * seq >= 2 (the library fails on a single position)
 ```
 
+### Checkpoints and learning-rate schedules from C
+
+`wotan_nn_save_checkpoint` saves a whole training state in one file: the Sequential model (every layer's configuration, weights and frozen flags), the Adam optimizer's state (settings, step counts and moments) and an epoch. `wotan_nn_load_checkpoint` returns a new model, a new optimizer with the model's trainable parameters registered and their moments restored, and the epoch. Training resumed from it takes the same steps as training that never stopped. The loaded model starts in evaluation mode, so switch it with `wotan_nn_sequential_set_training` before training it further.
+
+`wotan_nn_sequential_load_partial` loads a checkpoint's layers into an existing model where position, kind and configuration match, and skips the others. Use it for transfer learning: load a trained body, keep a new head.
+
+A file that is missing, truncated or not a checkpoint fails. So does one whose stored tensor has another size than its layer's configuration fixes.
+
+The learning-rate schedules come from `optimize`:
+- `wotan_optimize_lr_constant`, `_step_decay`, `_linear_decay` and `_cosine` each make a `wotan_optimize_lr_schedule`, optionally with a linear warmup.
+- `wotan_optimize_lr_schedule_at` gives the rate of any step in closed form, so training can resume at any step.
+- With SGD, pass that rate to `wotan_nn_sgd_set_learning_rate` before each step.
+- With Adam, `wotan_nn_adam_step_scheduled(opt, &schedule, step)` takes the step at the schedule's rate. Parameters registered with their own rates are each scheduled as a separate group, as torch schedules param groups: a cosine takes each of them to the same final rate.
+
+A cosine schedule with warmup, and a run interrupted by a checkpoint that ends exactly where the uninterrupted run ends:
+
+```c
+#include <math.h>
+#include <stdio.h>
+#include "wotan.h"
+
+enum { N = 32, STEPS = 100 };
+
+static double train(wotan_nn_sequential *m, wotan_nn_adam *opt, const wotan_optimize_lr_schedule *s,
+                    wotan_tensor *x, wotan_tensor *y, int from, int to) {
+    double l = 0;
+    for (int step = from; step < to; step++) {
+        wotan_tensor *pred, *loss;
+        wotan_nn_adam_zero_grad(opt);
+        wotan_nn_sequential_forward(m, x, &pred);
+        wotan_tensor_mse_loss(pred, y, &loss);
+        wotan_tensor_backward(loss);
+        wotan_tensor_item(loss, &l);
+        wotan_tensor_free_graph(&loss, 1);
+        wotan_nn_adam_step_scheduled(opt, s, step); /* the rate of this step */
+    }
+    return l;
+}
+
+int main(void) {
+    double xv[N], yv[N];
+    for (int i = 0; i < N; i++) {
+        xv[i] = -1 + 2.0 * i / (N - 1);
+        yv[i] = xv[i] * xv[i];
+    }
+    wotan_tensor *x, *y;
+    wotan_tensor_new(xv, N, N, 1, 0, &x);
+    wotan_tensor_new(yv, N, N, 1, 0, &y);
+
+    /* a cosine from 0.05 to 0.001 over 100 steps, after 10 warmup steps from 0.2 * 0.05 */
+    wotan_optimize_lr_schedule s;
+    wotan_optimize_lr_cosine(0.05, STEPS, 0.001, 10, 0.2, &s);
+    for (int step = 0; step <= 100; step += 25) {
+        double lr;
+        wotan_optimize_lr_schedule_at(s.decay, s.base_lr, s.final_lr, s.total_steps, s.step_size,
+                                      s.gamma, s.warmup_steps, s.warmup_start, step, 0, &lr);
+        printf("step %3d  learning rate %.5f\n", step, lr);
+    }
+
+    /* the same model trained twice: 100 steps in one go, and 50 steps, a
+       checkpoint, then 50 more steps from the loaded checkpoint */
+    double loss[2];
+    for (int run = 0; run < 2; run++) {
+        wotan_set_seed(4); /* the same initial weights */
+        wotan_nn_sequential *m = wotan_nn_sequential_new();
+        wotan_nn_sequential_add_linear(m, 1, 16);
+        wotan_nn_sequential_add_activation(m, WOTAN_NN_ACTIVATION_TANH);
+        wotan_nn_sequential_add_linear(m, 16, 1);
+        wotan_nn_adam *opt;
+        wotan_nn_adam_new(0.05, 0.9, 0.999, 1e-8, 0, &opt);
+        wotan_nn_sequential_add_to_adam(m, opt);
+        if (run == 0) {
+            loss[0] = train(m, opt, &s, x, y, 0, STEPS);
+        } else {
+            train(m, opt, &s, x, y, 0, 50);
+            int32_t ok;
+            wotan_nn_save_checkpoint(m, opt, "fit.ckpt", 50, &ok);
+            wotan_nn_sequential_free(m);
+            wotan_nn_adam_free(opt);
+
+            int64_t epoch;
+            wotan_nn_load_checkpoint("fit.ckpt", &m, &opt, &epoch);
+            wotan_nn_sequential_set_training(m, 1); /* loaded models start in evaluation mode */
+            loss[1] = train(m, opt, &s, x, y, (int)epoch, STEPS);
+        }
+        wotan_nn_sequential_free(m);
+        wotan_nn_adam_free(opt);
+    }
+    printf("final loss: in one go %.10f, resumed from the checkpoint %.10f\n", loss[0], loss[1]);
+
+    wotan_tensor_free(x);
+    wotan_tensor_free(y);
+    return 0;
+}
+```
+
+```
+step   0  learning rate 0.01000
+step  25  learning rate 0.04672
+step  50  learning rate 0.02975
+step  75  learning rate 0.00975
+step 100  learning rate 0.00100
+final loss: in one go 0.0611629659, resumed from the checkpoint 0.0611629659
+```
+
 ## 5. Python
 
 The `ctypes` module of the standard library loads the DLL. Declare each function's argument types once. NumPy arrays pass without copying when they are `float64` and contiguous:
@@ -1495,13 +1600,13 @@ The generator fails with a message when two declarations would get the same C na
 
 - **The interface changes no bit.** Five programs ran the same computations: native Odin calling Wotan directly, and C (gcc), Python (`ctypes`), Rust (`rustc`) and Java 21 through the DLL. They printed the raw bits of every result: the t-test, the draws, summaries and posterior means of a seeded Bayesian GLM, and NUTS draws of a log density written in each language. All five printed the same bits. The callbacks of the other languages ran on Wotan's worker threads.
 - **The values are right.** The t-test matches scipy's `ttest_ind(equal_var = False)` within 7e-16. The Bayesian GLM's posterior means and standard deviations on the Challenger data are within 0.84 Monte Carlo standard errors of the exact posterior (from quadrature), with R-hat below 1.001.
-- **Invalid input does not crash.** A sweep called each of the 4381 functions in its own process, four times. The arguments were:
+- **Invalid input does not crash.** A sweep called each of the 4385 functions in its own process, four times. The arguments were:
   1. empty arrays and zeros;
   2. one element of 1.0;
   3. three NaNs;
   4. varied values in arrays of unequal length (the first 5 long, the others 3), with a DataFrame holding a numeric column `x` wherever a DataFrame is taken, a fitted binomial GLM wherever a `wotan_bayes_bayes_glm` is taken, and a NUTS sample wherever a `wotan_bayes_sample_result` is taken.
 
-  Options were at their defaults and other handles NULL. Callbacks were NULL in the first case; in the others a stub computed Σ (x_i − 0.3)² (negated for log densities) and its gradient. Before the checks of `PRECHECKS` were added, 60 functions of `finance` and `analytics`, 53 of `behavioral_finance` (argument assertions), 39 of `ml_finance`, 46 of `ml`, 29 of `linalg`, 5 of `bayes`, 3 of `optimize` and 1 of `stats` crashed on some of these inputs (one, `min_cvar_portfolio` at a confidence of 1, looped forever). With them, none of the 17524 calls crashes or hangs: each returns a status, NaN or an empty result. The sweep catches crashes: a deliberate write through a NULL pointer showed up as one. Functions that take a handle other than a DataFrame, a GLM fit or a sample were only called with NULL.
+  Options were at their defaults and other handles NULL. Callbacks were NULL in the first case; in the others a stub computed Σ (x_i − 0.3)² (negated for log densities) and its gradient. Before the checks of `PRECHECKS` were added, 60 functions of `finance` and `analytics`, 53 of `behavioral_finance` (argument assertions), 39 of `ml_finance`, 46 of `ml`, 29 of `linalg`, 5 of `bayes`, 3 of `optimize` and 1 of `stats` crashed on some of these inputs (one, `min_cvar_portfolio` at a confidence of 1, looped forever). With them, none of the 17540 calls crashes or hangs: each returns a status, NaN or an empty result. The sweep catches crashes: a deliberate write through a NULL pointer showed up as one. Functions that take a handle other than a DataFrame, a GLM fit or a sample were only called with NULL.
 - **Threads.** Eight host threads fitting the same seeded GLM at once got the same bits as one thread. Each thread got its own error message.
 - **Memory.** 300 fits in a row with create and free left the process memory unchanged. The tests run under a tracking allocator and leak nothing.
 - **The tests.** `capi_test` and `capi_handles_test` (see the [test catalog](test_catalog.md)) run in the test suite. They check that the generated files are current, and compare generated and hand-written functions with the Odin procedures they wrap, bit for bit:
@@ -1530,6 +1635,7 @@ The generator fails with a message when two declarations would get the same C na
   - VAE, GAN and MLP: made in C, they give the outputs of the library's forwards bit for bit, and the MLP and the VAE decoder also the parameter gradients. The reparameterized draw repeats under a seed and carries the gradient back to the encoder. An MLP and a VAE train with Adam. Saved VAEs, generators and discriminators load with the same outputs, while swapped, foreign and truncated files are refused. Bad inputs and sizes are refused, and every node is freed. A fuzz run outside the suite tried 9,000 random models of these kinds with sizes 0 to 5, so many were refused. It ran 1,280 forwards on matching and mismatched inputs and loaded randomly corrupted model files, without a crash;
   - time-series tokenizer and token forecaster: the tokenizer scales, encodes (NaN to the padding id, EOS), decodes and batches as the library's tokenizer. A token forecaster made in C gives the library's loss bit for bit, trains with Adam, and samples paths that repeat under a seed. The nine `ml_finance` models whose constructors return their own pointer (conditional autoencoder, deep hedger, multi-asset environment, N-BEATS, neural SDF, PatchTST, PPO agent, rollout buffer, TimeGAN) are made and freed; a freed handle is freed once, and putting back a second free crashes the test. A fuzz run outside the suite made these models with random sizes and, in 2,800 rounds, called the functions that take them (panels of other widths, empty and singular panels, wrong data lengths, batch sizes of 0, steps past the data, configurations that do not match a saved file, contexts with NaN), without a crash;
   - layers on their own: a Sequential's layer kinds and parameters are reported, and running a model layer by layer gives its forward bit for bit. LSTM, GRU and Mamba from given states, attention with key padding or an additive mask, graph attention with another adjacency and a mixture of experts with its load-balancing loss give the outputs of the library's calls bit for bit. The last layer is replaced. Positional encodings, cross-attention and decoder blocks match the library. Single positions for Mamba and graph attention, and other bad inputs, are refused, and every node is freed. A fuzz run outside the suite ran 27,000 rounds of random models, layer indices, states, masks, adjacencies and decoder inputs (with and without NaN, with inputs that require gradients), without a crash;
+  - checkpoints and schedules: a checkpoint saved from C loads with the same weights and epoch, and training resumed from it takes the same steps, bit for bit, as the original. A partial load fills the matching layers. Truncated and missing files are refused. Adam's scheduled step equals the library's for parameters with their own rates under a cosine with warmup, and bad schedules are refused. A fuzz run outside the suite saved 1,800 random models, damaged the files (bit flips, overwritten bytes, cuts) and loaded them 7,200 times as checkpoints and 7,200 times partially into other random models, then trained what loaded, without a crash. Before stored tensor sizes were checked against the layers' configurations, 2 of the 6 runs crashed;
   - C callbacks: L-BFGS and Nelder-Mead on Rosenbrock's function, a root, and least squares of a curve with user data (also checked against scipy), `out_ok = 0`, and a NULL callback;
   - every error path and the versioning of options structs.
 
@@ -1563,7 +1669,7 @@ The generator fails with a message when two declarations would get the same C na
 
   In `optimize`, the procedures left out take a matrix (`optimizer_*_step_mat`). Options fields that are callbacks, such as the analytic Jacobian of `least_squares` and the `stop` test of `newton_minimize`, are not in the C structs, so Wotan's defaults apply (central differences, no early stop).
 
-  Of the other packages, the interface has DataFrames and their files, and of `tensor` the graph, back-propagation, scopes, the ops and the layers (hand-written). Left out are the GPU backend and the in-place writes of a key-value cache (`tensor_write_steps`). Of `nn`, the interface has Sequential models with every layer kind, the optimizers, parameter files and losses (hand-written); GPT models with their key-value cache and sampling, BERT models, VAEs, GANs and MLPs, the GPT-2, WordPiece and time-series tokenizers, layers used on their own, positional encodings, cross-attention and Transformer decoder blocks; left out are checkpoints of whole models, learning-rate schedule types and image augmentation.
+  Of the other packages, the interface has DataFrames and their files, and of `tensor` the graph, back-propagation, scopes, the ops and the layers (hand-written). Left out are the GPU backend and the in-place writes of a key-value cache (`tensor_write_steps`). Of `nn`, the interface has Sequential models with every layer kind, the optimizers, parameter files and losses (hand-written); GPT models with their key-value cache and sampling, BERT models, VAEs, GANs and MLPs, the GPT-2, WordPiece and time-series tokenizers, layers used on their own, positional encodings, cross-attention and Transformer decoder blocks, checkpoints and Adam steps on a learning-rate schedule; left out is image augmentation.
 
   In `plot`, those left out are the internals of the renderer (axes, fonts, the PNG and deflate encoders, coverage masks); every chart is wrapped.
 - **Crashes instead of errors.** Inputs are checked at the boundary (with `PRECHECKS` where a procedure would panic), and the sweep found no crash. A bug in Wotan that asserts or indexes out of bounds would still end the calling process, as it ends an Odin program. Functions that take a handle check the handle, but the sweep tried them with valid handles and mismatched data only for GLM fits, samples and DataFrames.
@@ -1695,6 +1801,8 @@ The generator fails with a message when two declarations would get the same C na
 | `wotan_nn_sequential_layer_forward(m, i, x, &y)`, `_forward_state(..., h_0, c_0, &y)`, `_forward_masked(..., key_padding, n, mask, n, &y)`, `_forward_graph(..., adjacency, &y)`, `_forward_moe(..., &y, &aux)` | layer i on its own |
 | `wotan_nn_causal_mask(seq, out, n)`; `wotan_nn_positional_encoding_new` / `_forward` / `_free` | masks, positional encodings |
 | `wotan_nn_cross_attention_new(d, heads, flash, &a)`, `_forward(a, q, enc, &y)`; `wotan_nn_decoder_block_new(d, heads, d_ff, flash, &b)`, `_forward(b, dec, enc, mask, n, &y)`; `_parameters`, `_free` | cross-attention, decoder blocks |
+| `wotan_nn_save_checkpoint(m, adam, path, epoch, &ok)`, `wotan_nn_load_checkpoint(path, &m, &adam, &epoch)`, `wotan_nn_sequential_load_partial(m, path, &loaded, &skipped)` | checkpoints |
+| `wotan_optimize_lr_cosine` / `_linear_decay` / `_step_decay` / `_constant(..., &s)`, `wotan_optimize_lr_schedule_at`, `wotan_nn_adam_step_scheduled(adam, &s, step)` | learning-rate schedules |
 | `wotan_nn_ts_encode` / `_encode_context` / `_decode`, `wotan_nn_ts_encode_batch(t, series, lens, n, &ids, &mask, &scales)` | values to tokens and back |
 | `wotan_ml_finance_token_forecaster_new` / `_loss` / `_add_to_adam` / `_sample`, `wotan_ml_finance_tokenforecaster_free` | a token forecaster |
 

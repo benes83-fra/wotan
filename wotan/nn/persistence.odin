@@ -125,6 +125,9 @@ _Io :: struct {
 	pos:     int,
 	ok:      bool,
 	alloc:   mem.Allocator,
+	// reading: a stored tensor whose size differs from the one already there
+	// makes the file invalid (else it replaces that tensor)
+	strict:  bool,
 }
 
 @(private = "file")
@@ -277,6 +280,10 @@ _io_tensor :: proc(io: ^_Io, x: ^^t.Tensor) {
 		return
 	}
 	n := rows * cols
+	if io.strict && x^ != nil && t.tensor_numel(x^) != n {
+		io.ok = false // the configuration fixes the size: a corrupt file
+		return
+	}
 	if x^ == nil || t.tensor_numel(x^) != n {
 		requires_grad := x^ == nil || x^.requires_grad
 		if x^ != nil {t.tensor_free(x^)}
@@ -774,6 +781,7 @@ load_checkpoint :: proc(
 	context.random_generator = rand.default_random_generator(&rng)
 	io := _reader(path, allocator) or_return
 	defer delete(io.data, allocator)
+	io.strict = true // every layer's configuration fixes its tensors' sizes
 
 	epoch = _get_i32(&io)
 	n_layers := _get_size(&io)
@@ -874,6 +882,7 @@ sequential_load_partial :: proc(
 	context.random_generator = rand.default_random_generator(&rng)
 	io := _reader(path, allocator) or_return
 	defer delete(io.data, allocator)
+	io.strict = true // a loaded layer's configuration fixes its tensors' sizes
 
 	_ = _get_i32(&io) // epoch
 	n_layers := _get_size(&io)

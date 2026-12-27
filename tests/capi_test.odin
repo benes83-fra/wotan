@@ -2967,6 +2967,150 @@ capi_test :: proc(allocator: mem.Allocator) {
 		ok &&= wt.global_tensors_created - wt.global_tensors_freed == live // every node freed
 		expect(&passed, &total, ok, "layers on their own: kinds and parameters of a Sequential's layers; running a model layer by layer gives its forward; LSTM, GRU and Mamba from given states, attention with key padding or an additive mask, graph attention with another adjacency and a mixture of experts with its loss give the library calls' outputs; the last layer is replaced; positional encodings, cross-attention and decoder blocks match the library; bad inputs are refused; every node is freed")
 	}
+	// 27. Checkpoints and learning-rate schedules: a checkpoint saved from C
+	// loads with the same outputs and epoch, and training resumed from it
+	// takes the same steps as the original; a partial load fills the layers
+	// that match; damaged files are refused; Adam's scheduled step equals the
+	// library's (per-parameter rates under a cosine with warmup); bad
+	// settings are refused; every node is freed
+	{
+		ok := true
+		live := wt.global_tensors_created - wt.global_tensors_freed
+		check :: proc(ok: ^bool, s: c.Status, what: string) {
+			if s != .Ok {
+				fmt.println("  failed:", what, string(c.wotan_last_error()))
+				ok^ = false
+			}
+		}
+		xd := [12]f64{0.1, -0.4, 0.8, 1, 0.3, -0.2, -0.7, 0.5, 0.9, 0.2, -1, 0.4}
+		yd := [4]f64{0.5, -0.3, 0.8, -0.6}
+		x, y: ^c.Tensor
+		c.wotan_tensor_new(&xd[0], 12, 4, 3, 0, &x)
+		c.wotan_tensor_new(&yd[0], 4, 4, 1, 0, &y)
+		step :: proc(m: ^c.Nn_Sequential, adam: ^c.Nn_Adam, x, y: ^c.Tensor) {
+			p, l: ^c.Tensor
+			c.wotan_nn_adam_zero_grad(adam)
+			c.wotan_nn_sequential_forward(m, x, &p)
+			c.wotan_tensor_mse_loss(p, y, &l)
+			c.wotan_tensor_backward(l)
+			c.wotan_tensor_free_graph(&l, 1)
+			c.wotan_nn_adam_step(adam)
+		}
+		weights :: proc(m: ^c.Nn_Sequential) -> []f64 {
+			ps: ^c.Tensor_List
+			c.wotan_nn_sequential_parameters(m, 1, &ps)
+			defer c.wotan_tensor_list_free(ps)
+			out := make([dynamic]f64, context.temp_allocator)
+			for i in 0 ..< c.wotan_tensor_list_count(ps) {append(&out, ..tt_(c.wotan_tensor_list_get(ps, i)).data.data)}
+			return out[:]
+		}
+		m := c.wotan_nn_sequential_new()
+		c.wotan_nn_sequential_add_linear(m, 3, 8)
+		c.wotan_nn_sequential_add_activation(m, .Tanh)
+		c.wotan_nn_sequential_add_linear(m, 8, 1)
+		adam: ^c.Nn_Adam
+		c.wotan_nn_adam_new(0.01, 0.9, 0.999, 1e-8, 0.01, &adam)
+		c.wotan_nn_sequential_add_to_adam(m, adam)
+		for _ in 0 ..< 5 {step(m, adam, x, y)}
+		path :: "demo_files/capi_checkpoint.bin"
+		saved: i32
+		check(&ok, c.wotan_nn_save_checkpoint(m, adam, path, 7, &saved), "save")
+		ok &&= saved == 1
+		m2: ^c.Nn_Sequential
+		o2: ^c.Nn_Adam
+		epoch: i64
+		check(&ok, c.wotan_nn_load_checkpoint(path, &m2, &o2, &epoch), "load")
+		if m2 != nil {
+			ok &&= epoch == 7 && _bits_equal(weights(m), weights(m2))
+			// resumed training: the same steps (the moments were restored)
+			c.wotan_nn_sequential_set_training(m2, 1)
+			for _ in 0 ..< 3 {
+				step(m, adam, x, y)
+				step(m2, o2, x, y)
+			}
+			ok &&= _bits_equal(weights(m), weights(m2))
+		}
+		c.wotan_nn_sequential_free(m2)
+		c.wotan_nn_adam_free(o2)
+		// without an optimizer
+		check(&ok, c.wotan_nn_save_checkpoint(m, nil, path, 0, &saved), "save without adam")
+		check(&ok, c.wotan_nn_load_checkpoint(path, &m2, &o2, &epoch), "load without adam")
+		ok &&= m2 != nil && epoch == 0 && _bits_equal(weights(m), weights(m2))
+		c.wotan_nn_sequential_free(m2)
+		c.wotan_nn_adam_free(o2)
+		// a partial load: the first two layers match, the new head does not
+		c.wotan_nn_save_checkpoint(m, adam, path, 1, &saved)
+		f := c.wotan_nn_sequential_new()
+		c.wotan_nn_sequential_add_linear(f, 3, 8)
+		c.wotan_nn_sequential_add_activation(f, .Tanh)
+		c.wotan_nn_sequential_add_linear(f, 8, 2)
+		loaded, skipped: i64
+		check(&ok, c.wotan_nn_sequential_load_partial(f, path, &loaded, &skipped), "load_partial")
+		ok &&= loaded == 2 && skipped == 1 && _bits_equal(weights(f)[:32], weights(m)[:32])
+		c.wotan_nn_sequential_free(f)
+		// damaged files
+		whole, _ := os.read_entire_file(path, context.temp_allocator)
+		_ = os.write_entire_file("demo_files/capi_checkpoint_cut.bin", whole[:len(whole) / 2])
+		ok &&= c.wotan_nn_load_checkpoint("demo_files/capi_checkpoint_cut.bin", &m2, &o2, &epoch) == .Failed && m2 == nil && o2 == nil
+		ok &&= c.wotan_nn_load_checkpoint("demo_files/no_such_checkpoint.bin", &m2, &o2, &epoch) == .Failed
+		ok &&= c.wotan_nn_sequential_load_partial(m, "demo_files/no_such_checkpoint.bin", &loaded, nil) == .Failed
+		ok &&= c.wotan_nn_save_checkpoint(m, adam, path, -1, &saved) == .Invalid_Argument
+		c.wotan_nn_adam_free(adam)
+		c.wotan_nn_sequential_free(m)
+		// Adam on a cosine with warmup, two parameters with their own rates, as the library's
+		{
+			sched: c.Optimize_LR_Schedule
+			check(&ok, c.wotan_optimize_lr_cosine(0.1, 20, 0.001, 3, 0.2, &sched), "lr_cosine")
+			pd := [2]f64{1, -2}
+			qd := [3]f64{0.5, 0.25, -1}
+			p, q: ^c.Tensor
+			c.wotan_tensor_new(&pd[0], 2, 1, 2, 1, &p)
+			c.wotan_tensor_new(&qd[0], 3, 1, 3, 1, &q)
+			co: ^c.Nn_Adam
+			c.wotan_nn_adam_new(0.1, 0.9, 0.999, 1e-8, 0, &co)
+			c.wotan_nn_adam_add_param(co, p, 0)
+			c.wotan_nn_adam_add_param(co, q, 0.02)
+			op := wt.tensor_new(la.matrix_from_flat(pd[:], 1, 2), true)
+			oq := wt.tensor_new(la.matrix_from_flat(qd[:], 1, 3), true)
+			lo := nn.adam_new(0.1)
+			nn.adam_add_param(&lo, op)
+			nn.adam_add_param_with_lr(&lo, oq, 0.02)
+			ls := opt.lr_cosine(0.1, 20, 0.001, 3, 0.2)
+			for k in 0 ..< 8 {
+				// the same gradient on both: d/dv sum(v^3)
+				for pair in ([][2]^wt.Tensor{{tt_(p), op}, {tt_(q), oq}}) {
+					for v, j in pair[0].data.data {
+						pair[0].grad.data[j] = 3 * v * v
+						pair[1].grad.data[j] = 3 * pair[1].data.data[j] * pair[1].data.data[j]
+					}
+				}
+				check(&ok, c.wotan_nn_adam_step_scheduled(co, &sched, i64(k)), "scheduled step")
+				nn.adam_step_scheduled(&lo, ls, k)
+			}
+			ok &&= _bits_equal(tt_(p).data.data, op.data.data) && _bits_equal(tt_(q).data.data, oq.data.data)
+			lr_now: f64
+			c.wotan_optimize_lr_schedule_at(sched.decay, sched.base_lr, sched.final_lr, sched.total_steps, sched.step_size, sched.gamma, sched.warmup_steps, sched.warmup_start, 7, 0, &lr_now)
+			ok &&= co.value.learning_rate == lr_now
+			// refused
+			bad := sched
+			bad.total_steps = 3
+			ok &&= c.wotan_nn_adam_step_scheduled(co, &bad, 0) == .Invalid_Argument
+			bad = sched
+			bad.decay = c.Optimize_LR_Decay(9)
+			ok &&= c.wotan_nn_adam_step_scheduled(co, &bad, 0) == .Invalid_Argument
+			bad = sched
+			bad.decay, bad.step_size = .Step, 0
+			ok &&= c.wotan_nn_adam_step_scheduled(co, &bad, 0) == .Invalid_Argument
+			ok &&= c.wotan_nn_adam_step_scheduled(co, &sched, -1) == .Invalid_Argument
+			c.wotan_nn_adam_free(co)
+			nn.adam_free(&lo)
+			for t in ([]^wt.Tensor{tt_(p), tt_(q), op, oq}) {wt.tensor_free(t)}
+		}
+		c.wotan_tensor_free(x)
+		c.wotan_tensor_free(y)
+		ok &&= wt.global_tensors_created - wt.global_tensors_freed == live // every node freed
+		expect(&passed, &total, ok, "checkpoints and schedules: a checkpoint saved from C loads with the same weights and epoch, resumed training takes the same steps, a partial load fills the matching layers, damaged files are refused; Adam's scheduled step equals the library's (own rates, cosine with warmup); bad settings are refused; every node is freed")
+	}
 	fmt.printf("capi: %d/%d passed\n", passed, total)
 }
 

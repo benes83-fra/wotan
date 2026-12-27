@@ -36336,6 +36336,63 @@ WOTAN_API wotan_status wotan_nn_decoder_block_forward(
  */
 WOTAN_API wotan_status wotan_nn_decoder_block_parameters(wotan_nn_decoder_block *h, wotan_tensor_list **out);
 
+/*
+ * Saves a whole training state: the model (every layer's configuration,
+ * weights and frozen flags), the Adam optimizer's state (its settings, step
+ * counts and moments; opt NULL: none) and an epoch (0 ..< 2^31). out_ok is 0
+ * when the file cannot be written.
+ */
+WOTAN_API wotan_status wotan_nn_save_checkpoint(
+    wotan_nn_sequential *h,
+    wotan_nn_adam *opt,
+    const char *path,
+    int64_t epoch,
+    int32_t *out_ok);
+
+/*
+ * Loads a checkpoint of wotan_nn_save_checkpoint: a new model (in
+ * evaluation mode: wotan_nn_sequential_set_training to resume training;
+ * frozen parameters frozen again), a new Adam optimizer with the model's
+ * trainable parameters registered and its state restored (moments that do
+ * not fit the model start from zero), and the epoch. Fails for a missing,
+ * foreign, truncated or damaged file (a tensor whose size differs from its
+ * layer's configuration). Free them with wotan_nn_sequential_free and
+ * wotan_nn_adam_free.
+ */
+WOTAN_API wotan_status wotan_nn_load_checkpoint(
+    const char *path,
+    wotan_nn_sequential **out_model,
+    wotan_nn_adam **out_opt,
+    int64_t *out_epoch);
+
+/*
+ * Loads the layers of a checkpoint into the model where they match (same
+ * position, kind and configuration) and leaves the others as they are, as
+ * for a new output head: out_loaded and out_skipped count them (either may be
+ * NULL). Fails for a missing, foreign, truncated or damaged file; layers
+ * before the damage may then be loaded already.
+ */
+WOTAN_API wotan_status wotan_nn_sequential_load_partial(
+    wotan_nn_sequential *h,
+    const char *path,
+    int64_t *out_loaded,
+    int64_t *out_skipped);
+
+/*
+ * wotan_nn_adam_step at step `step` (0, 1, ...) of a learning-rate schedule
+ * (wotan_optimize_lr_constant / _step_decay / _linear_decay / _cosine): every
+ * parameter is scheduled as its own torch param group from its base rate
+ * (the schedule's base_lr times its rate / the optimizer's rate when it was
+ * added; wotan_nn_adam_add_param with its own rate). Warmup, step and linear
+ * decay scale all rates alike; a cosine takes each to the same final_lr. Sets
+ * the optimizer's learning rate to the schedule's. For SGD, set
+ * wotan_optimize_lr_schedule_at's rate with wotan_nn_sgd_set_learning_rate.
+ */
+WOTAN_API wotan_status wotan_nn_adam_step_scheduled(
+    wotan_nn_adam *opt,
+    const wotan_optimize_lr_schedule *schedule,
+    int64_t step);
+
 /* ---- stats ---- */
 
 /*
