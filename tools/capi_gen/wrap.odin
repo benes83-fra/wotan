@@ -396,7 +396,10 @@ _signature :: proc(info: ^Package_Info, pd: Proc_Decl) -> (sig: Signature, reaso
 	if pt.results != nil {
 		for f, fi in pt.results.list {
 			ty := _ty(info, f.type)
-			if ty.kind not_in RESULT_KINDS {
+			// a pointer to a struct whose destroy procedure frees it: the
+			// library's pointer becomes the handle (value is its only field)
+			if ty.kind == .Handle_Ptr && !info.destroy_frees[ty.name] {return {}, "result: pointer to a handle type its destroy procedure does not free"}
+			if ty.kind not_in RESULT_KINDS && ty.kind != .Handle_Ptr {
 				if ty.kind == .Options {return {}, "result: struct holding other types"}
 				return {}, fmt.aprintf("result: %s", _reason(f.type))
 			}
@@ -1020,7 +1023,9 @@ _write_handle :: proc(b: ^strings.Builder, s: ^Wrap_State, name: string, r: ^Rep
 	fmt.sbprintf(b, "// A handle: read it with the %s_get_... functions, free it with %s_free.\n", cbase, cbase)
 	fmt.sbprintf(b, "%s :: struct {{\n\tvalue: %s.%s,\n}}\n\n", mirror, s.alias, name)
 	fmt.sbprintf(b, "// Frees the handle (NULL is ignored).\n@(export, link_name = \"%s_free\")\n%s_free :: proc \"c\" (h: ^%s) {{\n", cbase, cbase, mirror)
-	fmt.sbprintf(b, "\tif h == nil {{return}}\n\tcontext = runtime.default_context()\n\t%s.%s(%sh.value)\n\tfree(h)\n}}\n\n", s.alias, d.name, "" if s.info.destroy_by_value[name] else "&")
+	// a destroy procedure that frees the struct frees the handle (value is its first field)
+	free_h := "" if s.info.destroy_frees[name] else "\tfree(h)\n"
+	fmt.sbprintf(b, "\tif h == nil {{return}}\n\tcontext = runtime.default_context()\n\t%s.%s(%sh.value)\n%s}}\n\n", s.alias, d.name, "" if s.info.destroy_by_value[name] else "&", free_h)
 	for f in st.fields.list {
 		ty := _ty(s.info, f.type)
 		comment := _comment_lines(f.comment)
@@ -1294,7 +1299,7 @@ _write_wrapper :: proc(b: ^strings.Builder, s: ^Wrap_State, pd: Proc_Decl, sig: 
 			t = "^^Array_Array_F64"
 		case .Slice_Struct:
 			t = fmt.aprintf("^^%s_Array", _mirror(s, res.ty.name))
-		case .Handle:
+		case .Handle, .Handle_Ptr:
 			t = fmt.aprintf("^^%s", _mirror(s, res.ty.name))
 		case .Frame:
 			t = "^^Core_Dataframe"
@@ -1312,7 +1317,7 @@ _write_wrapper :: proc(b: ^strings.Builder, s: ^Wrap_State, pd: Proc_Decl, sig: 
 	for res in sig.results {
 		fmt.sbprintf(b, "\tif out_%s == nil {{return _fail(.Invalid_Argument, \"%s: out_%s is NULL\")}}\n", res.name, cfn, res.name)
 		#partial switch res.ty.kind {
-		case .Slice_F64, .Slice_Int, .Slice_Bool, .Slice_Slice_F64, .Slice_Struct, .Handle, .Frame, .Matrix:
+		case .Slice_F64, .Slice_Int, .Slice_Bool, .Slice_Slice_F64, .Slice_Struct, .Handle, .Handle_Ptr, .Frame, .Matrix:
 			fmt.sbprintf(b, "\tout_%s^ = nil\n", res.name)
 		}
 	}
@@ -1500,6 +1505,9 @@ _write_wrapper :: proc(b: ^strings.Builder, s: ^Wrap_State, pd: Proc_Decl, sig: 
 			fmt.sbprintf(b, "\t%s^ = new_clone(%s_Array{{%s}})\n", o, _mirror(s, res.ty.name), rv)
 		case .Handle:
 			fmt.sbprintf(b, "\t%s^ = new_clone(%s{{%s}})\n", o, _mirror(s, res.ty.name), rv)
+		case .Handle_Ptr:
+			// the struct the library allocated is the handle
+			fmt.sbprintf(b, "\tif %s == nil {{return _fail(.Failed, \"%s: no result\")}}\n\t%s^ = (^%s)(%s)\n", rv, cfn, o, _mirror(s, res.ty.name), rv)
 		case .Frame:
 			fmt.sbprintf(b, "\t%s^ = new_clone(Core_Dataframe{{%s}})\n", o, rv)
 		case .Matrix:

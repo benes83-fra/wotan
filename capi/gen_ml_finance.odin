@@ -254,6 +254,34 @@ _ml_finance_rankicresult :: proc "contextless" (v: w_ml_finance.RankICResult) ->
 	return
 }
 
+Ml_Finance_NBeatsConfig :: struct {
+	input_size: i64,
+	horizon: i64,
+	interpretable: i32,
+	blocks: i64, // generic: number of blocks (paper 30); interpretable: per stack (3)
+	layers: i64, // FC layers per block (4)
+	layer_size: i64, // generic (512) / trend stack (256)
+	seasonality_layer_size: i64, // interpretable only (2048)
+	degree: i64, // trend polynomial degree (3)
+	harmonics: i64, // seasonality (1)
+	relative: i32,
+}
+
+@(private)
+_ml_finance_nbeatsconfig :: proc "contextless" (v: w_ml_finance.NBeatsConfig) -> (r: Ml_Finance_NBeatsConfig) {
+	r.input_size = i64(v.input_size)
+	r.horizon = i64(v.horizon)
+	r.interpretable = 1 if v.interpretable else 0
+	r.blocks = i64(v.blocks)
+	r.layers = i64(v.layers)
+	r.layer_size = i64(v.layer_size)
+	r.seasonality_layer_size = i64(v.seasonality_layer_size)
+	r.degree = i64(v.degree)
+	r.harmonics = i64(v.harmonics)
+	r.relative = 1 if v.relative else 0
+	return
+}
+
 Ml_Finance_NeuralSDFConfig :: struct {
 	input_size: i64, // Dimension of the state variables Z_t
 	hidden_size: i64, // Hidden layer width
@@ -294,6 +322,34 @@ _ml_finance_asquotes :: proc "contextless" (v: w_ml_finance.ASQuotes) -> (r: Ml_
 	return
 }
 
+Ml_Finance_PatchTSTConfig :: struct {
+	input_size: i64,
+	horizon: i64,
+	patch_len: i64, // 16 in the paper
+	stride: i64, // 8
+	d_model: i64, // 128
+	n_heads: i64, // 16
+	d_ff: i64, // 256
+	n_layers: i64, // 3
+	channels: i64, // RevIN affine parameter pairs (1 for univariate)
+	revin: i32,
+}
+
+@(private)
+_ml_finance_patchtstconfig :: proc "contextless" (v: w_ml_finance.PatchTSTConfig) -> (r: Ml_Finance_PatchTSTConfig) {
+	r.input_size = i64(v.input_size)
+	r.horizon = i64(v.horizon)
+	r.patch_len = i64(v.patch_len)
+	r.stride = i64(v.stride)
+	r.d_model = i64(v.d_model)
+	r.n_heads = i64(v.n_heads)
+	r.d_ff = i64(v.d_ff)
+	r.n_layers = i64(v.n_layers)
+	r.channels = i64(v.channels)
+	r.revin = 1 if v.revin else 0
+	return
+}
+
 Ml_Finance_TokenForecasterConfig :: struct {
 	context_length: i64,
 	prediction_length: i64,
@@ -320,6 +376,65 @@ _ml_finance_tokenforecasterconfig :: proc "contextless" (v: w_ml_finance.TokenFo
 	r.num_layers = i64(v.num_layers)
 	r.dropout = v.dropout
 	return
+}
+
+// Options: zero the struct and set struct_size (or call wotan_ml_finance_caconfig_init); a zero field is the default.
+Ml_Finance_CAConfig :: struct {
+	struct_size: i64,
+	n_chars: i64,
+	n_factors: i64,
+	hidden: [^]i64, // widths of the beta network's hidden layers (copied)
+	hidden_len: i64,
+	l1: f64, // L1 penalty on the weights (not the biases)
+}
+
+// Sets the options to their defaults (zero) and struct_size.
+@(export, link_name = "wotan_ml_finance_caconfig_init")
+wotan_ml_finance_caconfig_init :: proc "c" (out: ^Ml_Finance_CAConfig) {
+	if out == nil {return}
+	out^ = {}
+	out.struct_size = size_of(Ml_Finance_CAConfig)
+}
+
+@(private)
+_ml_finance_caconfig_in :: proc(p: ^Ml_Finance_CAConfig) -> (o: w_ml_finance.CAConfig, msg: string) {
+	m, ok := _read_options(p, Ml_Finance_CAConfig)
+	if !ok {return {}, "struct_size of the options is not set"}
+	o.n_chars = int(m.n_chars)
+	o.n_factors = int(m.n_factors)
+	hidden_s, hidden_ok := _slice(m.hidden, m.hidden_len)
+	if !hidden_ok {return {}, "options.hidden is NULL or its length is negative"}
+	o.hidden = transmute([]int)hidden_s
+	o.l1 = m.l1
+	return o, ""
+}
+
+// ActionDef defines a discrete portfolio allocation
+// weights: array of length n_assets. Sum must be <= 1.0.
+// (Any remainder is automatically kept in Cash)
+// Options: zero the struct and set struct_size (or call wotan_ml_finance_actiondef_init); a zero field is the default.
+Ml_Finance_ActionDef :: struct {
+	struct_size: i64,
+	weights: [^]f64,
+	weights_len: i64,
+}
+
+// Sets the options to their defaults (zero) and struct_size.
+@(export, link_name = "wotan_ml_finance_actiondef_init")
+wotan_ml_finance_actiondef_init :: proc "c" (out: ^Ml_Finance_ActionDef) {
+	if out == nil {return}
+	out^ = {}
+	out.struct_size = size_of(Ml_Finance_ActionDef)
+}
+
+@(private)
+_ml_finance_actiondef_in :: proc(p: ^Ml_Finance_ActionDef) -> (o: w_ml_finance.ActionDef, msg: string) {
+	m, ok := _read_options(p, Ml_Finance_ActionDef)
+	if !ok {return {}, "struct_size of the options is not set"}
+	weights_s, weights_ok := _slice(m.weights, m.weights_len)
+	if !weights_ok {return {}, "options.weights is NULL or its length is negative"}
+	o.weights = weights_s
+	return o, ""
 }
 
 // A handle: read it with the wotan_ml_finance_pboresult_get_... functions, free it with wotan_ml_finance_pboresult_free.
@@ -395,6 +510,19 @@ wotan_ml_finance_pboresult_get_intercept :: proc "c" (h: ^Ml_Finance_PBOResult, 
 	return h.value.intercept
 }
 
+// A handle: read it with the wotan_ml_finance_conditionalautoencoder_get_... functions, free it with wotan_ml_finance_conditionalautoencoder_free.
+Ml_Finance_ConditionalAutoencoder :: struct {
+	value: w_ml_finance.ConditionalAutoencoder,
+}
+
+// Frees the handle (NULL is ignored).
+@(export, link_name = "wotan_ml_finance_conditionalautoencoder_free")
+wotan_ml_finance_conditionalautoencoder_free :: proc "c" (h: ^Ml_Finance_ConditionalAutoencoder) {
+	if h == nil {return}
+	context = runtime.default_context()
+	w_ml_finance.ca_free(&h.value)
+}
+
 // The panel as constant tensors: Z [n, L], r [n, 1], the date selector S [n, T]
 // (one-hot), the managed portfolios P [T, L]
 // A handle: read it with the wotan_ml_finance_capanel_get_... functions, free it with wotan_ml_finance_capanel_free.
@@ -425,20 +553,6 @@ wotan_ml_finance_capanel_get_times :: proc "c" (h: ^Ml_Finance_CAPanel, out_len:
 wotan_ml_finance_capanel_get_T :: proc "c" (h: ^Ml_Finance_CAPanel, ) -> i64 {
 	if h == nil {return 0}
 	return i64(h.value.T)
-}
-
-// A handle: read it with the wotan_ml_finance_conditionalautoencoder_get_... functions, free it with wotan_ml_finance_conditionalautoencoder_free.
-Ml_Finance_ConditionalAutoencoder :: struct {
-	value: w_ml_finance.ConditionalAutoencoder,
-}
-
-// Frees the handle (NULL is ignored).
-@(export, link_name = "wotan_ml_finance_conditionalautoencoder_free")
-wotan_ml_finance_conditionalautoencoder_free :: proc "c" (h: ^Ml_Finance_ConditionalAutoencoder) {
-	if h == nil {return}
-	context = runtime.default_context()
-	w_ml_finance.ca_free(&h.value)
-	free(h)
 }
 
 // A handle: read it with the wotan_ml_finance_conformalpredictor_get_... functions, free it with wotan_ml_finance_conformalpredictor_free.
@@ -504,7 +618,6 @@ wotan_ml_finance_deephedger_free :: proc "c" (h: ^Ml_Finance_DeepHedger) {
 	if h == nil {return}
 	context = runtime.default_context()
 	w_ml_finance.deep_hedger_free(&h.value)
-	free(h)
 }
 
 @(export, link_name = "wotan_ml_finance_deephedger_get_config")
@@ -600,7 +713,6 @@ wotan_ml_finance_deeplob_free :: proc "c" (h: ^Ml_Finance_DeepLOB) {
 	if h == nil {return}
 	context = runtime.default_context()
 	w_ml_finance.deeplob_free(&h.value)
-	free(h)
 }
 
 // Borrowed: valid while h lives; do not free it.
@@ -1188,7 +1300,6 @@ wotan_ml_finance_multiassetenv_free :: proc "c" (h: ^Ml_Finance_MultiAssetEnv) {
 	if h == nil {return}
 	context = runtime.default_context()
 	w_ml_finance.multi_asset_env_free(&h.value)
-	free(h)
 }
 
 @(export, link_name = "wotan_ml_finance_multiassetenv_get_n_assets")
@@ -1266,6 +1377,38 @@ wotan_ml_finance_multiassetenv_get_drawdown_coef :: proc "c" (h: ^Ml_Finance_Mul
 	return h.value.drawdown_coef
 }
 
+// A handle: read it with the wotan_ml_finance_nbeats_get_... functions, free it with wotan_ml_finance_nbeats_free.
+Ml_Finance_NBeats :: struct {
+	value: w_ml_finance.NBeats,
+}
+
+// Frees the handle (NULL is ignored).
+@(export, link_name = "wotan_ml_finance_nbeats_free")
+wotan_ml_finance_nbeats_free :: proc "c" (h: ^Ml_Finance_NBeats) {
+	if h == nil {return}
+	context = runtime.default_context()
+	w_ml_finance.nbeats_free(&h.value)
+}
+
+@(export, link_name = "wotan_ml_finance_nbeats_get_config")
+wotan_ml_finance_nbeats_get_config :: proc "c" (h: ^Ml_Finance_NBeats, out: ^Ml_Finance_NBeatsConfig) -> Status {
+	context = runtime.default_context()
+	if h == nil || out == nil {return _fail(.Invalid_Argument, "wotan_ml_finance_nbeats_get_config: invalid handle, index or output")}
+	out^ = _ml_finance_nbeatsconfig(h.value.config)
+	return .Ok
+}
+
+// the block applied at each position
+@(export, link_name = "wotan_ml_finance_nbeats_get_order")
+wotan_ml_finance_nbeats_get_order :: proc "c" (h: ^Ml_Finance_NBeats, out_len: ^i64) -> [^]i64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.order))}
+	return ([^]i64)(raw_data(h.value.order))
+}
+
 // A handle: read it with the wotan_ml_finance_neuralsdf_get_... functions, free it with wotan_ml_finance_neuralsdf_free.
 Ml_Finance_NeuralSDF :: struct {
 	value: w_ml_finance.NeuralSDF,
@@ -1277,7 +1420,6 @@ wotan_ml_finance_neuralsdf_free :: proc "c" (h: ^Ml_Finance_NeuralSDF) {
 	if h == nil {return}
 	context = runtime.default_context()
 	w_ml_finance.neural_sdf_free(&h.value)
-	free(h)
 }
 
 @(export, link_name = "wotan_ml_finance_neuralsdf_get_config")
@@ -1491,6 +1633,33 @@ wotan_ml_finance_orchestratorstate_get_day :: proc "c" (h: ^Ml_Finance_Orchestra
 	return i64(h.value.day)
 }
 
+// A handle: read it with the wotan_ml_finance_patchtst_get_... functions, free it with wotan_ml_finance_patchtst_free.
+Ml_Finance_PatchTST :: struct {
+	value: w_ml_finance.PatchTST,
+}
+
+// Frees the handle (NULL is ignored).
+@(export, link_name = "wotan_ml_finance_patchtst_free")
+wotan_ml_finance_patchtst_free :: proc "c" (h: ^Ml_Finance_PatchTST) {
+	if h == nil {return}
+	context = runtime.default_context()
+	w_ml_finance.patchtst_free(&h.value)
+}
+
+@(export, link_name = "wotan_ml_finance_patchtst_get_config")
+wotan_ml_finance_patchtst_get_config :: proc "c" (h: ^Ml_Finance_PatchTST, out: ^Ml_Finance_PatchTSTConfig) -> Status {
+	context = runtime.default_context()
+	if h == nil || out == nil {return _fail(.Invalid_Argument, "wotan_ml_finance_patchtst_get_config: invalid handle, index or output")}
+	out^ = _ml_finance_patchtstconfig(h.value.config)
+	return .Ok
+}
+
+@(export, link_name = "wotan_ml_finance_patchtst_get_n_patches")
+wotan_ml_finance_patchtst_get_n_patches :: proc "c" (h: ^Ml_Finance_PatchTST, ) -> i64 {
+	if h == nil {return 0}
+	return i64(h.value.n_patches)
+}
+
 // ============================================================================
 // Rollout buffer
 // ============================================================================
@@ -1507,7 +1676,6 @@ wotan_ml_finance_rolloutbuffer_free :: proc "c" (h: ^Ml_Finance_RolloutBuffer) {
 	if h == nil {return}
 	context = runtime.default_context()
 	w_ml_finance.rollout_buffer_free(&h.value)
-	free(h)
 }
 
 @(export, link_name = "wotan_ml_finance_rolloutbuffer_get_actions")
@@ -1572,6 +1740,64 @@ wotan_ml_finance_rolloutbuffer_get_size :: proc "c" (h: ^Ml_Finance_RolloutBuffe
 	return i64(h.value.size)
 }
 
+// ============================================================================
+// PPO (Schulman et al. 2017, clipped surrogate; conventions as CleanRL / SB3)
+// ============================================================================
+// A handle: read it with the wotan_ml_finance_ppoagent_get_... functions, free it with wotan_ml_finance_ppoagent_free.
+Ml_Finance_PPOAgent :: struct {
+	value: w_ml_finance.PPOAgent,
+}
+
+// Frees the handle (NULL is ignored).
+@(export, link_name = "wotan_ml_finance_ppoagent_free")
+wotan_ml_finance_ppoagent_free :: proc "c" (h: ^Ml_Finance_PPOAgent) {
+	if h == nil {return}
+	context = runtime.default_context()
+	w_ml_finance.ppo_agent_free(&h.value)
+}
+
+@(export, link_name = "wotan_ml_finance_ppoagent_get_gamma")
+wotan_ml_finance_ppoagent_get_gamma :: proc "c" (h: ^Ml_Finance_PPOAgent, ) -> f64 {
+	if h == nil {return 0}
+	return h.value.gamma
+}
+
+@(export, link_name = "wotan_ml_finance_ppoagent_get_gae_lambda")
+wotan_ml_finance_ppoagent_get_gae_lambda :: proc "c" (h: ^Ml_Finance_PPOAgent, ) -> f64 {
+	if h == nil {return 0}
+	return h.value.gae_lambda
+}
+
+@(export, link_name = "wotan_ml_finance_ppoagent_get_clip_epsilon")
+wotan_ml_finance_ppoagent_get_clip_epsilon :: proc "c" (h: ^Ml_Finance_PPOAgent, ) -> f64 {
+	if h == nil {return 0}
+	return h.value.clip_epsilon
+}
+
+@(export, link_name = "wotan_ml_finance_ppoagent_get_value_coef")
+wotan_ml_finance_ppoagent_get_value_coef :: proc "c" (h: ^Ml_Finance_PPOAgent, ) -> f64 {
+	if h == nil {return 0}
+	return h.value.value_coef
+}
+
+@(export, link_name = "wotan_ml_finance_ppoagent_get_entropy_coef")
+wotan_ml_finance_ppoagent_get_entropy_coef :: proc "c" (h: ^Ml_Finance_PPOAgent, ) -> f64 {
+	if h == nil {return 0}
+	return h.value.entropy_coef
+}
+
+@(export, link_name = "wotan_ml_finance_ppoagent_get_action_space")
+wotan_ml_finance_ppoagent_get_action_space :: proc "c" (h: ^Ml_Finance_PPOAgent, ) -> i64 {
+	if h == nil {return 0}
+	return i64(h.value.action_space)
+}
+
+@(export, link_name = "wotan_ml_finance_ppoagent_get_obs_dim")
+wotan_ml_finance_ppoagent_get_obs_dim :: proc "c" (h: ^Ml_Finance_PPOAgent, ) -> i64 {
+	if h == nil {return 0}
+	return i64(h.value.obs_dim)
+}
+
 // A handle: read it with the wotan_ml_finance_probforecaster_get_... functions, free it with wotan_ml_finance_probforecaster_free.
 Ml_Finance_ProbForecaster :: struct {
 	value: w_ml_finance.ProbForecaster,
@@ -1583,7 +1809,6 @@ wotan_ml_finance_probforecaster_free :: proc "c" (h: ^Ml_Finance_ProbForecaster)
 	if h == nil {return}
 	context = runtime.default_context()
 	w_ml_finance.prob_forecaster_free(&h.value)
-	free(h)
 }
 
 // A handle: read it with the wotan_ml_finance_sentimentanalyzer_get_... functions, free it with wotan_ml_finance_sentimentanalyzer_free.
@@ -1611,7 +1836,6 @@ wotan_ml_finance_timegan_free :: proc "c" (h: ^Ml_Finance_TimeGAN) {
 	if h == nil {return}
 	context = runtime.default_context()
 	w_ml_finance.timegan_free(&h.value)
-	free(h)
 }
 
 @(export, link_name = "wotan_ml_finance_timegan_get_seq_len")
@@ -1643,7 +1867,6 @@ wotan_ml_finance_tokenforecaster_free :: proc "c" (h: ^Ml_Finance_TokenForecaste
 	if h == nil {return}
 	context = runtime.default_context()
 	w_ml_finance.token_forecaster_free(&h.value)
-	free(h)
 }
 
 @(export, link_name = "wotan_ml_finance_tokenforecaster_get_config")
@@ -1898,6 +2121,26 @@ wotan_ml_finance_backtest_overfitting :: proc "c" (
 	return .Ok
 }
 
+// Wraps ml_finance.ca_new. config NULL = defaults.
+@(export, link_name = "wotan_ml_finance_ca_new")
+wotan_ml_finance_ca_new :: proc "c" (
+	config: ^Ml_Finance_CAConfig,
+	out_result: ^^Ml_Finance_ConditionalAutoencoder,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_ml_finance_ca_new: out_result is NULL")}
+	out_result^ = nil
+	a_config, a_config_msg := _ml_finance_caconfig_in(config)
+	if a_config_msg != "" {return _fail_in(.Invalid_Argument, "wotan_ml_finance_ca_new", a_config_msg)}
+	if _ca_config_bad(a_config) {return _fail(.Invalid_Argument, "wotan_ml_finance_ca_new: n_chars, n_factors and the hidden widths must be positive, l1 >= 0")}
+	res_result := w_ml_finance.ca_new(config = a_config)
+	if res_result == nil {return _fail(.Failed, "wotan_ml_finance_ca_new: no result")}
+	out_result^ = (^Ml_Finance_ConditionalAutoencoder)(res_result)
+	return .Ok
+}
+
 // times: dates 0 ..< T, every date needs observations (and Z_t' Z_t invertible)
 //
 // Wraps ml_finance.ca_panel_new. X: X_rows x X_cols values, row-major.
@@ -1923,7 +2166,7 @@ wotan_ml_finance_ca_panel_new :: proc "c" (
 	if !a_y_ok {return _fail(.Invalid_Argument, "wotan_ml_finance_ca_panel_new: y is NULL or its length is negative")}
 	a_times, a_times_ok := _slice(times, times_len)
 	if !a_times_ok {return _fail(.Invalid_Argument, "wotan_ml_finance_ca_panel_new: times is NULL or its length is negative")}
-	if _ipca_bad(X_rows, y_len, a_times) {return _fail(.Invalid_Argument, "wotan_ml_finance_ca_panel_new: needs one date per row of X, one return per row (or none) and an observation on every date")}
+	if X_rows < 1 || _ipca_bad(X_rows, y_len, a_times) || _ca_panel_singular(a_X, a_y, a_times) {return _fail(.Invalid_Argument, "wotan_ml_finance_ca_panel_new: needs rows, one date per row of X, one return per row (or none), an observation on every date and an invertible Z_t' Z_t on every date")}
 	res_result := w_ml_finance.ca_panel_new(X = &a_X, y = a_y, times = transmute([]int)a_times)
 	out_result^ = new_clone(Ml_Finance_CAPanel{res_result})
 	return .Ok
@@ -1944,6 +2187,7 @@ wotan_ml_finance_ca_gradients :: proc "c" (
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_ml_finance_ca_gradients: out_result is NULL")}
 	if m == nil {return _fail(.Invalid_Argument, "wotan_ml_finance_ca_gradients: m is NULL")}
 	if p == nil {return _fail(.Invalid_Argument, "wotan_ml_finance_ca_gradients: p is NULL")}
+	if _ca_misfit(m, p) {return _fail(.Invalid_Argument, "wotan_ml_finance_ca_gradients: needs panels with n_chars characteristics (and lambda empty or of n_factors values)")}
 	res_result := w_ml_finance.ca_gradients(m = &m.value, p = &p.value)
 	out_result^ = res_result
 	return .Ok
@@ -1968,6 +2212,7 @@ wotan_ml_finance_ca_mse :: proc "c" (
 	if p == nil {return _fail(.Invalid_Argument, "wotan_ml_finance_ca_mse: p is NULL")}
 	a_lambda, a_lambda_ok := _slice(lambda, lambda_len)
 	if !a_lambda_ok {return _fail(.Invalid_Argument, "wotan_ml_finance_ca_mse: lambda is NULL or its length is negative")}
+	if _ca_misfit(m, p, a_lambda) {return _fail(.Invalid_Argument, "wotan_ml_finance_ca_mse: needs panels with n_chars characteristics (and lambda empty or of n_factors values)")}
 	res_result := w_ml_finance.ca_mse(m = &m.value, p = &p.value, lambda = a_lambda)
 	out_result^ = res_result
 	return .Ok
@@ -1989,6 +2234,7 @@ wotan_ml_finance_ca_factors :: proc "c" (
 	out_result^ = nil
 	if m == nil {return _fail(.Invalid_Argument, "wotan_ml_finance_ca_factors: m is NULL")}
 	if p == nil {return _fail(.Invalid_Argument, "wotan_ml_finance_ca_factors: p is NULL")}
+	if _ca_misfit(m, p) {return _fail(.Invalid_Argument, "wotan_ml_finance_ca_factors: needs panels with n_chars characteristics (and lambda empty or of n_factors values)")}
 	res_result := w_ml_finance.ca_factors(m = &m.value, p = &p.value)
 	out_result^ = new_clone(Array_F64{res_result})
 	return .Ok
@@ -2010,6 +2256,7 @@ wotan_ml_finance_ca_mean_factor :: proc "c" (
 	out_result^ = nil
 	if m == nil {return _fail(.Invalid_Argument, "wotan_ml_finance_ca_mean_factor: m is NULL")}
 	if p == nil {return _fail(.Invalid_Argument, "wotan_ml_finance_ca_mean_factor: p is NULL")}
+	if _ca_misfit(m, p) {return _fail(.Invalid_Argument, "wotan_ml_finance_ca_mean_factor: needs panels with n_chars characteristics (and lambda empty or of n_factors values)")}
 	res_result := w_ml_finance.ca_mean_factor(m = &m.value, p = &p.value)
 	out_result^ = new_clone(Array_F64{res_result})
 	return .Ok
@@ -2037,6 +2284,7 @@ wotan_ml_finance_ca_r2 :: proc "c" (
 	if p == nil {return _fail(.Invalid_Argument, "wotan_ml_finance_ca_r2: p is NULL")}
 	a_lambda, a_lambda_ok := _slice(lambda, lambda_len)
 	if !a_lambda_ok {return _fail(.Invalid_Argument, "wotan_ml_finance_ca_r2: lambda is NULL or its length is negative")}
+	if _ca_misfit(m, p, a_lambda) {return _fail(.Invalid_Argument, "wotan_ml_finance_ca_r2: needs panels with n_chars characteristics (and lambda empty or of n_factors values)")}
 	res_total, res_predictive := w_ml_finance.ca_r2(m = &m.value, p = &p.value, lambda = a_lambda)
 	out_total^ = res_total
 	out_predictive^ = res_predictive
@@ -2064,6 +2312,7 @@ wotan_ml_finance_ca_fit :: proc "c" (
 	if m == nil {return _fail(.Invalid_Argument, "wotan_ml_finance_ca_fit: m is NULL")}
 	if train == nil {return _fail(.Invalid_Argument, "wotan_ml_finance_ca_fit: train is NULL")}
 	if valid == nil {return _fail(.Invalid_Argument, "wotan_ml_finance_ca_fit: valid is NULL")}
+	if _ca_misfit(m, train) || _ca_misfit(m, valid) {return _fail(.Invalid_Argument, "wotan_ml_finance_ca_fit: needs panels with n_chars characteristics (and lambda empty or of n_factors values)")}
 	res_result := w_ml_finance.ca_fit(m = &m.value, train = &train.value, valid = &valid.value, epochs = int(epochs), learning_rate = learning_rate, patience = int(patience))
 	out_result^ = _ml_finance_cafitresult(res_result)
 	return .Ok
@@ -2256,6 +2505,35 @@ wotan_ml_finance_cql_backtest :: proc "c" (
 	return .Ok
 }
 
+// ============================================================================
+// Initialization
+// ============================================================================
+//
+// Wraps ml_finance.deep_hedger_new.
+@(export, link_name = "wotan_ml_finance_deep_hedger_new")
+wotan_ml_finance_deep_hedger_new :: proc "c" (
+	config_state_size: i64,
+	config_hidden_size: i64,
+	config_num_layers: i64,
+	config_risk_measure: Ml_Finance_RiskMeasure,
+	config_cvar_alpha: f64,
+	config_transaction_cost: f64,
+	config_num_assets: i64,
+	out_result: ^^Ml_Finance_DeepHedger,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_ml_finance_deep_hedger_new: out_result is NULL")}
+	out_result^ = nil
+	if config_risk_measure < min(Ml_Finance_RiskMeasure) || config_risk_measure > max(Ml_Finance_RiskMeasure) {return _fail(.Invalid_Argument, "wotan_ml_finance_deep_hedger_new: config_risk_measure is not a valid ml_finance_riskmeasure")}
+	if config_state_size <= 0 || config_hidden_size <= 0 || config_num_layers < 0 || config_num_assets < 0 {return _fail(.Invalid_Argument, "wotan_ml_finance_deep_hedger_new: state_size and hidden_size must be positive, num_layers and num_assets not negative")}
+	res_result := w_ml_finance.deep_hedger_new(config = w_ml_finance.DeepHedgerConfig{state_size = int(config_state_size), hidden_size = int(config_hidden_size), num_layers = int(config_num_layers), risk_measure = w_ml_finance.RiskMeasure(config_risk_measure), cvar_alpha = config_cvar_alpha, transaction_cost = config_transaction_cost, num_assets = int(config_num_assets)})
+	if res_result == nil {return _fail(.Failed, "wotan_ml_finance_deep_hedger_new: no result")}
+	out_result^ = (^Ml_Finance_DeepHedger)(res_result)
+	return .Ok
+}
+
 // Wraps ml_finance.deep_hedger_save.
 @(export, link_name = "wotan_ml_finance_deep_hedger_save")
 wotan_ml_finance_deep_hedger_save :: proc "c" (
@@ -2270,6 +2548,37 @@ wotan_ml_finance_deep_hedger_save :: proc "c" (
 	if hedger == nil {return _fail(.Invalid_Argument, "wotan_ml_finance_deep_hedger_save: hedger is NULL")}
 	res_result := w_ml_finance.deep_hedger_save(hedger = &hedger.value, path = string(path))
 	out_result^ = 1 if res_result else 0
+	return .Ok
+}
+
+// The checkpoint holds the network only: pass the configuration it was trained with
+// (transaction cost, risk measure, number of assets)
+//
+// Wraps ml_finance.deep_hedger_load. Defaults in Odin: config = {num_assets = 1}.
+@(export, link_name = "wotan_ml_finance_deep_hedger_load")
+wotan_ml_finance_deep_hedger_load :: proc "c" (
+	path: cstring,
+	config_state_size: i64,
+	config_hidden_size: i64,
+	config_num_layers: i64,
+	config_risk_measure: Ml_Finance_RiskMeasure,
+	config_cvar_alpha: f64,
+	config_transaction_cost: f64,
+	config_num_assets: i64,
+	out_result0: ^^Ml_Finance_DeepHedger,
+	out_result1: ^i32,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result0 == nil {return _fail(.Invalid_Argument, "wotan_ml_finance_deep_hedger_load: out_result0 is NULL")}
+	out_result0^ = nil
+	if out_result1 == nil {return _fail(.Invalid_Argument, "wotan_ml_finance_deep_hedger_load: out_result1 is NULL")}
+	if config_risk_measure < min(Ml_Finance_RiskMeasure) || config_risk_measure > max(Ml_Finance_RiskMeasure) {return _fail(.Invalid_Argument, "wotan_ml_finance_deep_hedger_load: config_risk_measure is not a valid ml_finance_riskmeasure")}
+	res_result0, res_result1 := w_ml_finance.deep_hedger_load(path = string(path), config = w_ml_finance.DeepHedgerConfig{state_size = int(config_state_size), hidden_size = int(config_hidden_size), num_layers = int(config_num_layers), risk_measure = w_ml_finance.RiskMeasure(config_risk_measure), cvar_alpha = config_cvar_alpha, transaction_cost = config_transaction_cost, num_assets = int(config_num_assets)})
+	if res_result0 == nil {return _fail(.Failed, "wotan_ml_finance_deep_hedger_load: no result")}
+	out_result0^ = (^Ml_Finance_DeepHedger)(res_result0)
+	out_result1^ = 1 if res_result1 else 0
 	return .Ok
 }
 
@@ -4001,8 +4310,81 @@ wotan_ml_finance_build_multi_asset_obs :: proc "c" (
 	if t_env == nil {return _fail(.Invalid_Argument, "wotan_ml_finance_build_multi_asset_obs: t_env is NULL")}
 	a_curr_prices, a_curr_prices_ok := _slice(curr_prices, curr_prices_len)
 	if !a_curr_prices_ok {return _fail(.Invalid_Argument, "wotan_ml_finance_build_multi_asset_obs: curr_prices is NULL or its length is negative")}
+	if _obs_bad(t_env, step_idx, a_curr_prices) {return _fail(.Invalid_Argument, "wotan_ml_finance_build_multi_asset_obs: needs one current price per asset and step_idx - window + 1 before the last day")}
 	res_result := w_ml_finance.build_multi_asset_obs(t_env = &t_env.value, step_idx = int(step_idx), curr_prices = a_curr_prices, total_value = total_value)
 	out_result^ = new_clone(Array_F64{res_result})
+	return .Ok
+}
+
+// Wraps ml_finance.new_multi_asset_env. Defaults in Odin: transaction_fee = 0.001, risk_aversion = 2, drawdown_coef = 0.1.
+@(export, link_name = "wotan_ml_finance_new_multi_asset_env")
+wotan_ml_finance_new_multi_asset_env :: proc "c" (
+	prices: [^]f64,
+	prices_len: i64,
+	volumes: [^]f64,
+	volumes_len: i64,
+	indicators: [^]f64,
+	indicators_len: i64,
+	n_assets: i64,
+	n_indicators: i64,
+	window: i64,
+	action_defs: [^]Ml_Finance_ActionDef,
+	action_defs_len: i64,
+	transaction_fee: f64,
+	risk_aversion: f64,
+	drawdown_coef: f64,
+	out_result: ^^Ml_Finance_MultiAssetEnv,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_ml_finance_new_multi_asset_env: out_result is NULL")}
+	out_result^ = nil
+	a_prices, a_prices_ok := _slice(prices, prices_len)
+	if !a_prices_ok {return _fail(.Invalid_Argument, "wotan_ml_finance_new_multi_asset_env: prices is NULL or its length is negative")}
+	a_volumes, a_volumes_ok := _slice(volumes, volumes_len)
+	if !a_volumes_ok {return _fail(.Invalid_Argument, "wotan_ml_finance_new_multi_asset_env: volumes is NULL or its length is negative")}
+	a_indicators, a_indicators_ok := _slice(indicators, indicators_len)
+	if !a_indicators_ok {return _fail(.Invalid_Argument, "wotan_ml_finance_new_multi_asset_env: indicators is NULL or its length is negative")}
+	a_action_defs_c, a_action_defs_ok := _slice(action_defs, action_defs_len)
+	if !a_action_defs_ok {return _fail(.Invalid_Argument, "wotan_ml_finance_new_multi_asset_env: action_defs is NULL or its length is negative")}
+	a_action_defs := make([]w_ml_finance.ActionDef, len(a_action_defs_c), context.temp_allocator)
+	for &e, i in a_action_defs_c {
+		emsg: string
+		a_action_defs[i], emsg = _ml_finance_actiondef_in(&e)
+		if emsg != "" {return _fail_in(.Invalid_Argument, "wotan_ml_finance_new_multi_asset_env", _nested_msg("action_defs[i]", emsg))}
+	}
+	if _env_bad(a_prices, a_volumes, n_assets, n_indicators, window, a_action_defs) {return _fail(.Invalid_Argument, "wotan_ml_finance_new_multi_asset_env: needs n_assets >= 1, window >= 1, n_indicators >= 0, prices of more than window days for every asset, one volume per price and n_assets weights per action")}
+	res_result := w_ml_finance.new_multi_asset_env(prices = a_prices, volumes = a_volumes, indicators = a_indicators, n_assets = int(n_assets), n_indicators = int(n_indicators), window = int(window), action_defs = a_action_defs, transaction_fee = transaction_fee, risk_aversion = risk_aversion, drawdown_coef = drawdown_coef)
+	if res_result == nil {return _fail(.Failed, "wotan_ml_finance_new_multi_asset_env: no result")}
+	out_result^ = (^Ml_Finance_MultiAssetEnv)(res_result)
+	return .Ok
+}
+
+// Wraps ml_finance.nbeats_new.
+@(export, link_name = "wotan_ml_finance_nbeats_new")
+wotan_ml_finance_nbeats_new :: proc "c" (
+	config_input_size: i64,
+	config_horizon: i64,
+	config_interpretable: i32,
+	config_blocks: i64,
+	config_layers: i64,
+	config_layer_size: i64,
+	config_seasonality_layer_size: i64,
+	config_degree: i64,
+	config_harmonics: i64,
+	config_relative: i32,
+	out_result: ^^Ml_Finance_NBeats,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_ml_finance_nbeats_new: out_result is NULL")}
+	out_result^ = nil
+	if config_input_size <= 0 || config_horizon <= 0 || config_blocks <= 0 || config_layers <= 0 || config_layer_size <= 0 || (config_interpretable != 0 && (config_seasonality_layer_size <= 0 || config_harmonics <= 0 || config_degree < 0)) {return _fail(.Invalid_Argument, "wotan_ml_finance_nbeats_new: the sizes must be positive (interpretable: also seasonality_layer_size and harmonics, degree >= 0)")}
+	res_result := w_ml_finance.nbeats_new(config = w_ml_finance.NBeatsConfig{input_size = int(config_input_size), horizon = int(config_horizon), interpretable = config_interpretable != 0, blocks = int(config_blocks), layers = int(config_layers), layer_size = int(config_layer_size), seasonality_layer_size = int(config_seasonality_layer_size), degree = int(config_degree), harmonics = int(config_harmonics), relative = config_relative != 0})
+	if res_result == nil {return _fail(.Failed, "wotan_ml_finance_nbeats_new: no result")}
+	out_result^ = (^Ml_Finance_NBeats)(res_result)
 	return .Ok
 }
 
@@ -4032,6 +4414,29 @@ wotan_ml_finance_forecast_windows :: proc "c" (
 	res_X, res_Y := w_ml_finance.forecast_windows(series = a_series, input_size = int(input_size), horizon = int(horizon))
 	out_X^ = new_clone(Matrix_F64{res_X})
 	out_Y^ = new_clone(Matrix_F64{res_Y})
+	return .Ok
+}
+
+// Wraps ml_finance.neural_sdf_new.
+@(export, link_name = "wotan_ml_finance_neural_sdf_new")
+wotan_ml_finance_neural_sdf_new :: proc "c" (
+	config_input_size: i64,
+	config_hidden_size: i64,
+	config_num_layers: i64,
+	config_num_assets: i64,
+	config_epsilon: f64,
+	config_variance_penalty: f64,
+	out_result: ^^Ml_Finance_NeuralSDF,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_ml_finance_neural_sdf_new: out_result is NULL")}
+	out_result^ = nil
+	if config_input_size <= 0 || config_hidden_size <= 0 || config_num_assets <= 0 || config_num_layers < 0 || !(config_epsilon >= 0) || !(config_variance_penalty >= 0) {return _fail(.Invalid_Argument, "wotan_ml_finance_neural_sdf_new: the sizes must be positive, epsilon and variance_penalty >= 0")}
+	res_result := w_ml_finance.neural_sdf_new(config = w_ml_finance.NeuralSDFConfig{input_size = int(config_input_size), hidden_size = int(config_hidden_size), num_layers = int(config_num_layers), num_assets = int(config_num_assets), epsilon = config_epsilon, variance_penalty = config_variance_penalty})
+	if res_result == nil {return _fail(.Failed, "wotan_ml_finance_neural_sdf_new: no result")}
+	out_result^ = (^Ml_Finance_NeuralSDF)(res_result)
 	return .Ok
 }
 
@@ -4112,6 +4517,34 @@ wotan_ml_finance_neural_sdf_save :: proc "c" (
 	if model == nil {return _fail(.Invalid_Argument, "wotan_ml_finance_neural_sdf_save: model is NULL")}
 	res_result := w_ml_finance.neural_sdf_save(model = &model.value, path = string(path))
 	out_result^ = 1 if res_result else 0
+	return .Ok
+}
+
+// The checkpoint holds the network only: pass the configuration it was trained with
+//
+// Wraps ml_finance.neural_sdf_load.
+@(export, link_name = "wotan_ml_finance_neural_sdf_load")
+wotan_ml_finance_neural_sdf_load :: proc "c" (
+	path: cstring,
+	config_input_size: i64,
+	config_hidden_size: i64,
+	config_num_layers: i64,
+	config_num_assets: i64,
+	config_epsilon: f64,
+	config_variance_penalty: f64,
+	out_result0: ^^Ml_Finance_NeuralSDF,
+	out_result1: ^i32,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result0 == nil {return _fail(.Invalid_Argument, "wotan_ml_finance_neural_sdf_load: out_result0 is NULL")}
+	out_result0^ = nil
+	if out_result1 == nil {return _fail(.Invalid_Argument, "wotan_ml_finance_neural_sdf_load: out_result1 is NULL")}
+	res_result0, res_result1 := w_ml_finance.neural_sdf_load(path = string(path), config = w_ml_finance.NeuralSDFConfig{input_size = int(config_input_size), hidden_size = int(config_hidden_size), num_layers = int(config_num_layers), num_assets = int(config_num_assets), epsilon = config_epsilon, variance_penalty = config_variance_penalty})
+	if res_result0 == nil {return _fail(.Failed, "wotan_ml_finance_neural_sdf_load: no result")}
+	out_result0^ = (^Ml_Finance_NeuralSDF)(res_result0)
+	out_result1^ = 1 if res_result1 else 0
 	return .Ok
 }
 
@@ -4336,6 +4769,51 @@ wotan_ml_finance_orchestrator_mark_to_market :: proc "c" (
 	return .Ok
 }
 
+// Wraps ml_finance.patchtst_new.
+@(export, link_name = "wotan_ml_finance_patchtst_new")
+wotan_ml_finance_patchtst_new :: proc "c" (
+	config_input_size: i64,
+	config_horizon: i64,
+	config_patch_len: i64,
+	config_stride: i64,
+	config_d_model: i64,
+	config_n_heads: i64,
+	config_d_ff: i64,
+	config_n_layers: i64,
+	config_channels: i64,
+	config_revin: i32,
+	out_result: ^^Ml_Finance_PatchTST,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_ml_finance_patchtst_new: out_result is NULL")}
+	out_result^ = nil
+	if !(config_input_size >= config_patch_len && config_patch_len > 0 && config_stride > 0 && config_horizon > 0) || config_n_heads <= 0 || config_d_model <= 0 || config_d_model % config_n_heads != 0 || config_d_ff <= 0 || config_n_layers <= 0 || config_channels <= 0 {return _fail(.Invalid_Argument, "wotan_ml_finance_patchtst_new: needs input_size >= patch_len > 0, stride, horizon, d_ff, n_layers and channels > 0, d_model a positive multiple of n_heads")}
+	res_result := w_ml_finance.patchtst_new(config = w_ml_finance.PatchTSTConfig{input_size = int(config_input_size), horizon = int(config_horizon), patch_len = int(config_patch_len), stride = int(config_stride), d_model = int(config_d_model), n_heads = int(config_n_heads), d_ff = int(config_d_ff), n_layers = int(config_n_layers), channels = int(config_channels), revin = config_revin != 0})
+	if res_result == nil {return _fail(.Failed, "wotan_ml_finance_patchtst_new: no result")}
+	out_result^ = (^Ml_Finance_PatchTST)(res_result)
+	return .Ok
+}
+
+// Wraps ml_finance.new_rollout_buffer.
+@(export, link_name = "wotan_ml_finance_new_rollout_buffer")
+wotan_ml_finance_new_rollout_buffer :: proc "c" (
+	capacity: i64,
+	out_result: ^^Ml_Finance_RolloutBuffer,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_ml_finance_new_rollout_buffer: out_result is NULL")}
+	out_result^ = nil
+	if capacity < 0 {return _fail(.Invalid_Argument, "wotan_ml_finance_new_rollout_buffer: capacity must not be negative")}
+	res_result := w_ml_finance.new_rollout_buffer(capacity = int(capacity), alloc = context.allocator)
+	if res_result == nil {return _fail(.Failed, "wotan_ml_finance_new_rollout_buffer: no result")}
+	out_result^ = (^Ml_Finance_RolloutBuffer)(res_result)
+	return .Ok
+}
+
 // Wraps ml_finance.rollout_buffer_clear.
 @(export, link_name = "wotan_ml_finance_rollout_buffer_clear")
 wotan_ml_finance_rollout_buffer_clear :: proc "c" (
@@ -4346,6 +4824,32 @@ wotan_ml_finance_rollout_buffer_clear :: proc "c" (
 	_clear_error()
 	if buf == nil {return _fail(.Invalid_Argument, "wotan_ml_finance_rollout_buffer_clear: buf is NULL")}
 	w_ml_finance.rollout_buffer_clear(buf = &buf.value)
+	return .Ok
+}
+
+// Wraps ml_finance.new_ppo_agent. Defaults in Odin: hidden_dim = 64, gamma = 0.99, gae_lambda = 0.95, clip_epsilon = 0.2, value_coef = 0.5, entropy_coef = 0.01, lr = 3e-4.
+@(export, link_name = "wotan_ml_finance_new_ppo_agent")
+wotan_ml_finance_new_ppo_agent :: proc "c" (
+	obs_dim: i64,
+	action_space: i64,
+	hidden_dim: i64,
+	gamma: f64,
+	gae_lambda: f64,
+	clip_epsilon: f64,
+	value_coef: f64,
+	entropy_coef: f64,
+	lr: f64,
+	out_result: ^^Ml_Finance_PPOAgent,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_ml_finance_new_ppo_agent: out_result is NULL")}
+	out_result^ = nil
+	if obs_dim <= 0 || action_space <= 0 || hidden_dim <= 0 {return _fail(.Invalid_Argument, "wotan_ml_finance_new_ppo_agent: obs_dim, action_space and hidden_dim must be positive")}
+	res_result := w_ml_finance.new_ppo_agent(obs_dim = int(obs_dim), action_space = int(action_space), hidden_dim = int(hidden_dim), gamma = gamma, gae_lambda = gae_lambda, clip_epsilon = clip_epsilon, value_coef = value_coef, entropy_coef = entropy_coef, lr = lr)
+	if res_result == nil {return _fail(.Failed, "wotan_ml_finance_new_ppo_agent: no result")}
+	out_result^ = (^Ml_Finance_PPOAgent)(res_result)
 	return .Ok
 }
 
@@ -4712,6 +5216,28 @@ wotan_ml_finance_sentiment_analyzer_load :: proc "c" (
 	return .Ok
 }
 
+// Wraps ml_finance.new_timegan. Defaults in Odin: latent_dim = 32, hidden_dim = 64, lr = 1e-3.
+@(export, link_name = "wotan_ml_finance_new_timegan")
+wotan_ml_finance_new_timegan :: proc "c" (
+	seq_len: i64,
+	feature_dim: i64,
+	latent_dim: i64,
+	hidden_dim: i64,
+	lr: f64,
+	out_result: ^^Ml_Finance_TimeGAN,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_ml_finance_new_timegan: out_result is NULL")}
+	out_result^ = nil
+	if seq_len < 2 || feature_dim <= 0 || latent_dim <= 0 || hidden_dim <= 0 {return _fail(.Invalid_Argument, "wotan_ml_finance_new_timegan: needs seq_len >= 2 and positive sizes")}
+	res_result := w_ml_finance.new_timegan(seq_len = int(seq_len), feature_dim = int(feature_dim), latent_dim = int(latent_dim), hidden_dim = int(hidden_dim), lr = lr)
+	if res_result == nil {return _fail(.Failed, "wotan_ml_finance_new_timegan: no result")}
+	out_result^ = (^Ml_Finance_TimeGAN)(res_result)
+	return .Ok
+}
+
 // Overlapping windows of seq_len days of [log return, log volume change, indicators...]
 // (returns clipped to ±0.1, volume changes to ±2, indicators standardised over the
 // sample and clipped to ±3). The first day has no return, so the windows start on day
@@ -4772,6 +5298,7 @@ wotan_ml_finance_train_embedder_recovery :: proc "c" (
 	if tg == nil {return _fail(.Invalid_Argument, "wotan_ml_finance_train_embedder_recovery: tg is NULL")}
 	a_real_data, a_real_data_ok := _slice(real_data, real_data_len)
 	if !a_real_data_ok {return _fail(.Invalid_Argument, "wotan_ml_finance_train_embedder_recovery: real_data is NULL or its length is negative")}
+	if batch_size < 1 || _timegan_too_large(tg, batch_size) {return _fail(.Invalid_Argument, "wotan_ml_finance_train_embedder_recovery: needs batch_size >= 1 (batch_size * seq_len * the widest layer at most 2^28)")}
 	res_result := w_ml_finance.train_embedder_recovery(tg = &tg.value, real_data = a_real_data, batch_size = int(batch_size))
 	out_result^ = res_result
 	return .Ok
@@ -4795,6 +5322,7 @@ wotan_ml_finance_train_supervisor :: proc "c" (
 	if tg == nil {return _fail(.Invalid_Argument, "wotan_ml_finance_train_supervisor: tg is NULL")}
 	a_real_data, a_real_data_ok := _slice(real_data, real_data_len)
 	if !a_real_data_ok {return _fail(.Invalid_Argument, "wotan_ml_finance_train_supervisor: real_data is NULL or its length is negative")}
+	if batch_size < 1 || _timegan_too_large(tg, batch_size) {return _fail(.Invalid_Argument, "wotan_ml_finance_train_supervisor: needs batch_size >= 1 (batch_size * seq_len * the widest layer at most 2^28)")}
 	res_result := w_ml_finance.train_supervisor(tg = &tg.value, real_data = a_real_data, batch_size = int(batch_size))
 	out_result^ = res_result
 	return .Ok
@@ -4818,6 +5346,7 @@ wotan_ml_finance_train_generator :: proc "c" (
 	if tg == nil {return _fail(.Invalid_Argument, "wotan_ml_finance_train_generator: tg is NULL")}
 	a_real_data, a_real_data_ok := _slice(real_data, real_data_len)
 	if !a_real_data_ok {return _fail(.Invalid_Argument, "wotan_ml_finance_train_generator: real_data is NULL or its length is negative")}
+	if batch_size < 1 || _timegan_too_large(tg, batch_size) {return _fail(.Invalid_Argument, "wotan_ml_finance_train_generator: needs batch_size >= 1 (batch_size * seq_len * the widest layer at most 2^28)")}
 	res_result := w_ml_finance.train_generator(tg = &tg.value, real_data = a_real_data, batch_size = int(batch_size))
 	out_result^ = res_result
 	return .Ok
@@ -4841,6 +5370,7 @@ wotan_ml_finance_train_embedder_joint :: proc "c" (
 	if tg == nil {return _fail(.Invalid_Argument, "wotan_ml_finance_train_embedder_joint: tg is NULL")}
 	a_real_data, a_real_data_ok := _slice(real_data, real_data_len)
 	if !a_real_data_ok {return _fail(.Invalid_Argument, "wotan_ml_finance_train_embedder_joint: real_data is NULL or its length is negative")}
+	if batch_size < 1 || _timegan_too_large(tg, batch_size) {return _fail(.Invalid_Argument, "wotan_ml_finance_train_embedder_joint: needs batch_size >= 1 (batch_size * seq_len * the widest layer at most 2^28)")}
 	res_result := w_ml_finance.train_embedder_joint(tg = &tg.value, real_data = a_real_data, batch_size = int(batch_size))
 	out_result^ = res_result
 	return .Ok
@@ -4865,6 +5395,7 @@ wotan_ml_finance_train_discriminator :: proc "c" (
 	if tg == nil {return _fail(.Invalid_Argument, "wotan_ml_finance_train_discriminator: tg is NULL")}
 	a_real_data, a_real_data_ok := _slice(real_data, real_data_len)
 	if !a_real_data_ok {return _fail(.Invalid_Argument, "wotan_ml_finance_train_discriminator: real_data is NULL or its length is negative")}
+	if batch_size < 1 || _timegan_too_large(tg, batch_size) {return _fail(.Invalid_Argument, "wotan_ml_finance_train_discriminator: needs batch_size >= 1 (batch_size * seq_len * the widest layer at most 2^28)")}
 	res_result := w_ml_finance.train_discriminator(tg = &tg.value, real_data = a_real_data, batch_size = int(batch_size))
 	out_result^ = res_result
 	return .Ok
@@ -4892,6 +5423,7 @@ wotan_ml_finance_timegan_train_joint_step :: proc "c" (
 	if tg == nil {return _fail(.Invalid_Argument, "wotan_ml_finance_timegan_train_joint_step: tg is NULL")}
 	a_real_data, a_real_data_ok := _slice(real_data, real_data_len)
 	if !a_real_data_ok {return _fail(.Invalid_Argument, "wotan_ml_finance_timegan_train_joint_step: real_data is NULL or its length is negative")}
+	if batch_size < 1 || _timegan_too_large(tg, batch_size) {return _fail(.Invalid_Argument, "wotan_ml_finance_timegan_train_joint_step: needs batch_size >= 1 (batch_size * seq_len * the widest layer at most 2^28)")}
 	res_g_loss, res_e_loss, res_d_loss := w_ml_finance.timegan_train_joint_step(tg = &tg.value, real_data = a_real_data, batch_size = int(batch_size))
 	out_g_loss^ = res_g_loss
 	out_e_loss^ = res_e_loss
@@ -4914,6 +5446,7 @@ wotan_ml_finance_generate_synthetic_data :: proc "c" (
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_ml_finance_generate_synthetic_data: out_result is NULL")}
 	out_result^ = nil
 	if tg == nil {return _fail(.Invalid_Argument, "wotan_ml_finance_generate_synthetic_data: tg is NULL")}
+	if n_sequences < 0 || _timegan_too_large(tg, n_sequences) {return _fail(.Invalid_Argument, "wotan_ml_finance_generate_synthetic_data: needs n_sequences >= 0 (n_sequences * seq_len * the widest layer at most 2^28)")}
 	res_result := w_ml_finance.generate_synthetic_data(tg = &tg.value, n_sequences = int(n_sequences), alloc = context.allocator)
 	out_result^ = new_clone(Array_F64{res_result})
 	return .Ok
@@ -4933,6 +5466,33 @@ wotan_ml_finance_timegan_init_weights :: proc "c" (
 	_clear_error()
 	if tg == nil {return _fail(.Invalid_Argument, "wotan_ml_finance_timegan_init_weights: tg is NULL")}
 	w_ml_finance.timegan_init_weights(tg = &tg.value)
+	return .Ok
+}
+
+// Wraps ml_finance.token_forecaster_new.
+@(export, link_name = "wotan_ml_finance_token_forecaster_new")
+wotan_ml_finance_token_forecaster_new :: proc "c" (
+	config_context_length: i64,
+	config_prediction_length: i64,
+	config_n_tokens: i64,
+	config_low: f64,
+	config_high: f64,
+	config_d_model: i64,
+	config_num_heads: i64,
+	config_d_ff: i64,
+	config_num_layers: i64,
+	config_dropout: f64,
+	out_result: ^^Ml_Finance_TokenForecaster,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_ml_finance_token_forecaster_new: out_result is NULL")}
+	out_result^ = nil
+	if _token_forecaster_config_bad(config_context_length, config_prediction_length, config_n_tokens, config_low, config_high, config_d_model, config_num_heads, config_d_ff, config_num_layers, config_dropout) {return _fail(.Invalid_Argument, "wotan_ml_finance_token_forecaster_new: needs positive window lengths and model sizes, d_model a multiple of num_heads, dropout in [0, 1), n_tokens 0 or at least 5, and low < high (or both 0)")}
+	res_result := w_ml_finance.token_forecaster_new(config = w_ml_finance.TokenForecasterConfig{context_length = int(config_context_length), prediction_length = int(config_prediction_length), n_tokens = int(config_n_tokens), low = config_low, high = config_high, d_model = int(config_d_model), num_heads = int(config_num_heads), d_ff = int(config_d_ff), num_layers = int(config_num_layers), dropout = config_dropout})
+	if res_result == nil {return _fail(.Failed, "wotan_ml_finance_token_forecaster_new: no result")}
+	out_result^ = (^Ml_Finance_TokenForecaster)(res_result)
 	return .Ok
 }
 
@@ -4960,6 +5520,7 @@ wotan_ml_finance_token_forecaster_sample :: proc "c" (
 	if model == nil {return _fail(.Invalid_Argument, "wotan_ml_finance_token_forecaster_sample: model is NULL")}
 	a_context_values, a_context_values_ok := _slice(context_values, context_values_len)
 	if !a_context_values_ok {return _fail(.Invalid_Argument, "wotan_ml_finance_token_forecaster_sample: context_values is NULL or its length is negative")}
+	if _token_sample_bad(a_context_values, n_samples, model) {return _fail(.Invalid_Argument, "wotan_ml_finance_token_forecaster_sample: needs a non-empty context without NaN and n_samples >= 1 (n_samples * the model's positions * d_model at most 2^28)")}
 	res_result := w_ml_finance.token_forecaster_sample(model = &model.value, context_values = a_context_values, n_samples = int(n_samples), temperature = temperature, top_k = int(top_k))
 	out_result^ = new_clone(Array_F64{res_result})
 	return .Ok

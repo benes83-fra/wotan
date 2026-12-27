@@ -1,9 +1,11 @@
 package capi
 
-// Hand-written wrappers of nn: Sequential models built layer by layer, GPT
-// models with cached generation and sampling, BERT models, the GPT-2 and
-// WordPiece tokenizers, VAEs, GANs and MLPs, the Adam and SGD optimizers,
-// parameter files and the probabilistic losses. A
+// Hand-written wrappers of nn: Sequential models built layer by layer (and
+// their layers used on their own), positional encodings, cross-attention and
+// Transformer decoder blocks, GPT models with cached generation and
+// sampling, BERT models, the GPT-2, WordPiece and time-series tokenizers,
+// VAEs, GANs and MLPs, the training of ml_finance's token forecaster, the
+// Adam and SGD optimizers, parameter files and the probabilistic losses. A
 // forward pass checks the input of every layer before running it, so a shape
 // that does not fit fails with WOTAN_INVALID_ARGUMENT instead of stopping the
 // process.
@@ -11,9 +13,11 @@ package capi
 import "base:runtime"
 import "core:encoding/json"
 import "core:fmt"
+import "core:math"
 import "core:os"
 import nn "../wotan/nn"
 import tk "../wotan/nn/tokenizers"
+import mlf "../wotan/ml_finance"
 import la "../wotan/linalg"
 import wt "../wotan/tensor"
 
@@ -377,6 +381,21 @@ _seq_bad :: proc(x: ^wt.Tensor, d: int, residual := false) -> bool {
 	return x.shape[2] != d || x.shape[3] != 1 || !(x.data.cols == d || x.data.rows == 1)
 }
 
+// the library's forward of layer i alone (a one-layer view of the model)
+@(private = "file")
+_one_layer_forward :: proc(s: ^nn.Sequential, i: int, x: ^wt.Tensor) -> ^wt.Tensor {
+	one := nn.Sequential {
+		training  = s.training,
+		allocator = s.allocator,
+	}
+	(^runtime.Raw_Dynamic_Array)(&one.layers)^ = {
+		data = &s.layers[i],
+		len  = 1,
+		cap  = 1,
+	}
+	return nn.sequential_forward(&one, x)
+}
+
 // a message when x does not fit the layer
 @(private = "file")
 _layer_bad :: proc(layer: ^nn.Layer, x: ^wt.Tensor) -> string {
@@ -426,9 +445,13 @@ _layer_bad :: proc(layer: ^nn.Layer, x: ^wt.Tensor) -> string {
 		a := l.adjacency
 		if xs[2] * xs[3] != l.linear.in_features || x.data.rows != 1 {return fmt.tprintf("a GAT layer takes [batch, nodes, %d] stored as one row", l.linear.in_features)}
 		if a.data.rows != xs[1] {return "the adjacency of a GAT layer must be [nodes, nodes] for the nodes of its input"}
+		// one row of in_features values reads as a [1, in] matrix, not [1, 1, in]
+		if xs[0] * xs[1] == 1 {return "a GAT layer needs more than one node in a batch of one (the library reads a single node as a plain matrix)"}
 	case nn.MambaLayer:
 		if _seq_bad(x, l.d_model, !l.plain) {return fmt.tprintf("a Mamba layer takes [batch, seq, %d] stored as one row", l.d_model)}
 		if !_fits(i64(xs[0]), i64(xs[1]), i64(l.d_model), i64(l.d_state)) {return "the states of a Mamba layer exceed 2^28 values"}
+		// the library crashes (depending on the weights) on a single position
+		if xs[0] * xs[1] == 1 {return "a Mamba layer needs batch * seq >= 2 (the library fails on a single position)"}
 	case nn.MoELayer:
 		if xs[2] * xs[3] != l.d_model {return fmt.tprintf("a mixture-of-experts layer takes [batch, seq, %d]", l.d_model)}
 	case nn.Conv1dLayer:
@@ -482,17 +505,7 @@ wotan_nn_sequential_forward :: proc "c" (h: ^Nn_Sequential, x: ^Tensor, out: ^^T
 			}
 			return _fail_in(.Invalid_Argument, fn, fmt.tprintf("layer %d: %s", i, msg))
 		}
-		// the library's forward on this layer alone (a one-layer view of the model)
-		one := nn.Sequential {
-			training  = s.training,
-			allocator = s.allocator,
-		}
-		(^runtime.Raw_Dynamic_Array)(&one.layers)^ = {
-			data = &s.layers[i],
-			len  = 1,
-			cap  = 1,
-		}
-		cur = nn.sequential_forward(&one, cur)
+		cur = _one_layer_forward(s, i, cur)
 	}
 	nn.forward_record_end(rec, cur)
 	if cur == input {
@@ -2265,5 +2278,707 @@ wotan_nn_mlp_parameters :: proc "c" (h: ^Nn_MLP, out: ^^Tensor_List) -> Status {
 	ls := make([]^nn.LinearLayer, len(h.value.layers), context.temp_allocator)
 	for &l, i in h.value.layers {ls[i] = &l}
 	out^ = _linear_list(..ls)
+	return .Ok
+}
+
+// ---------------------------------------------------------------------------
+// Time-series tokenizer (Chronos) and the token forecaster's training
+// ---------------------------------------------------------------------------
+
+// Chronos' tokenizer for time series: a series is divided by its scale (the
+// mean |value| of its context) and each scaled value becomes the token of
+// its bin among n_tokens - n_special - 1 bins whose centers are spaced evenly
+// on [low, high]; missing values (NaN) become pad_id. A language model over
+// these tokens (wotan_nn_gpt) forecasts by sampling the next tokens. Free it
+// with wotan_nn_ts_tokenizer_free.
+Nn_TS_Tokenizer :: struct {
+	value: tk.TimeSeriesTokenizer,
+}
+
+// A new tokenizer. Chronos' values: n_tokens 4096, low -15, high 15,
+// context_length 512, n_special 2, pad_id 0, eos_id 1, use_eos 0 for a
+// decoder-only model (chronos-t5, an encoder-decoder, appends EOS). Needs at
+// least 2 bins (n_tokens >= n_special + 3), low < high, context_length >= 1
+// and the special ids in 0 ..< n_special.
+@(export, link_name = "wotan_nn_ts_tokenizer_new")
+wotan_nn_ts_tokenizer_new :: proc "c" (n_tokens: i64, low, high: f64, context_length: i64, use_eos: i32, n_special, pad_id, eos_id: i64, out: ^^Nn_TS_Tokenizer) -> Status {
+	context = _context()
+	_clear_error()
+	fn :: "wotan_nn_ts_tokenizer_new"
+	if out == nil {return _fail_in(.Invalid_Argument, fn, "out is NULL")}
+	out^ = nil
+	if n_special < 0 || n_tokens - n_special - 1 < 2 || n_tokens > 1 << 24 {return _fail_in(.Invalid_Argument, fn, "needs n_special >= 0 and n_special + 3 <= n_tokens <= 2^24")}
+	if !(high > low) || math.is_inf(low) || math.is_inf(high) {return _fail_in(.Invalid_Argument, fn, "needs finite low < high")}
+	if context_length < 1 || context_length > TENSOR_MAX_NUMEL {return _fail_in(.Invalid_Argument, fn, "context_length must be in 1 ..= 2^28")}
+	if pad_id < 0 || pad_id >= max(n_special, 1) || eos_id < 0 || eos_id >= max(n_special, 1) {return _fail_in(.Invalid_Argument, fn, "pad_id and eos_id must be in 0 ..< n_special")}
+	tok := tk.ts_tokenizer_new(int(n_tokens), low, high, int(context_length), use_eos != 0, int(n_special), int(pad_id), int(eos_id))
+	out^ = new_clone(Nn_TS_Tokenizer{tok})
+	return .Ok
+}
+
+// Frees the tokenizer (NULL is ignored)
+@(export, link_name = "wotan_nn_ts_tokenizer_free")
+wotan_nn_ts_tokenizer_free :: proc "c" (tok: ^Nn_TS_Tokenizer) {
+	if tok == nil {return}
+	context = _context()
+	tk.ts_tokenizer_free(&tok.value)
+	free(tok)
+}
+
+// The tokenizer's settings; any out pointer may be NULL
+@(export, link_name = "wotan_nn_ts_tokenizer_info")
+wotan_nn_ts_tokenizer_info :: proc "c" (tok: ^Nn_TS_Tokenizer, out_n_tokens, out_n_special, out_pad_id, out_eos_id, out_context_length: ^i64, out_low, out_high: ^f64) -> Status {
+	context = _context()
+	_clear_error()
+	if tok == nil {return _fail_in(.Invalid_Argument, "wotan_nn_ts_tokenizer_info", "tok is NULL")}
+	v := &tok.value
+	vals := [5]int{v.n_tokens, v.n_special, v.pad_id, v.eos_id, v.context_length}
+	outs := [5]^i64{out_n_tokens, out_n_special, out_pad_id, out_eos_id, out_context_length}
+	for o, i in outs {if o != nil {o^ = i64(vals[i])}}
+	if out_low != nil {out_low^ = v.low}
+	if out_high != nil {out_high^ = v.high}
+	return .Ok
+}
+
+// The scale of a context: the mean |value| of its non-missing values, 1 when
+// that is not positive
+@(export, link_name = "wotan_nn_ts_scale")
+wotan_nn_ts_scale :: proc "c" (values: [^]f64, values_len: i64, out: ^f64) -> Status {
+	context = _context()
+	_clear_error()
+	fn :: "wotan_nn_ts_scale"
+	if out == nil {return _fail_in(.Invalid_Argument, fn, "out is NULL")}
+	v, ok := _slice(values, values_len)
+	if !ok {return _fail_in(.Invalid_Argument, fn, "values is NULL or its length is negative")}
+	out^ = tk.ts_scale(v)
+	return .Ok
+}
+
+@(private = "file")
+_ids_out :: proc(ids, mask: []int, out_ids, out_mask: ^^Array_I64) {
+	a := make([]i64, len(ids))
+	b := make([]i64, len(mask))
+	for v, i in ids {a[i] = i64(v)}
+	for v, i in mask {b[i] = i64(v)}
+	out_ids^ = new_clone(Array_I64{a})
+	out_mask^ = new_clone(Array_I64{b})
+}
+
+// Tokens of values at the given scale and the attention mask (0 at missing
+// values), with eos_id appended when the tokenizer uses EOS. Free both
+// arrays with wotan_array_i64_free.
+@(export, link_name = "wotan_nn_ts_encode")
+wotan_nn_ts_encode :: proc "c" (tok: ^Nn_TS_Tokenizer, values: [^]f64, values_len: i64, scale: f64, out_ids, out_mask: ^^Array_I64) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	fn :: "wotan_nn_ts_encode"
+	if out_ids == nil || out_mask == nil {return _fail_in(.Invalid_Argument, fn, "out_ids or out_mask is NULL")}
+	out_ids^, out_mask^ = nil, nil
+	if tok == nil {return _fail_in(.Invalid_Argument, fn, "tok is NULL")}
+	v, ok := _slice(values, values_len)
+	if !ok {return _fail_in(.Invalid_Argument, fn, "values is NULL or its length is negative")}
+	ids, mask := tk.ts_encode(&tok.value, v, scale, context.temp_allocator)
+	_ids_out(ids, mask, out_ids, out_mask)
+	return .Ok
+}
+
+// A context: its last context_length values, their scale (out_scale) and
+// their tokens and mask as wotan_nn_ts_encode gives them
+@(export, link_name = "wotan_nn_ts_encode_context")
+wotan_nn_ts_encode_context :: proc "c" (tok: ^Nn_TS_Tokenizer, values: [^]f64, values_len: i64, out_ids, out_mask: ^^Array_I64, out_scale: ^f64) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	fn :: "wotan_nn_ts_encode_context"
+	if out_ids == nil || out_mask == nil || out_scale == nil {return _fail_in(.Invalid_Argument, fn, "an out pointer is NULL")}
+	out_ids^, out_mask^ = nil, nil
+	if tok == nil {return _fail_in(.Invalid_Argument, fn, "tok is NULL")}
+	v, ok := _slice(values, values_len)
+	if !ok {return _fail_in(.Invalid_Argument, fn, "values is NULL or its length is negative")}
+	ids, mask, scale := tk.ts_encode_context(&tok.value, v, context.temp_allocator)
+	_ids_out(ids, mask, out_ids, out_mask)
+	out_scale^ = scale
+	return .Ok
+}
+
+// Values of tokens at the given scale: their bin centers times the scale
+// (special tokens and ids out of range: the nearest bin, as Chronos). Free
+// the array with wotan_array_f64_free.
+@(export, link_name = "wotan_nn_ts_decode")
+wotan_nn_ts_decode :: proc "c" (tok: ^Nn_TS_Tokenizer, ids: [^]i64, ids_len: i64, scale: f64, out: ^^Array_F64) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	fn :: "wotan_nn_ts_decode"
+	if out == nil {return _fail_in(.Invalid_Argument, fn, "out is NULL")}
+	out^ = nil
+	if tok == nil {return _fail_in(.Invalid_Argument, fn, "tok is NULL")}
+	v, ok := _slice(ids, ids_len)
+	if !ok {return _fail_in(.Invalid_Argument, fn, "ids is NULL or its length is negative")}
+	out^ = new_clone(Array_F64{tk.ts_decode(&tok.value, transmute([]int)v, scale)})
+	return .Ok
+}
+
+// Contexts of different lengths (series[i] of lens[i] values) as one batch:
+// tokens and attention mask [n, L] (L: the longest context after cutting to
+// context_length; shorter ones are left-padded with pad_id) for
+// wotan_nn_gpt_forward, and each series' scale (out_scales, n values). Free
+// the tensors with wotan_tensor_free and the scales with
+// wotan_array_f64_free.
+@(export, link_name = "wotan_nn_ts_encode_batch")
+wotan_nn_ts_encode_batch :: proc "c" (tok: ^Nn_TS_Tokenizer, series: [^][^]f64, lens: [^]i64, n: i64, out_ids, out_mask: ^^Tensor, out_scales: ^^Array_F64) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	fn :: "wotan_nn_ts_encode_batch"
+	if out_ids == nil || out_mask == nil || out_scales == nil {return _fail_in(.Invalid_Argument, fn, "an out pointer is NULL")}
+	out_ids^, out_mask^, out_scales^ = nil, nil, nil
+	if tok == nil {return _fail_in(.Invalid_Argument, fn, "tok is NULL")}
+	ss, ok := _slices(series, lens, n)
+	if !ok || len(ss) == 0 {return _fail_in(.Invalid_Argument, fn, "series or lens is NULL, or n is not positive")}
+	L := 0
+	for s in ss {L = max(L, min(len(s), tok.value.context_length) + (1 if tok.value.use_eos else 0))}
+	if L == 0 {return _fail_in(.Invalid_Argument, fn, "every series is empty")}
+	if !_fits(n, i64(L)) {return _fail_in(.Invalid_Argument, fn, "the batch exceeds 2^28 values")}
+	ids, mask, scales := tk.ts_encode_batch_to_tensors(&tok.value, ss)
+	out_ids^, out_mask^ = _th(ids), _th(mask)
+	out_scales^ = new_clone(Array_F64{scales})
+	return .Ok
+}
+
+// The next-token cross-entropy of a token forecaster on a batch of windows
+// (batch rows of context_length + prediction_length values, row-major, no
+// NaN; each scaled by its context): a node of the graph, for
+// wotan_tensor_backward. Call it inside a graph scope
+// (wotan_tensor_scope_begin): the tokens live in the scope. training non-zero
+// applies dropout.
+@(export, link_name = "wotan_ml_finance_token_forecaster_loss")
+wotan_ml_finance_token_forecaster_loss :: proc "c" (model: ^Ml_Finance_TokenForecaster, windows: [^]f64, windows_len: i64, batch: i64, training: i32, out: ^^Tensor) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	fn :: "wotan_ml_finance_token_forecaster_loss"
+	if s := _begin(fn, out); s != .Ok {return s}
+	if model == nil {return _fail_in(.Invalid_Argument, fn, "model is NULL")}
+	w, ok := _slice(windows, windows_len)
+	if !ok {return _fail_in(.Invalid_Argument, fn, "windows is NULL or its length is negative")}
+	c := model.value.config
+	T := i64(c.context_length + c.prediction_length)
+	if batch < 1 || i64(len(w)) != batch * T {return _fail_in(.Invalid_Argument, fn, fmt.tprintf("windows must hold batch >= 1 rows of %d values", T))}
+	for v in w {if math.is_nan(v) {return _fail_in(.Invalid_Argument, fn, "missing values (NaN) are not supported")}}
+	if !_fits(batch, T, i64(max(c.n_tokens, c.d_ff, c.d_model))) || !_fits(batch, i64(c.num_heads), T, T) {return _fail_in(.Invalid_Argument, fn, "the batch exceeds 2^28 values per tensor")}
+	if wt.graph_active_scope() == nil {return _fail_in(.Invalid_Argument, fn, "call it inside a graph scope (wotan_tensor_scope_begin)")}
+	out^ = _th(mlf.token_forecaster_loss(&model.value, w, int(batch), training != 0))
+	return .Ok
+}
+
+// Registers the forecaster's trainable parameters with the optimizer
+@(export, link_name = "wotan_ml_finance_token_forecaster_add_to_adam")
+wotan_ml_finance_token_forecaster_add_to_adam :: proc "c" (model: ^Ml_Finance_TokenForecaster, opt: ^Nn_Adam) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if model == nil || opt == nil {return _fail_in(.Invalid_Argument, "wotan_ml_finance_token_forecaster_add_to_adam", "model or opt is NULL")}
+	mlf.token_forecaster_add_to_adam(&model.value, &opt.value)
+	return .Ok
+}
+
+// ---------------------------------------------------------------------------
+// Layers on their own: layer i of a Sequential, positional encodings,
+// cross-attention and Transformer decoder blocks
+// ---------------------------------------------------------------------------
+
+// The kind of a layer of a Sequential model
+Nn_Layer_Kind :: enum i32 {
+	Linear                    = 0,
+	Conv2d                    = 1,
+	Max_Pool2d                = 2,
+	Avg_Pool2d                = 3,
+	Dropout                   = 4,
+	Batch_Norm_2d             = 5,
+	Activation                = 6,
+	Flatten                   = 7,
+	RNN                       = 8,
+	GRU                       = 9,
+	LSTM                      = 10,
+	Embedding                 = 11,
+	Multi_Head_Attention      = 12,
+	Layer_Norm                = 13, // also RMSNorm
+	FFN                       = 14,
+	Transformer_Encoder_Block = 15,
+	Transformer_Encoder       = 16,
+	GAT                       = 17,
+	Mamba                     = 18,
+	MoE                       = 19,
+	Conv1d                    = 20,
+	TCN_Block                 = 21,
+}
+
+// layer i of the model, or a message
+@(private = "file")
+_layer_at :: proc(h: ^Nn_Sequential, i: i64) -> (^nn.Layer, string) {
+	if h == nil {return nil, "h is NULL"}
+	if i < 0 || i >= i64(len(h.seq.layers)) {return nil, fmt.tprintf("layer %d does not exist (the model has %d)", i, len(h.seq.layers))}
+	return &h.seq.layers[i], ""
+}
+
+// The kind of layer i
+@(export, link_name = "wotan_nn_sequential_layer_kind")
+wotan_nn_sequential_layer_kind :: proc "c" (h: ^Nn_Sequential, i: i64, out: ^Nn_Layer_Kind) -> Status {
+	context = _context()
+	_clear_error()
+	fn :: "wotan_nn_sequential_layer_kind"
+	if out == nil {return _fail_in(.Invalid_Argument, fn, "out is NULL")}
+	l, msg := _layer_at(h, i)
+	if msg != "" {return _fail_in(.Invalid_Argument, fn, msg)}
+	k: Nn_Layer_Kind
+	switch _ in l {
+	case nn.LinearLayer:
+		k = .Linear
+	case nn.Conv2dLayer:
+		k = .Conv2d
+	case nn.MaxPool2dLayer:
+		k = .Max_Pool2d
+	case nn.AvgPool2dLayer:
+		k = .Avg_Pool2d
+	case nn.DropoutLayer:
+		k = .Dropout
+	case nn.BatchNorm2dLayer:
+		k = .Batch_Norm_2d
+	case nn.Activation:
+		k = .Activation
+	case nn.FlattenLayer:
+		k = .Flatten
+	case nn.RNNLayer:
+		k = .RNN
+	case nn.GRULayer:
+		k = .GRU
+	case nn.LSTMLayer:
+		k = .LSTM
+	case nn.EmbeddingLayer:
+		k = .Embedding
+	case nn.MultiHeadAttentionLayer:
+		k = .Multi_Head_Attention
+	case nn.LayerNormLayer:
+		k = .Layer_Norm
+	case nn.FFNLayer:
+		k = .FFN
+	case nn.TransformerEncoderBlock:
+		k = .Transformer_Encoder_Block
+	case nn.TransformerEncoder:
+		k = .Transformer_Encoder
+	case nn.GATLayer:
+		k = .GAT
+	case nn.MambaLayer:
+		k = .Mamba
+	case nn.MoELayer:
+		k = .MoE
+	case nn.Conv1dLayer:
+		k = .Conv1d
+	case nn.TCNBlock:
+		k = .TCN_Block
+	}
+	out^ = k
+	return .Ok
+}
+
+// The parameters of layer i (all non-zero: also frozen ones) in the order of
+// wotan_nn_sequential_parameters; borrowed tensors in a list. The recurrent
+// layers list w_ih, w_hh, bias (GRU: and bias_hn), the arguments of
+// wotan_tensor_rnn / _gru / _lstm.
+@(export, link_name = "wotan_nn_sequential_layer_parameters")
+wotan_nn_sequential_layer_parameters :: proc "c" (h: ^Nn_Sequential, i: i64, all: i32, out: ^^Tensor_List) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	fn :: "wotan_nn_sequential_layer_parameters"
+	if out == nil {return _fail_in(.Invalid_Argument, fn, "out is NULL")}
+	out^ = nil
+	l, msg := _layer_at(h, i)
+	if msg != "" {return _fail_in(.Invalid_Argument, fn, msg)}
+	ps := make([dynamic]^wt.Tensor, context.temp_allocator)
+	nn.layer_parameters(l, &ps, all = all != 0)
+	items := make([]^Tensor, len(ps))
+	for p, k in ps {items[k] = _th(p)}
+	out^ = new_clone(Tensor_List{items})
+	return .Ok
+}
+
+// Removes the last layer and frees its parameters (to replace it: remove,
+// then add the new layer; register the model with a new optimizer). Fails
+// for a model without layers.
+@(export, link_name = "wotan_nn_sequential_remove_last")
+wotan_nn_sequential_remove_last :: proc "c" (h: ^Nn_Sequential) -> Status {
+	context = _context()
+	_clear_error()
+	fn :: "wotan_nn_sequential_remove_last"
+	if h == nil {return _fail_in(.Invalid_Argument, fn, "h is NULL")}
+	if len(h.seq.layers) == 0 {return _fail_in(.Invalid_Argument, fn, "the model has no layers")}
+	nn.layer_free(&h.seq.layers[len(h.seq.layers) - 1])
+	pop(&h.seq.layers)
+	return .Ok
+}
+
+// Runs layer i alone on x (its input checked as by wotan_nn_sequential_forward):
+// the activations of one layer, or a model run layer by layer
+@(export, link_name = "wotan_nn_sequential_layer_forward")
+wotan_nn_sequential_layer_forward :: proc "c" (h: ^Nn_Sequential, i: i64, x: ^Tensor, out: ^^Tensor) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	fn :: "wotan_nn_sequential_layer_forward"
+	if s := _begin(fn, out, x); s != .Ok {return s}
+	l, msg := _layer_at(h, i)
+	if msg != "" {return _fail_in(.Invalid_Argument, fn, msg)}
+	if m := _layer_bad(l, _tt(x)); m != "" {return _fail_in(.Invalid_Argument, fn, m)}
+	rec := nn.forward_record_begin()
+	y := _one_layer_forward(h.seq, int(i), _tt(x))
+	nn.forward_record_end(rec, y)
+	if y == _tt(x) {y = wt.tensor_detach(y)} // a layer without effect (dropout in evaluation): a copy
+	out^ = _th(y)
+	return .Ok
+}
+
+// Runs recurrent layer i (RNN, GRU, LSTM) or Mamba layer i on x from the
+// initial state h_0 instead of zeros: [batch, hidden_size] values for the
+// recurrent layers (LSTM: also the cell state c_0, else NULL),
+// batch · d_model · d_state for Mamba. Gradients reach h_0 and c_0 when they
+// require them. The outputs are the layer's, as in a Sequential.
+@(export, link_name = "wotan_nn_sequential_layer_forward_state")
+wotan_nn_sequential_layer_forward_state :: proc "c" (h: ^Nn_Sequential, i: i64, x, h_0, c_0: ^Tensor, out: ^^Tensor) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	fn :: "wotan_nn_sequential_layer_forward_state"
+	if s := _begin(fn, out, x, h_0); s != .Ok {return s}
+	l, msg := _layer_at(h, i)
+	if msg != "" {return _fail_in(.Invalid_Argument, fn, msg)}
+	if m := _layer_bad(l, _tt(x)); m != "" {return _fail_in(.Invalid_Argument, fn, m)}
+	B := i64(_tt(x).shape[0])
+	n := i64(_numel(h_0))
+	is_lstm := false
+	want: i64
+	#partial switch &v in l {
+	case nn.RNNLayer:
+		want = B * i64(v.hidden_size)
+	case nn.GRULayer:
+		want = B * i64(v.hidden_size)
+	case nn.LSTMLayer:
+		want, is_lstm = B * i64(v.hidden_size), true
+	case nn.MambaLayer:
+		want = B * i64(v.d_model) * i64(v.d_state)
+	case:
+		return _fail_in(.Invalid_Argument, fn, "layer i is not a recurrent or Mamba layer")
+	}
+	if n != want {return _fail_in(.Invalid_Argument, fn, fmt.tprintf("h_0 must hold %d values", want))}
+	if is_lstm != (c_0 != nil) {return _fail_in(.Invalid_Argument, fn, "c_0 is for LSTM layers only, and LSTM layers need it")}
+	if c_0 != nil && i64(_numel(c_0)) != want {return _fail_in(.Invalid_Argument, fn, fmt.tprintf("c_0 must hold %d values", want))}
+	y: ^wt.Tensor
+	#partial switch &v in l {
+	case nn.RNNLayer:
+		y = nn.rnn_layer_forward(&v, _tt(x), _tt(h_0))
+	case nn.GRULayer:
+		y = nn.gru_layer_forward(&v, _tt(x), _tt(h_0))
+	case nn.LSTMLayer:
+		y = nn.lstm_layer_forward(&v, _tt(x), _tt(h_0), _tt(c_0))
+	case nn.MambaLayer:
+		y = nn.mamba_layer_forward(&v, _tt(x), _tt(h_0))
+	}
+	out^ = _th(y)
+	return .Ok
+}
+
+// Runs attention layer i on x [batch, seq, d_model] with a mask: key_padding
+// (batch · seq values, 1 attend and 0 hide a key, as from a tokenizer's
+// attention mask) or an additive mask (seq · seq values, -1e9 hides a key;
+// wotan_nn_causal_mask), not both. A causal layer stays causal.
+@(export, link_name = "wotan_nn_sequential_layer_forward_masked")
+wotan_nn_sequential_layer_forward_masked :: proc "c" (h: ^Nn_Sequential, i: i64, x: ^Tensor, key_padding: [^]f64, key_padding_len: i64, mask: [^]f64, mask_len: i64, out: ^^Tensor) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	fn :: "wotan_nn_sequential_layer_forward_masked"
+	if s := _begin(fn, out, x); s != .Ok {return s}
+	l, msg := _layer_at(h, i)
+	if msg != "" {return _fail_in(.Invalid_Argument, fn, msg)}
+	mha, is_mha := &l.(nn.MultiHeadAttentionLayer)
+	if !is_mha {return _fail_in(.Invalid_Argument, fn, "layer i is not a multi-head attention layer")}
+	if m := _layer_bad(l, _tt(x)); m != "" {return _fail_in(.Invalid_Argument, fn, m)}
+	kp, kok := _slice(key_padding, key_padding_len)
+	mk, mok := _slice(mask, mask_len)
+	if !kok || !mok {return _fail_in(.Invalid_Argument, fn, "key_padding or mask is NULL with a positive length, or a length is negative")}
+	if (kp == nil) == (mk == nil) {return _fail_in(.Invalid_Argument, fn, "give key_padding or mask (one of them)")}
+	B, S := _tt(x).shape[0], _tt(x).shape[1]
+	if !_fits(i64(B), i64(mha.num_heads), i64(S), i64(S)) {return _fail_in(.Invalid_Argument, fn, "the attention weights exceed 2^28 values")}
+	if kp != nil {
+		if len(kp) != B * S {return _fail_in(.Invalid_Argument, fn, "key_padding must hold batch * seq values")}
+		// the library copies the padding into its own mask
+		pad := wt.tensor_new(la.matrix_from_flat(kp, 1, len(kp)), false)
+		pad.shape = {B, S, 1, 1}
+		out^ = _th(nn.multi_head_attention_layer_forward(mha, _tt(x), pad))
+		wt.tensor_free(pad)
+	} else {
+		if len(mk) != S * S {return _fail_in(.Invalid_Argument, fn, "mask must hold seq * seq values")}
+		out^ = _th(nn.masked_multi_head_attention_layer_forward(mha, _tt(x), mk))
+	}
+	return .Ok
+}
+
+// Runs graph-attention layer i on x [batch, nodes, features] (stored as one
+// row) with another adjacency [nodes, nodes] than the one the layer was made
+// with (non-zero: an edge); the layer keeps its own
+@(export, link_name = "wotan_nn_sequential_layer_forward_graph")
+wotan_nn_sequential_layer_forward_graph :: proc "c" (h: ^Nn_Sequential, i: i64, x, adjacency: ^Tensor, out: ^^Tensor) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	fn :: "wotan_nn_sequential_layer_forward_graph"
+	if s := _begin(fn, out, x, adjacency); s != .Ok {return s}
+	l, msg := _layer_at(h, i)
+	if msg != "" {return _fail_in(.Invalid_Argument, fn, msg)}
+	g, is_gat := &l.(nn.GATLayer)
+	if !is_gat {return _fail_in(.Invalid_Argument, fn, "layer i is not a graph-attention layer")}
+	xs := _tt(x).shape
+	if xs[2] * xs[3] != g.linear.in_features || _tt(x).data.rows != 1 {return _fail_in(.Invalid_Argument, fn, fmt.tprintf("a GAT layer takes [batch, nodes, %d] stored as one row", g.linear.in_features))}
+	if xs[0] * xs[1] == 1 {return _fail_in(.Invalid_Argument, fn, "a GAT layer needs more than one node in a batch of one (the library reads a single node as a plain matrix)")}
+	a := _tt(adjacency)
+	if a.data.rows != xs[1] || a.data.cols != xs[1] {return _fail_in(.Invalid_Argument, fn, "adjacency must be [nodes, nodes] for the nodes of x")}
+	if !_fits(i64(xs[0]), i64(g.num_heads), i64(xs[1]), i64(xs[1])) {return _fail_in(.Invalid_Argument, fn, "the attention weights exceed 2^28 values")}
+	out^ = _th(nn.gat_layer_forward(g, _tt(x), a))
+	return .Ok
+}
+
+// Runs mixture-of-experts layer i on x and also gives its load-balancing
+// loss as a node of the same graph (out_aux): add it, weighted, to the loss,
+// so that freeing the loss's graph frees both
+@(export, link_name = "wotan_nn_sequential_layer_forward_moe")
+wotan_nn_sequential_layer_forward_moe :: proc "c" (h: ^Nn_Sequential, i: i64, x: ^Tensor, out, out_aux: ^^Tensor) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	fn :: "wotan_nn_sequential_layer_forward_moe"
+	if out_aux != nil {out_aux^ = nil}
+	if s := _begin(fn, out, x); s != .Ok {return s}
+	if out_aux == nil {return _fail_in(.Invalid_Argument, fn, "out_aux is NULL")}
+	l, msg := _layer_at(h, i)
+	if msg != "" {return _fail_in(.Invalid_Argument, fn, msg)}
+	m, is_moe := &l.(nn.MoELayer)
+	if !is_moe {return _fail_in(.Invalid_Argument, fn, "layer i is not a mixture-of-experts layer")}
+	if e := _layer_bad(l, _tt(x)); e != "" {return _fail_in(.Invalid_Argument, fn, e)}
+	out^ = _th(nn.moe_layer_forward(m, _tt(x), _tt(x).allocator, aux_loss = true))
+	out_aux^ = _th(m.aux_loss)
+	return .Ok
+}
+
+// Fills out (seq_len · seq_len values) with the additive causal mask: 0 on
+// and below the diagonal, -1e9 above it (row i: the query, column j: the key)
+@(export, link_name = "wotan_nn_causal_mask")
+wotan_nn_causal_mask :: proc "c" (seq_len: i64, out: [^]f64, out_len: i64) -> Status {
+	context = _context()
+	_clear_error()
+	fn :: "wotan_nn_causal_mask"
+	if seq_len < 1 || out == nil || out_len != seq_len * seq_len {return _fail_in(.Invalid_Argument, fn, "needs seq_len >= 1 and out of seq_len * seq_len values")}
+	for r in 0 ..< seq_len {
+		for k in 0 ..< seq_len {out[r * seq_len + k] = -1e9 if k > r else 0}
+	}
+	return .Ok
+}
+
+// The sinusoidal positional encoding of "Attention Is All You Need",
+// precomputed for max_seq_len positions of d_model values. Free it with
+// wotan_nn_positional_encoding_free.
+Nn_Positional_Encoding :: struct {
+	value: nn.PositionalEncoding,
+}
+
+// A new encoding (sizes at least 1)
+@(export, link_name = "wotan_nn_positional_encoding_new")
+wotan_nn_positional_encoding_new :: proc "c" (max_seq_len, d_model: i64, out: ^^Nn_Positional_Encoding) -> Status {
+	context = _context()
+	_clear_error()
+	fn :: "wotan_nn_positional_encoding_new"
+	if out == nil {return _fail_in(.Invalid_Argument, fn, "out is NULL")}
+	out^ = nil
+	if max_seq_len < 1 || d_model < 1 || !_fits(max_seq_len, d_model) {return _fail_in(.Invalid_Argument, fn, "the sizes must be at least 1 and max_seq_len * d_model at most 2^28")}
+	out^ = new_clone(Nn_Positional_Encoding{nn.positional_encoding_new(int(max_seq_len), int(d_model))})
+	return .Ok
+}
+
+// Frees the encoding (NULL is ignored)
+@(export, link_name = "wotan_nn_positional_encoding_free")
+wotan_nn_positional_encoding_free :: proc "c" (pe: ^Nn_Positional_Encoding) {
+	if pe == nil {return}
+	context = _context()
+	nn.positional_encoding_free(&pe.value)
+	free(pe)
+}
+
+// x [batch, seq, d_model] (seq <= max_seq_len) plus the encoding of
+// positions 0 ..< seq; gradients flow to x
+@(export, link_name = "wotan_nn_positional_encoding_forward")
+wotan_nn_positional_encoding_forward :: proc "c" (pe: ^Nn_Positional_Encoding, x: ^Tensor, out: ^^Tensor) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	fn :: "wotan_nn_positional_encoding_forward"
+	if s := _begin(fn, out, x); s != .Ok {return s}
+	if pe == nil {return _fail_in(.Invalid_Argument, fn, "pe is NULL")}
+	xs := _tt(x).shape
+	if xs[3] != 1 || xs[2] != pe.value.embed_dim || xs[1] > pe.value.max_seq_len || _numel(x) != xs[0] * xs[1] * xs[2] {
+		return _fail_in(.Invalid_Argument, fn, fmt.tprintf("x must be [batch, seq <= %d, %d]", pe.value.max_seq_len, pe.value.embed_dim))
+	}
+	out^ = _th(nn.positional_encoding_forward(&pe.value, _tt(x)))
+	return .Ok
+}
+
+// Cross-attention: queries from one sequence (a decoder's) attend to the
+// keys and values of another (an encoder's output). Free it with
+// wotan_nn_cross_attention_free.
+Nn_Cross_Attention :: struct {
+	value: nn.CrossAttentionLayer,
+}
+
+// A Transformer decoder block (post-norm, as the original Transformer):
+// causal self-attention, cross-attention to the encoder output and a
+// feed-forward network, each with a residual connection and LayerNorm. Free
+// it with wotan_nn_decoder_block_free.
+Nn_Decoder_Block :: struct {
+	value: nn.TransformerDecoderBlock,
+}
+
+@(private = "file")
+_attn_sizes_bad :: proc(d_model, num_heads, d_ff: i64) -> bool {
+	return d_model < 1 || num_heads < 1 || d_model % num_heads != 0 || d_ff < 1 || !_fits(d_model, d_model) || !_fits(d_model, d_ff)
+}
+
+// why decoder input dec [batch, seq_q, d] and encoder output enc [batch,
+// seq_k, d] do not fit, or ""; residual: dec must be stored as one row
+@(private = "file")
+_cross_bad :: proc(dec, enc: ^wt.Tensor, d, heads, d_ff: int, residual: bool) -> string {
+	if _seq_bad(dec, d, residual) {
+		return fmt.tprintf("the decoder input must be [batch, seq, %d]%s", d, " stored as one row" if residual else "")
+	}
+	if _seq_bad(enc, d) || enc.shape[0] != dec.shape[0] {return fmt.tprintf("the encoder output must be [batch, seq, %d] with the decoder input's batch", d)}
+	B, Q, K := i64(dec.shape[0]), i64(dec.shape[1]), i64(enc.shape[1])
+	if !_fits(B, i64(heads), Q, max(Q, K)) || !_fits(B, max(Q, K), i64(max(d, d_ff))) {return "the attention weights exceed 2^28 values"}
+	return ""
+}
+
+// A new cross-attention layer (d_model a multiple of num_heads; use_flash:
+// FlashAttention)
+@(export, link_name = "wotan_nn_cross_attention_new")
+wotan_nn_cross_attention_new :: proc "c" (d_model, num_heads: i64, use_flash: i32, out: ^^Nn_Cross_Attention) -> Status {
+	context = _context()
+	_clear_error()
+	fn :: "wotan_nn_cross_attention_new"
+	if out == nil {return _fail_in(.Invalid_Argument, fn, "out is NULL")}
+	out^ = nil
+	if _attn_sizes_bad(d_model, num_heads, 1) {return _fail_in(.Invalid_Argument, fn, "d_model must be a positive multiple of num_heads")}
+	out^ = new_clone(Nn_Cross_Attention{nn.cross_attention_layer_new(int(d_model), int(num_heads), use_flash != 0)})
+	return .Ok
+}
+
+// Frees the layer (NULL is ignored)
+@(export, link_name = "wotan_nn_cross_attention_free")
+wotan_nn_cross_attention_free :: proc "c" (h: ^Nn_Cross_Attention) {
+	if h == nil {return}
+	context = _context()
+	nn.cross_attention_layer_free(&h.value)
+	free(h)
+}
+
+// Queries [batch, seq_q, d_model] attending to encoder_output [batch, seq_k,
+// d_model] (no mask): [batch, seq_q, d_model]
+@(export, link_name = "wotan_nn_cross_attention_forward")
+wotan_nn_cross_attention_forward :: proc "c" (h: ^Nn_Cross_Attention, queries, encoder_output: ^Tensor, out: ^^Tensor) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	fn :: "wotan_nn_cross_attention_forward"
+	if s := _begin(fn, out, queries, encoder_output); s != .Ok {return s}
+	if h == nil {return _fail_in(.Invalid_Argument, fn, "h is NULL")}
+	v := &h.value
+	if m := _cross_bad(_tt(queries), _tt(encoder_output), v.d_model, v.num_heads, v.d_model, false); m != "" {return _fail_in(.Invalid_Argument, fn, m)}
+	out^ = _th(nn.cross_attention_layer_forward(v, _tt(queries), _tt(encoder_output)))
+	return .Ok
+}
+
+// The 8 parameters: weights and bias of the query, key, value and output
+// projections; borrowed tensors in a list
+@(export, link_name = "wotan_nn_cross_attention_parameters")
+wotan_nn_cross_attention_parameters :: proc "c" (h: ^Nn_Cross_Attention, out: ^^Tensor_List) -> Status {
+	context = _context()
+	_clear_error()
+	fn :: "wotan_nn_cross_attention_parameters"
+	if out == nil {return _fail_in(.Invalid_Argument, fn, "out is NULL")}
+	out^ = nil
+	if h == nil {return _fail_in(.Invalid_Argument, fn, "h is NULL")}
+	v := &h.value
+	out^ = _linear_list(&v.q_proj, &v.k_proj, &v.v_proj, &v.out_proj)
+	return .Ok
+}
+
+// A new decoder block (d_model a multiple of num_heads, d_ff >= 1; use_flash:
+// FlashAttention where no mask is given)
+@(export, link_name = "wotan_nn_decoder_block_new")
+wotan_nn_decoder_block_new :: proc "c" (d_model, num_heads, d_ff: i64, use_flash: i32, out: ^^Nn_Decoder_Block) -> Status {
+	context = _context()
+	_clear_error()
+	fn :: "wotan_nn_decoder_block_new"
+	if out == nil {return _fail_in(.Invalid_Argument, fn, "out is NULL")}
+	out^ = nil
+	if _attn_sizes_bad(d_model, num_heads, d_ff) {return _fail_in(.Invalid_Argument, fn, "d_model must be a positive multiple of num_heads and d_ff at least 1")}
+	out^ = new_clone(Nn_Decoder_Block{nn.transformer_decoder_block_new(int(d_model), int(num_heads), int(d_ff), use_flash != 0)})
+	return .Ok
+}
+
+// Frees the block (NULL is ignored)
+@(export, link_name = "wotan_nn_decoder_block_free")
+wotan_nn_decoder_block_free :: proc "c" (h: ^Nn_Decoder_Block) {
+	if h == nil {return}
+	context = _context()
+	nn.transformer_decoder_block_free(&h.value)
+	free(h)
+}
+
+// The block on decoder_input [batch, seq_q, d_model] (stored as one row, as
+// wotan_tensor_new_4d makes it: the block adds it to its result) and
+// encoder_output [batch, seq_k, d_model]: [batch, seq_q, d_model]. The
+// self-attention is causal; mask, if not NULL, is an additive [seq_q, seq_q]
+// mask on top (mask_len = seq_q · seq_q).
+@(export, link_name = "wotan_nn_decoder_block_forward")
+wotan_nn_decoder_block_forward :: proc "c" (h: ^Nn_Decoder_Block, decoder_input, encoder_output: ^Tensor, mask: [^]f64, mask_len: i64, out: ^^Tensor) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	fn :: "wotan_nn_decoder_block_forward"
+	if s := _begin(fn, out, decoder_input, encoder_output); s != .Ok {return s}
+	if h == nil {return _fail_in(.Invalid_Argument, fn, "h is NULL")}
+	v := &h.value
+	dec := _tt(decoder_input)
+	if m := _cross_bad(dec, _tt(encoder_output), v.d_model, v.num_heads, v.d_ff, true); m != "" {return _fail_in(.Invalid_Argument, fn, m)}
+	mk, ok := _slice(mask, mask_len)
+	if !ok {return _fail_in(.Invalid_Argument, fn, "mask is NULL with a positive length, or its length is negative")}
+	if mk != nil && len(mk) != dec.shape[1] * dec.shape[1] {return _fail_in(.Invalid_Argument, fn, "mask must hold seq_q * seq_q values")}
+	out^ = _th(nn.transformer_decoder_block_forward(v, dec, _tt(encoder_output), mk))
+	return .Ok
+}
+
+// The block's parameters: its self-attention, cross-attention, feed-forward
+// network and three LayerNorms, in that order; borrowed tensors in a list
+@(export, link_name = "wotan_nn_decoder_block_parameters")
+wotan_nn_decoder_block_parameters :: proc "c" (h: ^Nn_Decoder_Block, out: ^^Tensor_List) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	fn :: "wotan_nn_decoder_block_parameters"
+	if out == nil {return _fail_in(.Invalid_Argument, fn, "out is NULL")}
+	out^ = nil
+	if h == nil {return _fail_in(.Invalid_Argument, fn, "h is NULL")}
+	v := &h.value
+	ps := make([dynamic]^wt.Tensor, context.temp_allocator)
+	parts := []nn.Layer{v.masked_mha}
+	for &p in parts {nn.layer_parameters(&p, &ps, all = true)}
+	ca := _linear_list(&v.cross_attn.q_proj, &v.cross_attn.k_proj, &v.cross_attn.v_proj, &v.cross_attn.out_proj)
+	for t in ca.items {append(&ps, _tt(t))}
+	delete(ca.items)
+	free(ca)
+	rest := []nn.Layer{v.ffn, v.ln1, v.ln2, v.ln3}
+	for &p in rest {nn.layer_parameters(&p, &ps, all = true)}
+	items := make([]^Tensor, len(ps))
+	for p, k in ps {items[k] = _th(p)}
+	out^ = new_clone(Tensor_List{items})
 	return .Ok
 }

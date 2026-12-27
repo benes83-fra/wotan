@@ -183,7 +183,7 @@ PRECHECKS := []Precheck {
 	{"ml_finance.deflated_sharpe_ratio", "n < 2", "needs n >= 2"},
 	{"ml_finance.deflated_sharpe_trials", "returns_rows < 2 || returns_cols < 2", "needs at least 2 returns of at least 2 trials"},
 	{"ml_finance.backtest_overfitting", "n_blocks < 2 || n_blocks % 2 != 0 || returns_rows < n_blocks || returns_cols < 2", "needs an even n_blocks >= 2, at least n_blocks rows and 2 trials"},
-	{"ml_finance.ca_panel_new", "_ipca_bad(X_rows, y_len, a_times)", "needs one date per row of X, one return per row (or none) and an observation on every date"},
+	{"ml_finance.ca_panel_new", "X_rows < 1 || _ipca_bad(X_rows, y_len, a_times) || _ca_panel_singular(a_X, a_y, a_times)", "needs rows, one date per row of X, one return per row (or none), an observation on every date and an invertible Z_t' Z_t on every date"},
 	{"ml_finance.ipca_portfolios", "_ipca_bad(X_rows, y_len, a_times)", "needs one date per row of X, one return per row (or none) and an observation on every date"},
 	{"ml_finance.ipca_fit", "_ipca_bad(X_rows, y_len, a_times) || params_n_factors < 1 || params_n_factors + (1 if params_intercept != 0 else 0) > X_cols", "needs one date per row of X, one return per row (or none), an observation on every date and 1 <= n_factors (+ intercept) <= the columns of X"},
 	{"ml_finance.ipca_fit_portfolios", "params_n_factors < 1 || params_n_factors + (1 if params_intercept != 0 else 0) > i64(p.value.L)", "needs 1 <= n_factors (+ intercept) <= the characteristics"},
@@ -219,6 +219,32 @@ PRECHECKS := []Precheck {
 	{"ml_finance.position_costs", "(sigma_len != 0 && sigma_len != positions_len) || (adv_len != 0 && adv_len != positions_len)", "needs one sigma and adv per period (or none)"},
 	{"ml_finance.liquidity_estimates", "close_len != volume_len || window < 2", "needs one volume per close and window >= 2"},
 	{"ml_finance.net_of_costs", "gross_len != cost_len", "needs one cost per gross return"},
+	// constructors of models whose library pointer is the handle
+	{"ml_finance.ca_new", "_ca_config_bad(a_config)", "n_chars, n_factors and the hidden widths must be positive, l1 >= 0"},
+	{"ml_finance.new_multi_asset_env", "_env_bad(a_prices, a_volumes, n_assets, n_indicators, window, a_action_defs)", "needs n_assets >= 1, window >= 1, n_indicators >= 0, prices of more than window days for every asset, one volume per price and n_assets weights per action"},
+	{"ml_finance.nbeats_new", "config_input_size <= 0 || config_horizon <= 0 || config_blocks <= 0 || config_layers <= 0 || config_layer_size <= 0 || (config_interpretable != 0 && (config_seasonality_layer_size <= 0 || config_harmonics <= 0 || config_degree < 0))", "the sizes must be positive (interpretable: also seasonality_layer_size and harmonics, degree >= 0)"},
+	{"ml_finance.neural_sdf_new", "config_input_size <= 0 || config_hidden_size <= 0 || config_num_assets <= 0 || config_num_layers < 0 || !(config_epsilon >= 0) || !(config_variance_penalty >= 0)", "the sizes must be positive, epsilon and variance_penalty >= 0"},
+	{"ml_finance.patchtst_new", "!(config_input_size >= config_patch_len && config_patch_len > 0 && config_stride > 0 && config_horizon > 0) || config_n_heads <= 0 || config_d_model <= 0 || config_d_model % config_n_heads != 0 || config_d_ff <= 0 || config_n_layers <= 0 || config_channels <= 0", "needs input_size >= patch_len > 0, stride, horizon, d_ff, n_layers and channels > 0, d_model a positive multiple of n_heads"},
+	{"ml_finance.new_timegan", "seq_len < 2 || feature_dim <= 0 || latent_dim <= 0 || hidden_dim <= 0", "needs seq_len >= 2 and positive sizes"},
+	{"ml_finance.deep_hedger_new", "config_state_size <= 0 || config_hidden_size <= 0 || config_num_layers < 0 || config_num_assets < 0", "state_size and hidden_size must be positive, num_layers and num_assets not negative"},
+	{"ml_finance.new_ppo_agent", "obs_dim <= 0 || action_space <= 0 || hidden_dim <= 0", "obs_dim, action_space and hidden_dim must be positive"},
+	{"ml_finance.new_rollout_buffer", "capacity < 0", "capacity must not be negative"},
+	{"ml_finance.ca_gradients", "_ca_misfit(m, p)", "needs panels with n_chars characteristics (and lambda empty or of n_factors values)"},
+	{"ml_finance.ca_mse", "_ca_misfit(m, p, a_lambda)", "needs panels with n_chars characteristics (and lambda empty or of n_factors values)"},
+	{"ml_finance.ca_factors", "_ca_misfit(m, p)", "needs panels with n_chars characteristics (and lambda empty or of n_factors values)"},
+	{"ml_finance.ca_mean_factor", "_ca_misfit(m, p)", "needs panels with n_chars characteristics (and lambda empty or of n_factors values)"},
+	{"ml_finance.ca_r2", "_ca_misfit(m, p, a_lambda)", "needs panels with n_chars characteristics (and lambda empty or of n_factors values)"},
+	{"ml_finance.ca_fit", "_ca_misfit(m, train) || _ca_misfit(m, valid)", "needs panels with n_chars characteristics (and lambda empty or of n_factors values)"},
+	{"ml_finance.train_embedder_recovery", "batch_size < 1 || _timegan_too_large(tg, batch_size)", "needs batch_size >= 1 (batch_size * seq_len * the widest layer at most 2^28)"},
+	{"ml_finance.train_supervisor", "batch_size < 1 || _timegan_too_large(tg, batch_size)", "needs batch_size >= 1 (batch_size * seq_len * the widest layer at most 2^28)"},
+	{"ml_finance.train_generator", "batch_size < 1 || _timegan_too_large(tg, batch_size)", "needs batch_size >= 1 (batch_size * seq_len * the widest layer at most 2^28)"},
+	{"ml_finance.train_embedder_joint", "batch_size < 1 || _timegan_too_large(tg, batch_size)", "needs batch_size >= 1 (batch_size * seq_len * the widest layer at most 2^28)"},
+	{"ml_finance.train_discriminator", "batch_size < 1 || _timegan_too_large(tg, batch_size)", "needs batch_size >= 1 (batch_size * seq_len * the widest layer at most 2^28)"},
+	{"ml_finance.timegan_train_joint_step", "batch_size < 1 || _timegan_too_large(tg, batch_size)", "needs batch_size >= 1 (batch_size * seq_len * the widest layer at most 2^28)"},
+	{"ml_finance.generate_synthetic_data", "n_sequences < 0 || _timegan_too_large(tg, n_sequences)", "needs n_sequences >= 0 (n_sequences * seq_len * the widest layer at most 2^28)"},
+	{"ml_finance.build_multi_asset_obs", "_obs_bad(t_env, step_idx, a_curr_prices)", "needs one current price per asset and step_idx - window + 1 before the last day"},
+	{"ml_finance.token_forecaster_new", "_token_forecaster_config_bad(config_context_length, config_prediction_length, config_n_tokens, config_low, config_high, config_d_model, config_num_heads, config_d_ff, config_num_layers, config_dropout)", "needs positive window lengths and model sizes, d_model a multiple of num_heads, dropout in [0, 1), n_tokens 0 or at least 5, and low < high (or both 0)"},
+	{"ml_finance.token_forecaster_sample", "_token_sample_bad(a_context_values, n_samples, model)", "needs a non-empty context without NaN and n_samples >= 1 (n_samples * the model's positions * d_model at most 2^28)"},
 	{"behavioral_finance.compute_anchoring_signal", "lookback < 1", "needs lookback >= 1"},
 	{"behavioral_finance.long_short_portfolio", "!(fraction > 0 && fraction <= 0.5)", "needs fraction in (0, 0.5]"},
 	{"behavioral_finance.overlapping_strategy_returns", "hold < 1 || skip < 0 || weights_count != returns_count || _rows_differ(a_weights, a_returns)", "needs hold >= 1, skip >= 0 and weights and returns of the same shape"},
@@ -579,6 +605,7 @@ Package_Info :: struct {
 	procs:       [dynamic]Proc_Decl,
 	destroy:     map[string]Proc_Decl, // struct name -> its public destroy procedure
 	destroy_by_value: map[string]bool, // the destroy procedure takes the struct itself, not a pointer
+	destroy_frees: map[string]bool, // the destroy procedure also frees the struct (its pointer argument)
 	consts:      map[string]Const_Info, // numeric constants, for default values
 	callbacks:   map[string]Callback_Info, // procedure types
 	files:       [dynamic]^ast.File,
@@ -799,6 +826,12 @@ _collect :: proc(pkg: ^ast.Package) -> Package_Info {
 		if rest_default && (pt.results == nil || len(pt.results.list) == 0) {
 			info.destroy[tn] = pd
 			if by_value {info.destroy_by_value[tn] = true}
+			// free(<the parameter>, ...): it frees the struct itself
+			param := _name_of(pt.params.list[0].names[0])
+			body := _src(pd.file, pd.lit)
+			if !by_value && (strings.contains(body, fmt.tprintf("free(%s,", param)) || strings.contains(body, fmt.tprintf("free(%s)", param))) {
+				info.destroy_frees[tn] = true
+			}
 		}
 	}
 	return info

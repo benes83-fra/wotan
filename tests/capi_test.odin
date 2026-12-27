@@ -2498,6 +2498,475 @@ capi_test :: proc(allocator: mem.Allocator) {
 		ok &&= wt.global_tensors_created - wt.global_tensors_freed == live // every node freed
 		expect(&passed, &total, ok, "VAE, GAN and MLP: made in C they give the library forwards' outputs (MLP and decoder also gradients) bit for bit; the reparameterized draw repeats under a seed and reaches the encoder; an MLP and a VAE train with Adam; saved models load with the same outputs; bad inputs, sizes and files are refused; every node is freed")
 	}
+	// 25. Time-series tokenizer and token forecaster: the tokenizer scales,
+	// encodes (NaN: pad, EOS), decodes and batches as the library's; a token
+	// forecaster made in C gives the library loss bit for bit, trains with
+	// Adam and samples paths that repeat under a seed; the nine ml_finance
+	// models whose constructors return their own pointer are made and freed
+	// (no double free, no leak); bad settings and inputs are refused
+	{
+		ok := true
+		live := wt.global_tensors_created - wt.global_tensors_freed
+		check :: proc(ok: ^bool, s: c.Status, what: string) {
+			if s != .Ok {
+				fmt.println("  failed:", what, string(c.wotan_last_error()))
+				ok^ = false
+			}
+		}
+		ints :: proc(a: ^c.Array_I64) -> []i64 {
+			n: i64
+			p := c.wotan_array_i64_data(a, &n)
+			return p[:n] if p != nil else nil
+		}
+		same_ints :: proc(a: []i64, b: []int) -> bool {
+			if len(a) != len(b) {return false}
+			for v, i in b {if a[i] != i64(v) {return false}}
+			return true
+		}
+		tok: ^c.Nn_TS_Tokenizer
+		check(&ok, c.wotan_nn_ts_tokenizer_new(64, -15, 15, 8, 0, 2, 0, 1, &tok), "ts_tokenizer_new")
+		lib := tk.ts_tokenizer_new(64, -15, 15, 8)
+		vals := []f64{3, -1.5, 0.2, math.nan_f64(), 7, 2.5, -4, 1, 0.5, 9, -2}
+		sc: f64
+		check(&ok, c.wotan_nn_ts_scale(raw_data(vals), i64(len(vals)), &sc), "scale")
+		ok &&= sc == tk.ts_scale(vals)
+		ids, mask: ^c.Array_I64
+		check(&ok, c.wotan_nn_ts_encode(tok, raw_data(vals), i64(len(vals)), 2, &ids, &mask), "encode")
+		li, lm := tk.ts_encode(&lib, vals, 2, context.temp_allocator)
+		ok &&= same_ints(ints(ids), li) && same_ints(ints(mask), lm) && ints(ids)[3] == 0 && ints(mask)[3] == 0
+		c.wotan_array_i64_free(ids)
+		c.wotan_array_i64_free(mask)
+		cs: f64
+		check(&ok, c.wotan_nn_ts_encode_context(tok, raw_data(vals), i64(len(vals)), &ids, &mask, &cs), "encode_context")
+		ci, cm, csc := tk.ts_encode_context(&lib, vals, context.temp_allocator)
+		ok &&= same_ints(ints(ids), ci) && same_ints(ints(mask), cm) && cs == csc && len(ci) == 8
+		dec: ^c.Array_F64
+		check(&ok, c.wotan_nn_ts_decode(tok, raw_data(ints(ids)), i64(len(ci)), cs, &dec), "decode")
+		dn: i64
+		dp := c.wotan_array_f64_data(dec, &dn)
+		ok &&= dp != nil && _bits_equal(dp[:dn], tk.ts_decode(&lib, ci, csc, context.temp_allocator))
+		c.wotan_array_f64_free(dec)
+		c.wotan_array_i64_free(ids)
+		c.wotan_array_i64_free(mask)
+		// a batch of 3 contexts as the library's
+		s1, s2, s3 := vals[:5], vals[2:], vals[:1]
+		ptrs := [3][^]f64{raw_data(s1), raw_data(s2), raw_data(s3)}
+		lens := [3]i64{5, i64(len(s2)), 1}
+		bi, bm: ^c.Tensor
+		scales: ^c.Array_F64
+		check(&ok, c.wotan_nn_ts_encode_batch(tok, &ptrs[0], &lens[0], 3, &bi, &bm, &scales), "encode_batch")
+		oi, om, os_ := tk.ts_encode_batch_to_tensors(&lib, [][]f64{s1, s2, s3}, context.temp_allocator)
+		ok &&= bi != nil && _bits_equal(tt_(bi).data.data, oi.data.data) && _bits_equal(tt_(bm).data.data, om.data.data) && tt_(bi).shape == oi.shape
+		sn: i64
+		sp := c.wotan_array_f64_data(scales, &sn)
+		ok &&= sp != nil && _bits_equal(sp[:sn], os_)
+		wt.tensor_free(oi)
+		wt.tensor_free(om)
+		c.wotan_tensor_free(bi)
+		c.wotan_tensor_free(bm)
+		c.wotan_array_f64_free(scales)
+		// with EOS
+		te: ^c.Nn_TS_Tokenizer
+		check(&ok, c.wotan_nn_ts_tokenizer_new(64, -15, 15, 8, 1, 2, 0, 1, &te), "eos tokenizer")
+		check(&ok, c.wotan_nn_ts_encode(te, raw_data(vals), 3, 1, &ids, &mask), "eos encode")
+		ok &&= len(ints(ids)) == 4 && ints(ids)[3] == 1
+		c.wotan_array_i64_free(ids)
+		c.wotan_array_i64_free(mask)
+		c.wotan_nn_ts_tokenizer_free(te)
+		// refused
+		bad: ^c.Nn_TS_Tokenizer
+		ok &&= c.wotan_nn_ts_tokenizer_new(4, -15, 15, 8, 0, 2, 0, 1, &bad) == .Invalid_Argument && bad == nil
+		ok &&= c.wotan_nn_ts_tokenizer_new(64, 1, 1, 8, 0, 2, 0, 1, &bad) == .Invalid_Argument
+		ok &&= c.wotan_nn_ts_tokenizer_new(64, -15, 15, 0, 0, 2, 0, 1, &bad) == .Invalid_Argument
+		ok &&= c.wotan_nn_ts_tokenizer_new(64, -15, 15, 8, 0, 2, 0, 2, &bad) == .Invalid_Argument
+		zero := [1]i64{0}
+		ok &&= c.wotan_nn_ts_encode_batch(tok, &ptrs[0], &zero[0], 1, &bi, &bm, &scales) == .Invalid_Argument && bi == nil
+		c.wotan_nn_ts_tokenizer_free(tok)
+		tk.ts_tokenizer_free(&lib)
+		// the token forecaster: loss as the library's, training, sampling
+		{
+			f: ^c.Ml_Finance_TokenForecaster
+			check(&ok, c.wotan_ml_finance_token_forecaster_new(8, 3, 64, 0, 0, 8, 2, 16, 1, 0, &f), "forecaster new")
+			// sine windows of 11 values
+			W :: 11
+			win := make([]f64, 6 * W, context.temp_allocator)
+			for b in 0 ..< 6 {for i in 0 ..< W {win[b * W + i] = 1 + math.sin(f64(i + 2 * b) * 0.7)}}
+			scope := c.wotan_tensor_scope_new()
+			if f != nil {
+				l: ^c.Tensor
+				ok &&= c.wotan_ml_finance_token_forecaster_loss(f, raw_data(win), i64(len(win)), 6, 0, &l) == .Invalid_Argument && l == nil // no scope
+				c.wotan_tensor_scope_begin(scope, 0)
+				check(&ok, c.wotan_ml_finance_token_forecaster_loss(f, raw_data(win), i64(len(win)), 6, 0, &l), "loss")
+				ol := mlf.token_forecaster_loss(&f.value, win, 6, false)
+				ok &&= l != nil && tt_(l).data.data[0] == ol.data.data[0]
+				ok &&= c.wotan_ml_finance_token_forecaster_loss(f, raw_data(win), 5, 6, 0, &l) == .Invalid_Argument
+				c.wotan_tensor_scope_end(scope)
+				opt: ^c.Nn_Adam
+				c.wotan_nn_adam_new(0.01, 0.9, 0.999, 1e-8, 0, &opt)
+				check(&ok, c.wotan_ml_finance_token_forecaster_add_to_adam(f, opt), "add_to_adam")
+				first, last: f64
+				for step in 0 ..< 60 {
+					c.wotan_tensor_scope_begin(scope, 0)
+					c.wotan_nn_adam_zero_grad(opt)
+					c.wotan_ml_finance_token_forecaster_loss(f, raw_data(win), i64(len(win)), 6, 1, &l)
+					c.wotan_tensor_backward(l)
+					c.wotan_tensor_item(l, &last)
+					if step == 0 {first = last}
+					c.wotan_tensor_scope_end(scope)
+					c.wotan_nn_adam_step(opt)
+				}
+				ok &&= last < first / 2
+				c.wotan_nn_adam_free(opt)
+				draw :: proc(f: ^c.Ml_Finance_TokenForecaster, ctx: []f64) -> []f64 {
+					c.wotan_set_seed(21)
+					a: ^c.Array_F64
+					if c.wotan_ml_finance_token_forecaster_sample(f, raw_data(ctx), i64(len(ctx)), 4, 1, 0, &a) != .Ok {return nil}
+					n: i64
+					p := c.wotan_array_f64_data(a, &n)
+					v := slice.clone(p[:n], context.temp_allocator)
+					c.wotan_array_f64_free(a)
+					return v
+				}
+				ctx := win[:8]
+				p1, p2 := draw(f, ctx), draw(f, ctx)
+				c.wotan_set_seed(0)
+				ok &&= len(p1) == 4 * 3 && _bits_equal(p1, p2)
+				nan_ctx := []f64{1, math.nan_f64()}
+				a: ^c.Array_F64
+				ok &&= c.wotan_ml_finance_token_forecaster_sample(f, raw_data(nan_ctx), 2, 4, 1, 0, &a) == .Invalid_Argument && a == nil
+				ok &&= c.wotan_ml_finance_token_forecaster_sample(f, raw_data(ctx), 8, 0, 1, 0, &a) == .Invalid_Argument
+			}
+			c.wotan_tensor_scope_free(scope)
+			c.wotan_ml_finance_tokenforecaster_free(f)
+			ok &&= c.wotan_ml_finance_token_forecaster_new(0, 3, 64, 0, 0, 8, 2, 16, 1, 0, &f) == .Invalid_Argument && f == nil
+			ok &&= c.wotan_ml_finance_token_forecaster_new(8, 3, 64, 0, 0, 9, 2, 16, 1, 0, &f) == .Invalid_Argument
+		}
+		// the models whose constructors return their own pointer: made and freed
+		{
+			nb: ^c.Ml_Finance_NBeats
+			check(&ok, c.wotan_ml_finance_nbeats_new(8, 2, 0, 2, 2, 8, 0, 0, 0, 0, &nb), "nbeats")
+			c.wotan_ml_finance_nbeats_free(nb)
+			pt: ^c.Ml_Finance_PatchTST
+			check(&ok, c.wotan_ml_finance_patchtst_new(8, 2, 4, 2, 8, 2, 16, 1, 1, 1, &pt), "patchtst")
+			c.wotan_ml_finance_patchtst_free(pt)
+			sdf: ^c.Ml_Finance_NeuralSDF
+			check(&ok, c.wotan_ml_finance_neural_sdf_new(3, 8, 2, 2, 0.01, 0.1, &sdf), "neural_sdf")
+			c.wotan_ml_finance_neuralsdf_free(sdf)
+			dh: ^c.Ml_Finance_DeepHedger
+			check(&ok, c.wotan_ml_finance_deep_hedger_new(3, 8, 2, c.Ml_Finance_RiskMeasure(0), 0.05, 0.001, 1, &dh), "deep_hedger")
+			c.wotan_ml_finance_deephedger_free(dh)
+			pa: ^c.Ml_Finance_PPOAgent
+			check(&ok, c.wotan_ml_finance_new_ppo_agent(4, 3, 8, 0.99, 0.95, 0.2, 0.5, 0.01, 3e-4, &pa), "ppo")
+			c.wotan_ml_finance_ppoagent_free(pa)
+			rb: ^c.Ml_Finance_RolloutBuffer
+			check(&ok, c.wotan_ml_finance_new_rollout_buffer(16, &rb), "rollout")
+			c.wotan_ml_finance_rolloutbuffer_free(rb)
+			tg: ^c.Ml_Finance_TimeGAN
+			check(&ok, c.wotan_ml_finance_new_timegan(4, 2, 3, 8, 1e-3, &tg), "timegan")
+			c.wotan_ml_finance_timegan_free(tg)
+			prices := []f64{10, 20, 10.5, 19, 11, 21, 10.8, 22}
+			vols := []f64{1, 2, 1, 2, 1, 2, 1, 2}
+			w := []f64{0.5, 0.5}
+			act := c.Ml_Finance_ActionDef{size_of(c.Ml_Finance_ActionDef), raw_data(w), 2}
+			env: ^c.Ml_Finance_MultiAssetEnv
+			check(&ok, c.wotan_ml_finance_new_multi_asset_env(raw_data(prices), 8, raw_data(vols), 8, nil, 0, 2, 0, 2, &act, 1, 0.001, 2, 0.1, &env), "env")
+			obs: ^c.Array_F64
+			ok &&= c.wotan_ml_finance_build_multi_asset_obs(env, 9, raw_data(prices), 2, 100, &obs) == .Invalid_Argument
+			check(&ok, c.wotan_ml_finance_build_multi_asset_obs(env, 3, raw_data(prices), 2, 100, &obs), "obs")
+			c.wotan_array_f64_free(obs)
+			c.wotan_ml_finance_multiassetenv_free(env)
+			cfg: c.Ml_Finance_CAConfig
+			c.wotan_ml_finance_caconfig_init(&cfg)
+			cfg.n_chars, cfg.n_factors = 2, 1
+			ca: ^c.Ml_Finance_ConditionalAutoencoder
+			check(&ok, c.wotan_ml_finance_ca_new(&cfg, &ca), "ca")
+			c.wotan_ml_finance_conditionalautoencoder_free(ca)
+			cfg.n_chars = 0
+			ok &&= c.wotan_ml_finance_ca_new(&cfg, &ca) == .Invalid_Argument && ca == nil
+		}
+		ok &&= wt.global_tensors_created - wt.global_tensors_freed == live // every node freed
+		expect(&passed, &total, ok, "time-series tokenizer and token forecaster: the tokenizer scales, encodes (NaN: pad, EOS), decodes and batches as the library's; a token forecaster made in C gives the library loss, trains with Adam, samples paths that repeat under a seed; the nine ml_finance models made through their own pointer are made and freed; bad settings and inputs are refused; every node is freed")
+	}
+	// 26. Layers on their own: layer kinds and parameters of a Sequential;
+	// running a model layer by layer gives its forward bit for bit; recurrent
+	// and Mamba layers from given states, attention with key padding or an
+	// additive mask, graph attention with another adjacency and a mixture of
+	// experts with its load-balancing loss give the library calls' outputs;
+	// the last layer is replaced; positional encodings, cross-attention and
+	// decoder blocks match the library; bad inputs are refused; every node is
+	// freed
+	{
+		ok := true
+		live := wt.global_tensors_created - wt.global_tensors_freed
+		check :: proc(ok: ^bool, s: c.Status, what: string) {
+			if s != .Ok {
+				fmt.println("  failed:", what, string(c.wotan_last_error()))
+				ok^ = false
+			}
+		}
+		data :: proc(n: int, k: f64 = 0) -> []f64 {
+			d := make([]f64, n, context.temp_allocator)
+			for &v, i in d {v = 0.6 * math.sin(f64(i) * 0.53 + k) + 0.03 * f64(i % 5)}
+			return d
+		}
+		vals :: proc(x: ^c.Tensor) -> []f64 {return slice.clone(tt_(x).data.data, context.temp_allocator) if x != nil else nil}
+		free_all :: proc(xs: ..^c.Tensor) {
+			for x in xs {
+				x := x
+				if x != nil {c.wotan_tensor_free_graph(&x, 1)}
+			}
+		}
+		// a model: linear 4 → 6, LSTM 6 → 6, attention (6, 2 heads), MoE, GRU 6 → 3
+		m := c.wotan_nn_sequential_new()
+		check(&ok, c.wotan_nn_sequential_add_linear(m, 4, 6), "linear")
+		check(&ok, c.wotan_nn_sequential_add_recurrent(m, 2, 6, 6), "lstm")
+		check(&ok, c.wotan_nn_sequential_add_multi_head_attention(m, 6, 2, 0, 0), "mha")
+		check(&ok, c.wotan_nn_sequential_add_moe(m, 6, 8, 3, 2), "moe")
+		check(&ok, c.wotan_nn_sequential_add_recurrent(m, 1, 6, 3), "gru")
+		kinds := [5]c.Nn_Layer_Kind{.Linear, .LSTM, .Multi_Head_Attention, .MoE, .GRU}
+		all: [dynamic]^c.Tensor
+		defer delete(all)
+		for k, i in kinds {
+			kk: c.Nn_Layer_Kind
+			ok &&= c.wotan_nn_sequential_layer_kind(m, i64(i), &kk) == .Ok && kk == k
+			lp: ^c.Tensor_List
+			c.wotan_nn_sequential_layer_parameters(m, i64(i), 1, &lp)
+			for j in 0 ..< c.wotan_tensor_list_count(lp) {append(&all, c.wotan_tensor_list_get(lp, j))}
+			c.wotan_tensor_list_free(lp)
+		}
+		sp: ^c.Tensor_List
+		c.wotan_nn_sequential_parameters(m, 1, &sp)
+		ok &&= i64(len(all)) == c.wotan_tensor_list_count(sp)
+		for p, j in all {ok &&= j < len(sp.items) && sp.items[j] == p}
+		c.wotan_tensor_list_free(sp)
+		// layer by layer = the whole forward
+		x: ^c.Tensor
+		c.wotan_tensor_new_4d(raw_data(data(24)), 24, 2, 3, 4, 1, 0, &x)
+		whole, cur: ^c.Tensor
+		check(&ok, c.wotan_nn_sequential_forward(m, x, &whole), "forward")
+		cur = x
+		steps: [5]^c.Tensor
+		for i in 0 ..< 5 {
+			check(&ok, c.wotan_nn_sequential_layer_forward(m, i64(i), cur, &steps[i]), "layer_forward")
+			cur = steps[i]
+		}
+		ok &&= whole != nil && cur != nil && _bits_equal(vals(whole), vals(cur))
+		free_all(whole, cur)
+		// LSTM (layer 1) from given states, against the tensor op on its parameters
+		{
+			x1: ^c.Tensor
+			c.wotan_tensor_new_4d(raw_data(data(36, 1)), 36, 2, 3, 6, 1, 0, &x1)
+			h0, c0, y: ^c.Tensor
+			c.wotan_tensor_new(raw_data(data(12, 2)), 12, 2, 6, 1, &h0)
+			c.wotan_tensor_new(raw_data(data(12, 3)), 12, 2, 6, 0, &c0)
+			check(&ok, c.wotan_nn_sequential_layer_forward_state(m, 1, x1, h0, c0, &y), "lstm state")
+			lp: ^c.Tensor_List
+			c.wotan_nn_sequential_layer_parameters(m, 1, 1, &lp)
+			ref: ^c.Tensor
+			c.wotan_tensor_lstm(x1, h0, c0, lp.items[0], lp.items[1], lp.items[2], &ref)
+			ok &&= y != nil && ref != nil && _bits_equal(vals(y), vals(ref))
+			if y != nil {
+				s: ^c.Tensor
+				c.wotan_tensor_sum(y, &s)
+				c.wotan_tensor_backward(s)
+				g := wt.tensor_grad_values(tt_(h0))
+				nz := false
+				for v in g {if v != 0 {nz = true}}
+				ok &&= nz // the gradient reached h_0
+				roots := [2]^c.Tensor{s, ref}
+				c.wotan_tensor_free_graph(&roots[0], 2)
+			}
+			ok &&= c.wotan_nn_sequential_layer_forward_state(m, 1, x1, h0, nil, &y) == .Invalid_Argument && y == nil
+			ok &&= c.wotan_nn_sequential_layer_forward_state(m, 4, x1, h0, nil, &y) == .Invalid_Argument // GRU: hidden 3
+			ok &&= c.wotan_nn_sequential_layer_forward_state(m, 0, x1, h0, nil, &y) == .Invalid_Argument // linear
+			// GRU (layer 4) from a state of [2, 3]
+			g0: ^c.Tensor
+			c.wotan_tensor_new(raw_data(data(6, 4)), 6, 2, 3, 0, &g0)
+			check(&ok, c.wotan_nn_sequential_layer_forward_state(m, 4, x1, g0, nil, &y), "gru state")
+			gp: ^c.Tensor_List
+			c.wotan_nn_sequential_layer_parameters(m, 4, 1, &gp)
+			c.wotan_tensor_gru(x1, g0, gp.items[0], gp.items[1], gp.items[2], gp.items[3], &ref)
+			ok &&= y != nil && ref != nil && _bits_equal(vals(y), vals(ref))
+			free_all(y, ref)
+			c.wotan_tensor_list_free(lp)
+			c.wotan_tensor_list_free(gp)
+			for t in ([]^c.Tensor{x1, h0, c0, g0}) {c.wotan_tensor_free(t)}
+		}
+		// attention (layer 2): key padding and an additive mask, as the library's
+		{
+			x2: ^c.Tensor
+			c.wotan_tensor_new_4d(raw_data(data(36, 5)), 36, 2, 3, 6, 1, 0, &x2)
+			pad := [6]f64{1, 1, 0, 1, 1, 1}
+			y, y2, plain: ^c.Tensor
+			check(&ok, c.wotan_nn_sequential_layer_forward_masked(m, 2, x2, &pad[0], 6, nil, 0, &y), "key padding")
+			mha := &m.seq.layers[2].(nn.MultiHeadAttentionLayer)
+			pt := wt.tensor_new(la.matrix_from_flat(pad[:], 1, 6), false)
+			pt.shape = {2, 3, 1, 1}
+			oy := nn.multi_head_attention_layer_forward(mha, tt_(x2), pt)
+			ok &&= y != nil && _bits_equal(vals(y), oy.data.data)
+			wt.tensor_free_graph(oy)
+			wt.tensor_free(pt)
+			free_all(y)
+			y = nil
+			causal: [9]f64
+			check(&ok, c.wotan_nn_causal_mask(3, &causal[0], 9), "causal mask")
+			ok &&= causal == [9]f64{0, -1e9, -1e9, 0, 0, -1e9, 0, 0, 0}
+			check(&ok, c.wotan_nn_sequential_layer_forward_masked(m, 2, x2, nil, 0, &causal[0], 9, &y2), "additive mask")
+			om := nn.masked_multi_head_attention_layer_forward(mha, tt_(x2), causal[:])
+			ok &&= y2 != nil && _bits_equal(vals(y2), om.data.data)
+			wt.tensor_free_graph(om)
+			// all keys kept: the plain forward
+			ones := [6]f64{1, 1, 1, 1, 1, 1}
+			c.wotan_nn_sequential_layer_forward(m, 2, x2, &plain)
+			c.wotan_nn_sequential_layer_forward_masked(m, 2, x2, &ones[0], 6, nil, 0, &y)
+			ok &&= plain != nil && y != nil && _bits_equal(vals(plain), vals(y))
+			free_all(y, y2, plain)
+			ok &&= c.wotan_nn_sequential_layer_forward_masked(m, 2, x2, &pad[0], 6, &causal[0], 9, &y) == .Invalid_Argument && y == nil
+			ok &&= c.wotan_nn_sequential_layer_forward_masked(m, 2, x2, &pad[0], 5, nil, 0, &y) == .Invalid_Argument
+			ok &&= c.wotan_nn_sequential_layer_forward_masked(m, 1, x2, &pad[0], 6, nil, 0, &y) == .Invalid_Argument
+			// MoE (layer 3) with its load-balancing loss, as the library's
+			aux, s, l: ^c.Tensor
+			check(&ok, c.wotan_nn_sequential_layer_forward_moe(m, 3, x2, &y, &aux), "moe")
+			moe := &m.seq.layers[3].(nn.MoELayer)
+			if y != nil && aux != nil {
+				cy, ca := vals(y), vals(aux)
+				c.wotan_tensor_sum(y, &s)
+				c.wotan_tensor_add(s, aux, &l)
+				c.wotan_tensor_backward(l)
+				c.wotan_tensor_free_graph(&l, 1)
+				oy2 := nn.moe_layer_forward(moe, tt_(x2), context.allocator, aux_loss = true)
+				ok &&= _bits_equal(cy, oy2.data.data) && _bits_equal(ca, moe.aux_loss.data.data) && ca[0] > 0
+				wt.tensor_free_graph(oy2, moe.aux_loss)
+			} else {ok = false}
+			c.wotan_tensor_free(x2)
+		}
+		// replacing the last layer: GRU → linear 3 → 1 ... first remove
+		ok &&= c.wotan_nn_sequential_remove_last(m) == .Ok && c.wotan_nn_sequential_len(m) == 4
+		check(&ok, c.wotan_nn_sequential_add_linear(m, 6, 1), "new head")
+		check(&ok, c.wotan_nn_sequential_forward(m, x, &whole), "forward after replace")
+		ok &&= whole != nil && c.wotan_tensor_numel(whole) == 2 * 3
+		free_all(whole)
+		e := c.wotan_nn_sequential_new()
+		ok &&= c.wotan_nn_sequential_remove_last(e) == .Invalid_Argument
+		k: c.Nn_Layer_Kind
+		ok &&= c.wotan_nn_sequential_layer_kind(m, 9, &k) == .Invalid_Argument
+		c.wotan_nn_sequential_free(e)
+		c.wotan_nn_sequential_free(m)
+		c.wotan_tensor_free(x)
+		// graph attention with another adjacency; Mamba from a state
+		{
+			adj := [9]f64{1, 1, 0, 1, 1, 1, 0, 1, 1}
+			adj2 := [9]f64{1, 0, 0, 0, 1, 0, 1, 1, 1}
+			a1, a2, xg, y, y2, own: ^c.Tensor
+			c.wotan_tensor_new(&adj[0], 9, 3, 3, 0, &a1)
+			c.wotan_tensor_new(&adj2[0], 9, 3, 3, 0, &a2)
+			g := c.wotan_nn_sequential_new()
+			check(&ok, c.wotan_nn_sequential_add_gat(g, 4, 4, 2, a1), "gat")
+			check(&ok, c.wotan_nn_sequential_add_mamba(g, 4, 3), "mamba")
+			c.wotan_tensor_new_4d(raw_data(data(24, 6)), 24, 2, 3, 4, 1, 0, &xg)
+			check(&ok, c.wotan_nn_sequential_layer_forward(g, 0, xg, &own), "gat own")
+			check(&ok, c.wotan_nn_sequential_layer_forward_graph(g, 0, xg, a1, &y), "gat same adjacency")
+			ok &&= own != nil && y != nil && _bits_equal(vals(own), vals(y))
+			check(&ok, c.wotan_nn_sequential_layer_forward_graph(g, 0, xg, a2, &y2), "gat other adjacency")
+			gl := &g.seq.layers[0].(nn.GATLayer)
+			oy := nn.gat_layer_forward(gl, tt_(xg), tt_(a2))
+			ok &&= y2 != nil && _bits_equal(vals(y2), oy.data.data) && !_bits_equal(vals(y2), vals(y))
+			wt.tensor_free_graph(oy)
+			free_all(own, y, y2)
+			bad: ^c.Tensor
+			c.wotan_tensor_new(&adj[0], 4, 2, 2, 0, &bad)
+			ok &&= c.wotan_nn_sequential_layer_forward_graph(g, 0, xg, bad, &y) == .Invalid_Argument && y == nil
+			ok &&= c.wotan_nn_sequential_layer_forward_graph(g, 1, xg, a1, &y) == .Invalid_Argument
+			c.wotan_tensor_free(bad)
+			// Mamba: a zero state gives the plain forward
+			zs: ^c.Tensor
+			zero := make([]f64, 2 * 4 * 3, context.temp_allocator)
+			c.wotan_tensor_new(raw_data(zero), 24, 1, 24, 0, &zs)
+			check(&ok, c.wotan_nn_sequential_layer_forward(g, 1, xg, &own), "mamba plain")
+			check(&ok, c.wotan_nn_sequential_layer_forward_state(g, 1, xg, zs, nil, &y), "mamba state")
+			ok &&= own != nil && y != nil && _bits_equal(vals(own), vals(y))
+			free_all(own, y)
+			c.wotan_tensor_free(zs)
+			c.wotan_tensor_new(raw_data(zero), 23, 1, 23, 0, &zs)
+			ok &&= c.wotan_nn_sequential_layer_forward_state(g, 1, xg, zs, nil, &y) == .Invalid_Argument
+			c.wotan_tensor_free(zs)
+			// a single position: refused by Mamba (the library fails on it) and GAT
+			one: ^c.Tensor
+			c.wotan_tensor_new_4d(raw_data(data(4)), 4, 1, 1, 4, 1, 0, &one)
+			ok &&= c.wotan_nn_sequential_layer_forward(g, 1, one, &y) == .Invalid_Argument && y == nil
+			ok &&= c.wotan_nn_sequential_layer_forward(g, 0, one, &y) == .Invalid_Argument
+			ok &&= c.wotan_nn_sequential_forward(g, one, &y) == .Invalid_Argument
+			c.wotan_tensor_free(one)
+			for t in ([]^c.Tensor{a1, a2, xg}) {c.wotan_tensor_free(t)}
+			c.wotan_nn_sequential_free(g)
+		}
+		// positional encoding, cross-attention and a decoder block, as the library's
+		{
+			pe: ^c.Nn_Positional_Encoding
+			check(&ok, c.wotan_nn_positional_encoding_new(5, 8, &pe), "pe")
+			dec, enc, y, z, w: ^c.Tensor
+			c.wotan_tensor_new_4d(raw_data(data(32, 7)), 32, 2, 2, 8, 1, 1, &dec)
+			c.wotan_tensor_new_4d(raw_data(data(48, 8)), 48, 2, 3, 8, 1, 0, &enc)
+			check(&ok, c.wotan_nn_positional_encoding_forward(pe, dec, &y), "pe forward")
+			if pe != nil && y != nil {
+				oy := nn.positional_encoding_forward(&pe.value, tt_(dec))
+				ok &&= _bits_equal(vals(y), oy.data.data) && vals(y)[1] != data(32, 7)[1] // cos(0) = 1 added
+				wt.tensor_free_graph(oy)
+			}
+			free_all(y)
+			long: ^c.Tensor
+			c.wotan_tensor_new_4d(raw_data(data(48)), 48, 1, 6, 8, 1, 0, &long)
+			ok &&= c.wotan_nn_positional_encoding_forward(pe, long, &y) == .Invalid_Argument && y == nil
+			c.wotan_tensor_free(long)
+			c.wotan_nn_positional_encoding_free(pe)
+			ca: ^c.Nn_Cross_Attention
+			check(&ok, c.wotan_nn_cross_attention_new(8, 2, 0, &ca), "cross new")
+			check(&ok, c.wotan_nn_cross_attention_forward(ca, dec, enc, &z), "cross forward")
+			if ca != nil && z != nil {
+				oz := nn.cross_attention_layer_forward(&ca.value, tt_(dec), tt_(enc))
+				ok &&= _bits_equal(vals(z), oz.data.data) && c.wotan_tensor_numel(z) == 32
+				wt.tensor_free_graph(oz)
+			}
+			free_all(z)
+			cp: ^c.Tensor_List
+			c.wotan_nn_cross_attention_parameters(ca, &cp)
+			ok &&= c.wotan_tensor_list_count(cp) == 8
+			c.wotan_tensor_list_free(cp)
+			z = nil
+			check(&ok, c.wotan_nn_cross_attention_forward(ca, dec, dec, &z), "self-attention as cross")
+			free_all(z)
+			c.wotan_nn_cross_attention_free(ca)
+			db: ^c.Nn_Decoder_Block
+			check(&ok, c.wotan_nn_decoder_block_new(8, 2, 16, 0, &db), "decoder new")
+			mask: [4]f64
+			c.wotan_nn_causal_mask(2, &mask[0], 4)
+			for mk in ([][]f64{nil, mask[:]}) {
+				check(&ok, c.wotan_nn_decoder_block_forward(db, dec, enc, raw_data(mk), i64(len(mk)), &w), "decoder forward")
+				if db != nil && w != nil {
+					ow := nn.transformer_decoder_block_forward(&db.value, tt_(dec), tt_(enc), mk)
+					ok &&= _bits_equal(vals(w), ow.data.data)
+					wt.tensor_free_graph(ow)
+				}
+				free_all(w)
+			}
+			dp: ^c.Tensor_List
+			c.wotan_nn_decoder_block_parameters(db, &dp)
+			ok &&= c.wotan_tensor_list_count(dp) == 26
+			c.wotan_tensor_list_free(dp)
+			// the decoder input stored as rows: refused (the block adds it to a one-row result)
+			rows: ^c.Tensor
+			c.wotan_tensor_new(raw_data(data(16)), 16, 2, 8, 0, &rows)
+			ok &&= c.wotan_nn_decoder_block_forward(db, rows, enc, nil, 0, &w) == .Invalid_Argument && w == nil
+			ok &&= c.wotan_nn_decoder_block_forward(db, dec, enc, &mask[0], 3, &w) == .Invalid_Argument
+			c.wotan_tensor_free(rows)
+			c.wotan_nn_decoder_block_free(db)
+			ok &&= c.wotan_nn_decoder_block_new(9, 2, 16, 0, &db) == .Invalid_Argument && db == nil
+			c.wotan_tensor_free(dec)
+			c.wotan_tensor_free(enc)
+		}
+		ok &&= wt.global_tensors_created - wt.global_tensors_freed == live // every node freed
+		expect(&passed, &total, ok, "layers on their own: kinds and parameters of a Sequential's layers; running a model layer by layer gives its forward; LSTM, GRU and Mamba from given states, attention with key padding or an additive mask, graph attention with another adjacency and a mixture of experts with its loss give the library calls' outputs; the last layer is replaced; positional encodings, cross-attention and decoder blocks match the library; bad inputs are refused; every node is freed")
+	}
 	fmt.printf("capi: %d/%d passed\n", passed, total)
 }
 

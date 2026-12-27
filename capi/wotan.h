@@ -30503,6 +30503,19 @@ typedef struct wotan_ml_finance_rankicresult {
     int64_t num_periods; /* valid periods */
 } wotan_ml_finance_rankicresult;
 
+typedef struct wotan_ml_finance_nbeatsconfig {
+    int64_t input_size;
+    int64_t horizon;
+    int32_t interpretable;
+    int64_t blocks; /* generic: number of blocks (paper 30); interpretable: per stack (3) */
+    int64_t layers; /* FC layers per block (4) */
+    int64_t layer_size; /* generic (512) / trend stack (256) */
+    int64_t seasonality_layer_size; /* interpretable only (2048) */
+    int64_t degree; /* trend polynomial degree (3) */
+    int64_t harmonics; /* seasonality (1) */
+    int32_t relative;
+} wotan_ml_finance_nbeatsconfig;
+
 typedef struct wotan_ml_finance_neuralsdfconfig {
     int64_t input_size; /* Dimension of the state variables Z_t */
     int64_t hidden_size; /* Hidden layer width */
@@ -30521,6 +30534,19 @@ typedef struct wotan_ml_finance_asquotes {
     double optimal_spread; /* ask - bid */
 } wotan_ml_finance_asquotes;
 
+typedef struct wotan_ml_finance_patchtstconfig {
+    int64_t input_size;
+    int64_t horizon;
+    int64_t patch_len; /* 16 in the paper */
+    int64_t stride; /* 8 */
+    int64_t d_model; /* 128 */
+    int64_t n_heads; /* 16 */
+    int64_t d_ff; /* 256 */
+    int64_t n_layers; /* 3 */
+    int64_t channels; /* RevIN affine parameter pairs (1 for univariate) */
+    int32_t revin;
+} wotan_ml_finance_patchtstconfig;
+
 typedef struct wotan_ml_finance_tokenforecasterconfig {
     int64_t context_length;
     int64_t prediction_length;
@@ -30533,6 +30559,34 @@ typedef struct wotan_ml_finance_tokenforecasterconfig {
     int64_t num_layers;
     double dropout;
 } wotan_ml_finance_tokenforecasterconfig;
+
+/* Options: zero the struct and set struct_size (or call wotan_ml_finance_caconfig_init); a zero field is the default. */
+typedef struct wotan_ml_finance_caconfig {
+    int64_t struct_size;
+    int64_t n_chars;
+    int64_t n_factors;
+    const int64_t *hidden; /* widths of the beta network's hidden layers (copied) */
+    int64_t hidden_len;
+    double l1; /* L1 penalty on the weights (not the biases) */
+} wotan_ml_finance_caconfig;
+
+/* Sets the options to their defaults (zero) and struct_size. */
+WOTAN_API void wotan_ml_finance_caconfig_init(wotan_ml_finance_caconfig *out);
+
+/*
+ * ActionDef defines a discrete portfolio allocation
+ * weights: array of length n_assets. Sum must be <= 1.0.
+ * (Any remainder is automatically kept in Cash)
+ * Options: zero the struct and set struct_size (or call wotan_ml_finance_actiondef_init); a zero field is the default.
+ */
+typedef struct wotan_ml_finance_actiondef {
+    int64_t struct_size;
+    const double *weights;
+    int64_t weights_len;
+} wotan_ml_finance_actiondef;
+
+/* Sets the options to their defaults (zero) and struct_size. */
+WOTAN_API void wotan_ml_finance_actiondef_init(wotan_ml_finance_actiondef *out);
 
 /* A handle: read it with the wotan_ml_finance_pboresult_get_... functions, free it with wotan_ml_finance_pboresult_free. */
 typedef struct wotan_ml_finance_pboresult wotan_ml_finance_pboresult;
@@ -30559,6 +30613,12 @@ WOTAN_API double wotan_ml_finance_pboresult_get_slope(wotan_ml_finance_pboresult
 
 WOTAN_API double wotan_ml_finance_pboresult_get_intercept(wotan_ml_finance_pboresult *h);
 
+/* A handle: read it with the wotan_ml_finance_conditionalautoencoder_get_... functions, free it with wotan_ml_finance_conditionalautoencoder_free. */
+typedef struct wotan_ml_finance_conditionalautoencoder wotan_ml_finance_conditionalautoencoder;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_ml_finance_conditionalautoencoder_free(wotan_ml_finance_conditionalautoencoder *h);
+
 /*
  * The panel as constant tensors: Z [n, L], r [n, 1], the date selector S [n, T]
  * (one-hot), the managed portfolios P [T, L]
@@ -30572,12 +30632,6 @@ WOTAN_API void wotan_ml_finance_capanel_free(wotan_ml_finance_capanel *h);
 WOTAN_API const int64_t *wotan_ml_finance_capanel_get_times(wotan_ml_finance_capanel *h, int64_t *out_len);
 
 WOTAN_API int64_t wotan_ml_finance_capanel_get_T(wotan_ml_finance_capanel *h);
-
-/* A handle: read it with the wotan_ml_finance_conditionalautoencoder_get_... functions, free it with wotan_ml_finance_conditionalautoencoder_free. */
-typedef struct wotan_ml_finance_conditionalautoencoder wotan_ml_finance_conditionalautoencoder;
-
-/* Frees the handle (NULL is ignored). */
-WOTAN_API void wotan_ml_finance_conditionalautoencoder_free(wotan_ml_finance_conditionalautoencoder *h);
 
 /* A handle: read it with the wotan_ml_finance_conformalpredictor_get_... functions, free it with wotan_ml_finance_conformalpredictor_free. */
 typedef struct wotan_ml_finance_conformalpredictor wotan_ml_finance_conformalpredictor;
@@ -30880,6 +30934,17 @@ WOTAN_API double wotan_ml_finance_multiassetenv_get_risk_aversion(wotan_ml_finan
 /* weight of a drawdown increase */
 WOTAN_API double wotan_ml_finance_multiassetenv_get_drawdown_coef(wotan_ml_finance_multiassetenv *h);
 
+/* A handle: read it with the wotan_ml_finance_nbeats_get_... functions, free it with wotan_ml_finance_nbeats_free. */
+typedef struct wotan_ml_finance_nbeats wotan_ml_finance_nbeats;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_ml_finance_nbeats_free(wotan_ml_finance_nbeats *h);
+
+WOTAN_API wotan_status wotan_ml_finance_nbeats_get_config(wotan_ml_finance_nbeats *h, wotan_ml_finance_nbeatsconfig *out);
+
+/* the block applied at each position */
+WOTAN_API const int64_t *wotan_ml_finance_nbeats_get_order(wotan_ml_finance_nbeats *h, int64_t *out_len);
+
 /* A handle: read it with the wotan_ml_finance_neuralsdf_get_... functions, free it with wotan_ml_finance_neuralsdf_free. */
 typedef struct wotan_ml_finance_neuralsdf wotan_ml_finance_neuralsdf;
 
@@ -30955,6 +31020,16 @@ WOTAN_API double wotan_ml_finance_orchestratorstate_get_daily_pnl(wotan_ml_finan
 
 WOTAN_API int64_t wotan_ml_finance_orchestratorstate_get_day(wotan_ml_finance_orchestratorstate *h);
 
+/* A handle: read it with the wotan_ml_finance_patchtst_get_... functions, free it with wotan_ml_finance_patchtst_free. */
+typedef struct wotan_ml_finance_patchtst wotan_ml_finance_patchtst;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_ml_finance_patchtst_free(wotan_ml_finance_patchtst *h);
+
+WOTAN_API wotan_status wotan_ml_finance_patchtst_get_config(wotan_ml_finance_patchtst *h, wotan_ml_finance_patchtstconfig *out);
+
+WOTAN_API int64_t wotan_ml_finance_patchtst_get_n_patches(wotan_ml_finance_patchtst *h);
+
 /*
  * ============================================================================
  * Rollout buffer
@@ -30981,6 +31056,31 @@ WOTAN_API const uint8_t *wotan_ml_finance_rolloutbuffer_get_dones(wotan_ml_finan
 WOTAN_API int64_t wotan_ml_finance_rolloutbuffer_get_capacity(wotan_ml_finance_rolloutbuffer *h);
 
 WOTAN_API int64_t wotan_ml_finance_rolloutbuffer_get_size(wotan_ml_finance_rolloutbuffer *h);
+
+/*
+ * ============================================================================
+ * PPO (Schulman et al. 2017, clipped surrogate; conventions as CleanRL / SB3)
+ * ============================================================================
+ * A handle: read it with the wotan_ml_finance_ppoagent_get_... functions, free it with wotan_ml_finance_ppoagent_free.
+ */
+typedef struct wotan_ml_finance_ppoagent wotan_ml_finance_ppoagent;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_ml_finance_ppoagent_free(wotan_ml_finance_ppoagent *h);
+
+WOTAN_API double wotan_ml_finance_ppoagent_get_gamma(wotan_ml_finance_ppoagent *h);
+
+WOTAN_API double wotan_ml_finance_ppoagent_get_gae_lambda(wotan_ml_finance_ppoagent *h);
+
+WOTAN_API double wotan_ml_finance_ppoagent_get_clip_epsilon(wotan_ml_finance_ppoagent *h);
+
+WOTAN_API double wotan_ml_finance_ppoagent_get_value_coef(wotan_ml_finance_ppoagent *h);
+
+WOTAN_API double wotan_ml_finance_ppoagent_get_entropy_coef(wotan_ml_finance_ppoagent *h);
+
+WOTAN_API int64_t wotan_ml_finance_ppoagent_get_action_space(wotan_ml_finance_ppoagent *h);
+
+WOTAN_API int64_t wotan_ml_finance_ppoagent_get_obs_dim(wotan_ml_finance_ppoagent *h);
 
 /* A handle: read it with the wotan_ml_finance_probforecaster_get_... functions, free it with wotan_ml_finance_probforecaster_free. */
 typedef struct wotan_ml_finance_probforecaster wotan_ml_finance_probforecaster;
@@ -31145,6 +31245,11 @@ WOTAN_API wotan_status wotan_ml_finance_backtest_overfitting(
     int64_t returns_cols,
     int64_t n_blocks,
     wotan_ml_finance_pboresult **out_res);
+
+/* Wraps ml_finance.ca_new. config NULL = defaults. */
+WOTAN_API wotan_status wotan_ml_finance_ca_new(
+    const wotan_ml_finance_caconfig *config,
+    wotan_ml_finance_conditionalautoencoder **out_result);
 
 /*
  * times: dates 0 ..< T, every date needs observations (and Z_t' Z_t invertible)
@@ -31317,11 +31422,46 @@ WOTAN_API wotan_status wotan_ml_finance_cql_backtest(
     double *out_pnl,
     int64_t *out_counts);
 
+/*
+ * ============================================================================
+ * Initialization
+ * ============================================================================
+ *
+ * Wraps ml_finance.deep_hedger_new.
+ */
+WOTAN_API wotan_status wotan_ml_finance_deep_hedger_new(
+    int64_t config_state_size,
+    int64_t config_hidden_size,
+    int64_t config_num_layers,
+    wotan_ml_finance_riskmeasure config_risk_measure,
+    double config_cvar_alpha,
+    double config_transaction_cost,
+    int64_t config_num_assets,
+    wotan_ml_finance_deephedger **out_result);
+
 /* Wraps ml_finance.deep_hedger_save. */
 WOTAN_API wotan_status wotan_ml_finance_deep_hedger_save(
     wotan_ml_finance_deephedger *hedger,
     const char *path,
     int32_t *out_result);
+
+/*
+ * The checkpoint holds the network only: pass the configuration it was trained with
+ * (transaction cost, risk measure, number of assets)
+ *
+ * Wraps ml_finance.deep_hedger_load. Defaults in Odin: config = {num_assets = 1}.
+ */
+WOTAN_API wotan_status wotan_ml_finance_deep_hedger_load(
+    const char *path,
+    int64_t config_state_size,
+    int64_t config_hidden_size,
+    int64_t config_num_layers,
+    wotan_ml_finance_riskmeasure config_risk_measure,
+    double config_cvar_alpha,
+    double config_transaction_cost,
+    int64_t config_num_assets,
+    wotan_ml_finance_deephedger **out_result0,
+    int32_t *out_result1);
 
 /* Wraps ml_finance.deep_hedging_plot_pnl_distribution. */
 WOTAN_API wotan_status wotan_ml_finance_deep_hedging_plot_pnl_distribution(
@@ -32179,6 +32319,38 @@ WOTAN_API wotan_status wotan_ml_finance_build_multi_asset_obs(
     double total_value,
     wotan_array_f64 **out_result);
 
+/* Wraps ml_finance.new_multi_asset_env. Defaults in Odin: transaction_fee = 0.001, risk_aversion = 2, drawdown_coef = 0.1. */
+WOTAN_API wotan_status wotan_ml_finance_new_multi_asset_env(
+    const double *prices,
+    int64_t prices_len,
+    const double *volumes,
+    int64_t volumes_len,
+    const double *indicators,
+    int64_t indicators_len,
+    int64_t n_assets,
+    int64_t n_indicators,
+    int64_t window,
+    const wotan_ml_finance_actiondef *action_defs,
+    int64_t action_defs_len,
+    double transaction_fee,
+    double risk_aversion,
+    double drawdown_coef,
+    wotan_ml_finance_multiassetenv **out_result);
+
+/* Wraps ml_finance.nbeats_new. */
+WOTAN_API wotan_status wotan_ml_finance_nbeats_new(
+    int64_t config_input_size,
+    int64_t config_horizon,
+    int32_t config_interpretable,
+    int64_t config_blocks,
+    int64_t config_layers,
+    int64_t config_layer_size,
+    int64_t config_seasonality_layer_size,
+    int64_t config_degree,
+    int64_t config_harmonics,
+    int32_t config_relative,
+    wotan_ml_finance_nbeats **out_result);
+
 /*
  * Every window of a series: X [n, input_size] (values s .. s+input_size-1), Y [n, horizon]
  * (the next horizon values), n = len - input_size - horizon + 1
@@ -32192,6 +32364,16 @@ WOTAN_API wotan_status wotan_ml_finance_forecast_windows(
     int64_t horizon,
     wotan_matrix_f64 **out_X,
     wotan_matrix_f64 **out_Y);
+
+/* Wraps ml_finance.neural_sdf_new. */
+WOTAN_API wotan_status wotan_ml_finance_neural_sdf_new(
+    int64_t config_input_size,
+    int64_t config_hidden_size,
+    int64_t config_num_layers,
+    int64_t config_num_assets,
+    double config_epsilon,
+    double config_variance_penalty,
+    wotan_ml_finance_neuralsdf **out_result);
 
 /*
  * |mean_t(m_t R_{i,t}) - 1| per asset, for returns [T, N] row-major
@@ -32230,6 +32412,22 @@ WOTAN_API wotan_status wotan_ml_finance_neural_sdf_save(
     wotan_ml_finance_neuralsdf *model,
     const char *path,
     int32_t *out_result);
+
+/*
+ * The checkpoint holds the network only: pass the configuration it was trained with
+ *
+ * Wraps ml_finance.neural_sdf_load.
+ */
+WOTAN_API wotan_status wotan_ml_finance_neural_sdf_load(
+    const char *path,
+    int64_t config_input_size,
+    int64_t config_hidden_size,
+    int64_t config_num_layers,
+    int64_t config_num_assets,
+    double config_epsilon,
+    double config_variance_penalty,
+    wotan_ml_finance_neuralsdf **out_result0,
+    int32_t *out_result1);
 
 /*
  * Almgren & Chriss (2000), "Optimal execution of portfolio transactions", linear impact:
@@ -32349,8 +32547,38 @@ WOTAN_API wotan_status wotan_ml_finance_orchestrator_mark_to_market(
     double total_capital,
     double *out_result);
 
+/* Wraps ml_finance.patchtst_new. */
+WOTAN_API wotan_status wotan_ml_finance_patchtst_new(
+    int64_t config_input_size,
+    int64_t config_horizon,
+    int64_t config_patch_len,
+    int64_t config_stride,
+    int64_t config_d_model,
+    int64_t config_n_heads,
+    int64_t config_d_ff,
+    int64_t config_n_layers,
+    int64_t config_channels,
+    int32_t config_revin,
+    wotan_ml_finance_patchtst **out_result);
+
+/* Wraps ml_finance.new_rollout_buffer. */
+WOTAN_API wotan_status wotan_ml_finance_new_rollout_buffer(int64_t capacity, wotan_ml_finance_rolloutbuffer **out_result);
+
 /* Wraps ml_finance.rollout_buffer_clear. */
 WOTAN_API wotan_status wotan_ml_finance_rollout_buffer_clear(wotan_ml_finance_rolloutbuffer *buf);
+
+/* Wraps ml_finance.new_ppo_agent. Defaults in Odin: hidden_dim = 64, gamma = 0.99, gae_lambda = 0.95, clip_epsilon = 0.2, value_coef = 0.5, entropy_coef = 0.01, lr = 3e-4. */
+WOTAN_API wotan_status wotan_ml_finance_new_ppo_agent(
+    int64_t obs_dim,
+    int64_t action_space,
+    int64_t hidden_dim,
+    double gamma,
+    double gae_lambda,
+    double clip_epsilon,
+    double value_coef,
+    double entropy_coef,
+    double lr,
+    wotan_ml_finance_ppoagent **out_result);
 
 /*
  * Train / eval mode of the encoder (dropout of a TCN, Sequential dropout layers)
@@ -32514,6 +32742,15 @@ WOTAN_API wotan_status wotan_ml_finance_sentiment_analyzer_new(
  */
 WOTAN_API wotan_status wotan_ml_finance_sentiment_analyzer_load(const char *path, wotan_ml_finance_sentimentanalyzer **out_analyzer);
 
+/* Wraps ml_finance.new_timegan. Defaults in Odin: latent_dim = 32, hidden_dim = 64, lr = 1e-3. */
+WOTAN_API wotan_status wotan_ml_finance_new_timegan(
+    int64_t seq_len,
+    int64_t feature_dim,
+    int64_t latent_dim,
+    int64_t hidden_dim,
+    double lr,
+    wotan_ml_finance_timegan **out_result);
+
 /*
  * Overlapping windows of seq_len days of [log return, log volume change, indicators...]
  * (returns clipped to ±0.1, volume changes to ±2, indicators standardised over the
@@ -32629,6 +32866,20 @@ WOTAN_API wotan_status wotan_ml_finance_generate_synthetic_data(
  * Wraps ml_finance.timegan_init_weights.
  */
 WOTAN_API wotan_status wotan_ml_finance_timegan_init_weights(wotan_ml_finance_timegan *tg);
+
+/* Wraps ml_finance.token_forecaster_new. */
+WOTAN_API wotan_status wotan_ml_finance_token_forecaster_new(
+    int64_t config_context_length,
+    int64_t config_prediction_length,
+    int64_t config_n_tokens,
+    double config_low,
+    double config_high,
+    int64_t config_d_model,
+    int64_t config_num_heads,
+    int64_t config_d_ff,
+    int64_t config_num_layers,
+    double config_dropout,
+    wotan_ml_finance_tokenforecaster **out_result);
 
 /*
  * n_samples sample paths of the prediction_length values after context (its
@@ -35746,6 +35997,344 @@ WOTAN_API wotan_status wotan_nn_mlp_forward(
 
 /* The weights and bias of each layer, in order; borrowed tensors in a list */
 WOTAN_API wotan_status wotan_nn_mlp_parameters(wotan_nn_mlp *h, wotan_tensor_list **out);
+
+/*
+ * Chronos' tokenizer for time series: a series is divided by its scale (the
+ * mean |value| of its context) and each scaled value becomes the token of
+ * its bin among n_tokens - n_special - 1 bins whose centers are spaced evenly
+ * on [low, high]; missing values (NaN) become pad_id. A language model over
+ * these tokens (wotan_nn_gpt) forecasts by sampling the next tokens. Free it
+ * with wotan_nn_ts_tokenizer_free.
+ */
+typedef struct wotan_nn_ts_tokenizer wotan_nn_ts_tokenizer;
+
+/*
+ * A new tokenizer. Chronos' values: n_tokens 4096, low -15, high 15,
+ * context_length 512, n_special 2, pad_id 0, eos_id 1, use_eos 0 for a
+ * decoder-only model (chronos-t5, an encoder-decoder, appends EOS). Needs at
+ * least 2 bins (n_tokens >= n_special + 3), low < high, context_length >= 1
+ * and the special ids in 0 ..< n_special.
+ */
+WOTAN_API wotan_status wotan_nn_ts_tokenizer_new(
+    int64_t n_tokens,
+    double low,
+    double high,
+    int64_t context_length,
+    int32_t use_eos,
+    int64_t n_special,
+    int64_t pad_id,
+    int64_t eos_id,
+    wotan_nn_ts_tokenizer **out);
+
+/* Frees the tokenizer (NULL is ignored) */
+WOTAN_API void wotan_nn_ts_tokenizer_free(wotan_nn_ts_tokenizer *tok);
+
+/* The tokenizer's settings; any out pointer may be NULL */
+WOTAN_API wotan_status wotan_nn_ts_tokenizer_info(
+    wotan_nn_ts_tokenizer *tok,
+    int64_t *out_n_tokens,
+    int64_t *out_n_special,
+    int64_t *out_pad_id,
+    int64_t *out_eos_id,
+    int64_t *out_context_length,
+    double *out_low,
+    double *out_high);
+
+/*
+ * The scale of a context: the mean |value| of its non-missing values, 1 when
+ * that is not positive
+ */
+WOTAN_API wotan_status wotan_nn_ts_scale(const double *values, int64_t values_len, double *out);
+
+/*
+ * Tokens of values at the given scale and the attention mask (0 at missing
+ * values), with eos_id appended when the tokenizer uses EOS. Free both
+ * arrays with wotan_array_i64_free.
+ */
+WOTAN_API wotan_status wotan_nn_ts_encode(
+    wotan_nn_ts_tokenizer *tok,
+    const double *values,
+    int64_t values_len,
+    double scale,
+    wotan_array_i64 **out_ids,
+    wotan_array_i64 **out_mask);
+
+/*
+ * A context: its last context_length values, their scale (out_scale) and
+ * their tokens and mask as wotan_nn_ts_encode gives them
+ */
+WOTAN_API wotan_status wotan_nn_ts_encode_context(
+    wotan_nn_ts_tokenizer *tok,
+    const double *values,
+    int64_t values_len,
+    wotan_array_i64 **out_ids,
+    wotan_array_i64 **out_mask,
+    double *out_scale);
+
+/*
+ * Values of tokens at the given scale: their bin centers times the scale
+ * (special tokens and ids out of range: the nearest bin, as Chronos). Free
+ * the array with wotan_array_f64_free.
+ */
+WOTAN_API wotan_status wotan_nn_ts_decode(
+    wotan_nn_ts_tokenizer *tok,
+    const int64_t *ids,
+    int64_t ids_len,
+    double scale,
+    wotan_array_f64 **out);
+
+/*
+ * Contexts of different lengths (series[i] of lens[i] values) as one batch:
+ * tokens and attention mask [n, L] (L: the longest context after cutting to
+ * context_length; shorter ones are left-padded with pad_id) for
+ * wotan_nn_gpt_forward, and each series' scale (out_scales, n values). Free
+ * the tensors with wotan_tensor_free and the scales with
+ * wotan_array_f64_free.
+ */
+WOTAN_API wotan_status wotan_nn_ts_encode_batch(
+    wotan_nn_ts_tokenizer *tok,
+    const double * const *series,
+    const int64_t *lens,
+    int64_t n,
+    wotan_tensor **out_ids,
+    wotan_tensor **out_mask,
+    wotan_array_f64 **out_scales);
+
+/*
+ * The next-token cross-entropy of a token forecaster on a batch of windows
+ * (batch rows of context_length + prediction_length values, row-major, no
+ * NaN; each scaled by its context): a node of the graph, for
+ * wotan_tensor_backward. Call it inside a graph scope
+ * (wotan_tensor_scope_begin): the tokens live in the scope. training non-zero
+ * applies dropout.
+ */
+WOTAN_API wotan_status wotan_ml_finance_token_forecaster_loss(
+    wotan_ml_finance_tokenforecaster *model,
+    const double *windows,
+    int64_t windows_len,
+    int64_t batch,
+    int32_t training,
+    wotan_tensor **out);
+
+/* Registers the forecaster's trainable parameters with the optimizer */
+WOTAN_API wotan_status wotan_ml_finance_token_forecaster_add_to_adam(wotan_ml_finance_tokenforecaster *model, wotan_nn_adam *opt);
+
+/* The kind of a layer of a Sequential model */
+typedef int32_t wotan_nn_layer_kind;
+enum {
+    WOTAN_NN_LAYER_KIND_LINEAR = 0,
+    WOTAN_NN_LAYER_KIND_CONV2D = 1,
+    WOTAN_NN_LAYER_KIND_MAX_POOL2D = 2,
+    WOTAN_NN_LAYER_KIND_AVG_POOL2D = 3,
+    WOTAN_NN_LAYER_KIND_DROPOUT = 4,
+    WOTAN_NN_LAYER_KIND_BATCH_NORM_2D = 5,
+    WOTAN_NN_LAYER_KIND_ACTIVATION = 6,
+    WOTAN_NN_LAYER_KIND_FLATTEN = 7,
+    WOTAN_NN_LAYER_KIND_RNN = 8,
+    WOTAN_NN_LAYER_KIND_GRU = 9,
+    WOTAN_NN_LAYER_KIND_LSTM = 10,
+    WOTAN_NN_LAYER_KIND_EMBEDDING = 11,
+    WOTAN_NN_LAYER_KIND_MULTI_HEAD_ATTENTION = 12,
+    WOTAN_NN_LAYER_KIND_LAYER_NORM = 13,
+    WOTAN_NN_LAYER_KIND_FFN = 14,
+    WOTAN_NN_LAYER_KIND_TRANSFORMER_ENCODER_BLOCK = 15,
+    WOTAN_NN_LAYER_KIND_TRANSFORMER_ENCODER = 16,
+    WOTAN_NN_LAYER_KIND_GAT = 17,
+    WOTAN_NN_LAYER_KIND_MAMBA = 18,
+    WOTAN_NN_LAYER_KIND_MOE = 19,
+    WOTAN_NN_LAYER_KIND_CONV1D = 20,
+    WOTAN_NN_LAYER_KIND_TCN_BLOCK = 21,
+};
+
+/* The kind of layer i */
+WOTAN_API wotan_status wotan_nn_sequential_layer_kind(wotan_nn_sequential *h, int64_t i, wotan_nn_layer_kind *out);
+
+/*
+ * The parameters of layer i (all non-zero: also frozen ones) in the order of
+ * wotan_nn_sequential_parameters; borrowed tensors in a list. The recurrent
+ * layers list w_ih, w_hh, bias (GRU: and bias_hn), the arguments of
+ * wotan_tensor_rnn / _gru / _lstm.
+ */
+WOTAN_API wotan_status wotan_nn_sequential_layer_parameters(
+    wotan_nn_sequential *h,
+    int64_t i,
+    int32_t all,
+    wotan_tensor_list **out);
+
+/*
+ * Removes the last layer and frees its parameters (to replace it: remove,
+ * then add the new layer; register the model with a new optimizer). Fails
+ * for a model without layers.
+ */
+WOTAN_API wotan_status wotan_nn_sequential_remove_last(wotan_nn_sequential *h);
+
+/*
+ * Runs layer i alone on x (its input checked as by wotan_nn_sequential_forward):
+ * the activations of one layer, or a model run layer by layer
+ */
+WOTAN_API wotan_status wotan_nn_sequential_layer_forward(wotan_nn_sequential *h, int64_t i, wotan_tensor *x, wotan_tensor **out);
+
+/*
+ * Runs recurrent layer i (RNN, GRU, LSTM) or Mamba layer i on x from the
+ * initial state h_0 instead of zeros: [batch, hidden_size] values for the
+ * recurrent layers (LSTM: also the cell state c_0, else NULL),
+ * batch · d_model · d_state for Mamba. Gradients reach h_0 and c_0 when they
+ * require them. The outputs are the layer's, as in a Sequential.
+ */
+WOTAN_API wotan_status wotan_nn_sequential_layer_forward_state(
+    wotan_nn_sequential *h,
+    int64_t i,
+    wotan_tensor *x,
+    wotan_tensor *h_0,
+    wotan_tensor *c_0,
+    wotan_tensor **out);
+
+/*
+ * Runs attention layer i on x [batch, seq, d_model] with a mask: key_padding
+ * (batch · seq values, 1 attend and 0 hide a key, as from a tokenizer's
+ * attention mask) or an additive mask (seq · seq values, -1e9 hides a key;
+ * wotan_nn_causal_mask), not both. A causal layer stays causal.
+ */
+WOTAN_API wotan_status wotan_nn_sequential_layer_forward_masked(
+    wotan_nn_sequential *h,
+    int64_t i,
+    wotan_tensor *x,
+    const double *key_padding,
+    int64_t key_padding_len,
+    const double *mask,
+    int64_t mask_len,
+    wotan_tensor **out);
+
+/*
+ * Runs graph-attention layer i on x [batch, nodes, features] (stored as one
+ * row) with another adjacency [nodes, nodes] than the one the layer was made
+ * with (non-zero: an edge); the layer keeps its own
+ */
+WOTAN_API wotan_status wotan_nn_sequential_layer_forward_graph(
+    wotan_nn_sequential *h,
+    int64_t i,
+    wotan_tensor *x,
+    wotan_tensor *adjacency,
+    wotan_tensor **out);
+
+/*
+ * Runs mixture-of-experts layer i on x and also gives its load-balancing
+ * loss as a node of the same graph (out_aux): add it, weighted, to the loss,
+ * so that freeing the loss's graph frees both
+ */
+WOTAN_API wotan_status wotan_nn_sequential_layer_forward_moe(
+    wotan_nn_sequential *h,
+    int64_t i,
+    wotan_tensor *x,
+    wotan_tensor **out,
+    wotan_tensor **out_aux);
+
+/*
+ * Fills out (seq_len · seq_len values) with the additive causal mask: 0 on
+ * and below the diagonal, -1e9 above it (row i: the query, column j: the key)
+ */
+WOTAN_API wotan_status wotan_nn_causal_mask(int64_t seq_len, double *out, int64_t out_len);
+
+/*
+ * The sinusoidal positional encoding of "Attention Is All You Need",
+ * precomputed for max_seq_len positions of d_model values. Free it with
+ * wotan_nn_positional_encoding_free.
+ */
+typedef struct wotan_nn_positional_encoding wotan_nn_positional_encoding;
+
+/* A new encoding (sizes at least 1) */
+WOTAN_API wotan_status wotan_nn_positional_encoding_new(
+    int64_t max_seq_len,
+    int64_t d_model,
+    wotan_nn_positional_encoding **out);
+
+/* Frees the encoding (NULL is ignored) */
+WOTAN_API void wotan_nn_positional_encoding_free(wotan_nn_positional_encoding *pe);
+
+/*
+ * x [batch, seq, d_model] (seq <= max_seq_len) plus the encoding of
+ * positions 0 ..< seq; gradients flow to x
+ */
+WOTAN_API wotan_status wotan_nn_positional_encoding_forward(wotan_nn_positional_encoding *pe, wotan_tensor *x, wotan_tensor **out);
+
+/*
+ * Cross-attention: queries from one sequence (a decoder's) attend to the
+ * keys and values of another (an encoder's output). Free it with
+ * wotan_nn_cross_attention_free.
+ */
+typedef struct wotan_nn_cross_attention wotan_nn_cross_attention;
+
+/*
+ * A Transformer decoder block (post-norm, as the original Transformer):
+ * causal self-attention, cross-attention to the encoder output and a
+ * feed-forward network, each with a residual connection and LayerNorm. Free
+ * it with wotan_nn_decoder_block_free.
+ */
+typedef struct wotan_nn_decoder_block wotan_nn_decoder_block;
+
+/*
+ * A new cross-attention layer (d_model a multiple of num_heads; use_flash:
+ * FlashAttention)
+ */
+WOTAN_API wotan_status wotan_nn_cross_attention_new(
+    int64_t d_model,
+    int64_t num_heads,
+    int32_t use_flash,
+    wotan_nn_cross_attention **out);
+
+/* Frees the layer (NULL is ignored) */
+WOTAN_API void wotan_nn_cross_attention_free(wotan_nn_cross_attention *h);
+
+/*
+ * Queries [batch, seq_q, d_model] attending to encoder_output [batch, seq_k,
+ * d_model] (no mask): [batch, seq_q, d_model]
+ */
+WOTAN_API wotan_status wotan_nn_cross_attention_forward(
+    wotan_nn_cross_attention *h,
+    wotan_tensor *queries,
+    wotan_tensor *encoder_output,
+    wotan_tensor **out);
+
+/*
+ * The 8 parameters: weights and bias of the query, key, value and output
+ * projections; borrowed tensors in a list
+ */
+WOTAN_API wotan_status wotan_nn_cross_attention_parameters(wotan_nn_cross_attention *h, wotan_tensor_list **out);
+
+/*
+ * A new decoder block (d_model a multiple of num_heads, d_ff >= 1; use_flash:
+ * FlashAttention where no mask is given)
+ */
+WOTAN_API wotan_status wotan_nn_decoder_block_new(
+    int64_t d_model,
+    int64_t num_heads,
+    int64_t d_ff,
+    int32_t use_flash,
+    wotan_nn_decoder_block **out);
+
+/* Frees the block (NULL is ignored) */
+WOTAN_API void wotan_nn_decoder_block_free(wotan_nn_decoder_block *h);
+
+/*
+ * The block on decoder_input [batch, seq_q, d_model] (stored as one row, as
+ * wotan_tensor_new_4d makes it: the block adds it to its result) and
+ * encoder_output [batch, seq_k, d_model]: [batch, seq_q, d_model]. The
+ * self-attention is causal; mask, if not NULL, is an additive [seq_q, seq_q]
+ * mask on top (mask_len = seq_q · seq_q).
+ */
+WOTAN_API wotan_status wotan_nn_decoder_block_forward(
+    wotan_nn_decoder_block *h,
+    wotan_tensor *decoder_input,
+    wotan_tensor *encoder_output,
+    const double *mask,
+    int64_t mask_len,
+    wotan_tensor **out);
+
+/*
+ * The block's parameters: its self-attention, cross-attention, feed-forward
+ * network and three LayerNorms, in that order; borrowed tensors in a list
+ */
+WOTAN_API wotan_status wotan_nn_decoder_block_parameters(wotan_nn_decoder_block *h, wotan_tensor_list **out);
 
 /* ---- stats ---- */
 

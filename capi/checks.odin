@@ -13,6 +13,9 @@ import la "../wotan/linalg"
 import wplot "../wotan/plot"
 import "core:math"
 import wml "../wotan/analytics/ML"
+import wmlf "../wotan/ml_finance"
+import wnn "../wotan/nn"
+import wt "../wotan/tensor"
 
 // does every name in cols name an Int or Float column of h?
 @(private)
@@ -699,4 +702,95 @@ _plot_pairs_bad :: proc(c: wplot.PlotConfig, n_coords, dim: i64) -> bool {
 	if k < 1 {return false} // refused by pairs_png itself
 	pw := max(i64(max(r.width, r.height)) / k, 200)
 	return k > PLOT_MAX_SIDE / 200 || k * pw > PLOT_MAX_SIDE - 400 // room for a title
+}
+
+// a conditional autoencoder config with a size that is not positive
+@(private)
+_ca_config_bad :: proc(c: wmlf.CAConfig) -> bool {
+	if c.n_chars <= 0 || c.n_factors <= 0 || !(c.l1 >= 0) {return true}
+	for h in c.hidden {if h <= 0 {return true}}
+	return false
+}
+
+// the inputs new_multi_asset_env asserts on
+@(private)
+_env_bad :: proc(prices, volumes: []f64, n_assets, n_indicators, window: i64, actions: []wmlf.ActionDef) -> bool {
+	if n_assets < 1 || window < 1 || n_indicators < 0 {return true}
+	n := i64(len(prices))
+	if n % n_assets != 0 || n / n_assets <= window || len(volumes) != len(prices) {return true}
+	for a in actions {if i64(len(a.weights)) != n_assets {return true}}
+	return false
+}
+
+@(private)
+_token_forecaster_config_bad :: proc(context_length, prediction_length, n_tokens: i64, low, high: f64, d_model, num_heads, d_ff, num_layers: i64, dropout: f64) -> bool {
+	if context_length <= 0 || prediction_length <= 0 || d_model <= 0 || num_heads <= 0 || d_ff <= 0 || num_layers <= 0 {return true}
+	if d_model % num_heads != 0 || !(dropout >= 0 && dropout < 1) {return true}
+	if n_tokens != 0 && n_tokens < 5 {return true}
+	if !(low == 0 && high == 0) && !(high > low) {return true}
+	tokens := n_tokens if n_tokens != 0 else 512
+	return !_fits(tokens, d_model) || !_fits(context_length + prediction_length, d_model) || !_fits(d_model, d_ff)
+}
+
+// token_forecaster_sample: a NaN or empty context, no samples, or a KV cache
+// (n_samples × positions × d_model) too large
+@(private)
+_token_sample_bad :: proc(context_values: []f64, n_samples: i64, model: ^Ml_Finance_TokenForecaster) -> bool {
+	if len(context_values) == 0 || n_samples < 1 {return true}
+	for v in context_values {if math.is_nan(v) {return true}}
+	if model == nil {return false} // refused as NULL by the wrapper
+	c := model.value.config
+	return !_fits(n_samples, i64(c.context_length + c.prediction_length), i64(max(c.d_model, c.n_tokens)))
+}
+
+// build_multi_asset_obs: the window's first day after the data, or fewer
+// current prices than assets
+@(private)
+_obs_bad :: proc(e: ^Ml_Finance_MultiAssetEnv, step_idx: i64, curr_prices: []f64) -> bool {
+	if e == nil {return false} // refused as NULL by the wrapper
+	v := &e.value
+	days := i64(len(v.prices) / max(v.n_assets, 1))
+	return step_idx - i64(v.window) + 1 >= days || i64(len(curr_prices)) < i64(v.n_assets)
+}
+
+// ca_panel_new: a date whose Z_t' Z_t is not positive definite (the
+// library's Cholesky solve panics on it); call after _ipca_bad
+@(private)
+_ca_panel_singular :: proc(X: la.Matrix(f64), y: []f64, times: []i64) -> bool {
+	X := X
+	port := wmlf.ipca_portfolios(&X, y if len(y) > 0 else nil, transmute([]int)times, context.temp_allocator)
+	defer wmlf.ipca_portfolios_free(&port)
+	L := port.L
+	W := la.matrix_new(f64, L, L, context.temp_allocator)
+	defer la.matrix_free(&W)
+	for d in 0 ..< port.T {
+		copy(W.data, port.W[d * L * L:][:L * L])
+		if !la.cholesky_try(&W) {return true}
+	}
+	return false
+}
+
+// a conditional autoencoder and a panel of another width, or lambda of
+// another length than the factors
+@(private)
+_ca_misfit :: proc(m: ^Ml_Finance_ConditionalAutoencoder, p: ^Ml_Finance_CAPanel, lambda: []f64 = nil) -> bool {
+	if m == nil || p == nil {return false} // refused as NULL by the wrapper
+	c := m.value.config
+	if p.value.Z.data.cols != c.n_chars || p.value.P.data.cols != c.n_chars {return true}
+	return len(lambda) != 0 && len(lambda) != c.n_factors
+}
+
+// n sequences of a TimeGAN exceed 2^28 values in its widest layer
+@(private)
+_timegan_too_large :: proc(tg: ^Ml_Finance_TimeGAN, n: i64) -> bool {
+	if tg == nil {return false} // refused as NULL by the wrapper
+	v := &tg.value
+	widest := max(v.feature_dim, v.latent_dim)
+	for net in ([]^wnn.Sequential{v.embedder, v.recovery, v.generator, v.discriminator, v.supervisor}) {
+		if net == nil {continue}
+		ps := make([dynamic]^wt.Tensor, context.temp_allocator)
+		for &layer in net.layers {wnn.layer_parameters(&layer, &ps, all = true)}
+		for q in ps {widest = max(widest, q.data.cols)}
+	}
+	return !_fits(n, i64(v.seq_len), i64(widest))
 }
