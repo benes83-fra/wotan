@@ -1,8 +1,9 @@
 package capi
 
 // Hand-written wrappers of nn: Sequential models built layer by layer, GPT
-// models with cached generation and sampling, the GPT-2 tokenizer, the Adam
-// and SGD optimizers, parameter files and the probabilistic losses. A
+// models with cached generation and sampling, BERT models, the GPT-2 and
+// WordPiece tokenizers, VAEs, GANs and MLPs, the Adam and SGD optimizers,
+// parameter files and the probabilistic losses. A
 // forward pass checks the input of every layer before running it, so a shape
 // that does not fit fails with WOTAN_INVALID_ARGUMENT instead of stopping the
 // process.
@@ -921,32 +922,40 @@ wotan_nn_gpt_config :: proc "c" (h: ^Nn_GPT, out_vocab_size, out_d_model, out_nu
 // the model, or ""
 @(private = "file")
 _gpt_ids_bad :: proc(m: ^nn.GPTModel, ids: ^wt.Tensor, start: int) -> string {
+	// ids index the token embedding (after wotan_nn_gpt_replace_output_head
+	// its vocabulary differs from vocab_size, the head's)
+	return _ids_bad(ids, m.token_emb.num_embeddings, m.max_seq_len, max(m.vocab_size, m.d_ff, m.d_model), m.num_heads, start)
+}
+
+// Why ids [batch, seq] (with `start` positions before them) do not fit a
+// model of `tokens` token embeddings and max_seq_len positions, or ""
+// (widest: the largest last dimension of its tensors)
+@(private = "file")
+_ids_bad :: proc(ids: ^wt.Tensor, tokens, max_seq_len, widest, heads, start: int, what := "token id") -> string {
 	s := ids.shape
 	if s[2] != 1 || s[3] != 1 || s[0] < 1 || s[1] < 1 || s[0] * s[1] != len(ids.data.data) {
 		return "ids must have the shape [batch, seq]"
 	}
-	if start + s[1] > m.max_seq_len {
-		if start == 0 {return fmt.tprintf("the sequence is longer than max_seq_len (%d)", m.max_seq_len)}
-		return fmt.tprintf("%d cached and %d new positions exceed max_seq_len (%d); reset the cache", start, s[1], m.max_seq_len)
+	if start + s[1] > max_seq_len {
+		if start == 0 {return fmt.tprintf("the sequence is longer than max_seq_len (%d)", max_seq_len)}
+		return fmt.tprintf("%d cached and %d new positions exceed max_seq_len (%d); reset the cache", start, s[1], max_seq_len)
 	}
-	// ids index the token embedding (after wotan_nn_gpt_replace_output_head
-	// its vocabulary differs from vocab_size, the head's)
-	tokens := m.token_emb.num_embeddings
 	for v in ids.data.data {
 		if !(v >= 0 && v < f64(tokens)) || v != f64(int(v)) {
-			return fmt.tprintf("a token id is not an integer in 0 ..< %d (the token embedding's vocabulary)", tokens)
+			return fmt.tprintf("a %s is not an integer in 0 ..< %d", what, tokens)
 		}
 	}
 	b, n := i64(s[0]), i64(s[1])
-	if !_fits(b, n, i64(max(m.vocab_size, m.d_ff, m.d_model))) || !_fits(b, i64(m.num_heads), n, i64(start) + n) {
+	if !_fits(b, n, i64(widest)) || !_fits(b, i64(heads), n, i64(start) + n) {
 		return "the batch exceeds 2^28 values per tensor"
 	}
 	return ""
 }
 
 // Logits [batch, seq, vocab_size] of token ids [batch, seq] (integers in
-// 0 ..< the vocab_size the model was made with, seq <= max_seq_len; a tensor of rows = batch, cols = seq
-// or of wotan_tensor_new_4d(ids, n, batch, seq, 1, 1)). Attention is causal;
+// 0 ..< the vocab_size the model was made with, seq <= max_seq_len; a
+// tensor of rows = batch, cols = seq or of wotan_tensor_new_4d(ids, n,
+// batch, seq, 1, 1)). Attention is causal;
 // mask, if not NULL, is an additive [seq, seq] mask on top (mask_len =
 // seq * seq; -1e9 hides a key). training non-zero applies dropout. The
 // logits are part of the graph of the parameters: wotan_tensor_free_graph
@@ -1437,5 +1446,824 @@ wotan_nn_bpe_tokenize_batch :: proc "c" (tok: ^Nn_BPE, texts: [^]cstring, texts_
 	if !_fits(i64(len(ts)), i64(tok.value.max_len)) {return _fail_in(.Invalid_Argument, fn, "the batch exceeds 2^28 values (texts * max_len)")}
 	ids, mask := tk.bpe_tokenize_batch_to_tensors(&tok.value, ts, context.allocator, add_special_tokens != 0, pad_to_longest != 0)
 	out_ids^, out_mask^ = _th(ids), _th(mask)
+	return .Ok
+}
+
+// ---------------------------------------------------------------------------
+// BERT
+// ---------------------------------------------------------------------------
+
+// A bidirectional Transformer encoder (BERT): token, position and segment
+// embeddings with a LayerNorm, post-norm encoder blocks, and two heads: masked
+// language modelling (MLM, logits over the vocabulary at every position) and
+// a classifier on the pooled [CLS] position (next sentence prediction, or any
+// classes after wotan_nn_bert_replace_nsp_head). Free it with
+// wotan_nn_bert_free.
+Nn_BERT :: struct {
+	model: ^nn.BERTModel,
+}
+
+// A new BERT model with random weights. Every size must be at least 1 and
+// d_model a multiple of num_heads; dropout (on the attention and
+// feed-forward outputs in training) in [0, 1); use_flash non-zero:
+// FlashAttention where no padding is masked.
+@(export, link_name = "wotan_nn_bert_new")
+wotan_nn_bert_new :: proc "c" (vocab_size, d_model, num_heads, d_ff, num_layers, max_seq_len: i64, use_flash: i32, dropout: f64, out: ^^Nn_BERT) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	fn :: "wotan_nn_bert_new"
+	if out == nil {return _fail_in(.Invalid_Argument, fn, "out is NULL")}
+	out^ = nil
+	if vocab_size < 1 || d_model < 1 || num_heads < 1 || d_ff < 1 || num_layers < 1 || max_seq_len < 1 {
+		return _fail_in(.Invalid_Argument, fn, "every size must be at least 1")
+	}
+	if d_model % num_heads != 0 {return _fail_in(.Invalid_Argument, fn, "d_model must be a multiple of num_heads")}
+	if !(dropout >= 0 && dropout < 1) {return _fail_in(.Invalid_Argument, fn, "dropout must be in [0, 1)")}
+	if !_fits(vocab_size, d_model) || !_fits(max_seq_len, d_model) || !_fits(d_model, d_model) || !_fits(d_model, d_ff) || !_fits(num_layers, 4 * d_model * d_model + 2 * d_model * d_ff) {
+		return _fail_in(.Invalid_Argument, fn, "the model exceeds 2^28 values per weight matrix or block")
+	}
+	m := new(nn.BERTModel)
+	m^ = nn.bert_model_new(int(vocab_size), int(d_model), int(num_heads), int(d_ff), int(num_layers), int(max_seq_len), use_flash = use_flash != 0, dropout = dropout)
+	out^ = new_clone(Nn_BERT{m})
+	return .Ok
+}
+
+// Frees the model and its parameters (NULL is ignored)
+@(export, link_name = "wotan_nn_bert_free")
+wotan_nn_bert_free :: proc "c" (h: ^Nn_BERT) {
+	if h == nil {return}
+	context = _context()
+	nn.bert_model_free(h.model)
+	free(h.model)
+	free(h)
+}
+
+// The model's sizes (vocab_size: the MLM head's; num_classes: the
+// classifier's); any out pointer may be NULL
+@(export, link_name = "wotan_nn_bert_config")
+wotan_nn_bert_config :: proc "c" (h: ^Nn_BERT, out_vocab_size, out_d_model, out_num_heads, out_d_ff, out_num_layers, out_max_seq_len, out_num_classes: ^i64) -> Status {
+	context = _context()
+	_clear_error()
+	if h == nil {return _fail_in(.Invalid_Argument, "wotan_nn_bert_config", "h is NULL")}
+	m := h.model
+	vals := [7]int{m.vocab_size, m.d_model, m.num_heads, m.d_ff, m.num_layers, m.max_seq_len, m.nsp_head.out_features}
+	outs := [7]^i64{out_vocab_size, out_d_model, out_num_heads, out_d_ff, out_num_layers, out_max_seq_len, out_num_classes}
+	for o, i in outs {if o != nil {o^ = i64(vals[i])}}
+	return .Ok
+}
+
+// Runs the model on token ids [batch, seq] (integers in 0 ..< the vocab_size
+// the model was made with; id 0 is padding, which attention skips) and
+// segment ids of the same shape (0: first sentence, 1: second), as
+// wotan_nn_wordpiece_tokenize_batch makes them. out_mlm gets the MLM logits
+// [batch, seq, vocab_size]; NULL skips the MLM head (classification). out_nsp
+// gets the classifier's logits [batch, num_classes]. Both are nodes of one
+// graph: free them together, e.g. wotan_tensor_free_graph of a loss and the
+// other logits in one call. training non-zero applies dropout.
+@(export, link_name = "wotan_nn_bert_forward")
+wotan_nn_bert_forward :: proc "c" (h: ^Nn_BERT, ids, segment_ids: ^Tensor, training: i32, out_mlm, out_nsp: ^^Tensor) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	fn :: "wotan_nn_bert_forward"
+	if out_mlm != nil {out_mlm^ = nil}
+	if s := _begin(fn, out_nsp, ids, segment_ids); s != .Ok {return s}
+	if h == nil {return _fail_in(.Invalid_Argument, fn, "h is NULL")}
+	m := h.model
+	x, sg := _tt(ids), _tt(segment_ids)
+	widest := max(m.d_ff, m.d_model, m.mlm_head.out_features if out_mlm != nil else 1)
+	if msg := _ids_bad(x, m.token_emb.num_embeddings, m.max_seq_len, widest, m.num_heads, 0); msg != "" {return _fail_in(.Invalid_Argument, fn, msg)}
+	if sg.shape != x.shape || len(sg.data.data) != len(x.data.data) {return _fail_in(.Invalid_Argument, fn, "segment_ids must have the shape of ids")}
+	if msg := _ids_bad(sg, 2, m.max_seq_len, widest, m.num_heads, 0, "segment id"); msg != "" {return _fail_in(.Invalid_Argument, fn, msg)}
+	if !_fits(i64(x.shape[0]), i64(m.nsp_head.out_features)) {return _fail_in(.Invalid_Argument, fn, "the batch exceeds 2^28 values per tensor")}
+	mlm, nsp := nn.bert_model_forward(m, x, sg, training != 0, skip_mlm = out_mlm == nil)
+	if out_mlm != nil {out_mlm^ = _th(mlm)}
+	out_nsp^ = _th(nsp)
+	return .Ok
+}
+
+// The model's parameters (all non-zero: also frozen ones) in the order of
+// the optimizer state; borrowed tensors in a list
+@(export, link_name = "wotan_nn_bert_parameters")
+wotan_nn_bert_parameters :: proc "c" (h: ^Nn_BERT, all: i32, out: ^^Tensor_List) -> Status {
+	context = _context()
+	_clear_error()
+	fn :: "wotan_nn_bert_parameters"
+	if out == nil {return _fail_in(.Invalid_Argument, fn, "out is NULL")}
+	out^ = nil
+	if h == nil {return _fail_in(.Invalid_Argument, fn, "h is NULL")}
+	ps := nn.bert_model_parameters(h.model, all = all != 0)
+	items := make([]^Tensor, len(ps))
+	for p, i in ps {items[i] = _th(p)}
+	delete(ps)
+	out^ = new_clone(Tensor_List{items})
+	return .Ok
+}
+
+// Registers every trainable parameter of the model with the optimizer
+@(export, link_name = "wotan_nn_bert_add_to_adam")
+wotan_nn_bert_add_to_adam :: proc "c" (h: ^Nn_BERT, opt: ^Nn_Adam) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if h == nil || opt == nil {return _fail_in(.Invalid_Argument, "wotan_nn_bert_add_to_adam", "h or opt is NULL")}
+	nn.bert_model_add_to_optimizer(h.model, &opt.value)
+	return .Ok
+}
+
+// Registers every trainable parameter of the model with the optimizer
+@(export, link_name = "wotan_nn_bert_add_to_sgd")
+wotan_nn_bert_add_to_sgd :: proc "c" (h: ^Nn_BERT, opt: ^Nn_SGD) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if h == nil || opt == nil {return _fail_in(.Invalid_Argument, "wotan_nn_bert_add_to_sgd", "h or opt is NULL")}
+	ps := nn.bert_model_parameters(h.model, context.temp_allocator)
+	for p in ps {nn.sgd_add_param(&opt.value, p)}
+	return .Ok
+}
+
+// Freezes (no gradient) every parameter, or unfreezes them with frozen 0
+@(export, link_name = "wotan_nn_bert_set_frozen_all")
+wotan_nn_bert_set_frozen_all :: proc "c" (h: ^Nn_BERT, frozen: i32) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if h == nil {return _fail_in(.Invalid_Argument, "wotan_nn_bert_set_frozen_all", "h is NULL")}
+	if frozen != 0 {nn.bert_freeze_all(h.model)} else {nn.bert_unfreeze_all(h.model)}
+	return .Ok
+}
+
+// Freezes the encoder blocks start ..< end, or unfreezes them with frozen 0
+@(export, link_name = "wotan_nn_bert_set_frozen_blocks")
+wotan_nn_bert_set_frozen_blocks :: proc "c" (h: ^Nn_BERT, start, end: i64, frozen: i32) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	fn :: "wotan_nn_bert_set_frozen_blocks"
+	if h == nil {return _fail_in(.Invalid_Argument, fn, "h is NULL")}
+	if start < 0 || end < start || end > i64(len(h.model.encoder_blocks)) {return _fail_in(.Invalid_Argument, fn, "the blocks are out of range")}
+	if frozen != 0 {
+		nn.bert_freeze_blocks(h.model, int(start), int(end))
+	} else {
+		ps := make([dynamic]^wt.Tensor, context.temp_allocator)
+		for &block in h.model.encoder_blocks[start:end] {nn.bert_block_parameters(&block, &ps, all = true)}
+		for p in ps {nn.tensor_set_requires_grad(p, true)}
+	}
+	return .Ok
+}
+
+// The epsilon of every LayerNorm (positive; the model starts with 1e-5,
+// Hugging Face's BERT checkpoints use 1e-12)
+@(export, link_name = "wotan_nn_bert_set_layer_norm_eps")
+wotan_nn_bert_set_layer_norm_eps :: proc "c" (h: ^Nn_BERT, eps: f64) -> Status {
+	context = _context()
+	_clear_error()
+	fn :: "wotan_nn_bert_set_layer_norm_eps"
+	if h == nil {return _fail_in(.Invalid_Argument, fn, "h is NULL")}
+	if !(eps > 0 && eps < 1) {return _fail_in(.Invalid_Argument, fn, "eps must be in (0, 1)")}
+	nn.bert_set_layer_norm_eps(h.model, eps)
+	return .Ok
+}
+
+// Replaces the classifier on the pooled [CLS] position by a new random one
+// for num_classes classes (fine-tuning for classification), or the MLM head
+// by one for new_vocab_size tokens (with mlm non-zero; the token embedding
+// keeps the old vocabulary). The old head's tensors are freed: take the
+// parameter list again and register the model with a new optimizer.
+@(export, link_name = "wotan_nn_bert_replace_head")
+wotan_nn_bert_replace_head :: proc "c" (h: ^Nn_BERT, mlm: i32, size: i64) -> Status {
+	context = _context()
+	_clear_error()
+	fn :: "wotan_nn_bert_replace_head"
+	if h == nil {return _fail_in(.Invalid_Argument, fn, "h is NULL")}
+	if size < 1 || !_fits(size, i64(h.model.d_model)) {return _fail_in(.Invalid_Argument, fn, "size must be at least 1 and size * d_model at most 2^28")}
+	if mlm != 0 {
+		nn.bert_replace_mlm_head(h.model, int(size), context.allocator)
+	} else {
+		nn.bert_replace_nsp_head(h.model, int(size), context.allocator)
+	}
+	return .Ok
+}
+
+// Saves the model (configuration, weights, heads and frozen flags) to a
+// file; out_ok is 0 when it cannot be written
+@(export, link_name = "wotan_nn_bert_save")
+wotan_nn_bert_save :: proc "c" (h: ^Nn_BERT, path: cstring, out_ok: ^i32) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if h == nil || path == nil || out_ok == nil {return _fail_in(.Invalid_Argument, "wotan_nn_bert_save", "h, path or out_ok is NULL")}
+	out_ok^ = 1 if nn.save_bert_model(h.model, string(path)) else 0
+	return .Ok
+}
+
+// Loads a model saved by wotan_nn_bert_save (or the library's
+// save_bert_model, e.g. a converted Hugging Face checkpoint); use_flash
+// applies to files of older versions that do not store it. Fails for a
+// missing, foreign or truncated file.
+@(export, link_name = "wotan_nn_bert_load")
+wotan_nn_bert_load :: proc "c" (path: cstring, use_flash: i32, out: ^^Nn_BERT) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	fn :: "wotan_nn_bert_load"
+	if out == nil {return _fail_in(.Invalid_Argument, fn, "out is NULL")}
+	out^ = nil
+	if path == nil {return _fail_in(.Invalid_Argument, fn, "path is NULL")}
+	m, ok := nn.load_bert_model(string(path), use_flash != 0)
+	if !ok {return _fail_in(.Failed, fn, "the file is missing, not a BERT model or truncated")}
+	out^ = new_clone(Nn_BERT{m})
+	return .Ok
+}
+
+// ---------------------------------------------------------------------------
+// WordPiece tokenizer (BERT)
+// ---------------------------------------------------------------------------
+
+// BERT's WordPiece tokenizer, as Hugging Face's BertTokenizer. Free it with
+// wotan_nn_wordpiece_free.
+Nn_WordPiece :: struct {
+	value: tk.WordPieceTokenizer,
+	size:  int, // largest id + 1 (the library also counts a final empty line)
+}
+
+// Loads a tokenizer from a vocab.txt (one token per line, the id is the line
+// number), such as bert-base-uncased's. lowercase non-zero lowercases and
+// strips accents (uncased models), 0 keeps them (cased models). max_len (at
+// least 3: [CLS] a [SEP] b [SEP]) is the length of the rows of
+// wotan_nn_wordpiece_tokenize_batch without pad_to_longest, and where longer
+// inputs are cut. Fails for a missing file.
+@(export, link_name = "wotan_nn_wordpiece_load")
+wotan_nn_wordpiece_load :: proc "c" (vocab_path: cstring, max_len: i64, lowercase: i32, out: ^^Nn_WordPiece) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	fn :: "wotan_nn_wordpiece_load"
+	if out == nil {return _fail_in(.Invalid_Argument, fn, "out is NULL")}
+	out^ = nil
+	if vocab_path == nil {return _fail_in(.Invalid_Argument, fn, "vocab_path is NULL")}
+	if max_len < 3 || max_len > TENSOR_MAX_NUMEL {return _fail_in(.Invalid_Argument, fn, "max_len must be in 3 ..= 2^28")}
+	tok, ok := tk.wordpiece_tokenizer_new(string(vocab_path), int(max_len), lowercase = lowercase != 0)
+	if !ok {return _fail_in(.Failed, fn, "the vocabulary file cannot be read")}
+	size := 0
+	for _, id in tok.vocab {size = max(size, id + 1)}
+	out^ = new_clone(Nn_WordPiece{tok, size})
+	return .Ok
+}
+
+// Frees the tokenizer (NULL is ignored)
+@(export, link_name = "wotan_nn_wordpiece_free")
+wotan_nn_wordpiece_free :: proc "c" (tok: ^Nn_WordPiece) {
+	if tok == nil {return}
+	context = _context()
+	tk.wordpiece_tokenizer_free(&tok.value)
+	free(tok)
+}
+
+// The vocabulary size (largest id + 1: the vocab_size of a BERT model that
+// reads these ids), max_len and the ids of [PAD], [UNK], [CLS] and [SEP] (0
+// where the vocabulary lacks them); any out pointer may be NULL
+@(export, link_name = "wotan_nn_wordpiece_info")
+wotan_nn_wordpiece_info :: proc "c" (tok: ^Nn_WordPiece, out_vocab_size, out_max_len, out_pad_id, out_unk_id, out_cls_id, out_sep_id: ^i64) -> Status {
+	context = _context()
+	_clear_error()
+	if tok == nil {return _fail_in(.Invalid_Argument, "wotan_nn_wordpiece_info", "tok is NULL")}
+	v := &tok.value
+	vals := [6]int{tok.size, v.max_len, v.pad_id, v.unk_id, v.cls_id, v.sep_id}
+	outs := [6]^i64{out_vocab_size, out_max_len, out_pad_id, out_unk_id, out_cls_id, out_sep_id}
+	for o, i in outs {if o != nil {o^ = i64(vals[i])}}
+	return .Ok
+}
+
+// The token ids of a UTF-8 text (no [CLS] / [SEP] added, nothing cut or
+// padded); special tokens in the text become their ids, words that cannot
+// be matched [UNK]. Free the array with wotan_array_i64_free.
+@(export, link_name = "wotan_nn_wordpiece_encode")
+wotan_nn_wordpiece_encode :: proc "c" (tok: ^Nn_WordPiece, text: cstring, out: ^^Array_I64) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	fn :: "wotan_nn_wordpiece_encode"
+	if out == nil {return _fail_in(.Invalid_Argument, fn, "out is NULL")}
+	out^ = nil
+	if tok == nil || text == nil {return _fail_in(.Invalid_Argument, fn, "tok or text is NULL")}
+	ids := tk.wordpiece_encode(&tok.value, string(text), context.temp_allocator)
+	data := make([]i64, len(ids))
+	for id, i in ids {data[i] = i64(id)}
+	out^ = new_clone(Array_I64{data})
+	return .Ok
+}
+
+// The text of token ids as Hugging Face's decode (tokens joined by spaces,
+// ## continuations attached; skip_special_tokens non-zero leaves out [CLS],
+// [SEP], [PAD], ...), copied as wotan_nn_bpe_decode copies text
+@(export, link_name = "wotan_nn_wordpiece_decode")
+wotan_nn_wordpiece_decode :: proc "c" (tok: ^Nn_WordPiece, ids: [^]i64, ids_len: i64, skip_special_tokens: i32, out_buf: [^]byte, buf_len: i64, out_len: ^i64) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	fn :: "wotan_nn_wordpiece_decode"
+	if tok == nil || out_len == nil {return _fail_in(.Invalid_Argument, fn, "tok or out_len is NULL")}
+	out_len^ = 0
+	v, ok := _slice(ids, ids_len)
+	if !ok {return _fail_in(.Invalid_Argument, fn, "ids is NULL or its length is negative")}
+	if buf_len < 0 || (out_buf == nil && buf_len > 0) {return _fail_in(.Invalid_Argument, fn, "out_buf is NULL or buf_len is negative")}
+	text := tk.wordpiece_decode(&tok.value, transmute([]int)v, context.temp_allocator, skip_special_tokens != 0)
+	out_len^ = _copy_string(text, out_buf, buf_len)
+	return .Ok
+}
+
+// The id of a token of the vocabulary (continuations as "##ing"), or -1 in
+// out_id when it has none
+@(export, link_name = "wotan_nn_wordpiece_token_to_id")
+wotan_nn_wordpiece_token_to_id :: proc "c" (tok: ^Nn_WordPiece, token: cstring, out_id: ^i64) -> Status {
+	context = _context()
+	_clear_error()
+	if tok == nil || token == nil || out_id == nil {return _fail_in(.Invalid_Argument, "wotan_nn_wordpiece_token_to_id", "tok, token or out_id is NULL")}
+	id, found := tok.value.vocab[string(token)]
+	out_id^ = i64(id) if found else -1
+	return .Ok
+}
+
+// The token of an id, copied as wotan_nn_bpe_decode copies text ("" for an
+// empty line of the vocabulary); fails for an id outside 0 ..< vocab_size
+@(export, link_name = "wotan_nn_wordpiece_id_to_token")
+wotan_nn_wordpiece_id_to_token :: proc "c" (tok: ^Nn_WordPiece, id: i64, out_buf: [^]byte, buf_len: i64, out_len: ^i64) -> Status {
+	context = _context()
+	_clear_error()
+	fn :: "wotan_nn_wordpiece_id_to_token"
+	if tok == nil || out_len == nil {return _fail_in(.Invalid_Argument, fn, "tok or out_len is NULL")}
+	out_len^ = 0
+	if buf_len < 0 || (out_buf == nil && buf_len > 0) {return _fail_in(.Invalid_Argument, fn, "out_buf is NULL or buf_len is negative")}
+	if id < 0 || id >= i64(tok.size) {return _fail_in(.Invalid_Argument, fn, "id is outside 0 ..< vocab_size")}
+	out_len^ = _copy_string(tok.value.ids_to_tokens[id], out_buf, buf_len)
+	return .Ok
+}
+
+// Texts (or sentence pairs texts[i], pairs[i]; pairs NULL: single texts) as
+// a batch for wotan_nn_bert_forward: token ids, segment ids and the
+// attention mask, each [n, L]. Each row is [CLS] text [SEP] or [CLS] a [SEP]
+// b [SEP] (segment 1 for b [SEP]), cut to max_len (a pair: the longer text
+// first) and padded with [PAD]; L is the longest row with pad_to_longest
+// non-zero, else max_len. Free the three with wotan_tensor_free.
+@(export, link_name = "wotan_nn_wordpiece_tokenize_batch")
+wotan_nn_wordpiece_tokenize_batch :: proc "c" (tok: ^Nn_WordPiece, texts: [^]cstring, pairs: [^]cstring, n: i64, pad_to_longest: i32, out_ids, out_segment_ids, out_mask: ^^Tensor) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	fn :: "wotan_nn_wordpiece_tokenize_batch"
+	if out_ids == nil || out_segment_ids == nil || out_mask == nil {return _fail_in(.Invalid_Argument, fn, "an out pointer is NULL")}
+	out_ids^, out_segment_ids^, out_mask^ = nil, nil, nil
+	if tok == nil {return _fail_in(.Invalid_Argument, fn, "tok is NULL")}
+	ts, ok := _strings(texts, n)
+	if !ok || len(ts) == 0 {return _fail_in(.Invalid_Argument, fn, "texts is NULL or empty")}
+	ps: []string
+	if pairs != nil {ps, _ = _strings(pairs, n)}
+	if !_fits(i64(len(ts)), i64(tok.value.max_len)) {return _fail_in(.Invalid_Argument, fn, "the batch exceeds 2^28 values (texts * max_len)")}
+	ids, segs, mask := tk.tokenize_batch_to_tensors(&tok.value, ts, context.allocator, ps, pad_to_longest != 0)
+	out_ids^, out_segment_ids^, out_mask^ = _th(ids), _th(segs), _th(mask)
+	return .Ok
+}
+
+// ---------------------------------------------------------------------------
+// VAE, GAN and MLP
+// ---------------------------------------------------------------------------
+
+// A variational autoencoder: an encoder x → (mu, log_var) (a hidden ReLU
+// layer; both outputs clamped to [-5, 5]) and a decoder z → x (two hidden
+// ReLU layers, tanh output in [-1, 1]). Free it with wotan_nn_vae_free.
+Nn_VAE :: struct {
+	enc: nn.VAEEncoder,
+	dec: nn.VAEDecoder,
+}
+
+// A GAN generator: noise → data (two hidden ReLU layers, tanh output in
+// [-1, 1]). Free it with wotan_nn_generator_free.
+Nn_Generator :: struct {
+	value: nn.Generator,
+}
+
+// A GAN discriminator: data → the probability that it is real (two hidden
+// ReLU layers, sigmoid output), or the raw score of a WGAN critic. Free it
+// with wotan_nn_discriminator_free.
+Nn_Discriminator :: struct {
+	value: nn.Discriminator,
+}
+
+// A multilayer perceptron: dense layers with one activation between them
+// and none after the last. Free it with wotan_nn_mlp_free.
+Nn_MLP :: struct {
+	value: nn.MLP,
+}
+
+// Why x [rows, in] does not fit the first of the layers, or ""; widest: the
+// largest layer width
+@(private = "file")
+_dense_bad :: proc(x: ^Tensor, first: ^nn.LinearLayer, widest: int) -> string {
+	if !_inner_ok(x, _th(first.weights)) {return fmt.tprintf("the input does not match the in_features (%d) of the first layer", first.in_features)}
+	if !_fits(i64(x.value.data.rows), i64(widest)) {return "the batch exceeds 2^28 values per tensor"}
+	return ""
+}
+
+// The weights and biases of layers as a list (borrowed tensors)
+@(private = "file")
+_linear_list :: proc(layers: ..^nn.LinearLayer) -> ^Tensor_List {
+	items := make([]^Tensor, 2 * len(layers))
+	for l, i in layers {
+		items[2 * i] = _th(l.weights)
+		items[2 * i + 1] = _th(l.bias)
+	}
+	return new_clone(Tensor_List{items})
+}
+
+// whether each layer has weights and a bias that fit and takes the previous
+// one's outputs (layers of a loaded file)
+@(private = "file")
+_chain_ok :: proc(layers: ..^nn.LinearLayer) -> bool {
+	for l, i in layers {
+		if l.weights == nil || l.bias == nil || len(l.bias.data.data) != l.out_features {return false}
+		if i > 0 && l.in_features != layers[i - 1].out_features {return false}
+	}
+	return true
+}
+
+@(private = "file")
+_sizes_ok :: proc(sizes: ..i64) -> bool {
+	for s in sizes {if s < 1 {return false}}
+	for i in 0 ..< len(sizes) - 1 {if !_fits(sizes[i], sizes[i + 1]) {return false}}
+	return true
+}
+
+// A new VAE with random weights for input_dim values per row, hidden_dim
+// hidden units and latent_dim latent variables (all at least 1)
+@(export, link_name = "wotan_nn_vae_new")
+wotan_nn_vae_new :: proc "c" (input_dim, hidden_dim, latent_dim: i64, out: ^^Nn_VAE) -> Status {
+	context = _context()
+	_clear_error()
+	fn :: "wotan_nn_vae_new"
+	if out == nil {return _fail_in(.Invalid_Argument, fn, "out is NULL")}
+	out^ = nil
+	if !_sizes_ok(input_dim, hidden_dim, latent_dim) || !_fits(hidden_dim, hidden_dim) || !_fits(hidden_dim, input_dim) {
+		return _fail_in(.Invalid_Argument, fn, "the sizes must be at least 1 and each weight matrix at most 2^28 values")
+	}
+	out^ = new_clone(Nn_VAE{nn.vae_encoder_new(int(input_dim), int(hidden_dim), int(latent_dim)), nn.vae_decoder_new(int(latent_dim), int(hidden_dim), int(input_dim))})
+	return .Ok
+}
+
+// Frees the VAE and its parameters (NULL is ignored)
+@(export, link_name = "wotan_nn_vae_free")
+wotan_nn_vae_free :: proc "c" (h: ^Nn_VAE) {
+	if h == nil {return}
+	context = _context()
+	nn.vae_encoder_free(&h.enc)
+	nn.vae_decoder_free(&h.dec)
+	free(h)
+}
+
+// Encodes x [rows, input_dim]: the mean and log-variance of the latent
+// distribution, each [rows, latent_dim], nodes of one graph (free them
+// together, e.g. with the loss built from them)
+@(export, link_name = "wotan_nn_vae_encode")
+wotan_nn_vae_encode :: proc "c" (h: ^Nn_VAE, x: ^Tensor, out_mu, out_log_var: ^^Tensor) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	fn :: "wotan_nn_vae_encode"
+	if out_log_var != nil {out_log_var^ = nil}
+	if s := _begin(fn, out_mu, x); s != .Ok {return s}
+	if out_log_var == nil {return _fail_in(.Invalid_Argument, fn, "out_log_var is NULL")}
+	if h == nil {return _fail_in(.Invalid_Argument, fn, "h is NULL")}
+	if msg := _dense_bad(x, &h.enc.fc1, max(h.enc.fc1.out_features, h.enc.fc_mu.out_features)); msg != "" {return _fail_in(.Invalid_Argument, fn, msg)}
+	mu, lv := nn.vae_encoder_forward(&h.enc, _tt(x))
+	out_mu^, out_log_var^ = _th(mu), _th(lv)
+	return .Ok
+}
+
+// Draws z = mu + exp(log_var / 2) · ε with ε ~ N(0, 1) (the
+// reparameterization trick: gradients flow into mu and log_var), from the
+// generator of wotan_set_seed; mu and log_var have the same rows and cols
+@(export, link_name = "wotan_nn_vae_reparameterize")
+wotan_nn_vae_reparameterize :: proc "c" (mu, log_var: ^Tensor, out: ^^Tensor) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	fn :: "wotan_nn_vae_reparameterize"
+	if s := _begin(fn, out, mu, log_var); s != .Ok {return s}
+	if !_same(mu, log_var) {return _fail_in(.Invalid_Argument, fn, "mu and log_var must have the same rows and cols")}
+	out^ = _th(nn.reparameterize(_tt(mu), _tt(log_var), context.allocator))
+	return .Ok
+}
+
+// Decodes z [rows, latent_dim] to [rows, input_dim] (values in [-1, 1])
+@(export, link_name = "wotan_nn_vae_decode")
+wotan_nn_vae_decode :: proc "c" (h: ^Nn_VAE, z: ^Tensor, out: ^^Tensor) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	fn :: "wotan_nn_vae_decode"
+	if s := _begin(fn, out, z); s != .Ok {return s}
+	if h == nil {return _fail_in(.Invalid_Argument, fn, "h is NULL")}
+	if msg := _dense_bad(z, &h.dec.fc1, max(h.dec.fc1.out_features, h.dec.fc3.out_features)); msg != "" {return _fail_in(.Invalid_Argument, fn, msg)}
+	out^ = _th(nn.vae_decoder_forward(&h.dec, _tt(z)))
+	return .Ok
+}
+
+// The 12 parameters, encoder first (weights and bias of each layer); borrowed
+// tensors in a list
+@(export, link_name = "wotan_nn_vae_parameters")
+wotan_nn_vae_parameters :: proc "c" (h: ^Nn_VAE, out: ^^Tensor_List) -> Status {
+	context = _context()
+	_clear_error()
+	fn :: "wotan_nn_vae_parameters"
+	if out == nil {return _fail_in(.Invalid_Argument, fn, "out is NULL")}
+	out^ = nil
+	if h == nil {return _fail_in(.Invalid_Argument, fn, "h is NULL")}
+	out^ = _linear_list(&h.enc.fc1, &h.enc.fc_mu, &h.enc.fc_logvar, &h.dec.fc1, &h.dec.fc2, &h.dec.fc3)
+	return .Ok
+}
+
+// Saves the encoder and the decoder to two files; out_ok is 0 when one
+// cannot be written
+@(export, link_name = "wotan_nn_vae_save")
+wotan_nn_vae_save :: proc "c" (h: ^Nn_VAE, encoder_path, decoder_path: cstring, out_ok: ^i32) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if h == nil || encoder_path == nil || decoder_path == nil || out_ok == nil {return _fail_in(.Invalid_Argument, "wotan_nn_vae_save", "h, a path or out_ok is NULL")}
+	ok := nn.save_vae_encoder(&h.enc, string(encoder_path))
+	ok = nn.save_vae_decoder(&h.dec, string(decoder_path)) && ok
+	out_ok^ = 1 if ok else 0
+	return .Ok
+}
+
+// Loads a VAE saved by wotan_nn_vae_save; fails for a missing, foreign or
+// truncated file, or an encoder and decoder of different sizes
+@(export, link_name = "wotan_nn_vae_load")
+wotan_nn_vae_load :: proc "c" (encoder_path, decoder_path: cstring, out: ^^Nn_VAE) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	fn :: "wotan_nn_vae_load"
+	if out == nil {return _fail_in(.Invalid_Argument, fn, "out is NULL")}
+	out^ = nil
+	if encoder_path == nil || decoder_path == nil {return _fail_in(.Invalid_Argument, fn, "a path is NULL")}
+	enc, eok := nn.load_vae_encoder(string(encoder_path))
+	dec, dok := nn.load_vae_decoder(string(decoder_path))
+	defer {
+		if eok {free(enc)}
+		if dok {free(dec)}
+	}
+	if !eok || !dok {
+		if eok {nn.vae_encoder_free(enc)}
+		if dok {nn.vae_decoder_free(dec)}
+		return _fail_in(.Failed, fn, "a file is missing, not a VAE encoder / decoder or truncated")
+	}
+	e, d := enc, dec
+	fits := _chain_ok(&e.fc1, &e.fc_mu) && _chain_ok(&e.fc1, &e.fc_logvar) && e.fc_logvar.out_features == e.fc_mu.out_features &&
+		_chain_ok(&e.fc_mu, &d.fc1, &d.fc2, &d.fc3) && d.fc3.out_features == e.fc1.in_features
+	if !fits {
+		nn.vae_encoder_free(enc)
+		nn.vae_decoder_free(dec)
+		return _fail_in(.Failed, fn, "the encoder and decoder do not fit together")
+	}
+	out^ = new_clone(Nn_VAE{enc^, dec^})
+	return .Ok
+}
+
+// A new generator with random weights (sizes at least 1)
+@(export, link_name = "wotan_nn_generator_new")
+wotan_nn_generator_new :: proc "c" (noise_dim, hidden_dim, data_dim: i64, out: ^^Nn_Generator) -> Status {
+	context = _context()
+	_clear_error()
+	fn :: "wotan_nn_generator_new"
+	if out == nil {return _fail_in(.Invalid_Argument, fn, "out is NULL")}
+	out^ = nil
+	if !_sizes_ok(noise_dim, hidden_dim, hidden_dim, data_dim) {return _fail_in(.Invalid_Argument, fn, "the sizes must be at least 1 and each weight matrix at most 2^28 values")}
+	out^ = new_clone(Nn_Generator{nn.generator_new(int(noise_dim), int(hidden_dim), int(data_dim))})
+	return .Ok
+}
+
+// Frees the generator (NULL is ignored)
+@(export, link_name = "wotan_nn_generator_free")
+wotan_nn_generator_free :: proc "c" (h: ^Nn_Generator) {
+	if h == nil {return}
+	context = _context()
+	nn.generator_free(&h.value)
+	free(h)
+}
+
+// Data [rows, data_dim] (values in [-1, 1]) from noise [rows, noise_dim]
+@(export, link_name = "wotan_nn_generator_forward")
+wotan_nn_generator_forward :: proc "c" (h: ^Nn_Generator, noise: ^Tensor, out: ^^Tensor) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	fn :: "wotan_nn_generator_forward"
+	if s := _begin(fn, out, noise); s != .Ok {return s}
+	if h == nil {return _fail_in(.Invalid_Argument, fn, "h is NULL")}
+	g := &h.value
+	if msg := _dense_bad(noise, &g.fc1, max(g.fc1.out_features, g.fc3.out_features)); msg != "" {return _fail_in(.Invalid_Argument, fn, msg)}
+	out^ = _th(nn.generator_forward(g, _tt(noise)))
+	return .Ok
+}
+
+// The 6 parameters (weights and bias of each layer); borrowed tensors in a list
+@(export, link_name = "wotan_nn_generator_parameters")
+wotan_nn_generator_parameters :: proc "c" (h: ^Nn_Generator, out: ^^Tensor_List) -> Status {
+	context = _context()
+	_clear_error()
+	fn :: "wotan_nn_generator_parameters"
+	if out == nil {return _fail_in(.Invalid_Argument, fn, "out is NULL")}
+	out^ = nil
+	if h == nil {return _fail_in(.Invalid_Argument, fn, "h is NULL")}
+	out^ = _linear_list(&h.value.fc1, &h.value.fc2, &h.value.fc3)
+	return .Ok
+}
+
+// Saves the generator; out_ok is 0 when the file cannot be written
+@(export, link_name = "wotan_nn_generator_save")
+wotan_nn_generator_save :: proc "c" (h: ^Nn_Generator, path: cstring, out_ok: ^i32) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if h == nil || path == nil || out_ok == nil {return _fail_in(.Invalid_Argument, "wotan_nn_generator_save", "h, path or out_ok is NULL")}
+	out_ok^ = 1 if nn.save_generator(&h.value, string(path)) else 0
+	return .Ok
+}
+
+// Loads a generator saved by wotan_nn_generator_save; fails for a missing,
+// foreign or truncated file
+@(export, link_name = "wotan_nn_generator_load")
+wotan_nn_generator_load :: proc "c" (path: cstring, out: ^^Nn_Generator) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	fn :: "wotan_nn_generator_load"
+	if out == nil {return _fail_in(.Invalid_Argument, fn, "out is NULL")}
+	out^ = nil
+	if path == nil {return _fail_in(.Invalid_Argument, fn, "path is NULL")}
+	g, ok := nn.load_generator(string(path))
+	if !ok {return _fail_in(.Failed, fn, "the file is missing, not a generator or truncated")}
+	if !_chain_ok(&g.fc1, &g.fc2, &g.fc3) {
+		nn.generator_free(g)
+		free(g)
+		return _fail_in(.Failed, fn, "the layers in the file do not fit together")
+	}
+	out^ = new_clone(Nn_Generator{g^})
+	free(g)
+	return .Ok
+}
+
+// A new discriminator with random weights (sizes at least 1)
+@(export, link_name = "wotan_nn_discriminator_new")
+wotan_nn_discriminator_new :: proc "c" (data_dim, hidden_dim: i64, out: ^^Nn_Discriminator) -> Status {
+	context = _context()
+	_clear_error()
+	fn :: "wotan_nn_discriminator_new"
+	if out == nil {return _fail_in(.Invalid_Argument, fn, "out is NULL")}
+	out^ = nil
+	if !_sizes_ok(data_dim, hidden_dim, hidden_dim) {return _fail_in(.Invalid_Argument, fn, "the sizes must be at least 1 and each weight matrix at most 2^28 values")}
+	out^ = new_clone(Nn_Discriminator{nn.discriminator_new(int(data_dim), int(hidden_dim))})
+	return .Ok
+}
+
+// Frees the discriminator (NULL is ignored)
+@(export, link_name = "wotan_nn_discriminator_free")
+wotan_nn_discriminator_free :: proc "c" (h: ^Nn_Discriminator) {
+	if h == nil {return}
+	context = _context()
+	nn.discriminator_free(&h.value)
+	free(h)
+}
+
+// For data [rows, data_dim]: [rows, 1] probabilities that each row is real,
+// or with sigmoid 0 the raw scores (a WGAN critic; logits for
+// wotan_tensor_bce_loss)
+@(export, link_name = "wotan_nn_discriminator_forward")
+wotan_nn_discriminator_forward :: proc "c" (h: ^Nn_Discriminator, data: ^Tensor, sigmoid: i32, out: ^^Tensor) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	fn :: "wotan_nn_discriminator_forward"
+	if s := _begin(fn, out, data); s != .Ok {return s}
+	if h == nil {return _fail_in(.Invalid_Argument, fn, "h is NULL")}
+	d := &h.value
+	if msg := _dense_bad(data, &d.fc1, d.fc1.out_features); msg != "" {return _fail_in(.Invalid_Argument, fn, msg)}
+	if sigmoid != 0 {
+		out^ = _th(nn.discriminator_forward(d, _tt(data)))
+	} else {
+		// the library's raw-score forward does not record its intermediates
+		rec := nn.forward_record_begin()
+		y := nn.discriminator_forward_no_sigmoid(d, _tt(data))
+		nn.forward_record_end(rec, y)
+		out^ = _th(y)
+	}
+	return .Ok
+}
+
+// The 6 parameters (weights and bias of each layer); borrowed tensors in a list
+@(export, link_name = "wotan_nn_discriminator_parameters")
+wotan_nn_discriminator_parameters :: proc "c" (h: ^Nn_Discriminator, out: ^^Tensor_List) -> Status {
+	context = _context()
+	_clear_error()
+	fn :: "wotan_nn_discriminator_parameters"
+	if out == nil {return _fail_in(.Invalid_Argument, fn, "out is NULL")}
+	out^ = nil
+	if h == nil {return _fail_in(.Invalid_Argument, fn, "h is NULL")}
+	out^ = _linear_list(&h.value.fc1, &h.value.fc2, &h.value.fc3)
+	return .Ok
+}
+
+// Saves the discriminator; out_ok is 0 when the file cannot be written
+@(export, link_name = "wotan_nn_discriminator_save")
+wotan_nn_discriminator_save :: proc "c" (h: ^Nn_Discriminator, path: cstring, out_ok: ^i32) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if h == nil || path == nil || out_ok == nil {return _fail_in(.Invalid_Argument, "wotan_nn_discriminator_save", "h, path or out_ok is NULL")}
+	out_ok^ = 1 if nn.save_discriminator(&h.value, string(path)) else 0
+	return .Ok
+}
+
+// Loads a discriminator saved by wotan_nn_discriminator_save; fails for a
+// missing, foreign or truncated file
+@(export, link_name = "wotan_nn_discriminator_load")
+wotan_nn_discriminator_load :: proc "c" (path: cstring, out: ^^Nn_Discriminator) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	fn :: "wotan_nn_discriminator_load"
+	if out == nil {return _fail_in(.Invalid_Argument, fn, "out is NULL")}
+	out^ = nil
+	if path == nil {return _fail_in(.Invalid_Argument, fn, "path is NULL")}
+	d, ok := nn.load_discriminator(string(path))
+	if !ok {return _fail_in(.Failed, fn, "the file is missing, not a discriminator or truncated")}
+	if !_chain_ok(&d.fc1, &d.fc2, &d.fc3) {
+		nn.discriminator_free(d)
+		free(d)
+		return _fail_in(.Failed, fn, "the layers in the file do not fit together")
+	}
+	out^ = new_clone(Nn_Discriminator{d^})
+	free(d)
+	return .Ok
+}
+
+// A new MLP with random weights: dense layers sizes[0] → sizes[1] → ... →
+// sizes[n - 1] (n at least 2, every size at least 1), the activation after
+// each layer but the last
+@(export, link_name = "wotan_nn_mlp_new")
+wotan_nn_mlp_new :: proc "c" (sizes: [^]i64, sizes_len: i64, activation: Nn_Activation, out: ^^Nn_MLP) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	fn :: "wotan_nn_mlp_new"
+	if out == nil {return _fail_in(.Invalid_Argument, fn, "out is NULL")}
+	out^ = nil
+	sz, ok := _slice(sizes, sizes_len)
+	if !ok || len(sz) < 2 || len(sz) > 1024 {return _fail_in(.Invalid_Argument, fn, "sizes must hold 2 to 1024 sizes")}
+	if !_sizes_ok(..sz) {return _fail_in(.Invalid_Argument, fn, "the sizes must be at least 1 and each weight matrix at most 2^28 values")}
+	if activation < .None || activation > .Gelu_Tanh {return _fail_in(.Invalid_Argument, fn, "activation is not a wotan_nn_activation")}
+	s := make([]int, len(sz), context.temp_allocator)
+	for v, i in sz {s[i] = int(v)}
+	out^ = new_clone(Nn_MLP{nn.mlp_new(s, nn.Activation(activation))})
+	return .Ok
+}
+
+// Frees the MLP (NULL is ignored)
+@(export, link_name = "wotan_nn_mlp_free")
+wotan_nn_mlp_free :: proc "c" (h: ^Nn_MLP) {
+	if h == nil {return}
+	context = _context()
+	nn.mlp_free(&h.value)
+	free(h)
+}
+
+// Runs the MLP on x [rows, sizes[0]]: [rows, sizes[n - 1]]. With training
+// non-zero, dropout with probability drop_prob (in [0, 1)) follows each
+// hidden activation.
+@(export, link_name = "wotan_nn_mlp_forward")
+wotan_nn_mlp_forward :: proc "c" (h: ^Nn_MLP, x: ^Tensor, drop_prob: f64, training: i32, out: ^^Tensor) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	fn :: "wotan_nn_mlp_forward"
+	if s := _begin(fn, out, x); s != .Ok {return s}
+	if h == nil {return _fail_in(.Invalid_Argument, fn, "h is NULL")}
+	if !(drop_prob >= 0 && drop_prob < 1) {return _fail_in(.Invalid_Argument, fn, "drop_prob must be in [0, 1)")}
+	widest := 1
+	for l in h.value.layers {widest = max(widest, l.out_features)}
+	if msg := _dense_bad(x, &h.value.layers[0], widest); msg != "" {return _fail_in(.Invalid_Argument, fn, msg)}
+	out^ = _th(nn.mlp_forward(&h.value, _tt(x), drop_prob, training != 0))
+	return .Ok
+}
+
+// The weights and bias of each layer, in order; borrowed tensors in a list
+@(export, link_name = "wotan_nn_mlp_parameters")
+wotan_nn_mlp_parameters :: proc "c" (h: ^Nn_MLP, out: ^^Tensor_List) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	fn :: "wotan_nn_mlp_parameters"
+	if out == nil {return _fail_in(.Invalid_Argument, fn, "out is NULL")}
+	out^ = nil
+	if h == nil {return _fail_in(.Invalid_Argument, fn, "h is NULL")}
+	ls := make([]^nn.LinearLayer, len(h.value.layers), context.temp_allocator)
+	for &l, i in h.value.layers {ls[i] = &l}
+	out^ = _linear_list(..ls)
 	return .Ok
 }

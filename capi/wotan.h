@@ -35115,8 +35115,9 @@ WOTAN_API wotan_status wotan_nn_gpt_config(
 
 /*
  * Logits [batch, seq, vocab_size] of token ids [batch, seq] (integers in
- * 0 ..< the vocab_size the model was made with, seq <= max_seq_len; a tensor of rows = batch, cols = seq
- * or of wotan_tensor_new_4d(ids, n, batch, seq, 1, 1)). Attention is causal;
+ * 0 ..< the vocab_size the model was made with, seq <= max_seq_len; a
+ * tensor of rows = batch, cols = seq or of wotan_tensor_new_4d(ids, n,
+ * batch, seq, 1, 1)). Attention is causal;
  * mask, if not NULL, is an additive [seq, seq] mask on top (mask_len =
  * seq * seq; -1e9 hides a key). training non-zero applies dropout. The
  * logits are part of the graph of the parameters: wotan_tensor_free_graph
@@ -35378,6 +35379,373 @@ WOTAN_API wotan_status wotan_nn_bpe_tokenize_batch(
     int32_t pad_to_longest,
     wotan_tensor **out_ids,
     wotan_tensor **out_mask);
+
+/*
+ * A bidirectional Transformer encoder (BERT): token, position and segment
+ * embeddings with a LayerNorm, post-norm encoder blocks, and two heads: masked
+ * language modelling (MLM, logits over the vocabulary at every position) and
+ * a classifier on the pooled [CLS] position (next sentence prediction, or any
+ * classes after wotan_nn_bert_replace_nsp_head). Free it with
+ * wotan_nn_bert_free.
+ */
+typedef struct wotan_nn_bert wotan_nn_bert;
+
+/*
+ * A new BERT model with random weights. Every size must be at least 1 and
+ * d_model a multiple of num_heads; dropout (on the attention and
+ * feed-forward outputs in training) in [0, 1); use_flash non-zero:
+ * FlashAttention where no padding is masked.
+ */
+WOTAN_API wotan_status wotan_nn_bert_new(
+    int64_t vocab_size,
+    int64_t d_model,
+    int64_t num_heads,
+    int64_t d_ff,
+    int64_t num_layers,
+    int64_t max_seq_len,
+    int32_t use_flash,
+    double dropout,
+    wotan_nn_bert **out);
+
+/* Frees the model and its parameters (NULL is ignored) */
+WOTAN_API void wotan_nn_bert_free(wotan_nn_bert *h);
+
+/*
+ * The model's sizes (vocab_size: the MLM head's; num_classes: the
+ * classifier's); any out pointer may be NULL
+ */
+WOTAN_API wotan_status wotan_nn_bert_config(
+    wotan_nn_bert *h,
+    int64_t *out_vocab_size,
+    int64_t *out_d_model,
+    int64_t *out_num_heads,
+    int64_t *out_d_ff,
+    int64_t *out_num_layers,
+    int64_t *out_max_seq_len,
+    int64_t *out_num_classes);
+
+/*
+ * Runs the model on token ids [batch, seq] (integers in 0 ..< the vocab_size
+ * the model was made with; id 0 is padding, which attention skips) and
+ * segment ids of the same shape (0: first sentence, 1: second), as
+ * wotan_nn_wordpiece_tokenize_batch makes them. out_mlm gets the MLM logits
+ * [batch, seq, vocab_size]; NULL skips the MLM head (classification). out_nsp
+ * gets the classifier's logits [batch, num_classes]. Both are nodes of one
+ * graph: free them together, e.g. wotan_tensor_free_graph of a loss and the
+ * other logits in one call. training non-zero applies dropout.
+ */
+WOTAN_API wotan_status wotan_nn_bert_forward(
+    wotan_nn_bert *h,
+    wotan_tensor *ids,
+    wotan_tensor *segment_ids,
+    int32_t training,
+    wotan_tensor **out_mlm,
+    wotan_tensor **out_nsp);
+
+/*
+ * The model's parameters (all non-zero: also frozen ones) in the order of
+ * the optimizer state; borrowed tensors in a list
+ */
+WOTAN_API wotan_status wotan_nn_bert_parameters(wotan_nn_bert *h, int32_t all, wotan_tensor_list **out);
+
+/* Registers every trainable parameter of the model with the optimizer */
+WOTAN_API wotan_status wotan_nn_bert_add_to_adam(wotan_nn_bert *h, wotan_nn_adam *opt);
+
+/* Registers every trainable parameter of the model with the optimizer */
+WOTAN_API wotan_status wotan_nn_bert_add_to_sgd(wotan_nn_bert *h, wotan_nn_sgd *opt);
+
+/* Freezes (no gradient) every parameter, or unfreezes them with frozen 0 */
+WOTAN_API wotan_status wotan_nn_bert_set_frozen_all(wotan_nn_bert *h, int32_t frozen);
+
+/* Freezes the encoder blocks start ..< end, or unfreezes them with frozen 0 */
+WOTAN_API wotan_status wotan_nn_bert_set_frozen_blocks(wotan_nn_bert *h, int64_t start, int64_t end, int32_t frozen);
+
+/*
+ * The epsilon of every LayerNorm (positive; the model starts with 1e-5,
+ * Hugging Face's BERT checkpoints use 1e-12)
+ */
+WOTAN_API wotan_status wotan_nn_bert_set_layer_norm_eps(wotan_nn_bert *h, double eps);
+
+/*
+ * Replaces the classifier on the pooled [CLS] position by a new random one
+ * for num_classes classes (fine-tuning for classification), or the MLM head
+ * by one for new_vocab_size tokens (with mlm non-zero; the token embedding
+ * keeps the old vocabulary). The old head's tensors are freed: take the
+ * parameter list again and register the model with a new optimizer.
+ */
+WOTAN_API wotan_status wotan_nn_bert_replace_head(wotan_nn_bert *h, int32_t mlm, int64_t size);
+
+/*
+ * Saves the model (configuration, weights, heads and frozen flags) to a
+ * file; out_ok is 0 when it cannot be written
+ */
+WOTAN_API wotan_status wotan_nn_bert_save(wotan_nn_bert *h, const char *path, int32_t *out_ok);
+
+/*
+ * Loads a model saved by wotan_nn_bert_save (or the library's
+ * save_bert_model, e.g. a converted Hugging Face checkpoint); use_flash
+ * applies to files of older versions that do not store it. Fails for a
+ * missing, foreign or truncated file.
+ */
+WOTAN_API wotan_status wotan_nn_bert_load(const char *path, int32_t use_flash, wotan_nn_bert **out);
+
+/*
+ * BERT's WordPiece tokenizer, as Hugging Face's BertTokenizer. Free it with
+ * wotan_nn_wordpiece_free.
+ */
+typedef struct wotan_nn_wordpiece wotan_nn_wordpiece;
+
+/*
+ * Loads a tokenizer from a vocab.txt (one token per line, the id is the line
+ * number), such as bert-base-uncased's. lowercase non-zero lowercases and
+ * strips accents (uncased models), 0 keeps them (cased models). max_len (at
+ * least 3: [CLS] a [SEP] b [SEP]) is the length of the rows of
+ * wotan_nn_wordpiece_tokenize_batch without pad_to_longest, and where longer
+ * inputs are cut. Fails for a missing file.
+ */
+WOTAN_API wotan_status wotan_nn_wordpiece_load(
+    const char *vocab_path,
+    int64_t max_len,
+    int32_t lowercase,
+    wotan_nn_wordpiece **out);
+
+/* Frees the tokenizer (NULL is ignored) */
+WOTAN_API void wotan_nn_wordpiece_free(wotan_nn_wordpiece *tok);
+
+/*
+ * The vocabulary size (largest id + 1: the vocab_size of a BERT model that
+ * reads these ids), max_len and the ids of [PAD], [UNK], [CLS] and [SEP] (0
+ * where the vocabulary lacks them); any out pointer may be NULL
+ */
+WOTAN_API wotan_status wotan_nn_wordpiece_info(
+    wotan_nn_wordpiece *tok,
+    int64_t *out_vocab_size,
+    int64_t *out_max_len,
+    int64_t *out_pad_id,
+    int64_t *out_unk_id,
+    int64_t *out_cls_id,
+    int64_t *out_sep_id);
+
+/*
+ * The token ids of a UTF-8 text (no [CLS] / [SEP] added, nothing cut or
+ * padded); special tokens in the text become their ids, words that cannot
+ * be matched [UNK]. Free the array with wotan_array_i64_free.
+ */
+WOTAN_API wotan_status wotan_nn_wordpiece_encode(wotan_nn_wordpiece *tok, const char *text, wotan_array_i64 **out);
+
+/*
+ * The text of token ids as Hugging Face's decode (tokens joined by spaces,
+ * ## continuations attached; skip_special_tokens non-zero leaves out [CLS],
+ * [SEP], [PAD], ...), copied as wotan_nn_bpe_decode copies text
+ */
+WOTAN_API wotan_status wotan_nn_wordpiece_decode(
+    wotan_nn_wordpiece *tok,
+    const int64_t *ids,
+    int64_t ids_len,
+    int32_t skip_special_tokens,
+    char *out_buf,
+    int64_t buf_len,
+    int64_t *out_len);
+
+/*
+ * The id of a token of the vocabulary (continuations as "##ing"), or -1 in
+ * out_id when it has none
+ */
+WOTAN_API wotan_status wotan_nn_wordpiece_token_to_id(wotan_nn_wordpiece *tok, const char *token, int64_t *out_id);
+
+/*
+ * The token of an id, copied as wotan_nn_bpe_decode copies text ("" for an
+ * empty line of the vocabulary); fails for an id outside 0 ..< vocab_size
+ */
+WOTAN_API wotan_status wotan_nn_wordpiece_id_to_token(
+    wotan_nn_wordpiece *tok,
+    int64_t id,
+    char *out_buf,
+    int64_t buf_len,
+    int64_t *out_len);
+
+/*
+ * Texts (or sentence pairs texts[i], pairs[i]; pairs NULL: single texts) as
+ * a batch for wotan_nn_bert_forward: token ids, segment ids and the
+ * attention mask, each [n, L]. Each row is [CLS] text [SEP] or [CLS] a [SEP]
+ * b [SEP] (segment 1 for b [SEP]), cut to max_len (a pair: the longer text
+ * first) and padded with [PAD]; L is the longest row with pad_to_longest
+ * non-zero, else max_len. Free the three with wotan_tensor_free.
+ */
+WOTAN_API wotan_status wotan_nn_wordpiece_tokenize_batch(
+    wotan_nn_wordpiece *tok,
+    const char * const *texts,
+    const char * const *pairs,
+    int64_t n,
+    int32_t pad_to_longest,
+    wotan_tensor **out_ids,
+    wotan_tensor **out_segment_ids,
+    wotan_tensor **out_mask);
+
+/*
+ * A variational autoencoder: an encoder x → (mu, log_var) (a hidden ReLU
+ * layer; both outputs clamped to [-5, 5]) and a decoder z → x (two hidden
+ * ReLU layers, tanh output in [-1, 1]). Free it with wotan_nn_vae_free.
+ */
+typedef struct wotan_nn_vae wotan_nn_vae;
+
+/*
+ * A GAN generator: noise → data (two hidden ReLU layers, tanh output in
+ * [-1, 1]). Free it with wotan_nn_generator_free.
+ */
+typedef struct wotan_nn_generator wotan_nn_generator;
+
+/*
+ * A GAN discriminator: data → the probability that it is real (two hidden
+ * ReLU layers, sigmoid output), or the raw score of a WGAN critic. Free it
+ * with wotan_nn_discriminator_free.
+ */
+typedef struct wotan_nn_discriminator wotan_nn_discriminator;
+
+/*
+ * A multilayer perceptron: dense layers with one activation between them
+ * and none after the last. Free it with wotan_nn_mlp_free.
+ */
+typedef struct wotan_nn_mlp wotan_nn_mlp;
+
+/*
+ * A new VAE with random weights for input_dim values per row, hidden_dim
+ * hidden units and latent_dim latent variables (all at least 1)
+ */
+WOTAN_API wotan_status wotan_nn_vae_new(
+    int64_t input_dim,
+    int64_t hidden_dim,
+    int64_t latent_dim,
+    wotan_nn_vae **out);
+
+/* Frees the VAE and its parameters (NULL is ignored) */
+WOTAN_API void wotan_nn_vae_free(wotan_nn_vae *h);
+
+/*
+ * Encodes x [rows, input_dim]: the mean and log-variance of the latent
+ * distribution, each [rows, latent_dim], nodes of one graph (free them
+ * together, e.g. with the loss built from them)
+ */
+WOTAN_API wotan_status wotan_nn_vae_encode(
+    wotan_nn_vae *h,
+    wotan_tensor *x,
+    wotan_tensor **out_mu,
+    wotan_tensor **out_log_var);
+
+/*
+ * Draws z = mu + exp(log_var / 2) · ε with ε ~ N(0, 1) (the
+ * reparameterization trick: gradients flow into mu and log_var), from the
+ * generator of wotan_set_seed; mu and log_var have the same rows and cols
+ */
+WOTAN_API wotan_status wotan_nn_vae_reparameterize(wotan_tensor *mu, wotan_tensor *log_var, wotan_tensor **out);
+
+/* Decodes z [rows, latent_dim] to [rows, input_dim] (values in [-1, 1]) */
+WOTAN_API wotan_status wotan_nn_vae_decode(wotan_nn_vae *h, wotan_tensor *z, wotan_tensor **out);
+
+/*
+ * The 12 parameters, encoder first (weights and bias of each layer); borrowed
+ * tensors in a list
+ */
+WOTAN_API wotan_status wotan_nn_vae_parameters(wotan_nn_vae *h, wotan_tensor_list **out);
+
+/*
+ * Saves the encoder and the decoder to two files; out_ok is 0 when one
+ * cannot be written
+ */
+WOTAN_API wotan_status wotan_nn_vae_save(
+    wotan_nn_vae *h,
+    const char *encoder_path,
+    const char *decoder_path,
+    int32_t *out_ok);
+
+/*
+ * Loads a VAE saved by wotan_nn_vae_save; fails for a missing, foreign or
+ * truncated file, or an encoder and decoder of different sizes
+ */
+WOTAN_API wotan_status wotan_nn_vae_load(const char *encoder_path, const char *decoder_path, wotan_nn_vae **out);
+
+/* A new generator with random weights (sizes at least 1) */
+WOTAN_API wotan_status wotan_nn_generator_new(
+    int64_t noise_dim,
+    int64_t hidden_dim,
+    int64_t data_dim,
+    wotan_nn_generator **out);
+
+/* Frees the generator (NULL is ignored) */
+WOTAN_API void wotan_nn_generator_free(wotan_nn_generator *h);
+
+/* Data [rows, data_dim] (values in [-1, 1]) from noise [rows, noise_dim] */
+WOTAN_API wotan_status wotan_nn_generator_forward(wotan_nn_generator *h, wotan_tensor *noise, wotan_tensor **out);
+
+/* The 6 parameters (weights and bias of each layer); borrowed tensors in a list */
+WOTAN_API wotan_status wotan_nn_generator_parameters(wotan_nn_generator *h, wotan_tensor_list **out);
+
+/* Saves the generator; out_ok is 0 when the file cannot be written */
+WOTAN_API wotan_status wotan_nn_generator_save(wotan_nn_generator *h, const char *path, int32_t *out_ok);
+
+/*
+ * Loads a generator saved by wotan_nn_generator_save; fails for a missing,
+ * foreign or truncated file
+ */
+WOTAN_API wotan_status wotan_nn_generator_load(const char *path, wotan_nn_generator **out);
+
+/* A new discriminator with random weights (sizes at least 1) */
+WOTAN_API wotan_status wotan_nn_discriminator_new(int64_t data_dim, int64_t hidden_dim, wotan_nn_discriminator **out);
+
+/* Frees the discriminator (NULL is ignored) */
+WOTAN_API void wotan_nn_discriminator_free(wotan_nn_discriminator *h);
+
+/*
+ * For data [rows, data_dim]: [rows, 1] probabilities that each row is real,
+ * or with sigmoid 0 the raw scores (a WGAN critic; logits for
+ * wotan_tensor_bce_loss)
+ */
+WOTAN_API wotan_status wotan_nn_discriminator_forward(
+    wotan_nn_discriminator *h,
+    wotan_tensor *data,
+    int32_t sigmoid,
+    wotan_tensor **out);
+
+/* The 6 parameters (weights and bias of each layer); borrowed tensors in a list */
+WOTAN_API wotan_status wotan_nn_discriminator_parameters(wotan_nn_discriminator *h, wotan_tensor_list **out);
+
+/* Saves the discriminator; out_ok is 0 when the file cannot be written */
+WOTAN_API wotan_status wotan_nn_discriminator_save(wotan_nn_discriminator *h, const char *path, int32_t *out_ok);
+
+/*
+ * Loads a discriminator saved by wotan_nn_discriminator_save; fails for a
+ * missing, foreign or truncated file
+ */
+WOTAN_API wotan_status wotan_nn_discriminator_load(const char *path, wotan_nn_discriminator **out);
+
+/*
+ * A new MLP with random weights: dense layers sizes[0] → sizes[1] → ... →
+ * sizes[n - 1] (n at least 2, every size at least 1), the activation after
+ * each layer but the last
+ */
+WOTAN_API wotan_status wotan_nn_mlp_new(
+    const int64_t *sizes,
+    int64_t sizes_len,
+    wotan_nn_activation activation,
+    wotan_nn_mlp **out);
+
+/* Frees the MLP (NULL is ignored) */
+WOTAN_API void wotan_nn_mlp_free(wotan_nn_mlp *h);
+
+/*
+ * Runs the MLP on x [rows, sizes[0]]: [rows, sizes[n - 1]]. With training
+ * non-zero, dropout with probability drop_prob (in [0, 1)) follows each
+ * hidden activation.
+ */
+WOTAN_API wotan_status wotan_nn_mlp_forward(
+    wotan_nn_mlp *h,
+    wotan_tensor *x,
+    double drop_prob,
+    int32_t training,
+    wotan_tensor **out);
+
+/* The weights and bias of each layer, in order; borrowed tensors in a list */
+WOTAN_API wotan_status wotan_nn_mlp_parameters(wotan_nn_mlp *h, wotan_tensor_list **out);
 
 /* ---- stats ---- */
 

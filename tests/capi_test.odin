@@ -2019,11 +2019,493 @@ capi_test :: proc(allocator: mem.Allocator) {
 		ok &&= wt.global_tensors_created - wt.global_tensors_freed == live // every node freed
 		expect(&passed, &total, ok, "GPT-2 tokenizer: one trained from C encodes, decodes and batches as the library's (special tokens whole, text back byte for byte, a short buffer gets the cut text and the full length); saved files load to the same ids; lookups; its batch feeds a GPT model; GPT-2's vocabulary (when downloaded) gives Hello world = 15496 995; bad arguments are refused; every node is freed")
 	}
+	// 23. BERT and WordPiece: the tokenizer encodes, decodes and batches
+	// (single texts and pairs) as the library's; a BERT model made in C gives
+	// the library forward's MLM and classifier logits and the parameter
+	// gradients bit for bit, skips the MLM head on request, fine-tunes a new
+	// classifier with Adam, loads back from its file with the same logits,
+	// freezes blocks; bert-base-uncased's vocabulary (when downloaded) gives
+	// [CLS] hello world [SEP] = 101 7592 2088 102; bad ids, segments and
+	// settings are refused; every node is freed
+	{
+		ok := true
+		live := wt.global_tensors_created - wt.global_tensors_freed
+		// setup calls run whatever ok is (ok &&= would skip them after a failure)
+		check :: proc(ok: ^bool, s: c.Status, what: string) {
+			if s != .Ok {
+				fmt.println("  failed:", what, string(c.wotan_last_error()))
+				ok^ = false
+			}
+		}
+		vocab_path :: "demo_files/capi_wordpiece_vocab.txt"
+		_ = os.write_entire_file(vocab_path, transmute([]u8)string("[PAD]\n[UNK]\n[CLS]\n[SEP]\n[MASK]\nthe\ncat\nsat\non\nmat\ndog\nis\nrun\n##ning\n,\n.\n!\n'\nt\ndon\na\ngood\nbad\n"))
+		w: ^c.Nn_WordPiece
+		ok &&= c.wotan_nn_wordpiece_load(vocab_path, 12, 1, &w) == .Ok // first: nothing to skip
+		lib, lok := tk.wordpiece_tokenizer_new(vocab_path, 12)
+		ok &&= lok
+		vs, pad, cls, sep: i64
+		c.wotan_nn_wordpiece_info(w, &vs, nil, &pad, nil, &cls, &sep)
+		ok &&= vs == 23 && pad == 0 && cls == 2 && sep == 3
+		text :: "The cat is RUNNING, don't zebra!"
+		arr: ^c.Array_I64
+		check(&ok, c.wotan_nn_wordpiece_encode(w, text, &arr), "encode")
+		n: i64
+		got := c.wotan_array_i64_data(arr, &n)[:n]
+		want := tk.wordpiece_encode(&lib, text, context.temp_allocator)
+		ok &&= len(got) == len(want) && slice.contains(got, 1) // zebra: [UNK]
+		for id, i in want {ok &&= i < len(got) && got[i] == i64(id)}
+		buf: [128]u8
+		dl: i64
+		ok &&= c.wotan_nn_wordpiece_decode(w, raw_data(got), n, 1, &buf[0], len(buf), &dl) == .Ok && string(buf[:dl]) == "the cat is running, don't!"
+		ok &&= c.wotan_nn_wordpiece_decode(w, raw_data(got), n, 0, &buf[0], len(buf), &dl) == .Ok && string(buf[:dl]) == "the cat is running, don't [UNK]!"
+		id: i64
+		ok &&= c.wotan_nn_wordpiece_token_to_id(w, "##ning", &id) == .Ok && id == 13
+		ok &&= c.wotan_nn_wordpiece_id_to_token(w, 13, &buf[0], len(buf), &dl) == .Ok && string(buf[:dl]) == "##ning"
+		// batches of pairs, as the library's
+		texts := []cstring{"the cat sat", "a dog is running", "the mat is good", "the dog is bad"}
+		pairs := []cstring{"on the mat", "the cat sat", "a dog", "the cat"}
+		ids, segs, mask: ^c.Tensor
+		check(&ok, c.wotan_nn_wordpiece_tokenize_batch(w, raw_data(texts), raw_data(pairs), 4, 1, &ids, &segs, &mask), "batch")
+		ts := []string{"the cat sat", "a dog is running", "the mat is good", "the dog is bad"}
+		ps := []string{"on the mat", "the cat sat", "a dog", "the cat"}
+		oi, os_, om := tk.tokenize_batch_to_tensors(&lib, ts, context.allocator, ps)
+		ok &&= _bits_equal(tt_(ids).data.data, oi.data.data) && _bits_equal(tt_(segs).data.data, os_.data.data) && _bits_equal(tt_(mask).data.data, om.data.data) && tt_(ids).shape == oi.shape
+		for x in ([]^wt.Tensor{oi, os_, om}) {wt.tensor_free(x)}
+		// BERT: the library forward's logits and gradients
+		b: ^c.Nn_BERT
+		check(&ok, c.wotan_nn_bert_new(vs, 8, 2, 16, 2, 12, 0, 0.1, &b), "bert_new")
+		ps_list: ^c.Tensor_List
+		c.wotan_nn_bert_parameters(b, 0, &ps_list)
+		grads :: proc(ps: ^c.Tensor_List) -> []f64 {
+			out := make([dynamic]f64, context.temp_allocator)
+			for i in 0 ..< c.wotan_tensor_list_count(ps) {
+				p := c.wotan_tensor_list_get(ps, i)
+				append(&out, ..wt.tensor_grad_values(tt_(p)))
+				c.wotan_tensor_zero_grad(p)
+			}
+			return out[:]
+		}
+		grads(ps_list)
+		mlm, nsp, s1, s2, l: ^c.Tensor
+		if c.wotan_nn_bert_forward(b, ids, segs, 0, &mlm, &nsp) != .Ok {
+			ok = false
+		} else {
+			cm := slice.clone(tt_(mlm).data.data, context.temp_allocator)
+			cn := slice.clone(tt_(nsp).data.data, context.temp_allocator)
+			ok &&= len(cn) == 4 * 2
+			c.wotan_tensor_sum(mlm, &s1)
+			c.wotan_tensor_sum(nsp, &s2)
+			c.wotan_tensor_add(s1, s2, &l)
+			c.wotan_tensor_backward(l)
+			c.wotan_tensor_free_graph(&l, 1)
+			cg := grads(ps_list)
+			om_, on := nn.bert_model_forward(b.model, tt_(ids), tt_(segs), false)
+			ol := wt.tensor_add(wt.tensor_sum(om_), wt.tensor_sum(on))
+			wt.tensor_backward(ol)
+			ok &&= len(cg) > 0 && _bits_equal(cm, om_.data.data) && _bits_equal(cn, on.data.data) && _bits_equal(cg, grads(ps_list))
+			wt.tensor_free_graph(ol)
+			// without the MLM head: the same classifier logits
+			nsp2: ^c.Tensor
+			ok &&= c.wotan_nn_bert_forward(b, ids, segs, 0, nil, &nsp2) == .Ok && _bits_equal(tt_(nsp2).data.data, cn)
+			c.wotan_tensor_free_graph(&nsp2, 1)
+			grads(ps_list)
+		}
+		c.wotan_tensor_list_free(ps_list)
+		// a new classifier for 3 classes, fine-tuned with Adam
+		{
+			ok &&= c.wotan_nn_bert_replace_head(b, 0, 3) == .Ok
+			nc: i64
+			c.wotan_nn_bert_config(b, nil, nil, nil, nil, nil, nil, &nc)
+			ok &&= nc == 3
+			opt: ^c.Nn_Adam
+			c.wotan_nn_adam_new(0.01, 0.9, 0.999, 1e-8, 0, &opt)
+			ok &&= c.wotan_nn_bert_add_to_adam(b, opt) == .Ok
+			labels := [4]i64{0, 1, 2, 1}
+			scope := c.wotan_tensor_scope_new()
+			first, last: f64
+			for step in 0 ..< 40 {
+				c.wotan_tensor_scope_begin(scope, 0)
+				lg, loss: ^c.Tensor
+				c.wotan_nn_adam_zero_grad(opt)
+				c.wotan_nn_bert_forward(b, ids, segs, 0, nil, &lg)
+				c.wotan_tensor_cross_entropy_loss(lg, &labels[0], 4, &loss)
+				c.wotan_tensor_backward(loss)
+				c.wotan_tensor_item(loss, &last)
+				if step == 0 {first = last}
+				c.wotan_tensor_scope_end(scope)
+				c.wotan_nn_adam_step(opt)
+			}
+			ok &&= last < first / 4
+			c.wotan_tensor_scope_free(scope)
+			c.wotan_nn_adam_free(opt)
+		}
+		// save and load: the same logits; freezing
+		{
+			saved: i32
+			ok &&= c.wotan_nn_bert_save(b, "demo_files/capi_bert.bin", &saved) == .Ok && saved == 1
+			b2: ^c.Nn_BERT
+			ok &&= c.wotan_nn_bert_load("demo_files/capi_bert.bin", 0, &b2) == .Ok
+			y1, y2: ^c.Tensor
+			c.wotan_nn_bert_forward(b, ids, segs, 0, nil, &y1)
+			c.wotan_nn_bert_forward(b2, ids, segs, 0, nil, &y2)
+			ok &&= y1 != nil && y2 != nil && _bits_equal(tt_(y1).data.data, tt_(y2).data.data)
+			c.wotan_tensor_free_graph(&y1, 1)
+			c.wotan_tensor_free_graph(&y2, 1)
+			c.wotan_nn_bert_free(b2)
+			ok &&= c.wotan_nn_bert_load("demo_files/no_such_bert.bin", 0, &b2) == .Failed && b2 == nil
+			count :: proc(b: ^c.Nn_BERT, all: i32) -> i64 {
+				l: ^c.Tensor_List
+				c.wotan_nn_bert_parameters(b, all, &l)
+				defer c.wotan_tensor_list_free(l)
+				return c.wotan_tensor_list_count(l)
+			}
+			n_all := count(b, 1)
+			ok &&= c.wotan_nn_bert_set_frozen_blocks(b, 0, 2, 1) == .Ok && count(b, 0) < n_all
+			ok &&= c.wotan_nn_bert_set_frozen_blocks(b, 0, 2, 0) == .Ok && count(b, 0) == n_all
+			ok &&= c.wotan_nn_bert_set_frozen_all(b, 1) == .Ok && count(b, 0) == 0
+			ok &&= c.wotan_nn_bert_set_frozen_all(b, 0) == .Ok && count(b, 0) == n_all
+		}
+		// bert-base-uncased's vocabulary, when downloaded
+		if os.exists("model_checkpoints/bert_vocab.txt") {
+			wb: ^c.Nn_WordPiece
+			ok &&= c.wotan_nn_wordpiece_load("model_checkpoints/bert_vocab.txt", 512, 1, &wb) == .Ok
+			one := []cstring{"Hello world"}
+			hi, hs, hm: ^c.Tensor
+			ok &&= c.wotan_nn_wordpiece_tokenize_batch(wb, raw_data(one), nil, 1, 1, &hi, &hs, &hm) == .Ok
+			ok &&= hi != nil && _bits_equal(tt_(hi).data.data, []f64{101, 7592, 2088, 102})
+			for x in ([]^c.Tensor{hi, hs, hm}) {c.wotan_tensor_free(x)}
+			c.wotan_nn_wordpiece_free(wb)
+		} else {
+			fmt.println("  (bert-base-uncased's vocabulary not downloaded: its check skipped)")
+		}
+		// refused
+		{
+			y, z, bad: ^c.Tensor
+			sd := make([]f64, c.wotan_tensor_numel(segs), context.temp_allocator)
+			c.wotan_tensor_values(segs, raw_data(sd), i64(len(sd)))
+			sd[3] = 2
+			c.wotan_tensor_new(raw_data(sd), i64(len(sd)), 4, i64(len(sd) / 4), 0, &bad)
+			ok &&= c.wotan_nn_bert_forward(b, ids, bad, 0, &y, &z) == .Invalid_Argument && y == nil && z == nil
+			ok &&= strings.contains(string(c.wotan_last_error()), "segment id")
+			c.wotan_tensor_free(bad)
+			c.wotan_tensor_new(raw_data(sd), 4, 1, 4, 0, &bad)
+			ok &&= c.wotan_nn_bert_forward(b, ids, bad, 0, &y, &z) == .Invalid_Argument
+			c.wotan_tensor_free(bad)
+			big := [2]f64{1, 23}
+			zero := [2]f64{0, 0}
+			bz: ^c.Tensor
+			c.wotan_tensor_new(&big[0], 2, 1, 2, 0, &bad)
+			c.wotan_tensor_new(&zero[0], 2, 1, 2, 0, &bz)
+			ok &&= c.wotan_nn_bert_forward(b, bad, bz, 0, &y, &z) == .Invalid_Argument
+			c.wotan_tensor_free(bad)
+			c.wotan_tensor_free(bz)
+			long: [13]f64
+			c.wotan_tensor_new(&long[0], 13, 1, 13, 0, &bad)
+			c.wotan_tensor_new(&long[0], 13, 1, 13, 0, &bz)
+			ok &&= c.wotan_nn_bert_forward(b, bad, bz, 0, &y, &z) == .Invalid_Argument
+			c.wotan_tensor_free(bad)
+			c.wotan_tensor_free(bz)
+			b2: ^c.Nn_BERT
+			ok &&= c.wotan_nn_bert_new(vs, 9, 2, 16, 1, 12, 0, 0, &b2) == .Invalid_Argument && b2 == nil
+			ok &&= c.wotan_nn_bert_set_layer_norm_eps(b, 0) == .Invalid_Argument && c.wotan_nn_bert_set_layer_norm_eps(b, 1e-12) == .Ok
+			ok &&= c.wotan_nn_bert_set_frozen_blocks(b, 1, 3, 1) == .Invalid_Argument
+			w2: ^c.Nn_WordPiece
+			ok &&= c.wotan_nn_wordpiece_load(vocab_path, 2, 1, &w2) == .Invalid_Argument && w2 == nil
+			ok &&= c.wotan_nn_wordpiece_load("demo_files/no_such_vocab.txt", 12, 1, &w2) == .Failed
+			ok &&= c.wotan_nn_wordpiece_tokenize_batch(w, nil, nil, 0, 1, &y, &z, &bad) == .Invalid_Argument
+		}
+		for x in ([]^c.Tensor{ids, segs, mask}) {c.wotan_tensor_free(x)}
+		c.wotan_nn_bert_free(b)
+		c.wotan_array_i64_free(arr)
+		c.wotan_nn_wordpiece_free(w)
+		tk.wordpiece_tokenizer_free(&lib)
+		ok &&= wt.global_tensors_created - wt.global_tensors_freed == live // every node freed
+		expect(&passed, &total, ok, "BERT and WordPiece: the tokenizer encodes, decodes and batches pairs as the library's; a BERT made in C gives the library forward's MLM and classifier logits and gradients bit for bit, skips the MLM head, fine-tunes a new 3-class head with Adam, loads back with the same logits, freezes blocks; bert-base-uncased's vocabulary (when downloaded) gives 101 7592 2088 102; bad ids, segments and settings are refused; every node is freed")
+	}
+	// 24. VAE, GAN and MLP: made in C they give the library forwards' outputs
+	// (and the MLP and decoder their gradients) bit for bit; the
+	// reparameterized draw repeats under a seed and back-propagates; an MLP
+	// and a VAE train with Adam; saved models load with the same outputs;
+	// bad inputs, sizes and files are refused; every node is freed
+	{
+		ok := true
+		live := wt.global_tensors_created - wt.global_tensors_freed
+		check :: proc(ok: ^bool, s: c.Status, what: string) {
+			if s != .Ok {
+				fmt.println("  failed:", what, string(c.wotan_last_error()))
+				ok^ = false
+			}
+		}
+		grads :: proc(ps: ^c.Tensor_List) -> []f64 {
+			out := make([dynamic]f64, context.temp_allocator)
+			for i in 0 ..< c.wotan_tensor_list_count(ps) {
+				p := c.wotan_tensor_list_get(ps, i)
+				append(&out, ..wt.tensor_grad_values(tt_(p)))
+				c.wotan_tensor_zero_grad(p)
+			}
+			return out[:]
+		}
+		data :: proc(n: int, k: f64 = 0) -> []f64 {
+			d := make([]f64, n, context.temp_allocator)
+			for &v, i in d {v = 0.8 * math.sin(f64(i) * 0.37 + k)}
+			return d
+		}
+		x: ^c.Tensor
+		check(&ok, c.wotan_tensor_new(raw_data(data(24)), 24, 6, 4, 0, &x), "x")
+		// MLP: outputs and gradients as the library's
+		{
+			sizes := [4]i64{4, 8, 8, 2}
+			m: ^c.Nn_MLP
+			check(&ok, c.wotan_nn_mlp_new(&sizes[0], 4, .Tanh, &m), "mlp_new")
+			ps: ^c.Tensor_List
+			check(&ok, c.wotan_nn_mlp_parameters(m, &ps), "mlp_parameters")
+			ok &&= c.wotan_tensor_list_count(ps) == 6
+			grads(ps)
+			y, s: ^c.Tensor
+			check(&ok, c.wotan_nn_mlp_forward(m, x, 0, 0, &y), "mlp_forward")
+			if y != nil {
+				cy := slice.clone(tt_(y).data.data, context.temp_allocator)
+				c.wotan_tensor_sum(y, &s)
+				c.wotan_tensor_backward(s)
+				c.wotan_tensor_free_graph(&s, 1)
+				cg := grads(ps)
+				oy := nn.mlp_forward(&m.value, tt_(x), 0, false)
+				os_ := wt.tensor_sum(oy)
+				wt.tensor_backward(os_)
+				ok &&= len(cy) == 12 && _bits_equal(cy, oy.data.data) && _bits_equal(cg, grads(ps))
+				wt.tensor_free_graph(os_)
+			}
+			// dropout repeats under a seed
+			draw :: proc(m: ^c.Nn_MLP, x: ^c.Tensor) -> []f64 {
+				c.wotan_set_seed(11)
+				y: ^c.Tensor
+				if c.wotan_nn_mlp_forward(m, x, 0.5, 1, &y) != .Ok {return nil}
+				v := slice.clone(tt_(y).data.data, context.temp_allocator)
+				c.wotan_tensor_free_graph(&y, 1)
+				return v
+			}
+			d1, d2 := draw(m, x), draw(m, x)
+			c.wotan_set_seed(0)
+			ok &&= d1 != nil && _bits_equal(d1, d2)
+			grads(ps)
+			// Adam fits y = (x0 - x1, x2 * x3)
+			opt: ^c.Nn_Adam
+			c.wotan_nn_adam_new(0.01, 0.9, 0.999, 1e-8, 0, &opt)
+			for i in 0 ..< c.wotan_tensor_list_count(ps) {c.wotan_nn_adam_add_param(opt, c.wotan_tensor_list_get(ps, i), 0)}
+			xd := data(24)
+			td: [12]f64
+			for r in 0 ..< 6 {td[2 * r], td[2 * r + 1] = xd[4 * r] - xd[4 * r + 1], xd[4 * r + 2] * xd[4 * r + 3]}
+			tgt: ^c.Tensor
+			c.wotan_tensor_new(&td[0], 12, 6, 2, 0, &tgt)
+			scope := c.wotan_tensor_scope_new()
+			first, last: f64
+			for step in 0 ..< 300 {
+				c.wotan_tensor_scope_begin(scope, 0)
+				p, l: ^c.Tensor
+				c.wotan_nn_adam_zero_grad(opt)
+				c.wotan_nn_mlp_forward(m, x, 0, 1, &p)
+				c.wotan_tensor_mse_loss(p, tgt, &l)
+				c.wotan_tensor_backward(l)
+				c.wotan_tensor_item(l, &last)
+				if step == 0 {first = last}
+				c.wotan_tensor_scope_end(scope)
+				c.wotan_nn_adam_step(opt)
+			}
+			ok &&= last < first / 20
+			c.wotan_tensor_scope_free(scope)
+			c.wotan_nn_adam_free(opt)
+			c.wotan_tensor_free(tgt)
+			// refused
+			bad: ^c.Tensor
+			c.wotan_tensor_new(raw_data(data(6)), 6, 2, 3, 0, &bad)
+			ok &&= c.wotan_nn_mlp_forward(m, bad, 0, 0, &y) == .Invalid_Argument && y == nil
+			ok &&= strings.contains(string(c.wotan_last_error()), "in_features (4)")
+			ok &&= c.wotan_nn_mlp_forward(m, x, 1, 1, &y) == .Invalid_Argument
+			c.wotan_tensor_free(bad)
+			m2: ^c.Nn_MLP
+			ok &&= c.wotan_nn_mlp_new(&sizes[0], 1, .ReLU, &m2) == .Invalid_Argument && m2 == nil
+			ok &&= c.wotan_nn_mlp_new(&sizes[0], 4, c.Nn_Activation(42), &m2) == .Invalid_Argument
+			zs := [2]i64{4, 0}
+			ok &&= c.wotan_nn_mlp_new(&zs[0], 2, .ReLU, &m2) == .Invalid_Argument
+			c.wotan_tensor_list_free(ps)
+			c.wotan_nn_mlp_free(m)
+		}
+		// VAE: encoder and decoder as the library's, the draw, training, files
+		{
+			v: ^c.Nn_VAE
+			check(&ok, c.wotan_nn_vae_new(4, 16, 2, &v), "vae_new")
+			mu, lv, z, z2, r: ^c.Tensor
+			check(&ok, c.wotan_nn_vae_encode(v, x, &mu, &lv), "encode")
+			if mu != nil {
+				omu, olv := nn.vae_encoder_forward(&v.enc, tt_(x))
+				ok &&= _bits_equal(tt_(mu).data.data, omu.data.data) && _bits_equal(tt_(lv).data.data, olv.data.data)
+				wt.tensor_free_graph(omu, olv)
+				c.wotan_set_seed(4)
+				check(&ok, c.wotan_nn_vae_reparameterize(mu, lv, &z), "reparameterize")
+				c.wotan_set_seed(4)
+				check(&ok, c.wotan_nn_vae_reparameterize(mu, lv, &z2), "reparameterize 2")
+				c.wotan_set_seed(0)
+				ok &&= z != nil && z2 != nil && _bits_equal(tt_(z).data.data, tt_(z2).data.data)
+				// decoder on z: output and decoder gradients as the library's
+				ps: ^c.Tensor_List
+				c.wotan_nn_vae_parameters(v, &ps)
+				ok &&= c.wotan_tensor_list_count(ps) == 12
+				grads(ps)
+				check(&ok, c.wotan_nn_vae_decode(v, z, &r), "decode")
+				if r != nil {
+					cr := slice.clone(tt_(r).data.data, context.temp_allocator)
+					s, kl, l: ^c.Tensor
+					c.wotan_tensor_sum(r, &s)
+					c.wotan_tensor_kl_divergence(mu, lv, &kl)
+					c.wotan_tensor_add(s, kl, &l)
+					c.wotan_tensor_backward(l)
+					cg := grads(ps)
+					ok &&= cg[0] != 0 // the gradient reached the encoder through z
+					zc := wt.tensor_detach(tt_(z))
+					both := [2]^c.Tensor{l, z2} // z2 shares mu and log_var with l's graph
+					c.wotan_tensor_free_graph(&both[0], 2)
+					c.wotan_nn_vae_decode(v, _th_(zc), &r)
+					rs: ^c.Tensor
+					c.wotan_tensor_sum(r, &rs)
+					c.wotan_tensor_backward(rs)
+					dg := grads(ps)
+					c.wotan_tensor_free_graph(&rs, 1)
+					or_ := nn.vae_decoder_forward(&v.dec, zc)
+					ors := wt.tensor_sum(or_)
+					wt.tensor_backward(ors)
+					ok &&= _bits_equal(cr, or_.data.data) && _bits_equal(dg, grads(ps))
+					wt.tensor_free_graph(ors)
+					wt.tensor_free(zc)
+				}
+				// training: reconstruction + KL falls
+				opt: ^c.Nn_Adam
+				c.wotan_nn_adam_new(0.01, 0.9, 0.999, 1e-8, 0, &opt)
+				for i in 0 ..< c.wotan_tensor_list_count(ps) {c.wotan_nn_adam_add_param(opt, c.wotan_tensor_list_get(ps, i), 0)}
+				scope := c.wotan_tensor_scope_new()
+				c.wotan_set_seed(2)
+				first, last: f64
+				for step in 0 ..< 200 {
+					c.wotan_tensor_scope_begin(scope, 0)
+					m_, l_, z_, r_, rec, kl, kw, loss: ^c.Tensor
+					c.wotan_nn_adam_zero_grad(opt)
+					c.wotan_nn_vae_encode(v, x, &m_, &l_)
+					c.wotan_nn_vae_reparameterize(m_, l_, &z_)
+					c.wotan_nn_vae_decode(v, z_, &r_)
+					c.wotan_tensor_mse_loss(r_, x, &rec)
+					c.wotan_tensor_kl_divergence(m_, l_, &kl)
+					c.wotan_tensor_scale(kl, 0.01, &kw)
+					c.wotan_tensor_add(rec, kw, &loss)
+					c.wotan_tensor_backward(loss)
+					c.wotan_tensor_item(loss, &last)
+					if step == 0 {first = last}
+					c.wotan_tensor_scope_end(scope)
+					c.wotan_nn_adam_step(opt)
+				}
+				c.wotan_set_seed(0)
+				ok &&= last < first / 2
+				c.wotan_tensor_scope_free(scope)
+				c.wotan_nn_adam_free(opt)
+				c.wotan_tensor_list_free(ps)
+			}
+			// files: the same mu; refused
+			saved: i32
+			ok &&= c.wotan_nn_vae_save(v, "demo_files/capi_vae_enc.bin", "demo_files/capi_vae_dec.bin", &saved) == .Ok && saved == 1
+			v2: ^c.Nn_VAE
+			check(&ok, c.wotan_nn_vae_load("demo_files/capi_vae_enc.bin", "demo_files/capi_vae_dec.bin", &v2), "vae_load")
+			a1, b1, a2, b2: ^c.Tensor
+			c.wotan_nn_vae_encode(v, x, &a1, &b1)
+			c.wotan_nn_vae_encode(v2, x, &a2, &b2)
+			ok &&= a1 != nil && a2 != nil && _bits_equal(tt_(a1).data.data, tt_(a2).data.data)
+			for pair in ([][2]^c.Tensor{{a1, b1}, {a2, b2}}) {
+				p := pair
+				c.wotan_tensor_free_graph(&p[0], 2)
+			}
+			c.wotan_nn_vae_free(v2)
+			// encoder and decoder swapped: refused
+			ok &&= c.wotan_nn_vae_load("demo_files/capi_vae_dec.bin", "demo_files/capi_vae_enc.bin", &v2) == .Failed && v2 == nil
+			bad: ^c.Tensor
+			c.wotan_tensor_new(raw_data(data(6)), 6, 2, 3, 0, &bad)
+			ok &&= c.wotan_nn_vae_decode(v, bad, &r) == .Invalid_Argument && r == nil
+			ok &&= c.wotan_nn_vae_encode(v, bad, &mu, &lv) == .Invalid_Argument && mu == nil && lv == nil
+			ok &&= c.wotan_nn_vae_reparameterize(x, bad, &z) == .Invalid_Argument
+			c.wotan_tensor_free(bad)
+			ok &&= c.wotan_nn_vae_new(4, 0, 2, &v2) == .Invalid_Argument
+			c.wotan_nn_vae_free(v)
+		}
+		// GAN: generator and discriminator as the library's, files
+		{
+			g: ^c.Nn_Generator
+			d: ^c.Nn_Discriminator
+			check(&ok, c.wotan_nn_generator_new(3, 8, 4, &g), "generator_new")
+			check(&ok, c.wotan_nn_discriminator_new(4, 8, &d), "discriminator_new")
+			noise: ^c.Tensor
+			c.wotan_tensor_new(raw_data(data(15, 1)), 15, 5, 3, 0, &noise)
+			fake, p, raw: ^c.Tensor
+			check(&ok, c.wotan_nn_generator_forward(g, noise, &fake), "generator_forward")
+			check(&ok, c.wotan_nn_discriminator_forward(d, fake, 1, &p), "discriminator_forward")
+			check(&ok, c.wotan_nn_discriminator_forward(d, fake, 0, &raw), "critic")
+			fake_v := slice.clone(tt_(fake).data.data, context.temp_allocator) if fake != nil else nil
+			if fake != nil && p != nil && raw != nil {
+				of := nn.generator_forward(&g.value, tt_(noise))
+				op := nn.discriminator_forward(&d.value, of)
+				or_ := nn.discriminator_forward_no_sigmoid(&d.value, of)
+				ok &&= _bits_equal(tt_(fake).data.data, of.data.data) && _bits_equal(tt_(p).data.data, op.data.data) && _bits_equal(tt_(raw).data.data, or_.data.data)
+				ok &&= c.wotan_tensor_numel(p) == 5
+				wt.tensor_free_graph(op, or_)
+				roots := [2]^c.Tensor{p, raw} // fake is part of their graph
+				c.wotan_tensor_free_graph(&roots[0], 2)
+			}
+			gp, dp: ^c.Tensor_List
+			c.wotan_nn_generator_parameters(g, &gp)
+			c.wotan_nn_discriminator_parameters(d, &dp)
+			ok &&= c.wotan_tensor_list_count(gp) == 6 && c.wotan_tensor_list_count(dp) == 6
+			c.wotan_tensor_list_free(gp)
+			c.wotan_tensor_list_free(dp)
+			// files
+			s1, s2: i32
+			ok &&= c.wotan_nn_generator_save(g, "demo_files/capi_gen.bin", &s1) == .Ok && s1 == 1
+			ok &&= c.wotan_nn_discriminator_save(d, "demo_files/capi_disc.bin", &s2) == .Ok && s2 == 1
+			g2: ^c.Nn_Generator
+			d2: ^c.Nn_Discriminator
+			check(&ok, c.wotan_nn_generator_load("demo_files/capi_gen.bin", &g2), "generator_load")
+			check(&ok, c.wotan_nn_discriminator_load("demo_files/capi_disc.bin", &d2), "discriminator_load")
+			f2, q1, q2: ^c.Tensor
+			c.wotan_nn_generator_forward(g2, noise, &f2)
+			ok &&= f2 != nil && fake_v != nil && _bits_equal(tt_(f2).data.data, fake_v)
+			c.wotan_nn_discriminator_forward(d, x, 1, &q1)
+			c.wotan_nn_discriminator_forward(d2, x, 1, &q2)
+			ok &&= q1 != nil && q2 != nil && _bits_equal(tt_(q1).data.data, tt_(q2).data.data)
+			for t in ([]^c.Tensor{f2, q1, q2}) {
+				t := t
+				c.wotan_tensor_free_graph(&t, 1)
+			}
+			c.wotan_nn_generator_free(g2)
+			c.wotan_nn_discriminator_free(d2)
+			// a generator file is not a discriminator; a truncated file fails
+			ok &&= c.wotan_nn_discriminator_load("demo_files/capi_gen.bin", &d2) == .Failed && d2 == nil
+			whole, _ := os.read_entire_file("demo_files/capi_gen.bin", context.temp_allocator)
+			_ = os.write_entire_file("demo_files/capi_gen_cut.bin", whole[:len(whole) / 2])
+			ok &&= c.wotan_nn_generator_load("demo_files/capi_gen_cut.bin", &g2) == .Failed && g2 == nil
+			bad: ^c.Tensor
+			ok &&= c.wotan_nn_generator_forward(g, x, &bad) == .Invalid_Argument && bad == nil
+			ok &&= c.wotan_nn_discriminator_forward(d, noise, 1, &bad) == .Invalid_Argument
+			ok &&= c.wotan_nn_generator_new(3, 8, 0, &g2) == .Invalid_Argument && c.wotan_nn_discriminator_new(0, 8, &d2) == .Invalid_Argument
+			c.wotan_tensor_free(noise)
+			c.wotan_nn_generator_free(g)
+			c.wotan_nn_discriminator_free(d)
+		}
+		c.wotan_tensor_free(x)
+		ok &&= wt.global_tensors_created - wt.global_tensors_freed == live // every node freed
+		expect(&passed, &total, ok, "VAE, GAN and MLP: made in C they give the library forwards' outputs (MLP and decoder also gradients) bit for bit; the reparameterized draw repeats under a seed and reaches the encoder; an MLP and a VAE train with Adam; saved models load with the same outputs; bad inputs, sizes and files are refused; every node is freed")
+	}
 	fmt.printf("capi: %d/%d passed\n", passed, total)
 }
 
 @(private = "file")
 tt_ :: proc(x: ^c.Tensor) -> ^wt.Tensor {return (^wt.Tensor)(rawptr(x))}
+
+@(private = "file")
+_th_ :: proc(x: ^wt.Tensor) -> ^c.Tensor {return (^c.Tensor)(rawptr(x))}
 
 // the same bits (NaN payloads included)
 @(private = "file")
