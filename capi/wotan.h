@@ -36393,6 +36393,45 @@ WOTAN_API wotan_status wotan_nn_adam_step_scheduled(
     const wotan_optimize_lr_schedule *schedule,
     int64_t step);
 
+/*
+ * Rotates one height x width image (row-major) by angle_deg degrees
+ * (counter-clockwise), scales it by `scale` about its center and shifts it by
+ * (tx, ty) pixels into out (width * height values; it must not overlap
+ * input): every output pixel samples the input bilinearly at its
+ * inverse-mapped position, with zeros outside the image, as torchvision's
+ * affine(img, -angle_deg, [tx, ty], scale, 0). A negative scale also mirrors
+ * the image through its center.
+ */
+WOTAN_API wotan_status wotan_nn_affine_transform_image(
+    const double *input,
+    int64_t input_len,
+    int64_t width,
+    int64_t height,
+    double angle_deg,
+    int64_t tx,
+    int64_t ty,
+    double scale,
+    double *out,
+    int64_t out_len);
+
+/*
+ * A new tensor of the shape of `batch` (logical shape [n, c, h, w]) with one
+ * random affine transformation per image, the same for all its channels
+ * (wotan_nn_affine_transform_image): angle uniform in ±rotation_range
+ * degrees, integer shifts uniform in ±translation_range pixels, scale uniform
+ * in 1 ± scale_range (scale_range < 1). The draws come from the generator of
+ * wotan_set_seed. The result is a leaf without a gradient that is not part of
+ * batch's graph; free it with wotan_tensor_free. (The library's
+ * AugmentationConfig.apply = false, which returns the batch itself, is "do
+ * not call this".)
+ */
+WOTAN_API wotan_status wotan_nn_augment_batch(
+    wotan_tensor *batch,
+    double rotation_range,
+    int64_t translation_range,
+    double scale_range,
+    wotan_tensor **out);
+
 /* ---- stats ---- */
 
 /*

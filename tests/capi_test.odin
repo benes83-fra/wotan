@@ -3111,6 +3111,65 @@ capi_test :: proc(allocator: mem.Allocator) {
 		ok &&= wt.global_tensors_created - wt.global_tensors_freed == live // every node freed
 		expect(&passed, &total, ok, "checkpoints and schedules: a checkpoint saved from C loads with the same weights and epoch, resumed training takes the same steps, a partial load fills the matching layers, damaged files are refused; Adam's scheduled step equals the library's (own rates, cosine with warmup); bad settings are refused; every node is freed")
 	}
+	// 28. Image augmentation: one image transformed from C equals the
+	// library's bit for bit (a pure shift moves every pixel); a batch
+	// augmented after wotan_set_seed equals the library's augment_batch under
+	// the same seed, as a new leaf (the batch unchanged); bad settings and
+	// overlapping buffers are refused; every node is freed
+	{
+		ok := true
+		live := wt.global_tensors_created - wt.global_tensors_freed
+		W, H :: 7, 5
+		img: [W * H]f64
+		for &v, i in img {v = math.sin(f64(i) * 0.7) + f64(i % 3)}
+		got, want: [W * H]f64
+		ok &&= c.wotan_nn_affine_transform_image(&img[0], W * H, W, H, 23, 1, -2, 0.9, &got[0], W * H) == .Ok
+		nn.affine_transform_image(img[:], want[:], W, H, 23, 1, -2, 0.9)
+		ok &&= _bits_equal(got[:], want[:])
+		ok &&= c.wotan_nn_affine_transform_image(&img[0], W * H, W, H, 0, 1, 0, 1, &got[0], W * H) == .Ok
+		for y in 0 ..< H {
+			for x in 0 ..< W {ok &&= got[y * W + x] == (x == 0 ? 0 : img[y * W + x - 1])}
+		}
+		// refusals: scale 0, NaN angle, wrong out_len, width 0, out = input
+		ok &&= c.wotan_nn_affine_transform_image(&img[0], W * H, W, H, 0, 0, 0, 0, &got[0], W * H) == .Invalid_Argument
+		ok &&= c.wotan_nn_affine_transform_image(&img[0], W * H, W, H, math.nan_f64(), 0, 0, 1, &got[0], W * H) == .Invalid_Argument
+		ok &&= c.wotan_nn_affine_transform_image(&img[0], W * H, W, H, 0, 0, 0, 1, &got[0], W * H - 1) == .Invalid_Argument
+		ok &&= c.wotan_nn_affine_transform_image(&img[0], W * H, 0, H, 0, 0, 0, 1, &got[0], W * H) == .Invalid_Argument
+		ok &&= c.wotan_nn_affine_transform_image(&img[0], W * H, W, H, 0, 0, 0, 1, &img[1], W * H) == .Invalid_Argument
+
+		N, C :: 2, 3
+		bd: [N * C * H * W]f64
+		for &v, i in bd {v = math.cos(f64(i) * 0.31)}
+		batch, aug, aug2: ^c.Tensor
+		c.wotan_tensor_new_4d(&bd[0], len(bd), N, C, H, W, 1, &batch)
+		c.wotan_set_seed(11)
+		ok &&= c.wotan_nn_augment_batch(batch, 20, 2, 0.15, &aug) == .Ok
+		ok &&= c.wotan_nn_augment_batch(batch, 20, 2, 0.15, &aug2) == .Ok
+		c.wotan_set_seed(0)
+		state := rand.create(11)
+		{
+			context.random_generator = rand.default_random_generator(&state)
+			ref := nn.augment_batch(tt_(batch), {rotation_range = 20, translation_range = 2, scale_range = 0.15, apply = true}, context.allocator)
+			ok &&= aug != nil && _bits_equal(tt_(aug).data.data, ref.data.data)
+			ok &&= aug != nil && tt_(aug).shape == [4]int{N, C, H, W} && !tt_(aug).requires_grad && aug != batch
+			wt.tensor_free(ref)
+		}
+		ok &&= aug2 != nil && !_bits_equal(tt_(aug2).data.data, tt_(aug).data.data) // the draws go on
+		ok &&= _bits_equal(tt_(batch).data.data, bd[:])
+		// refusals: NULL batch, negative or NaN rotation, translation -1, scale_range 1
+		bad: ^c.Tensor
+		ok &&= c.wotan_nn_augment_batch(nil, 0, 0, 0, &bad) == .Invalid_Argument
+		ok &&= c.wotan_nn_augment_batch(batch, -1, 0, 0, &bad) == .Invalid_Argument
+		ok &&= c.wotan_nn_augment_batch(batch, math.nan_f64(), 0, 0, &bad) == .Invalid_Argument
+		ok &&= c.wotan_nn_augment_batch(batch, 0, -1, 0, &bad) == .Invalid_Argument
+		ok &&= c.wotan_nn_augment_batch(batch, 0, 0, 1, &bad) == .Invalid_Argument
+		ok &&= bad == nil
+		c.wotan_tensor_free(aug)
+		c.wotan_tensor_free(aug2)
+		c.wotan_tensor_free(batch)
+		ok &&= wt.global_tensors_created - wt.global_tensors_freed == live // every node freed
+		expect(&passed, &total, ok, "image augmentation: one image transformed from C equals the library's bit for bit (a shift moves every pixel); a seeded batch equals the library's augment_batch under the same seed as a new leaf, the batch unchanged; bad settings and overlapping buffers are refused; every node is freed")
+	}
 	fmt.printf("capi: %d/%d passed\n", passed, total)
 }
 

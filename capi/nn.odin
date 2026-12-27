@@ -6,7 +6,7 @@ package capi
 // sampling, BERT models, the GPT-2, WordPiece and time-series tokenizers,
 // VAEs, GANs and MLPs, the training of ml_finance's token forecaster, the
 // Adam (also on a learning-rate schedule) and SGD optimizers, parameter files
-// and checkpoints, and the probabilistic losses. A
+// and checkpoints, image augmentation and the probabilistic losses. A
 // forward pass checks the input of every layer before running it, so a shape
 // that does not fit fails with WOTAN_INVALID_ARGUMENT instead of stopping the
 // process.
@@ -3088,5 +3088,87 @@ wotan_nn_adam_step_scheduled :: proc "c" (opt: ^Nn_Adam, schedule: ^Optimize_LR_
 		warmup_start = s.warmup_start,
 	}
 	nn.adam_step_scheduled(&opt.value, ls, int(step))
+	return .Ok
+}
+
+// ---------------------------------------------------------------------------
+// Image augmentation
+// ---------------------------------------------------------------------------
+
+// Rotates one height x width image (row-major) by angle_deg degrees
+// (counter-clockwise), scales it by `scale` about its center and shifts it by
+// (tx, ty) pixels into out (width * height values; it must not overlap
+// input): every output pixel samples the input bilinearly at its
+// inverse-mapped position, with zeros outside the image, as torchvision's
+// affine(img, -angle_deg, [tx, ty], scale, 0). A negative scale also mirrors
+// the image through its center.
+@(export, link_name = "wotan_nn_affine_transform_image")
+wotan_nn_affine_transform_image :: proc "c" (
+	input: [^]f64,
+	input_len: i64,
+	width, height: i64,
+	angle_deg: f64,
+	tx, ty: i64,
+	scale: f64,
+	out: [^]f64,
+	out_len: i64,
+) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	fn :: "wotan_nn_affine_transform_image"
+	img, ok := _slice(input, input_len)
+	dst, ok2 := _slice(out, out_len)
+	if !ok || !ok2 {return _fail_in(.Invalid_Argument, fn, "input or out is NULL or its length is negative")}
+	if width < 1 || height < 1 || width > TENSOR_MAX_NUMEL || height > TENSOR_MAX_NUMEL || width * height > TENSOR_MAX_NUMEL {
+		return _fail_in(.Invalid_Argument, fn, "width and height must be at least 1 (and the image at most 2^28 values)")
+	}
+	if input_len != width * height || out_len != width * height {return _fail_in(.Invalid_Argument, fn, "input and out must hold width * height values")}
+	if math.is_nan(angle_deg) || math.is_inf(angle_deg) || math.is_nan(scale) || math.is_inf(scale) || scale == 0 {
+		return _fail_in(.Invalid_Argument, fn, "angle_deg must be finite and scale finite and not 0")
+	}
+	if tx < -TENSOR_MAX_NUMEL || tx > TENSOR_MAX_NUMEL || ty < -TENSOR_MAX_NUMEL || ty > TENSOR_MAX_NUMEL {return _fail_in(.Invalid_Argument, fn, "tx and ty must be within ±2^28")}
+	a, b := uintptr(input), uintptr(out)
+	size := uintptr(input_len) * size_of(f64)
+	if a < b + size && b < a + size {return _fail_in(.Invalid_Argument, fn, "out must not overlap input")}
+	nn.affine_transform_image(img, dst, int(width), int(height), angle_deg, int(tx), int(ty), scale)
+	return .Ok
+}
+
+// A new tensor of the shape of `batch` (logical shape [n, c, h, w]) with one
+// random affine transformation per image, the same for all its channels
+// (wotan_nn_affine_transform_image): angle uniform in ±rotation_range
+// degrees, integer shifts uniform in ±translation_range pixels, scale uniform
+// in 1 ± scale_range (scale_range < 1). The draws come from the generator of
+// wotan_set_seed. The result is a leaf without a gradient that is not part of
+// batch's graph; free it with wotan_tensor_free. (The library's
+// AugmentationConfig.apply = false, which returns the batch itself, is "do
+// not call this".)
+@(export, link_name = "wotan_nn_augment_batch")
+wotan_nn_augment_batch :: proc "c" (
+	batch: ^Tensor,
+	rotation_range: f64,
+	translation_range: i64,
+	scale_range: f64,
+	out: ^^Tensor,
+) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	fn :: "wotan_nn_augment_batch"
+	if s := _begin(fn, out, batch); s != .Ok {return s}
+	sh := batch.value.shape
+	if sh[0] < 1 || sh[1] < 1 || sh[2] < 1 || sh[3] < 1 || sh[0] * sh[1] * sh[2] * sh[3] != _numel(batch) {
+		return _fail_in(.Invalid_Argument, fn, "batch must have a logical shape [n, c, h, w] (wotan_tensor_new_4d or wotan_tensor_reshape)")
+	}
+	if !(rotation_range >= 0) || math.is_inf(rotation_range) {return _fail_in(.Invalid_Argument, fn, "rotation_range must be finite and not negative")}
+	if translation_range < 0 || translation_range > TENSOR_MAX_NUMEL {return _fail_in(.Invalid_Argument, fn, "translation_range must be in 0 ..= 2^28")}
+	if !(scale_range >= 0 && scale_range < 1) {return _fail_in(.Invalid_Argument, fn, "scale_range must be in [0, 1)")}
+	cfg := nn.AugmentationConfig {
+		rotation_range    = rotation_range,
+		translation_range = int(translation_range),
+		scale_range       = scale_range,
+		apply             = true,
+	}
+	out^ = _th(nn.augment_batch(_tt(batch), cfg, context.allocator))
 	return .Ok
 }
