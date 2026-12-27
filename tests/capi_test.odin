@@ -10,6 +10,7 @@ import la "../wotan/linalg"
 import ml "../wotan/analytics/ML"
 import mlf "../wotan/ml_finance"
 import nn "../wotan/nn"
+import tk "../wotan/nn/tokenizers"
 import opt "../wotan/optimize"
 import pl "../wotan/plot"
 import wt "../wotan/tensor"
@@ -1668,8 +1669,361 @@ capi_test :: proc(allocator: mem.Allocator) {
 		ok &&= wt.global_tensors_created - wt.global_tensors_freed == live // every node freed
 		expect(&passed, &total, ok, "nn: a CNN, a text model with Transformer encoders, a recurrent stack (LSTM, GRU, RNN, Mamba, MoE, attention) and a temporal model (conv1d, TCN, GAT) built from C give the library forward's outputs and gradients bit for bit; Adam fits a regression, an SGD step is p - lr g, parameter files round-trip, freezing and the losses work; bad inputs and settings are refused; every node is freed")
 	}
+	// 21. GPT: a model made in C gives the library forward's logits and
+	// gradients bit for bit (ids stored as one row or one row per sequence);
+	// cached generation equals the library's cached forward and the full
+	// forward; the MoE load-balancing loss joins the graph; sampling is greedy
+	// at temperature 0, honours the penalty and repeats under a seed; a saved
+	// model loads with the same logits; freezing, a new output head and Adam
+	// training work; bad ids, masks, caches and settings are refused; every
+	// node is freed
+	{
+		ok := true
+		live := wt.global_tensors_created - wt.global_tensors_freed
+		tt :: proc(x: ^c.Tensor) -> ^wt.Tensor {return (^wt.Tensor)(rawptr(x))}
+		count :: proc(g: ^c.Nn_GPT, all: i32) -> i64 {
+			ps: ^c.Tensor_List
+			c.wotan_nn_gpt_parameters(g, all, &ps)
+			defer c.wotan_tensor_list_free(ps)
+			return c.wotan_tensor_list_count(ps)
+		}
+		V, L :: 11, 6
+		ids_d := [2 * L]f64{1, 4, 2, 9, 0, 7, 3, 3, 10, 5, 8, 6}
+		g: ^c.Nn_GPT
+		ok &&= c.wotan_nn_gpt_new(V, 8, 2, 16, 2, 8, 0, 0, 0, 0, 0.1, 0, 0, 0, &g) == .Ok
+		ids_row, ids_mat: ^c.Tensor
+		c.wotan_tensor_new_4d(&ids_d[0], 2 * L, 2, L, 1, 1, 0, &ids_row)
+		c.wotan_tensor_new(&ids_d[0], 2 * L, 2, L, 0, &ids_mat)
+		mask := nn.create_causal_mask(L, context.temp_allocator)
+		// C forward (both layouts) against the library's, outputs and parameter gradients
+		{
+			ps: ^c.Tensor_List
+			c.wotan_nn_gpt_parameters(g, 0, &ps)
+			grads :: proc(ps: ^c.Tensor_List) -> []f64 {
+				out := make([dynamic]f64, context.temp_allocator)
+				for i in 0 ..< c.wotan_tensor_list_count(ps) {
+					p := c.wotan_tensor_list_get(ps, i)
+					append(&out, ..wt.tensor_grad_values((^wt.Tensor)(rawptr(p))))
+					c.wotan_tensor_zero_grad(p)
+				}
+				return out[:]
+			}
+			run :: proc(g: ^c.Nn_GPT, ids: ^c.Tensor, mask: []f64) -> (v: []f64, ok: bool) {
+				y, s: ^c.Tensor
+				if c.wotan_nn_gpt_forward(g, ids, raw_data(mask), i64(len(mask)), 0, &y) != .Ok {return nil, false}
+				c.wotan_tensor_sum(y, &s)
+				c.wotan_tensor_backward(s)
+				v = slice.clone((^wt.Tensor)(rawptr(y)).data.data, context.temp_allocator)
+				c.wotan_tensor_free_graph(&s, 1)
+				return v, true
+			}
+			grads(ps)
+			cv, cok := run(g, ids_row, mask)
+			cg := grads(ps)
+			mv, mok := run(g, ids_mat, nil)
+			mg := grads(ps)
+			oy := nn.gpt_model_forward(g.model, tt(ids_row), mask, false)
+			os_ := wt.tensor_sum(oy)
+			wt.tensor_backward(os_)
+			ok &&= cok && mok && len(cv) == 2 * L * V && _bits_equal(cv, oy.data.data) && _bits_equal(cg, grads(ps))
+			ok &&= _bits_equal(mv, cv) && _bits_equal(mg, cg)
+			wt.tensor_free_graph(os_)
+			c.wotan_tensor_list_free(ps)
+		}
+		// cached generation: 3 positions, then one at a time, against the
+		// library's cache (bits) and the full forward
+		{
+			cache: ^c.Nn_GPT_Cache
+			ok &&= c.wotan_nn_gpt_cache_new(g, 2, &cache) == .Ok
+			lib := nn.gpt_kv_cache_new(g.model, 2)
+			scope: wt.Graph_Scope
+			full := nn.gpt_model_forward(g.model, tt(ids_row), mask, false)
+			worst := 0.0
+			for start := 0; start < L; {
+				n := 3 if start == 0 else 1
+				piece := make([]f64, 2 * n, context.temp_allocator)
+				for b in 0 ..< 2 {copy(piece[b * n:][:n], ids_d[b * L + start:][:n])}
+				x, y: ^c.Tensor
+				c.wotan_tensor_new_4d(raw_data(piece), i64(2 * n), 2, i64(n), 1, 1, 0, &x)
+				if c.wotan_nn_gpt_forward_cached(g, cache, x, &y) != .Ok {
+					ok = false
+					c.wotan_tensor_free(x)
+					break
+				}
+				wt.graph_begin(&scope, no_grad = true)
+				oy := nn.gpt_model_forward_cached(g.model, &lib, tt(x))
+				ok &&= _bits_equal(tt(y).data.data, oy.data.data) && tt(y).shape == [4]int{2, n, V, 1}
+				wt.graph_end(&scope)
+				for b in 0 ..< 2 {
+					for i in 0 ..< n * V {worst = max(worst, abs(tt(y).data.data[b * n * V + i] - full.data.data[(b * L + start) * V + i]))}
+				}
+				c.wotan_tensor_free(x)
+				c.wotan_tensor_free(y)
+				start += n
+			}
+			ok &&= worst < 1e-10 && c.wotan_nn_gpt_cache_length(cache) == L
+			wt.graph_scope_destroy(&scope)
+			nn.gpt_kv_cache_free(&lib)
+			wt.tensor_free_graph(full)
+			// refused: past max_seq_len (8), another batch, another model's cache
+			bad, y: ^c.Tensor
+			c.wotan_tensor_new_4d(&ids_d[0], 6, 2, 3, 1, 1, 0, &bad)
+			ok &&= c.wotan_nn_gpt_forward_cached(g, cache, bad, &y) == .Invalid_Argument && y == nil
+			c.wotan_nn_gpt_cache_reset(cache)
+			ok &&= c.wotan_nn_gpt_forward_cached(g, cache, bad, &y) == .Ok
+			c.wotan_tensor_free(y)
+			one: ^c.Tensor
+			c.wotan_tensor_new_4d(&ids_d[0], 3, 1, 3, 1, 1, 0, &one)
+			ok &&= c.wotan_nn_gpt_forward_cached(g, cache, one, &y) == .Invalid_Argument
+			g2: ^c.Nn_GPT
+			c.wotan_nn_gpt_new(V, 8, 2, 16, 1, 8, 0, 0, 0, 0, 0, 0, 0, 0, &g2)
+			ok &&= c.wotan_nn_gpt_forward_cached(g2, cache, bad, &y) == .Invalid_Argument
+			c.wotan_nn_gpt_free(g2)
+			c.wotan_tensor_free(bad)
+			c.wotan_tensor_free(one)
+			c.wotan_nn_gpt_cache_free(cache)
+		}
+		// MoE: the load-balancing loss joins the graph; none for a dense model
+		{
+			moe: ^c.Nn_GPT
+			ok &&= c.wotan_nn_gpt_new(V, 8, 2, 16, 2, 8, 1, 1, 4, 2, 0, 1, 1, 1, &moe) == .Ok
+			y, aux, s, w, l: ^c.Tensor
+			ok &&= c.wotan_nn_gpt_forward_aux(moe, ids_row, nil, 0, 1, &y, &aux) == .Ok && aux != nil
+			v: f64
+			c.wotan_tensor_item(aux, &v)
+			ok &&= v > 0 && v == c.wotan_nn_gpt_aux_loss_value(moe)
+			c.wotan_tensor_mean(y, &s)
+			c.wotan_tensor_scale(aux, 0.01, &w)
+			c.wotan_tensor_add(s, w, &l)
+			c.wotan_tensor_backward(l)
+			c.wotan_tensor_free_graph(&l, 1)
+			ok &&= c.wotan_nn_gpt_forward_aux(g, ids_row, nil, 0, 0, &y, &aux) == .Ok && aux == nil
+			c.wotan_tensor_free_graph(&y, 1)
+			c.wotan_nn_gpt_free(moe)
+		}
+		// sampling
+		{
+			lg := [4]f64{0.5, 2, 1.9, -1}
+			recent := [1]i64{1}
+			tok: i64
+			ok &&= c.wotan_nn_gpt_sample_temperature(&lg[0], 4, 0, nil, 0, 1, &tok) == .Ok && tok == 1
+			ok &&= c.wotan_nn_gpt_sample_temperature(&lg[0], 4, 0, &recent[0], 1, 2, &tok) == .Ok && tok == 2
+			ok &&= c.wotan_nn_gpt_sample_top_k(&lg[0], 4, 1, 1, nil, 0, 1, &tok) == .Ok && tok == 1
+			ok &&= c.wotan_nn_gpt_sample_top_p(&lg[0], 4, 1e-9, 1, nil, 0, 1, &tok) == .Ok && tok == 1
+			draws :: proc(lg: []f64) -> (out: [20]i64) {
+				c.wotan_set_seed(7)
+				for &t in out {c.wotan_nn_gpt_sample_top_p(raw_data(lg), 4, 0.95, 1.5, nil, 0, 1, &t)}
+				return
+			}
+			a, b := draws(lg[:]), draws(lg[:])
+			c.wotan_set_seed(0)
+			ok &&= a == b && slice.contains(a[:], 2) && !slice.contains(a[:], 3)
+			ok &&= c.wotan_nn_gpt_sample_top_k(&lg[0], 0, 1, 1, nil, 0, 1, &tok) == .Invalid_Argument && tok == -1
+		}
+		// a saved model loads with the same logits; a missing file fails
+		{
+			path :: "demo_files/capi_gpt.bin"
+			saved: i32
+			ok &&= c.wotan_nn_gpt_save(g, path, &saved) == .Ok && saved == 1
+			g2: ^c.Nn_GPT
+			ok &&= c.wotan_nn_gpt_load(path, 0, &g2) == .Ok
+			y1, y2: ^c.Tensor
+			c.wotan_nn_gpt_forward(g, ids_row, nil, 0, 0, &y1)
+			c.wotan_nn_gpt_forward(g2, ids_row, nil, 0, 0, &y2)
+			ok &&= y1 != nil && y2 != nil && _bits_equal(tt(y1).data.data, tt(y2).data.data)
+			c.wotan_tensor_free_graph(&y1, 1)
+			c.wotan_tensor_free_graph(&y2, 1)
+			c.wotan_nn_gpt_free(g2)
+			ok &&= c.wotan_nn_gpt_load("demo_files/no_such_gpt.bin", 0, &g2) == .Failed && g2 == nil
+		}
+		// freezing and a new output head
+		{
+			n_all := count(g, 1)
+			ok &&= c.wotan_nn_gpt_set_frozen_blocks(g, 0, 1, 1) == .Ok
+			n_frozen := count(g, 0)
+			ok &&= n_frozen < n_all && count(g, 1) == n_all
+			ok &&= c.wotan_nn_gpt_set_frozen_blocks(g, 0, 1, 0) == .Ok && count(g, 0) == n_all
+			ok &&= c.wotan_nn_gpt_set_frozen_all(g, 1) == .Ok && count(g, 0) == 0
+			ok &&= c.wotan_nn_gpt_set_frozen_all(g, 0) == .Ok && count(g, 0) == n_all
+			ok &&= c.wotan_nn_gpt_set_frozen_blocks(g, 1, 3, 1) == .Invalid_Argument
+		}
+		// Adam learns the next token of the two sequences
+		{
+			opt: ^c.Nn_Adam
+			c.wotan_nn_adam_new(0.01, 0.9, 0.999, 1e-8, 0, &opt)
+			ok &&= c.wotan_nn_gpt_add_to_adam(g, opt) == .Ok
+			x, tgt: ^c.Tensor
+			xd: [2 * (L - 1)]f64
+			ti: [2 * (L - 1)]i64
+			for b in 0 ..< 2 {
+				for i in 0 ..< L - 1 {
+					xd[b * (L - 1) + i] = ids_d[b * L + i]
+					ti[b * (L - 1) + i] = i64(ids_d[b * L + i + 1])
+				}
+			}
+			c.wotan_tensor_new_4d(&xd[0], len(xd), 2, L - 1, 1, 1, 0, &x)
+			first, last: f64
+			scope := c.wotan_tensor_scope_new()
+			for step in 0 ..< 60 {
+				c.wotan_tensor_scope_begin(scope, 0)
+				y, l: ^c.Tensor
+				c.wotan_nn_adam_zero_grad(opt)
+				c.wotan_nn_gpt_forward(g, x, nil, 0, 0, &y)
+				c.wotan_tensor_cross_entropy_loss(y, &ti[0], len(ti), &l)
+				c.wotan_tensor_backward(l)
+				c.wotan_tensor_item(l, &last)
+				if step == 0 {first = last}
+				c.wotan_tensor_scope_end(scope)
+				c.wotan_nn_adam_step(opt)
+			}
+			ok &&= last < first / 4
+			c.wotan_tensor_scope_free(scope)
+			c.wotan_nn_adam_free(opt)
+			c.wotan_tensor_free(x)
+			ok &&= c.wotan_nn_gpt_replace_output_head(g, 5) == .Ok
+			vs: i64
+			c.wotan_nn_gpt_config(g, &vs, nil, nil, nil, nil, nil)
+			y: ^c.Tensor
+			ok &&= vs == 5 && c.wotan_nn_gpt_forward(g, ids_row, nil, 0, 0, &y) == .Ok && c.wotan_tensor_numel(y) == 2 * L * 5
+			c.wotan_tensor_free_graph(&y, 1)
+		}
+		// refused
+		{
+			y, bad: ^c.Tensor
+			short := [2]f64{1, 2}
+			ok &&= c.wotan_nn_gpt_forward(g, ids_row, &short[0], 2, 0, &y) == .Invalid_Argument && y == nil
+			c.wotan_nn_gpt_forward(g, ids_row, nil, 0, 0, &y)
+			c.wotan_tensor_free_graph(&y, 1)
+			for v in ([]f64{-1, 11, 2.5, math.nan_f64()}) {
+				d := [2]f64{1, v}
+				c.wotan_tensor_new(&d[0], 2, 1, 2, 0, &bad)
+				ok &&= c.wotan_nn_gpt_forward(g, bad, nil, 0, 0, &y) == .Invalid_Argument
+				c.wotan_tensor_free(bad)
+			}
+			long: [9]f64
+			c.wotan_tensor_new(&long[0], 9, 1, 9, 0, &bad)
+			ok &&= c.wotan_nn_gpt_forward(g, bad, nil, 0, 0, &y) == .Invalid_Argument
+			ok &&= strings.contains(string(c.wotan_last_error()), "max_seq_len (8)")
+			c.wotan_tensor_free(bad)
+			g2: ^c.Nn_GPT
+			ok &&= c.wotan_nn_gpt_new(V, 9, 2, 16, 1, 8, 0, 0, 0, 0, 0, 0, 0, 0, &g2) == .Invalid_Argument && g2 == nil
+			ok &&= c.wotan_nn_gpt_new(V, 8, 2, 16, 1, 8, 0, 1, 2, 3, 0, 0, 0, 0, &g2) == .Invalid_Argument
+			ok &&= c.wotan_nn_gpt_new(V, 8, 2, 16, 1, 8, 0, 0, 0, 0, 1, 0, 0, 0, &g2) == .Invalid_Argument
+			ok &&= c.wotan_nn_gpt_new(1 << 20, 1 << 10, 2, 16, 1, 8, 0, 0, 0, 0, 0, 0, 0, 0, &g2) == .Invalid_Argument
+			ok &&= c.wotan_nn_gpt_forward_aux(g, ids_row, nil, 0, 0, &y, nil) == .Invalid_Argument
+		}
+		c.wotan_tensor_free(ids_row)
+		c.wotan_tensor_free(ids_mat)
+		c.wotan_nn_gpt_free(g)
+		ok &&= wt.global_tensors_created - wt.global_tensors_freed == live // every node freed
+		expect(&passed, &total, ok, "gpt: a model made in C gives the library forward's logits and gradients bit for bit; cached generation equals the library's cache and the full forward; the MoE loss joins the graph; sampling is greedy at temperature 0, honours the penalty and repeats under a seed; save/load, freezing, a new head and Adam training work; bad ids, masks, caches and settings are refused; every node is freed")
+	}
+	// 22. GPT-2 tokenizer: one trained from C encodes, decodes and batches as
+	// the library's (special tokens kept whole, text round-trips byte for
+	// byte); saved files load back to the same ids; token / id lookups; its
+	// batch feeds a GPT model; GPT-2's own vocabulary (when downloaded) gives
+	// "Hello world" = 15496 995; bad arguments are refused; every node is freed
+	{
+		ok := true
+		live := wt.global_tensors_created - wt.global_tensors_freed
+		corpus := []cstring{"the cat sat on the mat", "the dog sat on the log", "a cat and a dog, über naïve"}
+		specials := []cstring{"<|endoftext|>"}
+		b: ^c.Nn_BPE
+		ok &&= c.wotan_nn_bpe_train(raw_data(corpus), 3, 300, raw_data(specials), 1, 0, 16, &b) == .Ok
+		lib := tk.bpe_train([]string{"the cat sat on the mat", "the dog sat on the log", "a cat and a dog, über naïve"}, 300, {"<|endoftext|>"}, 0, 16)
+		vs, ml, pad, unk: i64
+		ok &&= c.wotan_nn_bpe_info(b, &vs, &ml, &pad, &unk) == .Ok && vs == i64(len(lib.ids_to_tokens)) && vs > 257 && ml == 16 && unk == 0
+		text :: "the cat<|endoftext|>a dog sat, naïve 🐈"
+		arr: ^c.Array_I64
+		ok &&= c.wotan_nn_bpe_encode(b, text, &arr) == .Ok
+		n: i64
+		got := c.wotan_array_i64_data(arr, &n)[:n]
+		want := tk.bpe_encode(&lib, text, context.temp_allocator)
+		ok &&= len(got) == len(want) && slice.contains(got, 0)
+		for id, i in want {ok &&= i < len(got) && got[i] == i64(id)}
+		// decode: the bytes back; a short buffer gets the cut text and the full length
+		buf: [128]u8
+		dl: i64
+		ok &&= c.wotan_nn_bpe_decode(b, raw_data(got), n, &buf[0], len(buf), &dl) == .Ok && string(buf[:dl]) == text
+		small: [4]u8
+		ok &&= c.wotan_nn_bpe_decode(b, raw_data(got), n, &small[0], 4, &dl) == .Ok && dl == i64(len(text)) && string(cstring(&small[0])) == "the"
+		ok &&= c.wotan_nn_bpe_decode(b, raw_data(got), n, nil, 0, &dl) == .Ok && dl == i64(len(text))
+		// lookups
+		id: i64
+		ok &&= c.wotan_nn_bpe_token_to_id(b, "<|endoftext|>", &id) == .Ok && id == 0
+		ok &&= c.wotan_nn_bpe_token_to_id(b, "no such token", &id) == .Ok && id == -1
+		ok &&= c.wotan_nn_bpe_token_to_id(b, "Ġcat", &id) == .Ok && id > 256
+		ok &&= c.wotan_nn_bpe_id_to_token(b, id, &buf[0], len(buf), &dl) == .Ok && string(buf[:dl]) == "Ġcat"
+		ok &&= c.wotan_nn_bpe_id_to_token(b, vs, &buf[0], len(buf), &dl) == .Invalid_Argument
+		// save and load: the same ids
+		saved: i32
+		ok &&= c.wotan_nn_bpe_save(b, "demo_files/capi_bpe_vocab.json", "demo_files/capi_bpe_merges.txt", &saved) == .Ok && saved == 1
+		b2: ^c.Nn_BPE
+		ok &&= c.wotan_nn_bpe_load("demo_files/capi_bpe_vocab.json", "demo_files/capi_bpe_merges.txt", 16, &b2) == .Ok
+		arr2: ^c.Array_I64
+		c.wotan_nn_bpe_encode(b2, text, &arr2)
+		n2: i64
+		got2 := c.wotan_array_i64_data(arr2, &n2)[:n2]
+		ok &&= slice.equal(got, got2)
+		c.wotan_array_i64_free(arr2)
+		c.wotan_nn_bpe_free(b2)
+		ok &&= c.wotan_nn_bpe_load("demo_files/no_such_vocab.json", "demo_files/capi_bpe_merges.txt", 16, &b2) == .Failed && b2 == nil
+		// an id that would make the library allocate a table of 2^40 tokens
+		_ = os.write_entire_file("demo_files/capi_bpe_huge.json", transmute([]u8)string(`{"a": 1000000000000}`))
+		ok &&= c.wotan_nn_bpe_load("demo_files/capi_bpe_huge.json", "demo_files/capi_bpe_merges.txt", 16, &b2) == .Failed && b2 == nil
+		// a batch: as the library's, and into a GPT model of the tokenizer's vocabulary
+		ids, mask: ^c.Tensor
+		ok &&= c.wotan_nn_bpe_tokenize_batch(b, raw_data(corpus), 3, 0, 1, &ids, &mask) == .Ok
+		oi, om := tk.bpe_tokenize_batch_to_tensors(&lib, []string{"the cat sat on the mat", "the dog sat on the log", "a cat and a dog, über naïve"})
+		ok &&= _bits_equal(tt_(ids).data.data, oi.data.data) && _bits_equal(tt_(mask).data.data, om.data.data) && tt_(ids).shape == oi.shape
+		wt.tensor_free(oi)
+		wt.tensor_free(om)
+		g: ^c.Nn_GPT
+		c.wotan_nn_gpt_new(vs, 8, 2, 16, 1, 16, 0, 0, 0, 0, 0, 0, 0, 0, &g)
+		y: ^c.Tensor
+		ok &&= c.wotan_nn_gpt_forward(g, ids, nil, 0, 0, &y) == .Ok && c.wotan_tensor_numel(y) == c.wotan_tensor_numel(ids) * vs
+		c.wotan_tensor_free_graph(&y, 1)
+		c.wotan_nn_gpt_free(g)
+		c.wotan_tensor_free(ids)
+		c.wotan_tensor_free(mask)
+		ok &&= c.wotan_nn_bpe_tokenize_batch(b, raw_data(corpus), 3, 0, 0, &ids, &mask) == .Ok && c.wotan_tensor_numel(ids) == 3 * 16
+		c.wotan_tensor_free(ids)
+		c.wotan_tensor_free(mask)
+		// GPT-2's vocabulary, when gpt_completion_test has downloaded it
+		if os.exists("model_checkpoints/vocab.json") && os.exists("model_checkpoints/merges.txt") {
+			g2: ^c.Nn_BPE
+			ok &&= c.wotan_nn_bpe_load("model_checkpoints/vocab.json", "model_checkpoints/merges.txt", 1024, &g2) == .Ok
+			hw: ^c.Array_I64
+			c.wotan_nn_bpe_encode(g2, "Hello world", &hw)
+			hn: i64
+			h := c.wotan_array_i64_data(hw, &hn)[:hn]
+			ok &&= slice.equal(h, []i64{15496, 995})
+			c.wotan_nn_bpe_info(g2, &vs, nil, nil, &unk)
+			ok &&= vs == 50257 && unk == 50256
+			c.wotan_array_i64_free(hw)
+			c.wotan_nn_bpe_free(g2)
+		} else {
+			fmt.println("  (GPT-2's vocabulary not downloaded: its check skipped)")
+		}
+		// refused
+		ok &&= c.wotan_nn_bpe_train(raw_data(corpus), 3, 0, nil, 0, 0, 16, &b2) == .Invalid_Argument && b2 == nil
+		empty := []cstring{""}
+		ok &&= c.wotan_nn_bpe_train(raw_data(corpus), 3, 300, raw_data(empty), 1, 0, 16, &b2) == .Invalid_Argument
+		ok &&= c.wotan_nn_bpe_train(raw_data(corpus), 3, 300, nil, 0, 0, 0, &b2) == .Invalid_Argument
+		ok &&= c.wotan_nn_bpe_tokenize_batch(b, nil, 0, 0, 1, &ids, &mask) == .Invalid_Argument && ids == nil
+		ok &&= c.wotan_nn_bpe_decode(b, nil, 2, &buf[0], len(buf), &dl) == .Invalid_Argument
+		ok &&= c.wotan_nn_bpe_encode(b, nil, &arr2) == .Invalid_Argument && arr2 == nil
+		c.wotan_array_i64_free(arr)
+		c.wotan_nn_bpe_free(b)
+		tk.bpe_tokenizer_free(&lib)
+		ok &&= wt.global_tensors_created - wt.global_tensors_freed == live // every node freed
+		expect(&passed, &total, ok, "GPT-2 tokenizer: one trained from C encodes, decodes and batches as the library's (special tokens whole, text back byte for byte, a short buffer gets the cut text and the full length); saved files load to the same ids; lookups; its batch feeds a GPT model; GPT-2's vocabulary (when downloaded) gives Hello world = 15496 995; bad arguments are refused; every node is freed")
+	}
 	fmt.printf("capi: %d/%d passed\n", passed, total)
 }
+
+@(private = "file")
+tt_ :: proc(x: ^c.Tensor) -> ^wt.Tensor {return (^wt.Tensor)(rawptr(x))}
 
 // the same bits (NaN payloads included)
 @(private = "file")

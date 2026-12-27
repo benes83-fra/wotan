@@ -35059,6 +35059,326 @@ WOTAN_API wotan_status wotan_nn_quantile_loss(
     int64_t quantiles_len,
     wotan_tensor **out);
 
+/*
+ * A decoder-only Transformer (GPT): token and learned position embeddings,
+ * pre-norm blocks of causal self-attention and a feed-forward network (or a
+ * mixture of experts), a final norm and the output projection to the
+ * vocabulary. Free it with wotan_nn_gpt_free.
+ */
+typedef struct wotan_nn_gpt wotan_nn_gpt;
+
+/*
+ * The keys and values of the positions a GPT model has seen (generation
+ * token by token); free it with wotan_nn_gpt_cache_free.
+ */
+typedef struct wotan_nn_gpt_cache wotan_nn_gpt_cache;
+
+/*
+ * A new GPT model with random weights. Every size must be at least 1 and
+ * d_model a multiple of num_heads; dropout (on the attention and
+ * feed-forward outputs in training) in [0, 1). use_moe non-zero gives every
+ * block a mixture of num_experts experts of which top_k (1 ..= num_experts)
+ * run per token; otherwise num_experts and top_k are ignored. rms_norm
+ * non-zero uses RMSNorm instead of LayerNorm, tie_embeddings non-zero reuses
+ * the token embedding as the output weights, gelu_tanh non-zero the tanh
+ * approximation of GELU (GPT-2), use_flash non-zero FlashAttention.
+ */
+WOTAN_API wotan_status wotan_nn_gpt_new(
+    int64_t vocab_size,
+    int64_t d_model,
+    int64_t num_heads,
+    int64_t d_ff,
+    int64_t num_layers,
+    int64_t max_seq_len,
+    int32_t use_flash,
+    int32_t use_moe,
+    int64_t num_experts,
+    int64_t top_k,
+    double dropout,
+    int32_t rms_norm,
+    int32_t tie_embeddings,
+    int32_t gelu_tanh,
+    wotan_nn_gpt **out);
+
+/* Frees the model and its parameters (NULL is ignored) */
+WOTAN_API void wotan_nn_gpt_free(wotan_nn_gpt *h);
+
+/* The model's sizes; any out pointer may be NULL */
+WOTAN_API wotan_status wotan_nn_gpt_config(
+    wotan_nn_gpt *h,
+    int64_t *out_vocab_size,
+    int64_t *out_d_model,
+    int64_t *out_num_heads,
+    int64_t *out_d_ff,
+    int64_t *out_num_layers,
+    int64_t *out_max_seq_len);
+
+/*
+ * Logits [batch, seq, vocab_size] of token ids [batch, seq] (integers in
+ * 0 ..< the vocab_size the model was made with, seq <= max_seq_len; a tensor of rows = batch, cols = seq
+ * or of wotan_tensor_new_4d(ids, n, batch, seq, 1, 1)). Attention is causal;
+ * mask, if not NULL, is an additive [seq, seq] mask on top (mask_len =
+ * seq * seq; -1e9 hides a key). training non-zero applies dropout. The
+ * logits are part of the graph of the parameters: wotan_tensor_free_graph
+ * of them, or of a loss made from them, frees it.
+ */
+WOTAN_API wotan_status wotan_nn_gpt_forward(
+    wotan_nn_gpt *h,
+    wotan_tensor *ids,
+    const double *mask,
+    int64_t mask_len,
+    int32_t training,
+    wotan_tensor **out);
+
+/*
+ * wotan_nn_gpt_forward of a mixture-of-experts model that also gives the
+ * load-balancing loss summed over the blocks as a tensor of the same graph
+ * (out_aux; NULL for a model without experts). Add it, weighted, to the loss
+ * before wotan_tensor_backward: wotan_tensor_free_graph of that loss then
+ * frees both. Its value is also wotan_nn_gpt_aux_loss_value.
+ */
+WOTAN_API wotan_status wotan_nn_gpt_forward_aux(
+    wotan_nn_gpt *h,
+    wotan_tensor *ids,
+    const double *mask,
+    int64_t mask_len,
+    int32_t training,
+    wotan_tensor **out,
+    wotan_tensor **out_aux);
+
+/* The load-balancing loss of the last forward pass (0 without experts) */
+WOTAN_API double wotan_nn_gpt_aux_loss_value(wotan_nn_gpt *h);
+
+/* A new, empty cache for generating `batch` sequences with the model */
+WOTAN_API wotan_status wotan_nn_gpt_cache_new(wotan_nn_gpt *h, int64_t batch, wotan_nn_gpt_cache **out);
+
+/* Frees the cache (NULL is ignored) */
+WOTAN_API void wotan_nn_gpt_cache_free(wotan_nn_gpt_cache *c);
+
+/* Forgets every cached position (to start a new sequence) */
+WOTAN_API wotan_status wotan_nn_gpt_cache_reset(wotan_nn_gpt_cache *c);
+
+/* The number of cached positions (0 for NULL); at most max_seq_len */
+WOTAN_API int64_t wotan_nn_gpt_cache_length(wotan_nn_gpt_cache *c);
+
+/*
+ * Logits [batch, n, vocab_size] of the n new token ids [batch, n] that
+ * follow the cached positions; their keys and values join the cache. Equal
+ * to the last n positions of wotan_nn_gpt_forward over the whole sequence
+ * (without dropout). Records no graph: free the logits with
+ * wotan_tensor_free. Fails when the cache belongs to another model, its
+ * batch differs, or the sequence would pass max_seq_len (reset the cache and
+ * feed the last tokens again).
+ */
+WOTAN_API wotan_status wotan_nn_gpt_forward_cached(
+    wotan_nn_gpt *h,
+    wotan_nn_gpt_cache *c,
+    wotan_tensor *ids,
+    wotan_tensor **out);
+
+/*
+ * Samples a token index from logits (one position, n = vocab_size values)
+ * with probabilities softmax(logits / temperature); temperature <= 0 picks
+ * the largest logit. A repetition penalty > 1 divides the positive logits of
+ * the tokens in recent (ids outside 0 ..< n are ignored) by it and
+ * multiplies their negative ones (1: none). Draws from the generator of
+ * wotan_set_seed.
+ */
+WOTAN_API wotan_status wotan_nn_gpt_sample_temperature(
+    const double *logits,
+    int64_t n,
+    double temperature,
+    const int64_t *recent,
+    int64_t recent_len,
+    double penalty,
+    int64_t *out_token);
+
+/*
+ * wotan_nn_gpt_sample_temperature among the k largest logits only (k <= 0 or
+ * k >= n: all)
+ */
+WOTAN_API wotan_status wotan_nn_gpt_sample_top_k(
+    const double *logits,
+    int64_t n,
+    int64_t k,
+    double temperature,
+    const int64_t *recent,
+    int64_t recent_len,
+    double penalty,
+    int64_t *out_token);
+
+/*
+ * wotan_nn_gpt_sample_temperature among the smallest set of most likely
+ * tokens whose probability reaches p (nucleus sampling; p >= 1: all)
+ */
+WOTAN_API wotan_status wotan_nn_gpt_sample_top_p(
+    const double *logits,
+    int64_t n,
+    double p,
+    double temperature,
+    const int64_t *recent,
+    int64_t recent_len,
+    double penalty,
+    int64_t *out_token);
+
+/*
+ * The model's parameters (all non-zero: also frozen ones) in the order of
+ * the optimizer state; borrowed tensors in a list
+ */
+WOTAN_API wotan_status wotan_nn_gpt_parameters(wotan_nn_gpt *h, int32_t all, wotan_tensor_list **out);
+
+/* Registers every trainable parameter of the model with the optimizer */
+WOTAN_API wotan_status wotan_nn_gpt_add_to_adam(wotan_nn_gpt *h, wotan_nn_adam *opt);
+
+/* Registers every trainable parameter of the model with the optimizer */
+WOTAN_API wotan_status wotan_nn_gpt_add_to_sgd(wotan_nn_gpt *h, wotan_nn_sgd *opt);
+
+/* Freezes (no gradient) every parameter, or unfreezes them with frozen 0 */
+WOTAN_API wotan_status wotan_nn_gpt_set_frozen_all(wotan_nn_gpt *h, int32_t frozen);
+
+/* Freezes the blocks start ..< end, or unfreezes them with frozen 0 */
+WOTAN_API wotan_status wotan_nn_gpt_set_frozen_blocks(wotan_nn_gpt *h, int64_t start, int64_t end, int32_t frozen);
+
+/*
+ * Replaces the output projection by a new random one for new_vocab_size
+ * tokens (fine-tuning on another vocabulary; a tied head gets its own
+ * weights, the token embedding keeps the old vocabulary). The old head's
+ * tensors are freed: take the parameter list again and register the model
+ * with a new optimizer.
+ */
+WOTAN_API wotan_status wotan_nn_gpt_replace_output_head(wotan_nn_gpt *h, int64_t new_vocab_size);
+
+/*
+ * Saves the model (configuration, weights and frozen flags) to a file;
+ * out_ok is 0 when it cannot be written
+ */
+WOTAN_API wotan_status wotan_nn_gpt_save(wotan_nn_gpt *h, const char *path, int32_t *out_ok);
+
+/*
+ * Loads a model saved by wotan_nn_gpt_save (or the library's save_gpt_model);
+ * use_flash applies to files of older versions that do not store it. Fails
+ * for a missing, foreign or truncated file.
+ */
+WOTAN_API wotan_status wotan_nn_gpt_load(const char *path, int32_t use_flash, wotan_nn_gpt **out);
+
+/*
+ * A byte-level BPE tokenizer as GPT-2's (Hugging Face's GPT2Tokenizer): text
+ * to token ids and back. Free it with wotan_nn_bpe_free.
+ */
+typedef struct wotan_nn_bpe wotan_nn_bpe;
+
+/*
+ * Loads a tokenizer from Hugging Face's vocab.json and merges.txt (GPT-2's,
+ * or those of wotan_nn_bpe_save). max_len (at least 1) is the length of the
+ * rows of wotan_nn_bpe_tokenize_batch without pad_to_longest, and where
+ * longer texts are cut. Fails for a missing or invalid file, or ids above
+ * 2^24.
+ */
+WOTAN_API wotan_status wotan_nn_bpe_load(
+    const char *vocab_path,
+    const char *merges_path,
+    int64_t max_len,
+    wotan_nn_bpe **out);
+
+/*
+ * Learns a tokenizer from texts as Hugging Face's ByteLevelBPETokenizer: the
+ * vocabulary starts with the special tokens (ids 0, 1, ...; never split, and
+ * cut out of the texts before counting; e.g. "<|endoftext|>") and the 256
+ * byte symbols, then merges the most frequent pair of adjacent symbols until
+ * it has vocab_size tokens or no pair occurs min_frequency times (at least
+ * once). max_len as in wotan_nn_bpe_load.
+ */
+WOTAN_API wotan_status wotan_nn_bpe_train(
+    const char * const *texts,
+    int64_t texts_len,
+    int64_t vocab_size,
+    const char * const *special_tokens,
+    int64_t special_tokens_len,
+    int64_t min_frequency,
+    int64_t max_len,
+    wotan_nn_bpe **out);
+
+/* Frees the tokenizer (NULL is ignored) */
+WOTAN_API void wotan_nn_bpe_free(wotan_nn_bpe *tok);
+
+/*
+ * Writes vocab.json and merges.txt as Hugging Face does (wotan_nn_bpe_load
+ * and GPT2Tokenizer read them); out_ok is 0 when a file cannot be written
+ */
+WOTAN_API wotan_status wotan_nn_bpe_save(
+    wotan_nn_bpe *tok,
+    const char *vocab_path,
+    const char *merges_path,
+    int32_t *out_ok);
+
+/*
+ * The vocabulary size (largest id + 1; the vocab_size of a GPT model that
+ * reads these ids), max_len, and the ids of padding and of the unknown token
+ * (GPT-2: <|endoftext|>); any out pointer may be NULL
+ */
+WOTAN_API wotan_status wotan_nn_bpe_info(
+    wotan_nn_bpe *tok,
+    int64_t *out_vocab_size,
+    int64_t *out_max_len,
+    int64_t *out_pad_id,
+    int64_t *out_unk_id);
+
+/*
+ * The token ids of a UTF-8 text (no special tokens added, nothing cut or
+ * padded); special tokens in the text (such as <|endoftext|>) become their
+ * ids. Free the array with wotan_array_i64_free.
+ */
+WOTAN_API wotan_status wotan_nn_bpe_encode(wotan_nn_bpe *tok, const char *text, wotan_array_i64 **out);
+
+/*
+ * The text of token ids (ids outside the vocabulary are skipped), copied
+ * with a terminating NUL into out_buf (cut to buf_len - 1 bytes); out_len is
+ * its full length in bytes, so a caller can size the buffer and call again.
+ * The text may end inside a UTF-8 character when the ids do.
+ */
+WOTAN_API wotan_status wotan_nn_bpe_decode(
+    wotan_nn_bpe *tok,
+    const int64_t *ids,
+    int64_t ids_len,
+    char *out_buf,
+    int64_t buf_len,
+    int64_t *out_len);
+
+/*
+ * The id of a token of the vocabulary (as GPT-2 writes it: a leading space
+ * is "Ġ"), or -1 in out_id when it has none
+ */
+WOTAN_API wotan_status wotan_nn_bpe_token_to_id(wotan_nn_bpe *tok, const char *token, int64_t *out_id);
+
+/*
+ * The token of an id as the vocabulary writes it (a leading space is "Ġ"),
+ * copied as wotan_nn_bpe_decode copies text; fails for an id outside
+ * 0 ..< vocab_size
+ */
+WOTAN_API wotan_status wotan_nn_bpe_id_to_token(
+    wotan_nn_bpe *tok,
+    int64_t id,
+    char *out_buf,
+    int64_t buf_len,
+    int64_t *out_len);
+
+/*
+ * Texts as a batch: token ids [n, L] (a tensor for wotan_nn_gpt_forward) and
+ * the attention mask [n, L] (1 at tokens, 0 at padding). Each text is
+ * encoded, cut to max_len and padded with the padding id; L is the longest
+ * text's length with pad_to_longest non-zero, else max_len.
+ * add_special_tokens non-zero adds [CLS] and [SEP] where the vocabulary has
+ * them (GPT-2's has none). Free both with wotan_tensor_free.
+ */
+WOTAN_API wotan_status wotan_nn_bpe_tokenize_batch(
+    wotan_nn_bpe *tok,
+    const char * const *texts,
+    int64_t texts_len,
+    int32_t add_special_tokens,
+    int32_t pad_to_longest,
+    wotan_tensor **out_ids,
+    wotan_tensor **out_mask);
+
 /* ---- stats ---- */
 
 /*

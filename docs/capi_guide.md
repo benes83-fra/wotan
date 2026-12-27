@@ -2,7 +2,7 @@
 
 `capi` turns Wotan into a shared library with a C interface, `wotan.dll` (`wotan.so`, `wotan.dylib`), described by one header, [`capi/wotan.h`](../capi/wotan.h). Every language that can call C can use it: C and C++ directly, Python through `ctypes` (or cffi), Rust through `extern "C"`, Java through the Foreign Function & Memory API, and others such as C#, Go, Julia and R in the same way.
 
-The header declares 4246 functions:
+The header declares 4278 functions:
 
 - **The `stats` package, generated from its source:** 673 procedures, which is all of `stats` except about 80 (section 12 says which). They cover distributions, hypothesis tests, ANOVA, GLMs, survival analysis, mixed models, multivariate methods, smoothing, meta-analysis, power analysis and more. A fitted model is a *handle*, read through generated functions and freed with its `_free`; there are 65 kinds, from `wotan_stats_glm_result` to `wotan_stats_cox_result`.
 - **The `finance` and `analytics` packages, generated the same way:** 275 procedures of `finance` (option pricing and Greeks, implied volatility, Heston and SABR calibration to a volatility surface, Heston and Merton prices of a strike grid by COS, local and rough volatility, Monte Carlo paths, bonds, variance swaps, Value at Risk, factor models, portfolio measures, mean-variance, constrained, minimum-CVaR and Black-Litterman portfolios, yield, CDS and inflation curves, copula fits, dated bonds, swaps and CDS, Sobol sequences) and 107 of `analytics` (returns, stationarity, unit-root and cointegration tests, the HP filter, seasonal and STL decompositions, Holt-Winters, GARCH, Kalman filtering, ARIMA, SARIMA and ARIMAX fits and forecasts, regime-switching GARCH, PCA, VAR fits, regression diagnostics, rolling covariance matrices of a DataFrame). Section 12 says what is left out.
@@ -14,7 +14,7 @@ The header declares 4246 functions:
 - **The `ml_finance` package, generated the same way:** 139 procedures: backtest statistics (probabilistic and deflated Sharpe ratios, minimum track record length, the probability of backtest overfitting), hierarchical risk parity, labeling (CUSUM filter, daily volatility, triple-barrier labels, sample uniqueness and sequential bootstrap, time-decay weights, fractional differentiation), feature importance from fitted importances and scores, feature clustering, IPCA, hidden Markov regimes, Kalman pairs trading, the volatility risk premium and dispersion backtests, Almgren-Chriss execution and Avellaneda-Stoikov quotes, transaction costs, rank IC, probabilistic forecast scores (pinball, coverage, CRPS, VaR and ES of Gaussian and Student t forecasts), and the procedures of the deep models whose arguments are numbers and handles (creating a deep Heston calibrator or a CQL trading network and applying it, switching a model's training mode). Training these models takes tensors, which the C interface does not have, so from C they stay at their initial weights. The deep models built from tensor configurations (DeepLOB, N-BEATS, PatchTST, PPO, TimeGAN, ...) are left out.
 - **The `plot` package, generated the same way:** 35 procedures: PNG charts written to a path (line, multi-line, scatter and bar charts, histograms, heatmaps, Q-Q plots, forest and funnel plots of meta-analyses, and the Bayesian plots: traces, rank histograms, autocorrelation, pairs, posterior densities and intervals, energy, posterior predictive densities and statistics, Pareto k, PIT ECDF, power-scaling), each with a `wotan_plot_plotconfig` (NULL: the default chart), and a small raster API (`wotan_plot_image_new`, lines, rectangles, text, `wotan_plot_image_save_png`). Images are at most 16384 pixels a side.
 - **Tensors (`tensor`), hand-written:** 104 functions: tensors as nodes of a computation graph, about 80 differentiable ops and layers (element-wise, reductions, matrix products, Cholesky solves, losses, convolutions, pooling, normalisations, embeddings, RNN, GRU and LSTM cells, a state-space scan, attention, sequence ops, CTC), back-propagation, and graph scopes (section 4, [Tensors](#tensors-gradients-from-c)).
-- **Neural networks (`nn`), hand-written:** 50 functions: Sequential models of 22 kinds of layers (dense, convolutional, recurrent, attention, Transformer encoders, Mamba, mixtures of experts, graph attention, TCN), the Adam and SGD optimizers, parameter files and probabilistic losses (section 4, [Neural networks](#neural-networks-from-c)).
+- **Neural networks (`nn`), hand-written:** 82 functions: Sequential models of 22 kinds of layers (dense, convolutional, recurrent, attention, Transformer encoders, Mamba, mixtures of experts, graph attention, TCN), GPT models with cached generation and sampling, the GPT-2 tokenizer, the Adam and SGD optimizers, parameter and model files, and probabilistic losses (section 4, [Neural networks](#neural-networks-from-c), [GPT](#gpt-from-c) and [the GPT-2 tokenizer](#the-gpt-2-tokenizer-from-c)).
 - **DataFrames:** build one column by column or read a CSV, Excel, JSON, JSON Lines, HTML or Parquet file, pass it to any `*_from_df` function, and write it back in any of these formats.
 - **Hand-written functions:** MCMC on a log density written in your language, and fitting a Bayesian GLM, which return handles of the generated `bayes` types; the calibrations of prospect theory to option prices (log-normal and Heston), `prospect_portfolio_optimize`, `mental_account_portfolio` and `generate_behavioral_signal` of `behavioral_finance`; the event study (`wotan_ml_finance_compute_car`) and the dispersion and volatility-risk-premium signals of `ml_finance`; and the maximum likelihood fits of 18 distributions (`wotan_stats_fit_normal`, `_fit_gamma`, `_fit_weibull`, ...), which return one struct, `wotan_stats_distribution_fit`: the fitted parameters in the order the distribution's functions take them, their standard errors and covariance (NaN for a parameter that is fixed or unused), the log-likelihood, AIC, BIC and whether the fit converged.
 
@@ -486,6 +486,181 @@ epoch 2000  loss 0.000451
 refused: wotan_nn_sequential_forward: layer 0: the input does not match the in_features (1) of a linear layer
 ```
 
+### GPT from C
+
+`wotan_nn_gpt` is the library's decoder-only Transformer: token and learned position embeddings, pre-norm blocks of causal self-attention and a feed-forward network or a mixture of experts, a final norm and the output projection to the vocabulary. `wotan_nn_gpt_new` takes the sizes and the variants: FlashAttention, experts, RMSNorm, the output weights tied to the token embedding, and the tanh approximation of GELU.
+
+The input is token ids `[batch, seq]`, made with `wotan_tensor_new_4d(ids, n, batch, seq, 1, 1, ...)` or as a `batch` × `seq` matrix. The ids must be whole numbers below the vocabulary size and `seq` at most `max_seq_len`.
+
+- **Training.** `wotan_nn_gpt_forward` returns logits `[batch, seq, vocab]` as a node of the graph, so a loss built on them, such as `wotan_tensor_cross_entropy_loss` with one target per position, back-propagates into the parameters. Attention is causal. An optional additive `[seq, seq]` mask goes on top. With experts, `wotan_nn_gpt_forward_aux` also returns the load-balancing loss as a node of the same graph: add it, weighted, to the loss, so that freeing the loss's graph frees both.
+- **Generation.** `wotan_nn_gpt_cache` keeps the keys and values of the positions seen so far. Each `wotan_nn_gpt_forward_cached` call computes only the new tokens and gives the logits of a full forward over the whole sequence, up to rounding. It records no graph, so free its logits with `wotan_tensor_free`. A cache holds at most `max_seq_len` positions: `wotan_nn_gpt_cache_reset` starts over.
+- **Sampling.** `wotan_nn_gpt_sample_temperature`, `_top_k` and `_top_p` pick the next token from one position's logits. They draw from the generator of `wotan_set_seed`. A temperature of 0 picks the largest logit, and a repetition penalty above 1 makes recently seen tokens less likely.
+
+The model also has a parameter list in the optimizer's order, `wotan_nn_gpt_add_to_adam` and `_add_to_sgd`, freezing of all parameters or a range of blocks, and model files (`wotan_nn_gpt_save` and `_load`, which store the configuration with the weights). `wotan_nn_gpt_replace_output_head` puts a new head on the model for another vocabulary. It frees the old head's tensors, so take the parameter list again and register the model with a new optimizer.
+
+Training a small GPT to continue a cycle of 5 tokens, then generating from a prompt through the cache:
+
+```c
+#include <stdio.h>
+#include "wotan.h"
+
+int main(void) {
+    /* a vocabulary of 5 tokens; the model learns to continue the cycle
+       0 1 2 3 4 0 1 ... from any start: 5 sequences of 8 tokens */
+    enum { V = 5, L = 8, B = 5 };
+    double ids[B * L];
+    int64_t next[B * L];
+    for (int b = 0; b < B; b++) {
+        for (int i = 0; i < L; i++) {
+            ids[b * L + i] = (b + i) % V;
+            next[b * L + i] = (b + i + 1) % V;
+        }
+    }
+    wotan_tensor *x;
+    wotan_tensor_new_4d(ids, B * L, B, L, 1, 1, 0, &x); /* [batch 5, seq 8] */
+
+    wotan_set_seed(1);
+    wotan_nn_gpt *gpt;
+    /* vocab 5, d_model 16, 2 heads, d_ff 32, 2 blocks, at most 16 positions,
+       no FlashAttention or experts, dropout 0, LayerNorm, untied, exact GELU */
+    wotan_nn_gpt_new(V, 16, 2, 32, 2, 16, 0, 0, 0, 0, 0.0, 0, 0, 0, &gpt);
+
+    wotan_nn_adam *opt;
+    wotan_nn_adam_new(0.01, 0.9, 0.999, 1e-8, 0, &opt);
+    wotan_nn_gpt_add_to_adam(gpt, opt);
+
+    wotan_tensor_scope *scope = wotan_tensor_scope_new();
+    for (int step = 0; step <= 100; step++) {
+        wotan_tensor_scope_begin(scope, 0);
+        wotan_tensor *logits, *loss;
+        wotan_nn_adam_zero_grad(opt);
+        wotan_nn_gpt_forward(gpt, x, NULL, 0, 1, &logits);
+        wotan_tensor_cross_entropy_loss(logits, next, B * L, &loss);
+        wotan_tensor_backward(loss);
+        double l;
+        wotan_tensor_item(loss, &l);
+        wotan_tensor_scope_end(scope);
+        wotan_nn_adam_step(opt);
+        if (step % 50 == 0) printf("step %3d  loss %.4f\n", step, l);
+    }
+
+    /* generation: the prompt 2 3, then one token at a time through the cache */
+    wotan_nn_gpt_cache *cache;
+    wotan_nn_gpt_cache_new(gpt, 1, &cache);
+    double tok[2] = {2, 3};
+    int n = 2;
+    printf("generated: 2 3");
+    for (int i = 0; i < 10; i++) {
+        wotan_tensor *in, *logits;
+        wotan_tensor_new_4d(tok, n, 1, n, 1, 1, 0, &in);
+        wotan_nn_gpt_forward_cached(gpt, cache, in, &logits);
+        double v[2 * V];
+        wotan_tensor_values(logits, v, n * V);
+        int64_t t;
+        /* the last position's logits; temperature 0 = greedy */
+        wotan_nn_gpt_sample_temperature(v + (n - 1) * V, V, 0.0, NULL, 0, 1.0, &t);
+        printf(" %lld", (long long)t);
+        tok[0] = (double)t;
+        n = 1;
+        wotan_tensor_free(in);
+        wotan_tensor_free(logits);
+    }
+    printf("\n");
+
+    /* the cache holds 11 positions and at most 16: 6 more are refused */
+    wotan_tensor *more, *out;
+    double six[6] = {0, 1, 2, 3, 4, 0};
+    wotan_tensor_new_4d(six, 6, 1, 6, 1, 1, 0, &more);
+    if (wotan_nn_gpt_forward_cached(gpt, cache, more, &out) != WOTAN_STATUS_OK)
+        printf("refused: %s\n", wotan_last_error());
+
+    wotan_tensor_free(more);
+    wotan_nn_gpt_cache_free(cache);
+    wotan_tensor_scope_free(scope);
+    wotan_nn_adam_free(opt);
+    wotan_nn_gpt_free(gpt);
+    wotan_tensor_free(x);
+    return 0;
+}
+```
+
+```
+step   0  loss 1.8675
+step  50  loss 0.0037
+step 100  loss 0.0015
+generated: 2 3 4 0 1 2 3 4 0 1 2 3
+refused: wotan_nn_gpt_forward_cached: 11 cached and 6 new positions exceed max_seq_len (16); reset the cache
+```
+
+### The GPT-2 tokenizer from C
+
+`wotan_nn_bpe` is GPT-2's byte-level BPE tokenizer, as Hugging Face's `GPT2Tokenizer`. It turns UTF-8 text into token ids and back, and any text round-trips byte for byte. There are two ways to get one:
+- `wotan_nn_bpe_load` reads a `vocab.json` and `merges.txt`, such as GPT-2's own.
+- `wotan_nn_bpe_train` learns one from texts, as Hugging Face's `ByteLevelBPETokenizer` does. The vocabulary starts with the special tokens and the 256 byte symbols, then grows by merging frequent pairs. `wotan_nn_bpe_save` writes the two files, which `GPT2Tokenizer` also reads.
+
+Special tokens such as `<|endoftext|>` are never split: in a text they become their own id.
+
+The other functions:
+- `wotan_nn_bpe_encode` returns the ids of a text as an array.
+- `wotan_nn_bpe_decode` and `wotan_nn_bpe_id_to_token` copy text into your buffer and report the full length, so a short buffer can be enlarged and the call repeated.
+- `wotan_nn_bpe_token_to_id` looks up a token as the vocabulary writes it: `Ġ` marks a leading space.
+- `wotan_nn_bpe_tokenize_batch` encodes several texts as a batch of ids `[n, L]`, padded and with an attention mask. The ids tensor goes straight into `wotan_nn_gpt_forward`, and the vocabulary size from `wotan_nn_bpe_info` is the `vocab_size` of a matching GPT model.
+
+A vocabulary file with an id above 2²⁴ is refused.
+
+```c
+#include <stdio.h>
+#include "wotan.h"
+
+int main(void) {
+    /* a tokenizer learned from three texts: <|endoftext|> (id 0), the 256
+       byte symbols, then up to 300 tokens in all from merges */
+    const char *texts[] = {"the cat sat on the mat", "the dog sat on the log",
+                           "a cat and a dog"};
+    const char *specials[] = {"<|endoftext|>"};
+    wotan_nn_bpe *tok;
+    wotan_nn_bpe_train(texts, 3, 300, specials, 1, 0, 32, &tok);
+    int64_t vocab;
+    wotan_nn_bpe_info(tok, &vocab, NULL, NULL, NULL);
+    printf("vocabulary: %lld tokens\n", (long long)vocab);
+
+    /* text to ids and back */
+    wotan_array_i64 *ids;
+    wotan_nn_bpe_encode(tok, "the cat sat<|endoftext|>a dog", &ids);
+    int64_t n;
+    const int64_t *v = wotan_array_i64_data(ids, &n);
+    printf("ids:");
+    for (int64_t i = 0; i < n; i++) printf(" %lld", (long long)v[i]);
+    char text[64], token[16];
+    int64_t len;
+    wotan_nn_bpe_decode(tok, v, n, text, sizeof text, &len);
+    printf("\ndecoded: %s\n", text);
+    wotan_nn_bpe_id_to_token(tok, v[1], token, sizeof token, &len);
+    printf("id %lld is \"%s\" (Ġ marks a leading space)\n", (long long)v[1], token);
+
+    /* a batch for a GPT model: ids [3, L] padded to the longest text, and the mask */
+    wotan_tensor *batch, *mask;
+    wotan_nn_bpe_tokenize_batch(tok, texts, 3, 0, 1, &batch, &mask);
+    int64_t shape[4];
+    wotan_tensor_shape(batch, shape);
+    printf("batch: [%lld, %lld]\n", (long long)shape[0], (long long)shape[1]);
+
+    wotan_tensor_free(batch);
+    wotan_tensor_free(mask);
+    wotan_array_i64_free(ids);
+    wotan_nn_bpe_free(tok);
+    return 0;
+}
+```
+
+```
+vocabulary: 277 tokens
+ids: 259 267 270 0 65 268
+decoded: the cat sat<|endoftext|>a dog
+id 267 is "Ġcat" (Ġ marks a leading space)
+batch: [3, 6]
+```
+
 ## 5. Python
 
 The `ctypes` module of the standard library loads the DLL. Declare each function's argument types once. NumPy arrays pass without copying when they are `float64` and contiguous:
@@ -909,13 +1084,13 @@ The generator fails with a message when two declarations would get the same C na
 
 - **The interface changes no bit.** Five programs ran the same computations: native Odin calling Wotan directly, and C (gcc), Python (`ctypes`), Rust (`rustc`) and Java 21 through the DLL. They printed the raw bits of every result: the t-test, the draws, summaries and posterior means of a seeded Bayesian GLM, and NUTS draws of a log density written in each language. All five printed the same bits. The callbacks of the other languages ran on Wotan's worker threads.
 - **The values are right.** The t-test matches scipy's `ttest_ind(equal_var = False)` within 7e-16. The Bayesian GLM's posterior means and standard deviations on the Challenger data are within 0.84 Monte Carlo standard errors of the exact posterior (from quadrature), with R-hat below 1.001.
-- **Invalid input does not crash.** A sweep called each of the 4246 functions in its own process, four times. The arguments were:
+- **Invalid input does not crash.** A sweep called each of the 4278 functions in its own process, four times. The arguments were:
   1. empty arrays and zeros;
   2. one element of 1.0;
   3. three NaNs;
   4. varied values in arrays of unequal length (the first 5 long, the others 3), with a DataFrame holding a numeric column `x` wherever a DataFrame is taken, a fitted binomial GLM wherever a `wotan_bayes_bayes_glm` is taken, and a NUTS sample wherever a `wotan_bayes_sample_result` is taken.
 
-  Options were at their defaults and other handles NULL. Callbacks were NULL in the first case; in the others a stub computed Σ (x_i − 0.3)² (negated for log densities) and its gradient. Before the checks of `PRECHECKS` were added, 60 functions of `finance` and `analytics`, 53 of `behavioral_finance` (argument assertions), 39 of `ml_finance`, 46 of `ml`, 29 of `linalg`, 5 of `bayes`, 3 of `optimize` and 1 of `stats` crashed on some of these inputs (one, `min_cvar_portfolio` at a confidence of 1, looped forever). With them, none of the 16368 calls crashes or hangs: each returns a status, NaN or an empty result. The sweep catches crashes: a deliberate write through a NULL pointer showed up as one. Functions that take a handle other than a DataFrame, a GLM fit or a sample were only called with NULL.
+  Options were at their defaults and other handles NULL. Callbacks were NULL in the first case; in the others a stub computed Σ (x_i − 0.3)² (negated for log densities) and its gradient. Before the checks of `PRECHECKS` were added, 60 functions of `finance` and `analytics`, 53 of `behavioral_finance` (argument assertions), 39 of `ml_finance`, 46 of `ml`, 29 of `linalg`, 5 of `bayes`, 3 of `optimize` and 1 of `stats` crashed on some of these inputs (one, `min_cvar_portfolio` at a confidence of 1, looped forever). With them, none of the 17112 calls crashes or hangs: each returns a status, NaN or an empty result. The sweep catches crashes: a deliberate write through a NULL pointer showed up as one. Functions that take a handle other than a DataFrame, a GLM fit or a sample were only called with NULL.
 - **Threads.** Eight host threads fitting the same seeded GLM at once got the same bits as one thread. Each thread got its own error message.
 - **Memory.** 300 fits in a row with create and free left the process memory unchanged. The tests run under a tracking allocator and leak nothing.
 - **The tests.** `capi_test` and `capi_handles_test` (see the [test catalog](test_catalog.md)) run in the test suite. They check that the generated files are current, and compare generated and hand-written functions with the Odin procedures they wrap, bit for bit:
@@ -938,6 +1113,8 @@ The generator fails with a message when two declarations would get the same C na
   - `plot`: a line chart with the default config (NULL) and with texts, `u8` colours, a grid and a dashed line, a forest plot with its summary, and lines drawn on an image of the raster API (also past its edges) write the same PNG bytes as the direct calls; an image of 20000 pixels and a negative size are refused;
   - `tensor`: gradients of sum(x @ w) against their closed form; a dense layer with tanh and an MSE loss, softmax and cross-entropy, and a Cholesky solve in a graph scope give the direct calls' values and gradients bit for bit; wrong shapes, targets out of range and scope misuse are refused, and every node is freed. Every layer (convolutions, pooling, normalisations, embeddings, recurrent cells, the state-space scan, attention, sequence ops, CTC, prospect utility) gives the direct call's output and input gradients bit for bit, and bad shapes, indices, labels and sizes are refused. A fuzz run outside the suite called the layers 38,000 times with random and slightly wrong shapes and arguments, without a crash;
   - `nn`: a CNN, a text model with Transformer encoders, a recurrent stack (LSTM, GRU, RNN, Mamba, mixture of experts, attention) and a temporal model (conv1d, TCN, graph attention) built from C give the outputs and parameter gradients of the library's own forward bit for bit. Adam fits a regression, an SGD step is p − lr·g, parameter files round-trip and refuse other shapes, frozen layers leave the trainable parameters, and the losses match. Bad inputs and settings are refused, and every node is freed. A fuzz run outside the suite ran 24,000 random stacks of layers on random inputs without a crash;
+  - GPT: a model made in C gives the logits and parameter gradients of the library's forward bit for bit, with the ids stored as one row or one row per sequence. Cached generation gives the library's cached logits bit for bit and the full forward's within 1e-10. The load-balancing loss of a model with experts joins the graph. Sampling is greedy at temperature 0, applies the repetition penalty and repeats under a seed. A saved model loads with the same logits, and freezing, a new output head and Adam training work. Bad ids, masks, caches and settings are refused, and every node is freed. A fuzz run outside the suite made 6,000 random models (experts, tied weights, new heads, frozen blocks) and called the forward, the cache and the samplers on random and slightly wrong ids and masks, without a crash;
+  - GPT-2 tokenizer: one trained from C encodes, decodes and batches as the library's tokenizer. Special tokens stay whole, text comes back byte for byte, and a short buffer gets the cut text and the full length. Saved files load back to the same ids, the token and id lookups work, and its batch feeds a GPT model. GPT-2's own vocabulary, when it has been downloaded, gives "Hello world" = 15496 995. Bad arguments and a vocabulary with an absurd id are refused. A fuzz run outside the suite trained about 1,200 tokenizers on random texts (invalid UTF-8, partial special tokens), encoded and decoded 23,860 texts and random ids, and loaded 60 pairs of malformed vocabulary and merges files, without a crash;
   - C callbacks: L-BFGS and Nelder-Mead on Rosenbrock's function, a root, and least squares of a curve with user data (also checked against scipy), `out_ok = 0`, and a NULL callback;
   - every error path and the versioning of options structs.
 
@@ -971,7 +1148,7 @@ The generator fails with a message when two declarations would get the same C na
 
   In `optimize`, the procedures left out take a matrix (`optimizer_*_step_mat`). Options fields that are callbacks, such as the analytic Jacobian of `least_squares` and the `stop` test of `newton_minimize`, are not in the C structs, so Wotan's defaults apply (central differences, no early stop).
 
-  Of the other packages, the interface has DataFrames and their files, and of `tensor` the graph, back-propagation, scopes, the ops and the layers (hand-written). Left out are the GPU backend and the in-place writes of a key-value cache (`tensor_write_steps`). Of `nn`, the interface has Sequential models with every layer kind, the optimizers, parameter files and losses (hand-written); left out are the ready-made models (GPT with its key-value cache and sampling, BERT, VAEs, GANs, the MLP), layers used on their own outside a Sequential, Transformer decoders and cross-attention, checkpoints of whole models, learning-rate schedule types, image augmentation and the tokenizers.
+  Of the other packages, the interface has DataFrames and their files, and of `tensor` the graph, back-propagation, scopes, the ops and the layers (hand-written). Left out are the GPU backend and the in-place writes of a key-value cache (`tensor_write_steps`). Of `nn`, the interface has Sequential models with every layer kind, the optimizers, parameter files and losses (hand-written); and GPT models with their key-value cache and sampling, and the GPT-2 tokenizer; left out are the other ready-made models (BERT, VAEs, GANs, the MLP), layers used on their own outside a Sequential, Transformer decoders and cross-attention, checkpoints of whole models, learning-rate schedule types, image augmentation, and the WordPiece and time-series tokenizers.
 
   In `plot`, those left out are the internals of the renderer (axes, fonts, the PNG and deflate encoders, coverage masks); every chart is wrapped.
 - **Crashes instead of errors.** Inputs are checked at the boundary (with `PRECHECKS` where a procedure would panic), and the sweep found no crash. A bug in Wotan that asserts or indexes out of bounds would still end the calling process, as it ends an Odin program. Functions that take a handle check the handle, but the sweep tried them with valid handles and mismatched data only for GLM fits, samples and DataFrames.
@@ -1077,6 +1254,16 @@ The generator fails with a message when two declarations would get the same C na
 | `wotan_nn_sequential_add_to_adam` / `_add_to_sgd(m, o)` | register a model |
 | `wotan_nn_save_parameters` / `_load_parameters(path, params, n, adam, &ok)` | parameter files |
 | `wotan_nn_gaussian_nll_loss`, `_student_t_nll_loss`, `_quantile_loss` | probabilistic losses |
+| `wotan_nn_gpt_new(vocab, d, heads, d_ff, layers, max_seq, ..., &g)`, `_free(g)`, `_config(g, ...)` | a GPT model |
+| `wotan_nn_gpt_forward(g, ids, mask, n, training, &logits)`, `_forward_aux(..., &logits, &aux)` | logits in the graph (training) |
+| `wotan_nn_gpt_cache_new(g, batch, &c)`, `_forward_cached(g, c, ids, &logits)`, `wotan_nn_gpt_cache_reset` / `_length` / `_free` | generation through the key-value cache |
+| `wotan_nn_gpt_sample_temperature` / `_top_k` / `_top_p(logits, n, ..., &token)` | the next token |
+| `wotan_nn_gpt_parameters`, `_add_to_adam` / `_add_to_sgd`, `_set_frozen_all` / `_set_frozen_blocks`, `_replace_output_head` | training and fine-tuning |
+| `wotan_nn_gpt_save(g, path, &ok)`, `wotan_nn_gpt_load(path, use_flash, &g)` | model files |
+| `wotan_nn_bpe_load(vocab, merges, max_len, &t)`, `_train(texts, n, vocab_size, specials, k, min_freq, max_len, &t)`, `_save`, `_free` | a GPT-2 tokenizer |
+| `wotan_nn_bpe_encode(t, text, &ids)`, `_decode(t, ids, n, buf, len, &len)` | text to ids and back |
+| `wotan_nn_bpe_token_to_id`, `_id_to_token`, `_info` | the vocabulary |
+| `wotan_nn_bpe_tokenize_batch(t, texts, n, special, pad_to_longest, &ids, &mask)` | a padded batch of ids for a GPT model |
 
 **Generated (`finance`)**
 
