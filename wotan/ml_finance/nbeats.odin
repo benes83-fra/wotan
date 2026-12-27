@@ -199,31 +199,36 @@ nbeats_forward :: proc(m: ^NBeats, x: ^t.Tensor, alloc: mem.Allocator) -> (fwd_o
 		for j in 0 ..< c.horizon {fc.data.data[i * c.horizon + j] = row[c.input_size - 1]}
 	}
 	forecast: ^t.Tensor = fc
-	for bi in m.order {
+	for bi, pos in m.order {
 		b := &m.blocks[bi]
 		h := res
 		for &lin in b.layers {h = t.tensor_relu(nn.linear_forward(&lin, h))}
 		theta := nn.linear_forward(&b.theta, h)
+		// the last block's backcast is not used: not built, so that every node
+		// of the result's graph is reachable from it (tensor_free_graph)
+		last := pos == len(m.order) - 1
 		back, fore: ^t.Tensor
 		switch b.basis {
 		case .Generic:
-			back = t.tensor_slice_cols(theta, 0, c.input_size)
+			if !last {back = t.tensor_slice_cols(theta, 0, c.input_size)}
 			fore = t.tensor_slice_cols(theta, theta.data.cols - c.horizon, c.horizon)
 		case .Trend:
-			back = t.tensor_matmul(t.tensor_slice_cols(theta, b.p, b.p), b.back_mat[0])
+			if !last {back = t.tensor_matmul(t.tensor_slice_cols(theta, b.p, b.p), b.back_mat[0])}
 			fore = t.tensor_matmul(t.tensor_slice_cols(theta, 0, b.p), b.fore_mat[0])
 		case .Seasonality:
 			P := b.p
-			back = t.tensor_add(
-				t.tensor_matmul(t.tensor_slice_cols(theta, 2 * P, P), b.back_mat[0]),
-				t.tensor_matmul(t.tensor_slice_cols(theta, 3 * P, P), b.back_mat[1]),
-			)
+			if !last {
+				back = t.tensor_add(
+					t.tensor_matmul(t.tensor_slice_cols(theta, 2 * P, P), b.back_mat[0]),
+					t.tensor_matmul(t.tensor_slice_cols(theta, 3 * P, P), b.back_mat[1]),
+				)
+			}
 			fore = t.tensor_add(
 				t.tensor_matmul(t.tensor_slice_cols(theta, 0, P), b.fore_mat[0]),
 				t.tensor_matmul(t.tensor_slice_cols(theta, P, P), b.fore_mat[1]),
 			)
 		}
-		res = t.tensor_sub(res, back)
+		if !last {res = t.tensor_sub(res, back)}
 		forecast = t.tensor_add(forecast, fore)
 	}
 	return forecast

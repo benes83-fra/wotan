@@ -201,9 +201,9 @@ new_trading_env :: proc(
 		"new_trading_env: need more prices than the window",
 	)
 	env := new(TradingEnv, alloc)
-	env.prices = prices
-	env.volumes = volumes
-	env.indicators = indicators
+	env.prices = _env_clone(prices, alloc) // copies: the environment owns its data
+	env.volumes = _env_clone(volumes, alloc)
+	env.indicators = _env_clone(indicators, alloc)
 	env.n_indicators = n_indicators
 	env.window = window
 	env.transaction_fee = transaction_fee
@@ -219,6 +219,9 @@ new_trading_env :: proc(
 }
 
 trading_env_free :: proc(env: ^TradingEnv) {
+	delete(env.prices, env.allocator)
+	delete(env.volumes, env.allocator)
+	delete(env.indicators, env.allocator)
 	free(env, env.allocator)
 }
 

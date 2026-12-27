@@ -1302,6 +1302,37 @@ wotan_ml_finance_multiassetenv_free :: proc "c" (h: ^Ml_Finance_MultiAssetEnv) {
 	w_ml_finance.multi_asset_env_free(&h.value)
 }
 
+// Flattened: [day0_asset0, day0_asset1, day1_asset0...]
+@(export, link_name = "wotan_ml_finance_multiassetenv_get_prices")
+wotan_ml_finance_multiassetenv_get_prices :: proc "c" (h: ^Ml_Finance_MultiAssetEnv, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.prices))}
+	return ([^]f64)(raw_data(h.value.prices))
+}
+
+@(export, link_name = "wotan_ml_finance_multiassetenv_get_volumes")
+wotan_ml_finance_multiassetenv_get_volumes :: proc "c" (h: ^Ml_Finance_MultiAssetEnv, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.volumes))}
+	return ([^]f64)(raw_data(h.value.volumes))
+}
+
+@(export, link_name = "wotan_ml_finance_multiassetenv_get_indicators")
+wotan_ml_finance_multiassetenv_get_indicators :: proc "c" (h: ^Ml_Finance_MultiAssetEnv, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.indicators))}
+	return ([^]f64)(raw_data(h.value.indicators))
+}
+
 @(export, link_name = "wotan_ml_finance_multiassetenv_get_n_assets")
 wotan_ml_finance_multiassetenv_get_n_assets :: proc "c" (h: ^Ml_Finance_MultiAssetEnv, ) -> i64 {
 	if h == nil {return 0}
@@ -1355,6 +1386,23 @@ wotan_ml_finance_multiassetenv_get_positions :: proc "c" (h: ^Ml_Finance_MultiAs
 	}
 	if out_len != nil {out_len^ = i64(len(h.value.positions))}
 	return ([^]f64)(raw_data(h.value.positions))
+}
+
+// The number of elements of action_defs.
+@(export, link_name = "wotan_ml_finance_multiassetenv_count_action_defs")
+wotan_ml_finance_multiassetenv_count_action_defs :: proc "c" (h: ^Ml_Finance_MultiAssetEnv) -> i64 {
+	if h == nil {return 0}
+	return i64(len(h.value.action_defs))
+}
+
+@(export, link_name = "wotan_ml_finance_multiassetenv_get_action_defs_weights")
+wotan_ml_finance_multiassetenv_get_action_defs_weights :: proc "c" (h: ^Ml_Finance_MultiAssetEnv, i: i64, out_len: ^i64) -> [^]f64 {
+	if h == nil || i < 0 || i >= i64(len(h.value.action_defs)) {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.action_defs[i].weights))}
+	return ([^]f64)(raw_data(h.value.action_defs[i].weights))
 }
 
 @(export, link_name = "wotan_ml_finance_multiassetenv_get_transaction_fee")

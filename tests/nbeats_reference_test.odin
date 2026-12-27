@@ -915,6 +915,23 @@ nbeats_reference_test :: proc(allocator: mem.Allocator) {
 			),
 		)
 	}
+	{ 	// a forward pass outside a graph scope: tensor_free_graph of the forecast frees
+		// every node it made (the last block builds no unused backcast)
+		left := [2]int{}
+		for interp in 0 ..= 1 {
+			cfg := ml_fin.NBeatsConfig{input_size = 6, horizon = 2, interpretable = interp == 1, blocks = 2, layers = 2, layer_size = 8, seasonality_layer_size = 8, degree = 2, harmonics = 1}
+			m := ml_fin.nbeats_new(cfg)
+			xm := l.matrix_new(f64, 3, 6)
+			for &v, i in xm.data {v = math.sin(f64(i))}
+			x := t.tensor_new(xm)
+			before := t.global_tensors_created - t.global_tensors_freed
+			t.tensor_free_graph(ml_fin.nbeats_forward(m, x, context.allocator))
+			left[interp] = t.global_tensors_created - t.global_tensors_freed - before
+			t.tensor_free(x)
+			ml_fin.nbeats_free(m)
+		}
+		expect(&passed, &total, left == {0, 0}, fmt.tprintf("forward outside a graph scope: nodes left after tensor_free_graph, generic %d, interpretable %d (0)", left[0], left[1]))
+	}
 	fmt.printf("N-BEATS reference checks: %d/%d passed\n", passed, total)
 	record_failures(total - passed)
 }

@@ -1,5 +1,6 @@
 package tests
 
+import "base:runtime"
 import gen "../tools/capi_gen"
 import an "../wotan/analytics"
 import bf "../wotan/behavioral_finance"
@@ -3169,6 +3170,479 @@ capi_test :: proc(allocator: mem.Allocator) {
 		c.wotan_tensor_free(batch)
 		ok &&= wt.global_tensors_created - wt.global_tensors_freed == live // every node freed
 		expect(&passed, &total, ok, "image augmentation: one image transformed from C equals the library's bit for bit (a shift moves every pixel); a seeded batch equals the library's augment_batch under the same seed as a new leaf, the batch unchanged; bad settings and overlapping buffers are refused; every node is freed")
+	}
+	// 29. ml_finance models from C: DeepLOB (made from C, LOBSTER windows,
+	// normalisation, inception block, forward and a training step with
+	// dropout), N-BEATS and PatchTST (forwards, losses, training steps,
+	// predictions) and a PPO agent on the trading environment (episode,
+	// minibatch loss, update) give the library's bits under the same seeds;
+	// GAE and categorical draws match; the multi-asset environment made from C
+	// keeps its own copies; bad shapes and settings are refused; every node is
+	// freed
+	{
+		ok := true
+		live := wt.global_tensors_created - wt.global_tensors_freed
+		check :: proc(ok: ^bool, s: c.Status, what: string) {
+			if s != .Ok {
+				fmt.println("  failed:", what, string(c.wotan_last_error()))
+				ok^ = false
+			}
+		}
+		lib_seed :: proc(state: ^rand.Default_Random_State, seed: u64) -> runtime.Random_Generator {
+			state^ = rand.create(seed)
+			return rand.default_random_generator(state)
+		}
+		state: rand.Default_Random_State
+		// --- DeepLOB: LOBSTER windows, normalisation, model
+		R, L, T, Hz :: 20, 4, 8, 2
+		book: [R * 4 * L]f64
+		for r in 0 ..< R {
+			for lv in 0 ..< L {
+				s := 0.05 * math.sin(f64(r) * 0.7)
+				book[r * 4 * L + 4 * lv + 0] = 100 + 0.01 * f64(lv + 1) + s
+				book[r * 4 * L + 4 * lv + 1] = f64(10 + lv + r % 3)
+				book[r * 4 * L + 4 * lv + 2] = 100 - 0.01 * f64(lv + 1) + s
+				book[r * 4 * L + 4 * lv + 3] = f64(12 - lv + r % 2)
+			}
+		}
+		x: ^c.Tensor
+		labels: ^c.Array_I64
+		fut, mean, sd: ^c.Array_F64
+		check(&ok, c.wotan_ml_finance_deeplob_lobster_windows(&book[0], len(book), R, L, T, Hz, 1e-5, &x, &labels, &fut), "lobster windows")
+		lx, llab, lfut := mlf.deeplob_lobster_windows(book[:], R, L, T, Hz, 1e-5)
+		ok &&= x != nil && _bits_equal(tt_(x).data.data, lx.data.data) && tt_(x).shape == lx.shape
+		ok &&= labels != nil && len(labels.data) == len(llab) && fut != nil && _bits_equal(fut.data, lfut)
+		for v, i in llab {ok &&= labels.data[i] == i64(v)}
+		check(&ok, c.wotan_ml_finance_deeplob_norm_fit(x, &mean, &sd), "norm fit")
+		lnorm := mlf.deeplob_norm_fit(lx)
+		ok &&= _bits_equal(mean.data, lnorm.mean) && _bits_equal(sd.data, lnorm.std)
+		check(&ok, c.wotan_ml_finance_deeplob_norm_apply(x, raw_data(mean.data), i64(len(mean.data)), raw_data(sd.data), i64(len(sd.data))), "norm apply")
+		mlf.deeplob_norm_apply(lx, lnorm)
+		ok &&= _bits_equal(tt_(x).data.data, lx.data.data)
+		ok &&= c.wotan_ml_finance_deeplob_norm_apply(x, raw_data(mean.data), 3, raw_data(sd.data), 3) == .Invalid_Argument
+		bad_x: ^c.Tensor
+		bad_l: ^c.Array_I64
+		bad_f: ^c.Array_F64
+		ok &&= c.wotan_ml_finance_deeplob_lobster_windows(&book[0], len(book), R, L, 18, 3, 1e-5, &bad_x, &bad_l, &bad_f) == .Failed
+		ok &&= c.wotan_ml_finance_deeplob_lobster_windows(&book[0], len(book) - 1, R, L, T, Hz, 1e-5, &bad_x, &bad_l, &bad_f) == .Invalid_Argument
+		dl: ^c.Ml_Finance_DeepLOB
+		c.wotan_set_seed(5)
+		check(&ok, c.wotan_ml_finance_deeplob_new(T, L, 3, 6, 0, .LSTM, &dl), "deeplob")
+		ldl: ^mlf.DeepLOB
+		{
+			context.random_generator = lib_seed(&state, 5)
+			ldl = mlf.deeplob_new({time_steps = T, price_levels = L, num_classes = 3, hidden_dim = 6, seq_backend = .LSTM})
+		}
+		c.wotan_ml_finance_deeplob_eval(dl)
+		mlf.deeplob_eval(ldl)
+		logits, lg2: ^c.Tensor
+		check(&ok, c.wotan_ml_finance_deeplob_forward(dl, x, &logits), "deeplob forward")
+		ll := mlf.deeplob_forward(ldl, lx)
+		ok &&= logits != nil && _bits_equal(tt_(logits).data.data, ll.data.data) && tt_(logits).data.rows == 11 && tt_(logits).data.cols == 3
+		c.wotan_tensor_free_graph(&logits, 1)
+		wt.tensor_free_graph(ll)
+		// one training step in training mode (dropout draws from the seed)
+		{
+			adam: ^c.Nn_Adam
+			c.wotan_nn_adam_new(0.01, 0.9, 0.999, 1e-8, 0, &adam)
+			check(&ok, c.wotan_ml_finance_deeplob_add_to_adam(dl, adam), "deeplob adam")
+			ladam := nn.adam_new(0.01, 0.9, 0.999, 1e-8)
+			mlf.deeplob_add_to_adam(ldl, &ladam)
+			c.wotan_ml_finance_deeplob_train(dl)
+			mlf.deeplob_train(ldl)
+			zd: [11 * 3]f64
+			z: ^c.Tensor
+			c.wotan_tensor_new(&zd[0], len(zd), 11, 3, 0, &z)
+			c.wotan_set_seed(9)
+			loss: ^c.Tensor
+			check(&ok, c.wotan_ml_finance_deeplob_forward(dl, x, &logits), "deeplob train forward")
+			c.wotan_tensor_mse_loss(logits, z, &loss)
+			c.wotan_nn_adam_zero_grad(adam)
+			c.wotan_tensor_backward(loss)
+			c.wotan_nn_adam_step(adam)
+			c.wotan_set_seed(0)
+			cl := tt_(loss).data.data[0]
+			c.wotan_tensor_free_graph(&loss, 1)
+			{
+				context.random_generator = lib_seed(&state, 9)
+				lo := mlf.deeplob_forward(ldl, lx)
+				lloss := wt.tensor_mse_loss(lo, tt_(z))
+				nn.adam_zero_grad(&ladam)
+				wt.tensor_backward(lloss)
+				nn.adam_step(&ladam)
+				ok &&= cl == lloss.data.data[0]
+				wt.tensor_free_graph(lloss)
+			}
+			c.wotan_ml_finance_deeplob_eval(dl)
+			mlf.deeplob_eval(ldl)
+			check(&ok, c.wotan_ml_finance_deeplob_forward(dl, x, &logits), "deeplob forward after the step")
+			ll = mlf.deeplob_forward(ldl, lx)
+			ok &&= logits != nil && _bits_equal(tt_(logits).data.data, ll.data.data)
+			c.wotan_tensor_free_graph(&logits, 1)
+			wt.tensor_free_graph(ll)
+			c.wotan_tensor_free(z)
+			c.wotan_nn_adam_free(adam)
+			nn.adam_free(&ladam)
+		}
+		// the inception block on its own
+		{
+			xd: [2 * 32 * 3 * 2]f64
+			for &v, i in xd {v = math.sin(f64(i) * 0.37)}
+			xi, yi: ^c.Tensor
+			c.wotan_tensor_new_4d(&xd[0], len(xd), 2, 32, 3, 2, 0, &xi)
+			check(&ok, c.wotan_ml_finance_inception_block_forward(c.wotan_ml_finance_deeplob_get_inception(dl), xi, &yi), "inception")
+			ly := mlf.inception_block_forward(&ldl.inception, tt_(xi))
+			ok &&= yi != nil && _bits_equal(tt_(yi).data.data, ly.data.data) && tt_(yi).shape == [4]int{2, 32, 3, 2}
+			c.wotan_tensor_free_graph(&yi, 1)
+			wt.tensor_free_graph(ly)
+			ok &&= c.wotan_ml_finance_inception_block_forward(c.wotan_ml_finance_deeplob_get_inception(dl), x, &yi) == .Invalid_Argument
+			c.wotan_tensor_free(xi)
+		}
+		// refusals: 1 time step, dropout 1, a backend out of range, the wrong
+		// number of levels, Mamba with batch * (T / 2) = 1
+		bad_dl, mamba: ^c.Ml_Finance_DeepLOB
+		ok &&= c.wotan_ml_finance_deeplob_new(1, L, 3, 6, 0, .LSTM, &bad_dl) == .Invalid_Argument
+		ok &&= c.wotan_ml_finance_deeplob_new(T, L, 3, 6, 1, .LSTM, &bad_dl) == .Invalid_Argument
+		ok &&= c.wotan_ml_finance_deeplob_new(T, L, 3, 6, 0, c.Nn_Seq_Backend(7), &bad_dl) == .Invalid_Argument
+		{
+			wd: [2 * 3 * 4 * 6]f64
+			w6, w1: ^c.Tensor
+			c.wotan_tensor_new_4d(&wd[0], len(wd), 2, 3, 4, 6, 0, &w6)
+			c.wotan_tensor_new_4d(&wd[0], 3 * 3 * 4, 1, 3, 3, 4, 0, &w1)
+			y: ^c.Tensor
+			ok &&= c.wotan_ml_finance_deeplob_forward(dl, w6, &y) == .Invalid_Argument
+			check(&ok, c.wotan_ml_finance_deeplob_new(T, L, 3, 6, 0, .Mamba, &mamba), "mamba deeplob")
+			ok &&= c.wotan_ml_finance_deeplob_forward(mamba, w1, &y) == .Invalid_Argument
+			c.wotan_tensor_free(w6)
+			c.wotan_tensor_free(w1)
+			c.wotan_ml_finance_deeplob_free(mamba)
+		}
+		c.wotan_ml_finance_deeplob_free(dl)
+		mlf.deeplob_free(ldl)
+		c.wotan_tensor_free(x)
+		c.wotan_array_i64_free(labels)
+		c.wotan_array_f64_free(fut)
+		c.wotan_array_f64_free(mean)
+		c.wotan_array_f64_free(sd)
+		wt.tensor_free(lx)
+		delete(llab)
+		delete(lfut)
+		mlf.deeplob_norm_free(&lnorm)
+
+		// --- N-BEATS and PatchTST: forwards, training steps and predictions
+		series: [40]f64
+		for &v, i in series {v = 10 + math.sin(f64(i) * 0.5) + 0.05 * f64(i)}
+		{
+			IN, H, B :: 6, 2, 5
+			xd: [B * IN]f64
+			yd: [B * H]f64
+			for b in 0 ..< B {
+				copy(xd[b * IN:][:IN], series[b * 3:][:IN])
+				copy(yd[b * H:][:H], series[b * 3 + IN:][:H])
+			}
+			xb, yb, ybad, f: ^c.Tensor
+			c.wotan_tensor_new(&xd[0], len(xd), B, IN, 0, &xb)
+			c.wotan_tensor_new(&yd[0], len(yd), B, H, 0, &yb)
+			c.wotan_tensor_new(&yd[0], len(yd) - H, B - 1, H, 0, &ybad)
+			for interp in 0 ..= 1 {
+				nb: ^c.Ml_Finance_NBeats
+				c.wotan_set_seed(11)
+				check(&ok, c.wotan_ml_finance_nbeats_new(IN, H, i32(interp), 2, 2, 8, 8, 2, 1, 1, &nb), "nbeats")
+				lnb: ^mlf.NBeats
+				{
+					context.random_generator = lib_seed(&state, 11)
+					lnb = mlf.nbeats_new({input_size = IN, horizon = H, interpretable = interp == 1, blocks = 2, layers = 2, layer_size = 8, seasonality_layer_size = 8, degree = 2, harmonics = 1, relative = true})
+				}
+				check(&ok, c.wotan_ml_finance_nbeats_forward(nb, xb, &f), "nbeats forward")
+				lf := mlf.nbeats_forward(lnb, tt_(xb), context.allocator)
+				ok &&= f != nil && _bits_equal(tt_(f).data.data, lf.data.data)
+				c.wotan_tensor_free_graph(&f, 1)
+				wt.tensor_free_graph(lf)
+				ps: ^c.Tensor_List
+				check(&ok, c.wotan_ml_finance_nbeats_parameters(nb, &ps), "nbeats parameters")
+				lps := mlf.nbeats_parameters(lnb)
+				ok &&= c.wotan_tensor_list_count(ps) == i64(len(lps))
+				adam: ^c.Nn_Adam
+				c.wotan_nn_adam_new(0.01, 0.9, 0.999, 1e-8, 0, &adam)
+				for i in 0 ..< c.wotan_tensor_list_count(ps) {c.wotan_nn_adam_add_param(adam, c.wotan_tensor_list_get(ps, i), 0)}
+				ladam := nn.adam_new(0.01, 0.9, 0.999, 1e-8)
+				for p in lps {nn.adam_add_param(&ladam, p)}
+				for _ in 0 ..< 3 {
+					cl: f64
+					check(&ok, c.wotan_ml_finance_nbeats_train_step(nb, xb, yb, adam, &cl), "nbeats step")
+					ok &&= cl == mlf.nbeats_train_step(lnb, tt_(xb), tt_(yb), &ladam)
+				}
+				pr: ^c.Array_F64
+				check(&ok, c.wotan_ml_finance_nbeats_predict(nb, xb, &pr), "nbeats predict")
+				lpr := mlf.nbeats_predict(lnb, tt_(xb))
+				ok &&= pr != nil && _bits_equal(pr.data, lpr)
+				cl: f64
+				ok &&= c.wotan_ml_finance_nbeats_train_step(nb, xb, ybad, adam, &cl) == .Invalid_Argument
+				ok &&= c.wotan_ml_finance_nbeats_forward(nb, yb, &f) == .Invalid_Argument
+				c.wotan_array_f64_free(pr)
+				delete(lpr)
+				c.wotan_tensor_list_free(ps)
+				delete(lps)
+				c.wotan_nn_adam_free(adam)
+				nn.adam_free(&ladam)
+				c.wotan_ml_finance_nbeats_free(nb)
+				mlf.nbeats_free(lnb)
+			}
+			c.wotan_tensor_free(xb)
+			c.wotan_tensor_free(yb)
+			c.wotan_tensor_free(ybad)
+		}
+		{
+			IN, H, RW :: 12, 3, 3
+			xd: [RW * IN]f64
+			yd: [RW * H]f64
+			for r in 0 ..< RW {
+				copy(xd[r * IN:][:IN], series[r * 5:][:IN])
+				copy(yd[r * H:][:H], series[r * 5 + IN:][:H])
+			}
+			ch := [RW]i64{0, 1, 1}
+			lch := []int{0, 1, 1}
+			xb, yb, f, loss: ^c.Tensor
+			c.wotan_tensor_new(&xd[0], len(xd), RW, IN, 0, &xb)
+			c.wotan_tensor_new(&yd[0], len(yd), RW, H, 0, &yb)
+			pt: ^c.Ml_Finance_PatchTST
+			c.wotan_set_seed(13)
+			check(&ok, c.wotan_ml_finance_patchtst_new(IN, H, 4, 2, 8, 2, 16, 1, 2, 1, &pt), "patchtst")
+			lpt: ^mlf.PatchTST
+			{
+				context.random_generator = lib_seed(&state, 13)
+				lpt = mlf.patchtst_new({input_size = IN, horizon = H, patch_len = 4, stride = 2, d_model = 8, n_heads = 2, d_ff = 16, n_layers = 1, channels = 2, revin = true})
+			}
+			check(&ok, c.wotan_ml_finance_patchtst_forward(pt, xb, &ch[0], RW, &f), "patchtst forward")
+			lf := mlf.patchtst_forward(lpt, tt_(xb), lch, context.allocator)
+			ok &&= f != nil && _bits_equal(tt_(f).data.data, lf.data.data) && tt_(f).shape == [4]int{RW, H, 1, 1}
+			c.wotan_tensor_free_graph(&f, 1)
+			wt.tensor_free_graph(lf)
+			check(&ok, c.wotan_ml_finance_patchtst_loss(pt, xb, yb, nil, 0, &loss), "patchtst loss")
+			lloss := mlf.patchtst_loss(lpt, tt_(xb), tt_(yb), nil, context.allocator)
+			ok &&= loss != nil && tt_(loss).data.data[0] == lloss.data.data[0]
+			c.wotan_tensor_free_graph(&loss, 1)
+			wt.tensor_free_graph(lloss)
+			ps: ^c.Tensor_List
+			check(&ok, c.wotan_ml_finance_patchtst_parameters(pt, &ps), "patchtst parameters")
+			lps := mlf.patchtst_parameters(lpt)
+			ok &&= c.wotan_tensor_list_count(ps) == i64(len(lps))
+			adam: ^c.Nn_Adam
+			c.wotan_nn_adam_new(0.01, 0.9, 0.999, 1e-8, 0, &adam)
+			for i in 0 ..< c.wotan_tensor_list_count(ps) {c.wotan_nn_adam_add_param(adam, c.wotan_tensor_list_get(ps, i), 0)}
+			ladam := nn.adam_new(0.01, 0.9, 0.999, 1e-8)
+			for p in lps {nn.adam_add_param(&ladam, p)}
+			for _ in 0 ..< 3 {
+				cl: f64
+				check(&ok, c.wotan_ml_finance_patchtst_train_step(pt, xb, yb, &ch[0], RW, adam, &cl), "patchtst step")
+				ok &&= cl == mlf.patchtst_train_step(lpt, tt_(xb), tt_(yb), lch, &ladam)
+			}
+			// after training the channels' RevIN parameters differ
+			check(&ok, c.wotan_ml_finance_patchtst_forward(pt, xb, &ch[0], RW, &f), "patchtst forward after training")
+			lf = mlf.patchtst_forward(lpt, tt_(xb), lch, context.allocator)
+			ok &&= f != nil && _bits_equal(tt_(f).data.data, lf.data.data)
+			c.wotan_tensor_free_graph(&f, 1)
+			wt.tensor_free_graph(lf)
+			pr: ^c.Array_F64
+			check(&ok, c.wotan_ml_finance_patchtst_predict(pt, xb, &ch[0], RW, &pr), "patchtst predict")
+			lpr := mlf.patchtst_predict(lpt, tt_(xb), lch)
+			ok &&= pr != nil && _bits_equal(pr.data, lpr)
+			// refusals: channel 2 of 2, two channels for three rows, y of the wrong size
+			bad := [RW]i64{0, 2, 1}
+			ok &&= c.wotan_ml_finance_patchtst_forward(pt, xb, &bad[0], RW, &f) == .Invalid_Argument
+			ok &&= c.wotan_ml_finance_patchtst_forward(pt, xb, &ch[0], 2, &f) == .Invalid_Argument
+			ok &&= c.wotan_ml_finance_patchtst_loss(pt, xb, xb, nil, 0, &loss) == .Invalid_Argument
+			c.wotan_array_f64_free(pr)
+			delete(lpr)
+			c.wotan_tensor_list_free(ps)
+			delete(lps)
+			c.wotan_nn_adam_free(adam)
+			nn.adam_free(&ladam)
+			c.wotan_ml_finance_patchtst_free(pt)
+			mlf.patchtst_free(lpt)
+			c.wotan_tensor_free(xb)
+			c.wotan_tensor_free(yb)
+		}
+
+		// --- PPO on the trading environment: one episode, a minibatch loss and an update
+		{
+			prices: [30]f64
+			vols: [30]f64
+			for i in 0 ..< 30 {
+				prices[i] = 100 + 5 * math.sin(f64(i) * 0.4) + 0.3 * f64(i)
+				vols[i] = 1000 + 50 * f64(i % 4)
+			}
+			W :: 4
+			OD :: 2 * W
+			te: ^c.Ml_Finance_Trading_Env
+			check(&ok, c.wotan_ml_finance_trading_env_new(&prices[0], 30, &vols[0], 30, nil, 0, 0, W, 0.001, 10, &te), "trading env")
+			ok &&= c.wotan_ml_finance_trading_env_get_obs_dim(te) == OD
+			lte := mlf.new_trading_env(prices[:], vols[:], nil, 0, W, 0.001, 10)
+			c.wotan_set_seed(21)
+			pa: ^c.Ml_Finance_PPOAgent
+			check(&ok, c.wotan_ml_finance_new_ppo_agent(OD, 3, 8, 0.99, 0.95, 0.2, 0.5, 0.01, 1e-3, &pa), "ppo agent")
+			buf := c.wotan_ml_finance_ppoagent_get_buffer(pa)
+			obs, lobs: [OD]f64
+			check(&ok, c.wotan_ml_finance_trading_env_reset(te, &obs[0], OD), "reset")
+			cact := make([dynamic]i64, context.temp_allocator)
+			crew := make([dynamic]f64, context.temp_allocator)
+			for _ in 0 ..< 12 { 	// stops inside the episode: the update bootstraps
+				st: ^c.Tensor
+				c.wotan_tensor_new(&obs[0], OD, 1, OD, 0, &st)
+				a: i64
+				lp, v, r: f64
+				done: i32
+				check(&ok, c.wotan_ml_finance_ppo_agent_select_action(pa, st, &a, &lp, &v), "select")
+				check(&ok, c.wotan_ml_finance_trading_env_step(te, a, &obs[0], OD, &r, &done), "step")
+				check(&ok, c.wotan_ml_finance_rollout_buffer_add(buf, st, a, lp, r, v, done), "add")
+				c.wotan_tensor_free(st)
+				append(&cact, a)
+				append(&crew, r)
+				if done != 0 {break}
+			}
+			cvals := slice.clone(buf.value.values[:buf.value.size], context.temp_allocator)
+			// a minibatch loss inside a graph scope, then the update
+			adv := make([]f64, len(cact), context.temp_allocator)
+			ret := make([]f64, len(cact), context.temp_allocator)
+			for i in 0 ..< len(adv) {adv[i], ret[i] = math.sin(f64(i)), 0.1 * f64(i)}
+			rows := [3]i64{0, 2, 3}
+			scope := c.wotan_tensor_scope_new()
+			mloss: ^c.Tensor
+			cobj: f64
+			cst: c.Ml_Finance_PPO_Update_Stats
+			ok &&= c.wotan_ml_finance_ppo_minibatch_loss(pa, &rows[0], 3, raw_data(adv), i64(len(adv)), raw_data(ret), i64(len(ret)), &mloss, &cobj, &cst) == .Invalid_Argument // no scope
+			c.wotan_tensor_scope_begin(scope, 0)
+			check(&ok, c.wotan_ml_finance_ppo_minibatch_loss(pa, &rows[0], 3, raw_data(adv), i64(len(adv)), raw_data(ret), i64(len(ret)), &mloss, &cobj, &cst), "minibatch loss")
+			badrows := [1]i64{999}
+			ok &&= c.wotan_ml_finance_ppo_minibatch_loss(pa, &badrows[0], 1, raw_data(adv), i64(len(adv)), raw_data(ret), i64(len(ret)), &mloss, &cobj, &cst) == .Invalid_Argument
+			c.wotan_tensor_scope_end(scope)
+			c.wotan_tensor_scope_free(scope)
+			lastv: f64
+			stl: ^c.Tensor
+			c.wotan_tensor_new(&obs[0], OD, 1, OD, 0, &stl)
+			check(&ok, c.wotan_ml_finance_ppo_agent_value(pa, stl, &lastv), "value")
+			c.wotan_tensor_free(stl)
+			cstats: c.Ml_Finance_PPO_Update_Stats
+			check(&ok, c.wotan_ml_finance_ppo_agent_update(pa, 2, 8, lastv, 1, &cstats), "update")
+			c.wotan_set_seed(0)
+			// the library under the same seed
+			{
+				context.random_generator = lib_seed(&state, 21)
+				la_ := mlf.new_ppo_agent(OD, 3, 8, 0.99, 0.95, 0.2, 0.5, 0.01, 1e-3)
+				o := mlf.env_reset(&lte.env)
+				copy(lobs[:], o.data)
+				delete(o.data)
+				same := true
+				for i in 0 ..< len(cact) {
+					stt := wt.tensor_new(la.matrix_from_flat(lobs[:], 1, OD), false)
+					a, lp, v := mlf.ppo_agent_select_action(la_, stt)
+					s := mlf.env_step(&lte.env, a)
+					copy(lobs[:], s.observation.data)
+					delete(s.observation.data)
+					mlf.rollout_buffer_add(la_.buffer, stt, a, lp, s.reward, v, s.done)
+					same &&= i64(a) == cact[i] && s.reward == crew[i]
+				}
+				same &&= _bits_equal(la_.buffer.values[:la_.buffer.size], cvals)
+				lrows := []int{0, 2, 3}
+				sc: wt.Graph_Scope
+				wt.graph_begin(&sc)
+				_, lobj, lst := mlf.ppo_minibatch_loss(la_, lrows, adv, ret)
+				wt.graph_end(&sc)
+				wt.graph_scope_destroy(&sc)
+				same &&= lobj == cobj && lst.total_loss == cst.total_loss && i64(lst.n_updates) == cst.n_updates
+				ls := wt.tensor_new(la.matrix_from_flat(lobs[:], 1, OD), false)
+				llast := mlf.ppo_agent_value(la_, ls)
+				wt.tensor_free(ls)
+				lstats := mlf.ppo_agent_update(la_, 2, 8, llast)
+				same &&= llast == lastv && lstats.policy_loss == cstats.policy_loss && lstats.value_loss == cstats.value_loss && lstats.entropy == cstats.entropy && lstats.total_loss == cstats.total_loss && i64(lstats.n_updates) == cstats.n_updates
+				ok &&= same && len(cact) == 12 && c.wotan_ml_finance_rolloutbuffer_get_size(buf) == 0
+				ok &&= c.wotan_ml_finance_trading_env_get_cash(te) == lte.cash && c.wotan_ml_finance_trading_env_get_inventory(te) == i64(lte.inventory)
+				mlf.ppo_agent_free(la_)
+			}
+			// refusals: a state of the wrong size, action 3, a stored action the agent
+			// does not have (the update refuses it)
+			st5: ^c.Tensor
+			c.wotan_tensor_new(&obs[0], 5, 1, 5, 0, &st5)
+			a: i64
+			lp, v, r: f64
+			done: i32
+			ok &&= c.wotan_ml_finance_ppo_agent_select_action(pa, st5, &a, &lp, &v) == .Invalid_Argument
+			ok &&= c.wotan_ml_finance_trading_env_step(te, 3, &obs[0], OD, &r, &done) == .Invalid_Argument
+			ok &&= c.wotan_ml_finance_trading_env_step(te, 0, &obs[0], OD - 1, &r, &done) == .Invalid_Argument
+			check(&ok, c.wotan_ml_finance_rollout_buffer_add(buf, st5, 1, 0, 0, 0, 0), "add a bad state")
+			ok &&= c.wotan_ml_finance_ppo_agent_update(pa, 1, 4, 0, 0, nil) == .Invalid_Argument
+			c.wotan_ml_finance_rollout_buffer_clear(buf)
+			c.wotan_tensor_free(st5)
+			c.wotan_ml_finance_ppoagent_free(pa)
+			c.wotan_ml_finance_trading_env_free(te)
+			mlf.trading_env_free(lte)
+		}
+		// GAE and categorical draws
+		{
+			r := []f64{0.5, -0.2, 1.0, 0.3, 0.0, -1.0, 0.7}
+			v := []f64{0.1, 0.4, -0.3, 0.2, 0.5, 0.0, -0.2}
+			d := []u8{0, 0, 1, 0, 0, 1, 0}
+			db := []bool{false, false, true, false, false, true, false}
+			g, g2: ^c.Array_F64
+			check(&ok, c.wotan_ml_finance_compute_gae(raw_data(r), 7, raw_data(v), 7, raw_data(d), 7, 0.97, 0.9, 0.9, 1, &g), "gae")
+			check(&ok, c.wotan_ml_finance_compute_gae(raw_data(r), 7, raw_data(v), 7, raw_data(d), 7, 0.97, 0.9, 0, 0, &g2), "gae without bootstrap")
+			lg := mlf.compute_gae(r, v, db, 0.97, 0.9, context.allocator, 0.9)
+			lg2 := mlf.compute_gae(r, v, db, 0.97, 0.9, context.allocator)
+			ok &&= _bits_equal(g.data, lg) && _bits_equal(g2.data, lg2)
+			ok &&= c.wotan_ml_finance_compute_gae(raw_data(r), 7, raw_data(v), 6, raw_data(d), 7, 0.97, 0.9, 0, 0, &g2) == .Invalid_Argument
+			c.wotan_array_f64_free(g)
+			delete(lg)
+			delete(lg2)
+			pd := [4]f64{0.1, 0.2, 0.3, 0.4}
+			probs: ^c.Tensor
+			c.wotan_tensor_new(&pd[0], 4, 1, 4, 0, &probs)
+			c.wotan_set_seed(3)
+			idx: [20]i64
+			for &k in idx {check(&ok, c.wotan_ml_finance_tensor_categorical_sample(probs, &k), "sample")}
+			c.wotan_set_seed(0)
+			{
+				context.random_generator = lib_seed(&state, 3)
+				for k in idx {ok &&= k == i64(mlf.tensor_categorical_sample(tt_(probs)))}
+			}
+			ok &&= c.wotan_ml_finance_tensor_categorical_log_prob(probs, 2) == math.ln(f64(0.3))
+			ok &&= c.wotan_ml_finance_tensor_categorical_log_prob(probs, 4) == -math.F64_MAX
+			c.wotan_tensor_free(probs)
+		}
+		// the multi-asset environment made from C keeps copies of its prices and actions
+		{
+			prices := []f64{10, 20, 10.5, 19, 11, 21, 10.8, 22, 11.2, 21.5, 11.5, 23}
+			vols := []f64{1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2}
+			w0 := []f64{0.5, 0.5}
+			w1 := []f64{1, 0}
+			acts := [2]c.Ml_Finance_ActionDef{{size_of(c.Ml_Finance_ActionDef), raw_data(w0), 2}, {size_of(c.Ml_Finance_ActionDef), raw_data(w1), 2}}
+			lacts := []mlf.ActionDef{{slice.clone(w0, context.temp_allocator)}, {slice.clone(w1, context.temp_allocator)}}
+			lprices := slice.clone(prices, context.temp_allocator)
+			env: ^c.Ml_Finance_MultiAssetEnv
+			check(&ok, c.wotan_ml_finance_new_multi_asset_env(raw_data(prices), 12, raw_data(vols), 12, nil, 0, 2, 0, 2, &acts[0], 2, 0.001, 2, 0.1, &env), "multi-asset env")
+			lenv := mlf.new_multi_asset_env(lprices, vols, nil, 2, 0, 2, lacts, 0.001)
+			for &p in prices {p = 1e6}
+			w0[0], w1[0] = 0, 0
+			od := c.wotan_ml_finance_multiassetenv_get_obs_dim(env)
+			ok &&= od == i64(lenv.env.obs_dim) && c.wotan_ml_finance_multiassetenv_get_action_space(env) == 2
+			ob := make([]f64, od, context.temp_allocator)
+			check(&ok, c.wotan_ml_finance_multi_asset_env_reset(env, raw_data(ob), od), "multi-asset reset")
+			lo := mlf.env_reset(&lenv.env)
+			ok &&= _bits_equal(ob, lo.data)
+			delete(lo.data)
+			for a in ([]i64{1, 0, 1, 0}) {
+				r: f64
+				done: i32
+				check(&ok, c.wotan_ml_finance_multi_asset_env_step(env, a, raw_data(ob), od, &r, &done), "multi-asset step")
+				s := mlf.env_step(&lenv.env, int(a))
+				ok &&= r == s.reward && _bits_equal(ob, s.observation.data) && (done != 0) == s.done
+				delete(s.observation.data)
+			}
+			ok &&= c.wotan_ml_finance_multi_asset_env_step(env, 2, nil, 0, nil, nil) == .Invalid_Argument
+			c.wotan_ml_finance_multiassetenv_free(env)
+			mlf.multi_asset_env_free(lenv)
+		}
+		ok &&= wt.global_tensors_created - wt.global_tensors_freed == live // every node freed
+		expect(&passed, &total, ok, "ml_finance models from C: DeepLOB (LOBSTER windows, normalisation, inception block, forward, a training step with dropout), N-BEATS (generic and interpretable) and PatchTST (forwards, losses, training steps, predictions) and PPO on the trading environment (episode, minibatch loss, update) give the library's bits under the same seeds; GAE and categorical draws match; the multi-asset environment keeps its own copies; bad shapes and settings are refused; every node is freed")
 	}
 	fmt.printf("capi: %d/%d passed\n", passed, total)
 }

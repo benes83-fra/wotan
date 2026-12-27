@@ -146,6 +146,10 @@ ppo_reference_test :: proc(allocator: mem.Allocator) {
 		}
 		env := ml_fin.new_trading_env(prices, volumes, ind, 2, 3, 0.001, 20, allocator)
 		defer ml_fin.trading_env_free(env)
+		// the environment keeps copies: the caller's arrays changing afterwards changes nothing
+		for &x in prices {x = 1e9}
+		for &x in volumes {x = -5}
+		for &x in ind {x = 7}
 		obs := ml_fin.env_reset(&env.env)
 		// window days 0..2: prices, volumes, indicator 0, indicator 1
 		want := []f64{0, 0.01, 0.02, 0, 0, 0, 0, 0.01, 0.02, 0, -0.01, -0.02}
@@ -216,6 +220,13 @@ ppo_reference_test :: proc(allocator: mem.Allocator) {
 		acts := []ml_fin.ActionDef{{w0}, {w1}, {w2}}
 		env := ml_fin.new_multi_asset_env(prices, volumes, ind, 2, 1, 2, acts, 0.001, allocator)
 		defer ml_fin.multi_asset_env_free(env)
+		// the environment keeps copies: the caller's arrays and actions changing afterwards
+		// changes nothing
+		for &x in prices {x = 1e9}
+		for &x in volumes {x = -5}
+		for &x in ind {x = 7}
+		w1[0], w2[1] = 0, 0
+		acts[0].weights = nil
 		obs := ml_fin.env_reset(&env.env)
 		// per asset, per day of the window (days 0, 1): price / first - 1, volume / first - 1, indicator; then weights, cash
 		want := []f64{0, 0, 0, 0.01, 0, 0.01, 0, 0, 0.1, -0.02, 0, 0.11, 0, 0, 1}

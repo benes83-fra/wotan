@@ -228,13 +228,14 @@ new_multi_asset_env :: proc(
 	assert(len(volumes) == len(prices), "new_multi_asset_env: volumes and prices differ in length")
 	for ad in action_defs {assert(len(ad.weights) == n_assets, "new_multi_asset_env: every action needs n_assets weights")}
 	env := new(MultiAssetEnv, alloc)
-	env.prices = prices
-	env.volumes = volumes
-	env.indicators = indicators
+	env.prices = _env_clone(prices, alloc)
+	env.volumes = _env_clone(volumes, alloc)
+	env.indicators = _env_clone(indicators, alloc)
 	env.n_assets = n_assets
 	env.n_indicators = n_indicators
 	env.window = window
-	env.action_defs = action_defs
+	env.action_defs = make([]ActionDef, len(action_defs), alloc)
+	for ad, i in action_defs {env.action_defs[i].weights = _env_clone(ad.weights, alloc)}
 	env.transaction_fee = transaction_fee
 	env.risk_aversion = risk_aversion
 	env.drawdown_coef = drawdown_coef
@@ -253,5 +254,19 @@ new_multi_asset_env :: proc(
 
 multi_asset_env_free :: proc(env: ^MultiAssetEnv) {
 	delete(env.positions, env.allocator)
+	delete(env.prices, env.allocator)
+	delete(env.volumes, env.allocator)
+	delete(env.indicators, env.allocator)
+	for ad in env.action_defs {delete(ad.weights, env.allocator)}
+	delete(env.action_defs, env.allocator)
 	free(env, env.allocator)
+}
+
+// A copy in the environment's allocator: an environment owns its data, so the
+// caller's arrays may change or go after it is made
+@(private)
+_env_clone :: proc(s: []f64, alloc: mem.Allocator) -> []f64 {
+	c := make([]f64, len(s), alloc)
+	copy(c, s)
+	return c
 }

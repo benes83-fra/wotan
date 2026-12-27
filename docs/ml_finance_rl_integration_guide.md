@@ -46,7 +46,7 @@ As in parts 3 and 4, networks train inside `t.Graph_Scope`s with `nn.Adam`. Two 
 
 ## 2. Trading environments
 
-`Environment` is a small interface: `env_reset(&env)` and `env_step(&env, action)`, with the observation size and the number of actions in `obs_dim` and `action_space`. An episode ends when `current_step` reaches `max_steps`; positions are then closed with the fee. There are two environments.
+`Environment` is a small interface: `env_reset(&env)` and `env_step(&env, action)`, with the observation size and the number of actions in `obs_dim` and `action_space`. An episode ends when `current_step` reaches `max_steps`; positions are then closed with the fee. There are two environments. Each keeps copies of its prices, volumes, indicators and actions, freed by its `_free`, so the caller's arrays may change or be freed after it is made.
 
 **`TradingEnv`** (`new_trading_env(prices, volumes, indicators, n_indicators, window, fee, max_position)`) trades one asset:
 - **Actions:** 0 hold, 1 buy (10 shares, or 1 if cash is short), 2 sell up to 10. It is long only, with at most one trade per 5 steps and at most `max_position` shares.

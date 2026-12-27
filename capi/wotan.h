@@ -30907,6 +30907,13 @@ typedef struct wotan_ml_finance_multiassetenv wotan_ml_finance_multiassetenv;
 /* Frees the handle (NULL is ignored). */
 WOTAN_API void wotan_ml_finance_multiassetenv_free(wotan_ml_finance_multiassetenv *h);
 
+/* Flattened: [day0_asset0, day0_asset1, day1_asset0...] */
+WOTAN_API const double *wotan_ml_finance_multiassetenv_get_prices(wotan_ml_finance_multiassetenv *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_ml_finance_multiassetenv_get_volumes(wotan_ml_finance_multiassetenv *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_ml_finance_multiassetenv_get_indicators(wotan_ml_finance_multiassetenv *h, int64_t *out_len);
+
 WOTAN_API int64_t wotan_ml_finance_multiassetenv_get_n_assets(wotan_ml_finance_multiassetenv *h);
 
 WOTAN_API int64_t wotan_ml_finance_multiassetenv_get_n_indicators(wotan_ml_finance_multiassetenv *h);
@@ -30925,6 +30932,11 @@ WOTAN_API double wotan_ml_finance_multiassetenv_get_drawdown(wotan_ml_finance_mu
 
 /* Fractional shares per asset */
 WOTAN_API const double *wotan_ml_finance_multiassetenv_get_positions(wotan_ml_finance_multiassetenv *h, int64_t *out_len);
+
+/* The number of elements of action_defs. */
+WOTAN_API int64_t wotan_ml_finance_multiassetenv_count_action_defs(wotan_ml_finance_multiassetenv *h);
+
+WOTAN_API const double *wotan_ml_finance_multiassetenv_get_action_defs_weights(wotan_ml_finance_multiassetenv *h, int64_t i, int64_t *out_len);
 
 WOTAN_API double wotan_ml_finance_multiassetenv_get_transaction_fee(wotan_ml_finance_multiassetenv *h);
 
@@ -36431,6 +36443,391 @@ WOTAN_API wotan_status wotan_nn_augment_batch(
     int64_t translation_range,
     double scale_range,
     wotan_tensor **out);
+
+/* ---- nn_ml_finance ---- */
+
+/* The sequence layer of a DeepLOB model (nn.SeqBackend) */
+typedef int32_t wotan_nn_seq_backend;
+enum {
+    WOTAN_NN_SEQ_BACKEND_LSTM = 0,
+    WOTAN_NN_SEQ_BACKEND_GRU = 1,
+    WOTAN_NN_SEQ_BACKEND_MAMBA = 2,
+    WOTAN_NN_SEQ_BACKEND_TCN = 3,
+};
+
+/*
+ * A DeepLOB classifier of limit-order-book windows [batch, 3, time_steps,
+ * price_levels] (mid, spread and imbalance per level): two 3x3 convolutions,
+ * 2x2 max pooling, an inception block, a sequence layer over the pooled steps
+ * and a linear head on its last step giving num_classes logits. dropout_prob
+ * applies to the last step in training mode (0 means the default 0.3). The
+ * model starts in training mode (wotan_ml_finance_deeplob_eval). Free it with
+ * wotan_ml_finance_deeplob_free.
+ */
+WOTAN_API wotan_status wotan_ml_finance_deeplob_new(
+    int64_t time_steps,
+    int64_t price_levels,
+    int64_t num_classes,
+    int64_t hidden_dim,
+    double dropout_prob,
+    wotan_nn_seq_backend seq_backend,
+    wotan_ml_finance_deeplob **out);
+
+/*
+ * Logits [batch, num_classes] (a node of the graph) of windows of logical
+ * shape [batch, 3, T, price_levels], T >= 2 (any number of steps; the model's
+ * time_steps is not checked). With the Mamba sequence layer, batch * (T / 2)
+ * must exceed 1.
+ */
+WOTAN_API wotan_status wotan_ml_finance_deeplob_forward(
+    wotan_ml_finance_deeplob *model,
+    wotan_tensor *input,
+    wotan_tensor **out);
+
+/* Registers all trainable parameters of the model with the optimizer */
+WOTAN_API wotan_status wotan_ml_finance_deeplob_add_to_adam(wotan_ml_finance_deeplob *model, wotan_nn_adam *opt);
+
+/*
+ * The inception block of a DeepLOB model (wotan_ml_finance_deeplob_get_
+ * inception) on x of logical shape [batch, 32, h, w]: 1x1, 1x1-3x3 and
+ * 1x1-5x5 branches with ReLU, concatenated to [batch, 32, h, w] (graph).
+ */
+WOTAN_API wotan_status wotan_ml_finance_inception_block_forward(
+    wotan_ml_finance_inceptionblock *block,
+    wotan_tensor *x,
+    wotan_tensor **out);
+
+/*
+ * DeepLOB windows and labels from a LOBSTER order book: book is n_rows events
+ * row-major [n_rows, 4 * levels], per level (ask price, ask size, bid price,
+ * bid size). Window w covers events w .. w + time_steps - 1; its label is the
+ * move after it (2 up, 0 down, 1 within ±threshold of the mean level-1 mid of
+ * the next horizon events) and future_return the level-1 mid horizon events
+ * later over the last one, minus 1. out_inputs is a new leaf of logical shape
+ * [n, 3, time_steps, levels] (mid, spread and imbalance per level, not
+ * normalised; free it with wotan_tensor_free), n = n_rows - time_steps -
+ * horizon + 1; too few rows: WOTAN_FAILED.
+ */
+WOTAN_API wotan_status wotan_ml_finance_deeplob_lobster_windows(
+    const double *book,
+    int64_t book_len,
+    int64_t n_rows,
+    int64_t levels,
+    int64_t time_steps,
+    int64_t horizon,
+    double threshold,
+    wotan_tensor **out_inputs,
+    wotan_array_i64 **out_labels,
+    wotan_array_f64 **out_future_returns);
+
+/*
+ * The mean and standard deviation of every channel and level over the windows
+ * and time steps of x (logical shape [n, c, T, levels]), each c * levels
+ * values channel-major; a constant feature gets the standard deviation 1. Fit
+ * them on the training windows and apply them to all with
+ * wotan_ml_finance_deeplob_norm_apply.
+ */
+WOTAN_API wotan_status wotan_ml_finance_deeplob_norm_fit(wotan_tensor *x, wotan_array_f64 **out_mean, wotan_array_f64 **out_std);
+
+/*
+ * In place: x <- (x - mean) / std per channel and level, with the c * levels
+ * values of wotan_ml_finance_deeplob_norm_fit
+ */
+WOTAN_API wotan_status wotan_ml_finance_deeplob_norm_apply(
+    wotan_tensor *x,
+    const double *mean,
+    int64_t mean_len,
+    const double *std,
+    int64_t std_len);
+
+/*
+ * Forecasts [batch, horizon] (a node of the graph) of windows x [batch,
+ * input_size] (oldest value first)
+ */
+WOTAN_API wotan_status wotan_ml_finance_nbeats_forward(wotan_ml_finance_nbeats *model, wotan_tensor *x, wotan_tensor **out);
+
+/*
+ * One training step: the mean squared error of the forecasts of x [batch,
+ * input_size] against y [batch, horizon], gradients zeroed, back-propagated
+ * and one Adam step (register the parameters with
+ * wotan_ml_finance_nbeats_parameters first). out_loss gets the loss before
+ * the step. The graph lives in the model's own scope.
+ */
+WOTAN_API wotan_status wotan_ml_finance_nbeats_train_step(
+    wotan_ml_finance_nbeats *model,
+    wotan_tensor *x,
+    wotan_tensor *y,
+    wotan_nn_adam *opt,
+    double *out_loss);
+
+/*
+ * Forecasts of x [batch, input_size] without a graph: batch * horizon values
+ * row-major
+ */
+WOTAN_API wotan_status wotan_ml_finance_nbeats_predict(wotan_ml_finance_nbeats *model, wotan_tensor *x, wotan_array_f64 **out);
+
+/*
+ * The trainable tensors of the model (each distinct block's layers, then its
+ * theta head; weights and biases), borrowed, in a list
+ */
+WOTAN_API wotan_status wotan_ml_finance_nbeats_parameters(wotan_ml_finance_nbeats *model, wotan_tensor_list **out);
+
+/*
+ * Forecasts (a node of the graph) of the rows of x [R, input_size], each row
+ * one channel of one sample: R * horizon values with logical shape [R,
+ * horizon, 1, 1]. channels (channels_len = R) picks each row's RevIN
+ * parameters; NULL with channels_len 0 uses channel 0 for all.
+ */
+WOTAN_API wotan_status wotan_ml_finance_patchtst_forward(
+    wotan_ml_finance_patchtst *model,
+    wotan_tensor *x,
+    const int64_t *channels,
+    int64_t channels_len,
+    wotan_tensor **out);
+
+/*
+ * The mean squared error (a node of the graph) of the forecasts of x against
+ * y (R * horizon values, row-major)
+ */
+WOTAN_API wotan_status wotan_ml_finance_patchtst_loss(
+    wotan_ml_finance_patchtst *model,
+    wotan_tensor *x,
+    wotan_tensor *y,
+    const int64_t *channels,
+    int64_t channels_len,
+    wotan_tensor **out);
+
+/*
+ * One training step on the mean squared error (gradients zeroed, one Adam
+ * step; register wotan_ml_finance_patchtst_parameters first); out_loss gets
+ * the loss before the step. The graph lives in the model's own scope.
+ */
+WOTAN_API wotan_status wotan_ml_finance_patchtst_train_step(
+    wotan_ml_finance_patchtst *model,
+    wotan_tensor *x,
+    wotan_tensor *y,
+    const int64_t *channels,
+    int64_t channels_len,
+    wotan_nn_adam *opt,
+    double *out_loss);
+
+/* Forecasts of x without a graph: R * horizon values row-major */
+WOTAN_API wotan_status wotan_ml_finance_patchtst_predict(
+    wotan_ml_finance_patchtst *model,
+    wotan_tensor *x,
+    const int64_t *channels,
+    int64_t channels_len,
+    wotan_array_f64 **out);
+
+/*
+ * The trainable tensors (embedding, positional encoding, encoder blocks,
+ * head, RevIN), borrowed, in a list
+ */
+WOTAN_API wotan_status wotan_ml_finance_patchtst_parameters(wotan_ml_finance_patchtst *model, wotan_tensor_list **out);
+
+/* The averages of a PPO update over its samples */
+typedef struct wotan_ml_finance_ppo_update_stats {
+    double policy_loss; /* mean of -min(r A, clip(r) A) */
+    double value_loss; /* mean of (V - R)^2 */
+    double entropy;
+    double total_loss; /* policy + value_coef value - entropy_coef entropy */
+    int64_t n_updates; /* samples summed over (epochs x buffer size) */
+} wotan_ml_finance_ppo_update_stats;
+
+/*
+ * An action sampled from the policy for state (obs_dim values), its log
+ * probability and the critic's value of the state; no graph. The draw comes
+ * from the generator of wotan_set_seed.
+ */
+WOTAN_API wotan_status wotan_ml_finance_ppo_agent_select_action(
+    wotan_ml_finance_ppoagent *agent,
+    wotan_tensor *state,
+    int64_t *out_action,
+    double *out_log_prob,
+    double *out_value);
+
+/*
+ * The critic's value of state (obs_dim values), e.g. of the state after the
+ * last stored transition, for the update's last_value
+ */
+WOTAN_API wotan_status wotan_ml_finance_ppo_agent_value(
+    wotan_ml_finance_ppoagent *agent,
+    wotan_tensor *state,
+    double *out_value);
+
+/*
+ * The agent's rollout buffer (borrowed: it lives as long as the agent), to
+ * store transitions with wotan_ml_finance_rollout_buffer_add and read them
+ * with the wotan_ml_finance_rolloutbuffer_get_... functions (the arrays hold
+ * capacity entries, the first size of them used); NULL for NULL.
+ */
+WOTAN_API struct wotan_ml_finance_rolloutbuffer *wotan_ml_finance_ppoagent_get_buffer(wotan_ml_finance_ppoagent *agent);
+
+/*
+ * Appends a transition: a copy of state (the buffer owns it), the action, its
+ * log probability under the policy that chose it, the reward, the critic's
+ * value and done (non-zero: the last transition of an episode). The buffer
+ * grows when full.
+ */
+WOTAN_API wotan_status wotan_ml_finance_rollout_buffer_add(
+    wotan_ml_finance_rolloutbuffer *buf,
+    wotan_tensor *state,
+    int64_t action,
+    double log_prob,
+    double reward,
+    double value,
+    int32_t done);
+
+/*
+ * The PPO update on the agent's buffer: GAE advantages, then epochs passes
+ * over shuffled minibatches of batch_size, one Adam step each; clears the
+ * buffer. has_last_value non-zero bootstraps with last_value (V of the state
+ * after the last transition, wotan_ml_finance_ppo_agent_value) when the
+ * rollout stopped inside an episode; else V of the last state is used. The
+ * shuffles come from the generator of wotan_set_seed. out_stats may be NULL.
+ */
+WOTAN_API wotan_status wotan_ml_finance_ppo_agent_update(
+    wotan_ml_finance_ppoagent *agent,
+    int64_t epochs,
+    int64_t batch_size,
+    double last_value,
+    int32_t has_last_value,
+    wotan_ml_finance_ppo_update_stats *out_stats);
+
+/*
+ * The loss of one minibatch (buffer transitions `rows`) for advantages
+ * (normalised) and returns of the whole buffer (at least size values each): a
+ * node of the graph whose gradient is the clipped PPO objective's, its value
+ * in out_objective and the sums of the parts in out_stats (may be NULL). Call
+ * it inside a graph scope (wotan_tensor_scope_begin).
+ */
+WOTAN_API wotan_status wotan_ml_finance_ppo_minibatch_loss(
+    wotan_ml_finance_ppoagent *agent,
+    const int64_t *rows,
+    int64_t rows_len,
+    const double *advantages,
+    int64_t advantages_len,
+    const double *returns,
+    int64_t returns_len,
+    wotan_tensor **out_loss,
+    double *out_objective,
+    wotan_ml_finance_ppo_update_stats *out_stats);
+
+/*
+ * Generalised advantage estimation (as CleanRL): rewards, values and dones
+ * (0/1, 1 = the last transition of an episode) of equal length; with
+ * has_last_value non-zero, last_value bootstraps after the last transition
+ * (else V of the last state is used)
+ */
+WOTAN_API wotan_status wotan_ml_finance_compute_gae(
+    const double *rewards,
+    int64_t rewards_len,
+    const double *values,
+    int64_t values_len,
+    const uint8_t *dones,
+    int64_t dones_len,
+    double gamma,
+    double gae_lambda,
+    double last_value,
+    int32_t has_last_value,
+    wotan_array_f64 **out);
+
+/*
+ * An index drawn from the categorical distribution of probs' values (the last
+ * index when they sum to less than the draw); the draw comes from the
+ * generator of wotan_set_seed
+ */
+WOTAN_API wotan_status wotan_ml_finance_tensor_categorical_sample(wotan_tensor *probs, int64_t *out_index);
+
+/*
+ * log probs[index], floored at -30 (p <= 1e-10); -DBL_MAX for an index
+ * outside the values
+ */
+WOTAN_API double wotan_ml_finance_tensor_categorical_log_prob(wotan_tensor *probs, int64_t index);
+
+/*
+ * A one-asset trading environment (actions 0 hold, 1 buy, 2 sell); see the
+ * guide. It keeps copies of its inputs.
+ */
+typedef struct wotan_ml_finance_trading_env wotan_ml_finance_trading_env;
+
+/*
+ * A one-asset trading environment on daily prices and volumes (n values each)
+ * and indicators (n * n_indicators values, row-major [day, indicator]):
+ * observations of window days (obs_dim = window * (2 + n_indicators)).
+ * Free it with wotan_ml_finance_trading_env_free.
+ */
+WOTAN_API wotan_status wotan_ml_finance_trading_env_new(
+    const double *prices,
+    int64_t prices_len,
+    const double *volumes,
+    int64_t volumes_len,
+    const double *indicators,
+    int64_t indicators_len,
+    int64_t n_indicators,
+    int64_t window,
+    double transaction_fee,
+    int32_t max_position,
+    wotan_ml_finance_trading_env **out);
+
+/* Frees the environment (NULL is ignored) */
+WOTAN_API void wotan_ml_finance_trading_env_free(wotan_ml_finance_trading_env *env);
+
+/* The observation size (0 for NULL) */
+WOTAN_API int64_t wotan_ml_finance_trading_env_get_obs_dim(wotan_ml_finance_trading_env *env);
+
+/* The cash after the last step (0 for NULL) */
+WOTAN_API double wotan_ml_finance_trading_env_get_cash(wotan_ml_finance_trading_env *env);
+
+/* The shares held after the last step (0 for NULL) */
+WOTAN_API int64_t wotan_ml_finance_trading_env_get_inventory(wotan_ml_finance_trading_env *env);
+
+/* The average cost of the position (0 when flat or for NULL) */
+WOTAN_API double wotan_ml_finance_trading_env_get_entry_price(wotan_ml_finance_trading_env *env);
+
+/* The observation size of a multi-asset environment (0 for NULL) */
+WOTAN_API int64_t wotan_ml_finance_multiassetenv_get_obs_dim(wotan_ml_finance_multiassetenv *env);
+
+/* The number of actions of a multi-asset environment (0 for NULL) */
+WOTAN_API int64_t wotan_ml_finance_multiassetenv_get_action_space(wotan_ml_finance_multiassetenv *env);
+
+/*
+ * Starts an episode; the first observation goes to out_obs (obs_dim values;
+ * NULL skips it)
+ */
+WOTAN_API wotan_status wotan_ml_finance_trading_env_reset(wotan_ml_finance_trading_env *env, double *out_obs, int64_t obs_len);
+
+/*
+ * One step with action (0 hold, 1 buy, 2 sell): the next observation (NULL
+ * skips it), the reward and done (1 at the episode's end; later steps change
+ * nothing). out_reward and out_done may be NULL.
+ */
+WOTAN_API wotan_status wotan_ml_finance_trading_env_step(
+    wotan_ml_finance_trading_env *env,
+    int64_t action,
+    double *out_obs,
+    int64_t obs_len,
+    double *out_reward,
+    int32_t *out_done);
+
+/*
+ * Starts an episode of a multi-asset environment; the first observation goes
+ * to out_obs (obs_dim values; NULL skips it)
+ */
+WOTAN_API wotan_status wotan_ml_finance_multi_asset_env_reset(wotan_ml_finance_multiassetenv *env, double *out_obs, int64_t obs_len);
+
+/*
+ * One rebalancing step to the weights of action (an index into the
+ * environment's action definitions): the next observation (NULL skips it),
+ * the reward and done. out_reward and out_done may be NULL.
+ */
+WOTAN_API wotan_status wotan_ml_finance_multi_asset_env_step(
+    wotan_ml_finance_multiassetenv *env,
+    int64_t action,
+    double *out_obs,
+    int64_t obs_len,
+    double *out_reward,
+    int32_t *out_done);
 
 /* ---- stats ---- */
 
