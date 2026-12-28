@@ -4870,6 +4870,195 @@ capi_test :: proc(allocator: mem.Allocator) {
 		fin.free_yield_curve(&lcurve)
 		expect(&passed, &total, ok, "dates and the new generator kinds from C: business days (TARGET, US, joint), adjustments, advances, IMM and Easter dates, day counts, a schedule read back, swap conventions as a struct of periods (spot date, dated swap), a dated curve bootstrap, complex exp, Sobol points with u64 seeds, a rolling volatility as an array and rate curves (flat, yield curve, C discount function) give the library's results; invalid dates, calendar bits, curve kinds, enums inside structs and short arrays are refused")
 	}
+	// 35. dated and inflation-linked bonds and backtests from C: a dated bond
+	// holding a schedule handle (prices, yield, cashflows, a curve price), a
+	// CPI index built from C with a bootstrapped zero inflation curve (fixings,
+	// swap rates, an inflation-linked bond), and backtests run with C
+	// strategies (the library's SMA crossover with a limit order, an
+	// inverse-volatility portfolio) give the library's results; contexts
+	// outside a run, unknown symbols, bad periods and a failing strategy are
+	// refused
+	{
+		ok := true
+		check :: proc(ok: ^bool, s: c.Status, what: string) {
+			if s != .Ok {
+				fmt.println("  failed:", what, string(c.wotan_last_error()))
+				ok^ = false
+			}
+		}
+		TARGET := u32(1) << u32(fin.CalendarMarket.TARGET)
+		lt := fin.Calendar{.TARGET}
+		// --- a dated bond: 4% annual coupons, 2024-03-15 to 2034-03-15
+		sch: ^c.Finance_Schedule
+		check(&ok, c.wotan_finance_make_schedule({2024, 3, 15}, {2034, 3, 15}, 1, .Years, TARGET, .Unadjusted, .Unadjusted, .Backward, 0, {}, {}, &sch), "bond schedule")
+		lsch := fin.make_schedule({2024, 3, 15}, {2034, 3, 15}, {1, .Years}, lt, .Unadjusted, .Unadjusted)
+		bond := c.Finance_DatedBond{100, 0.04, sch, .ACT_ACT_ICMA, .Following, 2}
+		lbond := fin.DatedBond{100, 0.04, lsch, .ACT_ACT_ICMA, .Following, 2}
+		settle := wc.Date{2025, 7, 1}
+		clean, y: f64
+		check(&ok, c.wotan_finance_dated_bond_clean_price(&bond, 0.035, {2025, 7, 1}, &clean), "bond clean price")
+		ok &&= clean == fin.dated_bond_clean_price(lbond, 0.035, settle) && clean > 100
+		check(&ok, c.wotan_finance_dated_bond_yield(&bond, clean, {2025, 7, 1}, &y), "bond yield")
+		ok &&= y == fin.dated_bond_yield(lbond, clean, settle) && math.abs(y - 0.035) < 1e-9
+		cfs: ^c.Finance_DatedCashFlow_Array
+		check(&ok, c.wotan_finance_dated_bond_cashflows(&bond, &cfs), "bond cashflows")
+		lcfs := fin.dated_bond_cashflows(lbond)
+		ok &&= c.wotan_finance_datedcashflow_array_count(cfs) == i64(len(lcfs))
+		for lc, i in lcfs {
+			cf: c.Finance_DatedCashFlow
+			c.wotan_finance_datedcashflow_array_get(cfs, i64(i), &cf)
+			ok &&= cf.amount == lc.amount && cf.payment_date == c.Core_Date{lc.payment_date.year, lc.payment_date.month, lc.payment_date.day}
+		}
+		c.wotan_finance_datedcashflow_array_free(cfs)
+		delete(lcfs)
+		curve: ^c.Finance_YieldCurve
+		conv := c.Finance_SwapConventions{calendar = TARGET, settlement_days = 2, fixed_tenor = {1, .Years}, fixed_convention = .ModifiedFollowing, fixed_day_count = .THIRTY_360, float_tenor = {6, .Months}, float_convention = .ModifiedFollowing, float_day_count = .ACT_360}
+		quotes := []c.Finance_CurveQuote{{.Deposit, {6, .Months}, 0.030}, {.Swap, {3, .Years}, 0.032}, {.Swap, {10, .Years}, 0.036}}
+		check(&ok, c.wotan_finance_bootstrap_yield_curve_dated({2025, 7, 1}, raw_data(quotes), 3, &conv, nil, .LinearZero, &curve), "curve")
+		pr: c.Finance_BondPriceResult
+		check(&ok, c.wotan_finance_price_dated_bond(&bond, curve, {2025, 7, 1}, &pr), "bond on a curve")
+		lpr := fin.price_dated_bond(lbond, &curve.value, settle)
+		ok &&= pr.clean_price == lpr.clean_price && pr.yield_to_maturity == lpr.yield_to_maturity
+		no_sch := bond
+		no_sch.schedule = nil
+		ok &&= c.wotan_finance_dated_bond_clean_price(&no_sch, 0.035, {2025, 7, 1}, &clean) == .Invalid_Argument
+		// --- inflation: fixings Jan 2024 - Jun 2025, a curve from zero-coupon swaps
+		months: [18]c.Core_Date
+		lmonths: [18]wc.Date
+		values: [18]f64
+		for i in 0 ..< 18 {
+			months[i] = {2024 + i32(i / 12), i32(i % 12) + 1, 1}
+			lmonths[i] = {months[i].year, months[i].month, 1}
+			values[i] = 120 * math.pow(1.002, f64(i))
+		}
+		idx: ^c.Finance_CPIIndex
+		check(&ok, c.wotan_finance_cpi_index_new(&months[0], 18, &values[0], 18, &idx), "cpi index")
+		lidx := fin.CPIIndex{lmonths[:], values[:], nil}
+		zq := []c.Finance_ZCISQuote{{{2, .Years}, 0.024}, {{5, .Years}, 0.023}, {{10, .Years}, 0.022}}
+		lzq := []fin.ZCISQuote{{{2, .Years}, 0.024}, {{5, .Years}, 0.023}, {{10, .Years}, 0.022}}
+		zc: ^c.Finance_ZeroInflationCurve
+		check(&ok, c.wotan_finance_bootstrap_zero_inflation_curve(idx, {2025, 9, 1}, {2025, 6, 1}, raw_data(zq), 3, 3, .Linear, TARGET, .ModifiedFollowing, .ACT_365, &zc), "inflation curve")
+		lzc := fin.bootstrap_zero_inflation_curve(&lidx, {2025, 9, 1}, {2025, 6, 1}, lzq, 3, .Linear, lt)
+		check(&ok, c.wotan_finance_cpi_index_set_curve(idx, zc), "set curve")
+		lidx.curve = &lzc
+		for d in ([]wc.Date{{2025, 3, 15}, {2027, 6, 1}, {2031, 11, 20}}) {
+			f: f64
+			check(&ok, c.wotan_finance_cpi_fixing(idx, {d.year, d.month, d.day}, &f), "cpi fixing")
+			ok &&= f == fin.cpi_fixing(&lidx, d) && f > 100
+		}
+		fr: f64
+		check(&ok, c.wotan_finance_zcis_fair_rate(1e6, 0.02, {2025, 9, 1}, {2030, 9, 2}, 3, .Linear, TARGET, .ModifiedFollowing, .ACT_365, idx, &fr), "zcis fair rate")
+		lswap := fin.ZeroCouponInflationSwap{1e6, 0.02, {2025, 9, 1}, {2030, 9, 2}, 3, .Linear, lt, .ModifiedFollowing, .ACT_365}
+		ok &&= fr == fin.zcis_fair_rate(lswap, &lidx)
+		ilb := c.Finance_InflationLinkedBond{100, 0.01, 120, sch, .ACT_ACT_ICMA, .Following, 3, .Linear}
+		lilb := fin.InflationLinkedBond{100, 0.01, 120, lsch, .ACT_ACT_ICMA, .Following, 3, .Linear}
+		ip: f64
+		check(&ok, c.wotan_finance_inflation_linked_bond_clean_price(&ilb, idx, curve, {2025, 7, 1}, &ip), "linker price")
+		ok &&= ip == fin.inflation_linked_bond_clean_price(lilb, &lidx, &curve.value, settle)
+		bad_months := months
+		bad_months[5].day = 2
+		bad_idx: ^c.Finance_CPIIndex
+		ok &&= c.wotan_finance_cpi_index_new(&bad_months[0], 18, &values[0], 18, &bad_idx) == .Invalid_Argument && bad_idx == nil
+		bad_months = months
+		bad_months[7] = bad_months[8] // a gap
+		ok &&= c.wotan_finance_cpi_index_new(&bad_months[0], 18, &values[0], 18, &bad_idx) == .Invalid_Argument
+		c.wotan_finance_cpi_index_free(idx)
+		c.wotan_finance_zeroinflationcurve_free(zc)
+		fin.free_zero_inflation_curve(&lzc)
+		c.wotan_finance_yieldcurve_free(curve)
+		c.wotan_finance_schedule_free(sch)
+		fin.free_schedule(&lsch)
+		// --- backtests: two price series
+		NB :: 120
+		pa, pb: [NB]f64
+		for i in 0 ..< NB {
+			pa[i] = 100 + 8 * math.sin(f64(i) * 0.11) + 0.05 * f64(i)
+			pb[i] = 50 + 3 * math.sin(f64(i) * 0.23 + 1) + 0.02 * f64(i)
+		}
+		frame: ^c.Core_Dataframe
+		c.wotan_core_dataframe_new(&frame)
+		c.wotan_core_dataframe_add_f64(frame, "A", &pa[0], NB)
+		c.wotan_core_dataframe_add_f64(frame, "B", &pb[0], NB)
+		syms := []cstring{"A", "B"}
+		lsyms := []string{"A", "B"}
+		// a strategy: the SMA crossover on A, and a limit order for B on bar 30
+		Run :: struct {
+			status:  c.Status,
+			id:      i64,
+			ost:     c.Finance_Order_Status,
+			ctx:     ^c.Finance_Strategy_Context,
+			bad_sma: c.Status,
+		}
+		strat :: proc "c" (ctx: ^c.Finance_Strategy_Context, user: rawptr) {
+			r := (^Run)(user)
+			r.ctx = ctx
+			if s := c.wotan_finance_sma_crossover_strategy(ctx, "A", 5, 20, 0.5); s != .Ok {r.status = s}
+			if c.wotan_finance_context_current_bar(ctx) == 30 {
+				c.wotan_finance_context_submit_order(ctx, "B", .Buy, 100, .Limit, 49, 0, &r.id, &r.ost)
+				r.bad_sma = c.wotan_finance_sma_crossover_strategy(ctx, "A", 20, 5, 0.5) // fast > slow
+			}
+		}
+		lstrat :: proc(ctx: ^fin.StrategyContext) {
+			fin.sma_crossover_strategy(ctx, "A", 5, 20, 0.5)
+			if ctx.current_bar == 30 {fin.context_submit_order(ctx, {symbol = "B", side = .Buy, quantity = 100, order_type = .Limit, limit_price = 49})}
+		}
+		cfg := fin.BacktestConfig{100000, 0.001, 0.0005, 0.02, false}
+		run: Run
+		res: ^c.Finance_Backtest_Result
+		check(&ok, c.wotan_finance_backtest_run(frame, raw_data(syms), 2, strat, &run, 100000, 0.001, 0.0005, 0.02, 0, &res), "backtest")
+		lres := fin.backtest_run(&frame.df, lsyms, lstrat, cfg)
+		ok &&= run.status == .Ok && run.bad_sma == .Invalid_Argument && run.ost == .Pending && run.id > 0
+		en: i64
+		eq := c.wotan_finance_backtest_result_get_equity_curve(res, &en)
+		ok &&= en == NB && _bits_equal(eq[:en], lres.equity_curve)
+		sm: c.Finance_Backtest_Summary
+		check(&ok, c.wotan_finance_backtest_result_get_summary(res, &sm), "summary")
+		ok &&= sm.total_return == lres.total_return && sm.sharpe_ratio == lres.sharpe_ratio && sm.total_trades == i64(lres.total_trades) && sm.total_trades >= 2
+		ok &&= c.wotan_finance_backtest_result_count_fills(res) == i64(len(lres.trades))
+		buf: [8]u8
+		for t, i in lres.trades {
+			fl: c.Finance_Backtest_Fill
+			check(&ok, c.wotan_finance_backtest_result_get_fill(res, i64(i), &fl), "fill")
+			ok &&= fl.fill_price == t.fill_price && fl.quantity == t.order.quantity && fl.fill_bar == i64(t.fill_time) && fl.order_id == i64(t.order_id)
+			ok &&= c.wotan_finance_backtest_result_get_fill_symbol(res, i64(i), &buf[0], 8) == 1 && buf[0] == t.order.symbol[0]
+		}
+		// the context is only valid during the strategy's call
+		ok &&= c.wotan_finance_context_current_bar(run.ctx) == -1
+		cash: f64
+		ok &&= c.wotan_finance_context_cash(run.ctx, &cash) == .Invalid_Argument
+		plotted: i32
+		check(&ok, c.wotan_finance_plot_equity_curve(res, "demo_files/capi_backtest_equity.png", &plotted), "equity plot")
+		ok &&= plotted == 1
+		c.wotan_finance_backtest_result_free(res)
+		delete(lres.equity_curve)
+		delete(lres.trades)
+		// a portfolio strategy: inverse-volatility weights every 10 bars
+		pstrat :: proc "c" (ctx: ^c.Finance_Strategy_Context, out: [^]f64, n: i64, user: rawptr) -> i32 {
+			if c.wotan_finance_context_current_bar(ctx) < 25 {return 1} // no weights yet: stay in cash
+			return 1 if c.wotan_finance_portfolio_inverse_volatility(ctx, 20, out, n) == .Ok else 0
+		}
+		lpstrat :: proc(ctx: ^fin.StrategyContext, alloc: runtime.Allocator) -> map[string]f64 {
+			if ctx.current_bar < 25 {return make(map[string]f64, alloc)}
+			return fin.portfolio_inverse_volatility(ctx, alloc, 20)
+		}
+		check(&ok, c.wotan_finance_backtest_portfolio_run(frame, raw_data(syms), 2, pstrat, nil, 10, 100000, 0.001, 0.0005, 0.02, 0, &res), "portfolio backtest")
+		lres = fin.backtest_portfolio_run(&frame.df, lsyms, lpstrat, 10, cfg)
+		eq = c.wotan_finance_backtest_result_get_equity_curve(res, &en)
+		ok &&= en == NB && _bits_equal(eq[:en], lres.equity_curve) && c.wotan_finance_backtest_result_count_fills(res) == i64(len(lres.trades)) && len(lres.trades) > 2
+		c.wotan_finance_backtest_result_free(res)
+		delete(lres.equity_curve)
+		delete(lres.trades)
+		// refusals: a failing portfolio strategy, an unknown symbol, no strategy, a zero rebalance period
+		fail :: proc "c" (ctx: ^c.Finance_Strategy_Context, out: [^]f64, n: i64, user: rawptr) -> i32 {return 0}
+		ok &&= c.wotan_finance_backtest_portfolio_run(frame, raw_data(syms), 2, fail, nil, 10, 100000, 0, 0, 0, 0, &res) == .Failed && res == nil
+		unknown := []cstring{"A", "C"}
+		ok &&= c.wotan_finance_backtest_run(frame, raw_data(unknown), 2, strat, &run, 100000, 0, 0, 0, 0, &res) == .Invalid_Argument
+		ok &&= c.wotan_finance_backtest_run(frame, raw_data(syms), 2, strat, &run, 100000, 0, 0, 0, 1, &res) == .Invalid_Argument // intrabar without OHLC columns
+		ok &&= c.wotan_finance_backtest_run(frame, raw_data(syms), 2, nil, nil, 100000, 0, 0, 0, 0, &res) == .Invalid_Argument
+		ok &&= c.wotan_finance_backtest_portfolio_run(frame, raw_data(syms), 2, pstrat, nil, 0, 100000, 0, 0, 0, 0, &res) == .Invalid_Argument
+		c.wotan_core_dataframe_free(frame)
+		expect(&passed, &total, ok, "dated and inflation-linked bonds and backtests from C: a dated bond holding a schedule handle (clean price, yield, cashflows, a curve price), a CPI index made from C with a bootstrapped zero inflation curve (fixings, a swap's fair rate, a linker's price) and backtests with C strategies (the library's SMA crossover plus a limit order; inverse-volatility weights every 10 bars) give the library's results; a bond without a schedule, months that are not consecutive firsts, stale contexts, unknown symbols, intrabar without OHLC columns, fast > slow, a zero rebalance period and a failing strategy are refused")
+	}
 	fmt.printf("capi: %d/%d passed\n", passed, total)
 }
 

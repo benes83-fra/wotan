@@ -32,6 +32,7 @@ package capi
 //     check inside wotan would end the calling process.
 
 import "base:runtime"
+import fin "../wotan/finance"
 import "core:math/rand"
 import "core:mem"
 import "core:slice"
@@ -418,4 +419,11 @@ Finance_Rate_Curve :: struct {
 	curve:     rawptr, // Yield_Curve: a wotan_finance_yieldcurve * (borrowed)
 	fn:        Finance_Rate_Curve_Fn, // Discount_Fn
 	user_data: rawptr, // Discount_Fn: passed to fn
+}
+
+// A CPI index: published monthly fixings and, optionally, a zero inflation
+// curve (borrowed) that forecasts the months after them. Make it with
+// wotan_finance_cpi_index_new, free it with wotan_finance_cpi_index_free.
+Finance_CPIIndex :: struct {
+	value: fin.CPIIndex,
 }

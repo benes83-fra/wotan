@@ -1267,6 +1267,10 @@ _header :: proc(dir: string, overrides: map[string]string) -> (header: string, o
 							decl = fmt.aprintf("%s %s[%d]", elem, fname, n)
 						} else {
 							ct, _ := _c_type(&h, fld.type, false)
+							// a pointer to an opaque handle declared later in the header
+							if fpt, fok := fld.type.derived_expr.(^ast.Pointer_Type); fok {
+								if k, known := h.types[_name_of(fpt.elem)]; known && k == .Opaque {ct = fmt.aprintf("struct %s", ct)}
+							}
 							decl = _decl(ct, fname)
 						}
 						if comment != "" {

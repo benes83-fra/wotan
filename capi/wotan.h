@@ -185,6 +185,13 @@ typedef struct wotan_finance_rate_curve {
     void *user_data; /* Discount_Fn: passed to fn */
 } wotan_finance_rate_curve;
 
+/*
+ * A CPI index: published monthly fixings and, optionally, a zero inflation
+ * curve (borrowed) that forecasts the months after them. Make it with
+ * wotan_finance_cpi_index_new, free it with wotan_finance_cpi_index_free.
+ */
+typedef struct wotan_finance_cpiindex wotan_finance_cpiindex;
+
 /* ---- core ---- */
 
 /* The type of a DataFrame column */
@@ -333,6 +340,12 @@ typedef int32_t wotan_finance_cdsside;
 enum {
     WOTAN_FINANCE_CDSSIDE_BUYER = 0,
     WOTAN_FINANCE_CDSSIDE_SELLER = 1,
+};
+
+typedef int32_t wotan_finance_cpiinterpolation;
+enum {
+    WOTAN_FINANCE_CPIINTERPOLATION_FLAT = 0,
+    WOTAN_FINANCE_CPIINTERPOLATION_LINEAR = 1,
 };
 
 typedef int32_t wotan_finance_calendarmarket;
@@ -538,6 +551,29 @@ typedef struct wotan_finance_bond {
     wotan_finance_daycountconvention day_count;
 } wotan_finance_bond;
 
+typedef struct wotan_finance_period {
+    int64_t n;
+    wotan_finance_timeunit unit;
+} wotan_finance_period;
+
+typedef struct wotan_finance_datedbond {
+    double face_value;
+    double coupon_rate; /* annual */
+    struct wotan_finance_schedule *schedule; /* accrual dates (not owned) */
+    wotan_finance_daycountconvention day_count;
+    wotan_finance_businessdayconvention payment_convention;
+    int64_t settlement_days;
+} wotan_finance_datedbond;
+
+typedef struct wotan_finance_datedcashflow {
+    wotan_core_date payment_date;
+    wotan_core_date accrual_start; /* zero for the redemption */
+    wotan_core_date accrual_end;
+    wotan_core_date ref_start; /* reference period for the day count */
+    wotan_core_date ref_end;
+    double amount;
+} wotan_finance_datedcashflow;
+
 typedef struct wotan_finance_calldate {
     double time; /* Time from today (in years) */
     double price; /* Call price (usually par or par + premium) */
@@ -567,11 +603,6 @@ typedef struct wotan_finance_cds_price_result {
     double premium_leg_pv; /* coupon × annuity × notional */
     double protection_pv;
 } wotan_finance_cds_price_result;
-
-typedef struct wotan_finance_period {
-    int64_t n;
-    wotan_finance_timeunit unit;
-} wotan_finance_period;
 
 typedef struct wotan_finance_datedcdsresult {
     double npv; /* to the side */
@@ -646,6 +677,22 @@ typedef struct wotan_finance_vannavolgaresult {
     double weight_atm;
     double weight_25d_call;
 } wotan_finance_vannavolgaresult;
+
+typedef struct wotan_finance_zcisquote {
+    wotan_finance_period tenor;
+    double rate;
+} wotan_finance_zcisquote;
+
+typedef struct wotan_finance_inflationlinkedbond {
+    double face_value;
+    double real_coupon;
+    double base_cpi;
+    struct wotan_finance_schedule *schedule; /* accrual dates (not owned) */
+    wotan_finance_daycountconvention day_count;
+    wotan_finance_businessdayconvention payment_convention;
+    int64_t lag_months;
+    wotan_finance_cpiinterpolation interpolation;
+} wotan_finance_inflationlinkedbond;
 
 typedef struct wotan_finance_distributionmetrics {
     double mean;
@@ -995,6 +1042,30 @@ WOTAN_API wotan_core_date wotan_finance_yieldcurve_get_reference_date(wotan_fina
 
 WOTAN_API wotan_finance_curveinterpolation wotan_finance_yieldcurve_get_interpolation(wotan_finance_yieldcurve *h);
 
+/*
+ * dates[0] = effective … dates[n] = termination, adjusted; is_regular[k] says
+ * whether period k (dates[k] → dates[k+1]) is a whole tenor (false for stubs)
+ * A handle: read it with the wotan_finance_schedule_get_... functions, free it with wotan_finance_schedule_free.
+ */
+typedef struct wotan_finance_schedule wotan_finance_schedule;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_finance_schedule_free(wotan_finance_schedule *h);
+
+WOTAN_API const wotan_core_date *wotan_finance_schedule_get_dates(wotan_finance_schedule *h, int64_t *out_len);
+
+WOTAN_API const uint8_t *wotan_finance_schedule_get_is_regular(wotan_finance_schedule *h, int64_t *out_len);
+
+WOTAN_API wotan_status wotan_finance_schedule_get_tenor(wotan_finance_schedule *h, wotan_finance_period *out);
+
+WOTAN_API uint32_t wotan_finance_schedule_get_calendar(wotan_finance_schedule *h);
+
+WOTAN_API wotan_finance_businessdayconvention wotan_finance_schedule_get_convention(wotan_finance_schedule *h);
+
+WOTAN_API wotan_finance_businessdayconvention wotan_finance_schedule_get_termination_convention(wotan_finance_schedule *h);
+
+WOTAN_API int32_t wotan_finance_schedule_get_end_of_month(wotan_finance_schedule *h);
+
 /* A handle: read it with the wotan_finance_localvolsurface_get_... functions, free it with wotan_finance_localvolsurface_free. */
 typedef struct wotan_finance_localvolsurface wotan_finance_localvolsurface;
 
@@ -1077,30 +1148,6 @@ WOTAN_API wotan_core_date wotan_finance_datedcds_get_upfront_date(wotan_finance_
 
 /* Borrowed: valid while h lives; do not free it. */
 WOTAN_API struct wotan_finance_schedule *wotan_finance_datedcds_get_schedule(wotan_finance_datedcds *h);
-
-/*
- * dates[0] = effective … dates[n] = termination, adjusted; is_regular[k] says
- * whether period k (dates[k] → dates[k+1]) is a whole tenor (false for stubs)
- * A handle: read it with the wotan_finance_schedule_get_... functions, free it with wotan_finance_schedule_free.
- */
-typedef struct wotan_finance_schedule wotan_finance_schedule;
-
-/* Frees the handle (NULL is ignored). */
-WOTAN_API void wotan_finance_schedule_free(wotan_finance_schedule *h);
-
-WOTAN_API const wotan_core_date *wotan_finance_schedule_get_dates(wotan_finance_schedule *h, int64_t *out_len);
-
-WOTAN_API const uint8_t *wotan_finance_schedule_get_is_regular(wotan_finance_schedule *h, int64_t *out_len);
-
-WOTAN_API wotan_status wotan_finance_schedule_get_tenor(wotan_finance_schedule *h, wotan_finance_period *out);
-
-WOTAN_API uint32_t wotan_finance_schedule_get_calendar(wotan_finance_schedule *h);
-
-WOTAN_API wotan_finance_businessdayconvention wotan_finance_schedule_get_convention(wotan_finance_schedule *h);
-
-WOTAN_API wotan_finance_businessdayconvention wotan_finance_schedule_get_termination_convention(wotan_finance_schedule *h);
-
-WOTAN_API int32_t wotan_finance_schedule_get_end_of_month(wotan_finance_schedule *h);
 
 /*
  * ============================================================================
@@ -1449,6 +1496,24 @@ typedef double (*wotan_finance_discount_fn)(double t, void *user_data);
  * The C form of finance.OptionPriceFn. It may be called from several threads at once when the procedure runs in parallel.
  */
 typedef double (*wotan_finance_optionpricefn)(double K, wotan_finance_optiontype opt, void *data);
+
+/*
+ * An array of Finance_DatedCashFlow a function returned: read it with wotan_finance_datedcashflow_array_count and
+ * wotan_finance_datedcashflow_array_get, free it with wotan_finance_datedcashflow_array_free.
+ */
+typedef struct wotan_finance_datedcashflow_array wotan_finance_datedcashflow_array;
+
+/* The number of elements (0 for NULL). */
+WOTAN_API int64_t wotan_finance_datedcashflow_array_count(wotan_finance_datedcashflow_array *h);
+
+/* Element i. */
+WOTAN_API wotan_status wotan_finance_datedcashflow_array_get(
+    wotan_finance_datedcashflow_array *h,
+    int64_t i,
+    wotan_finance_datedcashflow *out);
+
+/* Frees the array (NULL is ignored). */
+WOTAN_API void wotan_finance_datedcashflow_array_free(wotan_finance_datedcashflow_array *h);
 
 /* Wraps finance.calibrate_hull_white. */
 WOTAN_API wotan_status wotan_finance_calibrate_hull_white(
@@ -2295,6 +2360,89 @@ WOTAN_API wotan_status wotan_finance_create_fixed_bond(
 
 /* Wraps finance.create_zero_coupon_bond. */
 WOTAN_API wotan_status wotan_finance_create_zero_coupon_bond(double face_value, double maturity, wotan_finance_bond *out_result);
+
+/*
+ * Coupons in schedule order, then the redemption
+ *
+ * Wraps finance.dated_bond_cashflows.
+ */
+WOTAN_API wotan_status wotan_finance_dated_bond_cashflows(
+    const wotan_finance_datedbond *bond,
+    wotan_finance_datedcashflow_array **out_result);
+
+/*
+ * settlement_days business days after the trade date
+ *
+ * Wraps finance.dated_bond_settlement_date.
+ */
+WOTAN_API wotan_status wotan_finance_dated_bond_settlement_date(
+    const wotan_finance_datedbond *bond,
+    wotan_core_date trade_date,
+    wotan_core_date *out_result);
+
+/*
+ * Coupon accrued from the start of the current period to settlement
+ *
+ * Wraps finance.dated_bond_accrued_interest.
+ */
+WOTAN_API wotan_status wotan_finance_dated_bond_accrued_interest(
+    const wotan_finance_datedbond *bond,
+    wotan_core_date settlement,
+    double *out_result);
+
+/*
+ * Dirty price at settlement from a yield compounded at the coupon frequency in
+ * the bond's day count
+ *
+ * Wraps finance.dated_bond_dirty_price.
+ */
+WOTAN_API wotan_status wotan_finance_dated_bond_dirty_price(
+    const wotan_finance_datedbond *bond,
+    double yield,
+    wotan_core_date settlement,
+    double *out_result);
+
+/* Wraps finance.dated_bond_clean_price. */
+WOTAN_API wotan_status wotan_finance_dated_bond_clean_price(
+    const wotan_finance_datedbond *bond,
+    double yield,
+    wotan_core_date settlement,
+    double *out_result);
+
+/*
+ * Yield (compounded at the coupon frequency) of a clean price at settlement
+ *
+ * Wraps finance.dated_bond_yield.
+ */
+WOTAN_API wotan_status wotan_finance_dated_bond_yield(
+    const wotan_finance_datedbond *bond,
+    double clean_price,
+    wotan_core_date settlement,
+    double *out_result);
+
+/*
+ * Modified duration −P'(y)/P and convexity P''(y)/P of the dirty price
+ *
+ * Wraps finance.dated_bond_duration_convexity.
+ */
+WOTAN_API wotan_status wotan_finance_dated_bond_duration_convexity(
+    const wotan_finance_datedbond *bond,
+    double yield,
+    wotan_core_date settlement,
+    double *out_modified_duration,
+    double *out_convexity);
+
+/*
+ * Prices on a curve with a reference_date: dirty = Σ cf DF(pay) / DF(settlement)
+ * over the flows after settlement, with the yield and risk measures implied
+ *
+ * Wraps finance.price_dated_bond.
+ */
+WOTAN_API wotan_status wotan_finance_price_dated_bond(
+    const wotan_finance_datedbond *bond,
+    wotan_finance_yieldcurve *curve,
+    wotan_core_date settlement,
+    wotan_finance_bondpriceresult *out_result);
 
 /*
  * Generalized Barrier Option (Supports Call/Put and Up/Down): knocked out when
@@ -4096,6 +4244,181 @@ WOTAN_API wotan_status wotan_finance_implied_default_probability(
 WOTAN_API wotan_status wotan_finance_zero_inflation_rate(
     wotan_finance_zeroinflationcurve *c,
     wotan_core_date d,
+    double *out_result);
+
+/*
+ * Index level of the month of d: the published fixing, else the forecast from
+ * the curve after the last published month; NaN before the first one or
+ * without a curve
+ *
+ * Wraps finance.cpi_fixing.
+ */
+WOTAN_API wotan_status wotan_finance_cpi_fixing(wotan_finance_cpiindex *index, wotan_core_date d, double *out_result);
+
+/*
+ * Index observation for date d with a lag of `lag_months`
+ *
+ * Wraps finance.cpi_observation.
+ */
+WOTAN_API wotan_status wotan_finance_cpi_observation(
+    wotan_finance_cpiindex *index,
+    wotan_core_date d,
+    int64_t lag_months,
+    wotan_finance_cpiinterpolation interp,
+    double *out_result);
+
+/*
+ * Inflation and fixed amounts and their payment date
+ *
+ * Wraps finance.zcis_cashflows. s_calendar: bits 1 << wotan_finance_calendarmarket.
+ */
+WOTAN_API wotan_status wotan_finance_zcis_cashflows(
+    double s_notional,
+    double s_fixed_rate,
+    wotan_core_date s_start,
+    wotan_core_date s_maturity,
+    int64_t s_lag_months,
+    wotan_finance_cpiinterpolation s_interpolation,
+    uint32_t s_calendar,
+    wotan_finance_businessdayconvention s_convention,
+    wotan_finance_daycountconvention s_day_count,
+    wotan_finance_cpiindex *index,
+    double *out_inflation_amount,
+    double *out_fixed_amount,
+    wotan_core_date *out_pay);
+
+/*
+ * Fixed rate with zero value: (I(T − L)/I(S − L))^{1/τ} − 1 (no discounting needed)
+ *
+ * Wraps finance.zcis_fair_rate. s_calendar: bits 1 << wotan_finance_calendarmarket.
+ */
+WOTAN_API wotan_status wotan_finance_zcis_fair_rate(
+    double s_notional,
+    double s_fixed_rate,
+    wotan_core_date s_start,
+    wotan_core_date s_maturity,
+    int64_t s_lag_months,
+    wotan_finance_cpiinterpolation s_interpolation,
+    uint32_t s_calendar,
+    wotan_finance_businessdayconvention s_convention,
+    wotan_finance_daycountconvention s_day_count,
+    wotan_finance_cpiindex *index,
+    double *out_result);
+
+/*
+ * Value to the inflation receiver (fixed payer) on a nominal curve
+ *
+ * Wraps finance.zcis_npv. s_calendar: bits 1 << wotan_finance_calendarmarket.
+ */
+WOTAN_API wotan_status wotan_finance_zcis_npv(
+    double s_notional,
+    double s_fixed_rate,
+    wotan_core_date s_start,
+    wotan_core_date s_maturity,
+    int64_t s_lag_months,
+    wotan_finance_cpiinterpolation s_interpolation,
+    uint32_t s_calendar,
+    wotan_finance_businessdayconvention s_convention,
+    wotan_finance_daycountconvention s_day_count,
+    wotan_finance_cpiindex *index,
+    wotan_finance_yieldcurve *nominal,
+    double *out_result);
+
+/*
+ * Bootstraps the zero-inflation curve from zero-coupon swap quotes starting on
+ * `start` (QuantLib ZeroCouponInflationSwapHelper / PiecewiseZeroInflation):
+ * the pillar of each quote is the month of its lagged maturity, and its rate
+ * is solved so that the swap's fair rate is the quote. Under Linear
+ * observation a quote also reads the month after its pillar, which the next
+ * pillar moves, so the pillars are re-solved on the full curve until they no
+ * longer change (QuantLib's iterative bootstrap). `index` holds the published
+ * fixings up to base_date; its curve is restored on return.
+ *
+ * Wraps finance.bootstrap_zero_inflation_curve. Defaults in Odin: convention = WOTAN_FINANCE_BUSINESSDAYCONVENTION_MODIFIEDFOLLOWING, day_count = WOTAN_FINANCE_DAYCOUNTCONVENTION_ACT_365. calendar: bits 1 << wotan_finance_calendarmarket.
+ */
+WOTAN_API wotan_status wotan_finance_bootstrap_zero_inflation_curve(
+    wotan_finance_cpiindex *index,
+    wotan_core_date start,
+    wotan_core_date base_date,
+    const wotan_finance_zcisquote *quotes,
+    int64_t quotes_len,
+    int64_t lag_months,
+    wotan_finance_cpiinterpolation interpolation,
+    uint32_t calendar,
+    wotan_finance_businessdayconvention convention,
+    wotan_finance_daycountconvention day_count,
+    wotan_finance_zeroinflationcurve **out_result);
+
+/*
+ * Cash flows in schedule order, then the indexed redemption
+ *
+ * Wraps finance.inflation_linked_bond_cashflows.
+ */
+WOTAN_API wotan_status wotan_finance_inflation_linked_bond_cashflows(
+    const wotan_finance_inflationlinkedbond *b,
+    wotan_finance_cpiindex *index,
+    wotan_finance_datedcashflow_array **out_result);
+
+/*
+ * Dirty value at settlement on a nominal curve: Σ cf DF(pay) / DF(settlement)
+ * over the flows after settlement
+ *
+ * Wraps finance.inflation_linked_bond_dirty_price.
+ */
+WOTAN_API wotan_status wotan_finance_inflation_linked_bond_dirty_price(
+    const wotan_finance_inflationlinkedbond *b,
+    wotan_finance_cpiindex *index,
+    wotan_finance_yieldcurve *nominal,
+    wotan_core_date settlement,
+    double *out_result);
+
+/*
+ * Index ratio I(date, lagged)/base_cpi of the bond
+ *
+ * Wraps finance.inflation_linked_bond_index_ratio.
+ */
+WOTAN_API wotan_status wotan_finance_inflation_linked_bond_index_ratio(
+    const wotan_finance_inflationlinkedbond *b,
+    wotan_finance_cpiindex *index,
+    wotan_core_date date,
+    double *out_result);
+
+/*
+ * Accrued interest at settlement: the real coupon accrued over the period in
+ * progress, times the index ratio at settlement (QuantLib's CPICoupon)
+ *
+ * Wraps finance.inflation_linked_bond_accrued_interest.
+ */
+WOTAN_API wotan_status wotan_finance_inflation_linked_bond_accrued_interest(
+    const wotan_finance_inflationlinkedbond *b,
+    wotan_finance_cpiindex *index,
+    wotan_core_date settlement,
+    double *out_result);
+
+/*
+ * Clean value at settlement: the dirty price less the accrued interest
+ *
+ * Wraps finance.inflation_linked_bond_clean_price.
+ */
+WOTAN_API wotan_status wotan_finance_inflation_linked_bond_clean_price(
+    const wotan_finance_inflationlinkedbond *b,
+    wotan_finance_cpiindex *index,
+    wotan_finance_yieldcurve *nominal,
+    wotan_core_date settlement,
+    double *out_result);
+
+/*
+ * Real yield of a clean price: the yield of the real bond (see _real_bond) at
+ * the real clean price clean_price / index ratio at settlement, compounded at
+ * the coupon frequency in the bond's day count (as dated_bond_yield)
+ *
+ * Wraps finance.inflation_linked_bond_real_yield.
+ */
+WOTAN_API wotan_status wotan_finance_inflation_linked_bond_real_yield(
+    const wotan_finance_inflationlinkedbond *b,
+    wotan_finance_cpiindex *index,
+    double clean_price,
+    wotan_core_date settlement,
     double *out_result);
 
 /*
@@ -35617,6 +35940,326 @@ WOTAN_API wotan_status wotan_behavioral_finance_mental_account_portfolio(
  * takes time quadratic in them (10000 periods: about 3 s)
  */
 #define WOTAN_SCHEDULE_MAX_PERIODS 10000
+
+/* ---- finance ---- */
+
+/*
+ * A CPI index from published fixings: months (each the first of a month,
+ * consecutive and increasing) and their values, n of each (n may be 0 when a
+ * curve forecasts every month). The arrays are copied.
+ */
+WOTAN_API wotan_status wotan_finance_cpi_index_new(
+    const wotan_core_date *months,
+    int64_t months_len,
+    const double *values,
+    int64_t values_len,
+    wotan_finance_cpiindex **out);
+
+/*
+ * Sets the zero inflation curve that forecasts the months after the
+ * fixings (NULL: none). The index borrows it: keep the curve until the index
+ * is freed or given another curve.
+ */
+WOTAN_API wotan_status wotan_finance_cpi_index_set_curve(wotan_finance_cpiindex *index, wotan_finance_zeroinflationcurve *curve);
+
+/* Frees a CPI index (NULL is ignored); its curve is not freed */
+WOTAN_API void wotan_finance_cpi_index_free(wotan_finance_cpiindex *index);
+
+/*
+ * The state of a running backtest, borrowed by a strategy for one call:
+ * read it and place orders with the wotan_finance_context_ functions
+ */
+typedef struct wotan_finance_strategy_context wotan_finance_strategy_context;
+
+/* A strategy, called once per bar with the backtest's context */
+typedef void (*wotan_finance_strategy_fn)(wotan_finance_strategy_context *ctx, void *user_data);
+
+/*
+ * A portfolio strategy, called on rebalancing bars: writes a target weight
+ * per symbol into out_weights (in the order of the run's symbols, n_symbols
+ * values, all 0 on entry); returns 0 to stop the backtest with
+ * WOTAN_STATUS_FAILED
+ */
+typedef int32_t (*wotan_finance_portfolio_strategy_fn)(
+    wotan_finance_strategy_context *ctx,
+    double *out_weights,
+    int64_t n_symbols,
+    void *user_data);
+
+/* The side of an order (finance.OrderSide) */
+typedef int32_t wotan_finance_order_side;
+enum {
+    WOTAN_FINANCE_ORDER_SIDE_BUY = 0,
+    WOTAN_FINANCE_ORDER_SIDE_SELL = 1,
+};
+
+/* The type of an order (finance.OrderType) */
+typedef int32_t wotan_finance_order_type;
+enum {
+    WOTAN_FINANCE_ORDER_TYPE_MARKET = 0,
+    WOTAN_FINANCE_ORDER_TYPE_LIMIT = 1,
+    WOTAN_FINANCE_ORDER_TYPE_STOP = 2,
+    WOTAN_FINANCE_ORDER_TYPE_STOPLIMIT = 3,
+};
+
+/* What happened to a submitted order (finance.OrderStatus) */
+typedef int32_t wotan_finance_order_status;
+enum {
+    WOTAN_FINANCE_ORDER_STATUS_FILLED = 0,
+    WOTAN_FINANCE_ORDER_STATUS_PENDING = 1,
+    WOTAN_FINANCE_ORDER_STATUS_REJECTED = 2,
+};
+
+/* The numbers of a backtest result */
+typedef struct wotan_finance_backtest_summary {
+    double total_return;
+    double annual_return; /* geometric, bars / 252 years */
+    double sharpe_ratio;
+    double max_drawdown; /* <= 0 */
+    double win_rate;
+    double profit_factor;
+    int64_t total_trades; /* fills */
+    int64_t round_trips; /* closed round trips */
+    int64_t open_orders; /* orders still resting at the end */
+} wotan_finance_backtest_summary;
+
+/*
+ * One fill of a backtest; its symbol comes from
+ * wotan_finance_backtest_result_get_fill_symbol
+ */
+typedef struct wotan_finance_backtest_fill {
+    int64_t order_id;
+    wotan_finance_order_side side;
+    wotan_finance_order_type order_type;
+    double quantity;
+    double limit_price;
+    double stop_price;
+    double fill_price;
+    int64_t fill_bar;
+    double commission;
+} wotan_finance_backtest_fill;
+
+/*
+ * The result of a backtest: its equity curve, summary and fills. Free it with
+ * wotan_finance_backtest_result_free.
+ */
+typedef struct wotan_finance_backtest_result wotan_finance_backtest_result;
+
+/*
+ * Runs strategy on every bar of df (rows in time order; each symbol a float
+ * column of prices, and for intrabar fills also <symbol>_Open, _High and _Low
+ * columns): pending orders are processed, the strategy is called with the
+ * context, and the portfolio is marked to the bar's prices. Commission and
+ * slippage are rates of the traded value; risk_free_rate enters the Sharpe
+ * ratio. The library's defaults: 100000, 0.001, 0.0005, 0.02, 0.
+ */
+WOTAN_API wotan_status wotan_finance_backtest_run(
+    wotan_core_dataframe *df,
+    const char * const *symbols,
+    int64_t symbols_len,
+    wotan_finance_strategy_fn strategy,
+    void *user_data,
+    double config_initial_capital,
+    double config_commission_rate,
+    double config_slippage_rate,
+    double config_risk_free_rate,
+    int32_t config_intrabar,
+    wotan_finance_backtest_result **out);
+
+/*
+ * Runs a portfolio strategy on df as wotan_finance_backtest_run: every
+ * rebalance_frequency bars (from bar 0) it gives target weights, and market
+ * orders move each position to its weight of the portfolio's value (sells
+ * first, trades under 1% of the value skipped). The library's default
+ * rebalance_frequency is 21.
+ */
+WOTAN_API wotan_status wotan_finance_backtest_portfolio_run(
+    wotan_core_dataframe *df,
+    const char * const *symbols,
+    int64_t symbols_len,
+    wotan_finance_portfolio_strategy_fn strategy,
+    void *user_data,
+    int64_t rebalance_frequency,
+    double config_initial_capital,
+    double config_commission_rate,
+    double config_slippage_rate,
+    double config_risk_free_rate,
+    int32_t config_intrabar,
+    wotan_finance_backtest_result **out);
+
+/* Frees a backtest result (NULL is ignored) */
+WOTAN_API void wotan_finance_backtest_result_free(wotan_finance_backtest_result *h);
+
+/* The portfolio's value after each bar (borrowed); out_len gets the bars */
+WOTAN_API const double *wotan_finance_backtest_result_get_equity_curve(wotan_finance_backtest_result *h, int64_t *out_len);
+
+/* The return, risk and trade numbers of a backtest */
+WOTAN_API wotan_status wotan_finance_backtest_result_get_summary(wotan_finance_backtest_result *h, wotan_finance_backtest_summary *out);
+
+/* The number of fills */
+WOTAN_API int64_t wotan_finance_backtest_result_count_fills(wotan_finance_backtest_result *h);
+
+/* Fill i */
+WOTAN_API wotan_status wotan_finance_backtest_result_get_fill(
+    wotan_finance_backtest_result *h,
+    int64_t i,
+    wotan_finance_backtest_fill *out);
+
+/*
+ * The symbol of fill i into out_buf (see the text conventions); -1 for an
+ * invalid handle or index
+ */
+WOTAN_API int64_t wotan_finance_backtest_result_get_fill_symbol(
+    wotan_finance_backtest_result *h,
+    int64_t i,
+    char *out_buf,
+    int64_t buf_len);
+
+/*
+ * Writes the equity curve as a PNG line chart to path; out_ok: whether it
+ * was written
+ */
+WOTAN_API wotan_status wotan_finance_plot_equity_curve(wotan_finance_backtest_result *h, const char *path, int32_t *out_ok);
+
+/* Writes the drawdown of the equity curve as a PNG chart to path */
+WOTAN_API wotan_status wotan_finance_plot_backtest_drawdown(wotan_finance_backtest_result *h, const char *path, int32_t *out_ok);
+
+/* The current bar (row of the frame); -1 for a ctx that is not running */
+WOTAN_API int64_t wotan_finance_context_current_bar(wotan_finance_strategy_context *c);
+
+/* The symbol's price at bar (0 ..= the current bar: no look-ahead) */
+WOTAN_API wotan_status wotan_finance_context_get_price_at(
+    wotan_finance_strategy_context *c,
+    const char *symbol,
+    int64_t bar,
+    double *out);
+
+/* The symbol's price at the current bar */
+WOTAN_API wotan_status wotan_finance_context_get_price(wotan_finance_strategy_context *c, const char *symbol, double *out);
+
+/* The portfolio's cash */
+WOTAN_API wotan_status wotan_finance_context_cash(wotan_finance_strategy_context *c, double *out);
+
+/*
+ * The position in symbol: its quantity (negative when short; 0 without one)
+ * and average price
+ */
+WOTAN_API wotan_status wotan_finance_context_position(
+    wotan_finance_strategy_context *c,
+    const char *symbol,
+    double *out_quantity,
+    double *out_avg_price);
+
+/*
+ * Submits an order: a market order fills at the current price (with
+ * slippage), others rest until their limit or stop price is reached.
+ * out_id gets its id (0 when rejected), out_status what happened.
+ */
+WOTAN_API wotan_status wotan_finance_context_submit_order(
+    wotan_finance_strategy_context *c,
+    const char *symbol,
+    wotan_finance_order_side side,
+    double quantity,
+    wotan_finance_order_type order_type,
+    double limit_price,
+    double stop_price,
+    int64_t *out_id,
+    wotan_finance_order_status *out_status);
+
+/* Cancels a resting order; out_ok: whether it was resting */
+WOTAN_API wotan_status wotan_finance_context_cancel_order(wotan_finance_strategy_context *c, int64_t id, int32_t *out_ok);
+
+/*
+ * Fills the resting orders the current bar reaches (the runner does this
+ * before calling the strategy)
+ */
+WOTAN_API wotan_status wotan_finance_context_process_pending_orders(wotan_finance_strategy_context *c);
+
+/*
+ * SMA crossover: buys position_size of the cash when the fast average crosses
+ * above the slow one, sells the position on the cross back (1 <= fast_period
+ * <= slow_period)
+ */
+WOTAN_API wotan_status wotan_finance_sma_crossover_strategy(
+    wotan_finance_strategy_context *c,
+    const char *symbol,
+    int64_t fast_period,
+    int64_t slow_period,
+    double position_size);
+
+/*
+ * Mean reversion: buys below the lookback mean minus num_std_dev standard
+ * deviations, sells above the mean plus them (lookback >= 2)
+ */
+WOTAN_API wotan_status wotan_finance_mean_reversion_strategy(
+    wotan_finance_strategy_context *c,
+    const char *symbol,
+    int64_t lookback,
+    double num_std_dev,
+    double position_size);
+
+/* Momentum: long while the return over lookback bars is positive */
+WOTAN_API wotan_status wotan_finance_momentum_strategy(
+    wotan_finance_strategy_context *c,
+    const char *symbol,
+    int64_t lookback,
+    double position_size);
+
+/*
+ * Pairs trading on the spread of symbol1 and symbol2 (z-score over lookback
+ * bars, entering beyond entry_z_score, leaving inside exit_z_score); trades
+ * symbol1 only
+ */
+WOTAN_API wotan_status wotan_finance_pairs_trading_strategy(
+    wotan_finance_strategy_context *c,
+    const char *symbol1,
+    const char *symbol2,
+    int64_t lookback,
+    double entry_z_score,
+    double exit_z_score,
+    double position_size);
+
+/*
+ * Pairs trading as wotan_finance_pairs_trading_strategy, trading both legs
+ * with a hedge ratio
+ */
+WOTAN_API wotan_status wotan_finance_pairs_trading_full(
+    wotan_finance_strategy_context *c,
+    const char *symbol1,
+    const char *symbol2,
+    int64_t lookback,
+    double entry_z_score,
+    double exit_z_score,
+    double position_size);
+
+/*
+ * Equal weights: 95% of the portfolio spread evenly over the run's symbols,
+ * into out_weights (in the run's symbol order, out_len = their number)
+ */
+WOTAN_API wotan_status wotan_finance_portfolio_equal_weight(
+    wotan_finance_strategy_context *c,
+    double *out_weights,
+    int64_t out_len);
+
+/*
+ * Inverse-volatility weights over the last lookback bars (the library's
+ * default 60)
+ */
+WOTAN_API wotan_status wotan_finance_portfolio_inverse_volatility(
+    wotan_finance_strategy_context *c,
+    int64_t lookback,
+    double *out_weights,
+    int64_t out_len);
+
+/*
+ * Minimum-variance weights over the last lookback bars (the library's
+ * default 120)
+ */
+WOTAN_API wotan_status wotan_finance_portfolio_min_variance(
+    wotan_finance_strategy_context *c,
+    int64_t lookback,
+    double *out_weights,
+    int64_t out_len);
 
 /* ---- importer ---- */
 

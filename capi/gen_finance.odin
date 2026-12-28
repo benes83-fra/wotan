@@ -30,6 +30,12 @@ Finance_CDSSide :: enum i32 {
 }
 #assert(len(Finance_CDSSide) == len(w_finance.CDSSide))
 
+Finance_CPIInterpolation :: enum i32 {
+	Flat,
+	Linear,
+}
+#assert(len(Finance_CPIInterpolation) == len(w_finance.CPIInterpolation))
+
 Finance_CalendarMarket :: enum i32 {
 	Weekends,
 	TARGET,
@@ -352,6 +358,58 @@ _finance_bond :: proc "contextless" (v: w_finance.Bond) -> (r: Finance_Bond) {
 	return
 }
 
+Finance_Period :: struct {
+	n: i64,
+	unit: Finance_TimeUnit,
+}
+
+@(private)
+_finance_period :: proc "contextless" (v: w_finance.Period) -> (r: Finance_Period) {
+	r.n = i64(v.n)
+	r.unit = Finance_TimeUnit(v.unit)
+	return
+}
+
+Finance_DatedBond :: struct {
+	face_value: f64,
+	coupon_rate: f64, // annual
+	schedule: ^Finance_Schedule, // accrual dates (not owned)
+	day_count: Finance_DayCountConvention,
+	payment_convention: Finance_BusinessDayConvention,
+	settlement_days: i64,
+}
+
+@(private)
+_finance_datedbond :: proc "contextless" (v: w_finance.DatedBond) -> (r: Finance_DatedBond) {
+	r.face_value = v.face_value
+	r.coupon_rate = v.coupon_rate
+	r.schedule = nil // a handle the struct does not own: not handed out
+	r.day_count = Finance_DayCountConvention(v.day_count)
+	r.payment_convention = Finance_BusinessDayConvention(v.payment_convention)
+	r.settlement_days = i64(v.settlement_days)
+	return
+}
+
+Finance_DatedCashFlow :: struct {
+	payment_date: Core_Date,
+	accrual_start: Core_Date, // zero for the redemption
+	accrual_end: Core_Date,
+	ref_start: Core_Date, // reference period for the day count
+	ref_end: Core_Date,
+	amount: f64,
+}
+
+@(private)
+_finance_datedcashflow :: proc "contextless" (v: w_finance.DatedCashFlow) -> (r: Finance_DatedCashFlow) {
+	r.payment_date = _date_out(v.payment_date)
+	r.accrual_start = _date_out(v.accrual_start)
+	r.accrual_end = _date_out(v.accrual_end)
+	r.ref_start = _date_out(v.ref_start)
+	r.ref_end = _date_out(v.ref_end)
+	r.amount = v.amount
+	return
+}
+
 Finance_CallDate :: struct {
 	time: f64, // Time from today (in years)
 	price: f64, // Call price (usually par or par + premium)
@@ -417,18 +475,6 @@ _finance_cds_price_result :: proc "contextless" (v: w_finance.CDS_Price_Result) 
 	r.rpv01 = v.rpv01
 	r.premium_leg_pv = v.premium_leg_pv
 	r.protection_pv = v.protection_pv
-	return
-}
-
-Finance_Period :: struct {
-	n: i64,
-	unit: Finance_TimeUnit,
-}
-
-@(private)
-_finance_period :: proc "contextless" (v: w_finance.Period) -> (r: Finance_Period) {
-	r.n = i64(v.n)
-	r.unit = Finance_TimeUnit(v.unit)
 	return
 }
 
@@ -593,6 +639,42 @@ _finance_vannavolgaresult :: proc "contextless" (v: w_finance.VannaVolgaResult) 
 	r.weight_25d_put = v.weight_25d_put
 	r.weight_atm = v.weight_atm
 	r.weight_25d_call = v.weight_25d_call
+	return
+}
+
+Finance_ZCISQuote :: struct {
+	tenor: Finance_Period,
+	rate: f64,
+}
+
+@(private)
+_finance_zcisquote :: proc "contextless" (v: w_finance.ZCISQuote) -> (r: Finance_ZCISQuote) {
+	r.tenor = _finance_period(v.tenor)
+	r.rate = v.rate
+	return
+}
+
+Finance_InflationLinkedBond :: struct {
+	face_value: f64,
+	real_coupon: f64,
+	base_cpi: f64,
+	schedule: ^Finance_Schedule, // accrual dates (not owned)
+	day_count: Finance_DayCountConvention,
+	payment_convention: Finance_BusinessDayConvention,
+	lag_months: i64,
+	interpolation: Finance_CPIInterpolation,
+}
+
+@(private)
+_finance_inflationlinkedbond :: proc "contextless" (v: w_finance.InflationLinkedBond) -> (r: Finance_InflationLinkedBond) {
+	r.face_value = v.face_value
+	r.real_coupon = v.real_coupon
+	r.base_cpi = v.base_cpi
+	r.schedule = nil // a handle the struct does not own: not handed out
+	r.day_count = Finance_DayCountConvention(v.day_count)
+	r.payment_convention = Finance_BusinessDayConvention(v.payment_convention)
+	r.lag_months = i64(v.lag_months)
+	r.interpolation = Finance_CPIInterpolation(v.interpolation)
 	return
 }
 
@@ -1399,6 +1481,74 @@ wotan_finance_yieldcurve_get_interpolation :: proc "c" (h: ^Finance_YieldCurve, 
 	return Finance_CurveInterpolation(h.value.interpolation)
 }
 
+// dates[0] = effective … dates[n] = termination, adjusted; is_regular[k] says
+// whether period k (dates[k] → dates[k+1]) is a whole tenor (false for stubs)
+// A handle: read it with the wotan_finance_schedule_get_... functions, free it with wotan_finance_schedule_free.
+Finance_Schedule :: struct {
+	value: w_finance.Schedule,
+}
+
+// Frees the handle (NULL is ignored).
+@(export, link_name = "wotan_finance_schedule_free")
+wotan_finance_schedule_free :: proc "c" (h: ^Finance_Schedule) {
+	if h == nil {return}
+	context = runtime.default_context()
+	w_finance.free_schedule(&h.value)
+	free(h)
+}
+
+@(export, link_name = "wotan_finance_schedule_get_dates")
+wotan_finance_schedule_get_dates :: proc "c" (h: ^Finance_Schedule, out_len: ^i64) -> [^]Core_Date {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.dates))}
+	return ([^]Core_Date)(raw_data(h.value.dates))
+}
+
+@(export, link_name = "wotan_finance_schedule_get_is_regular")
+wotan_finance_schedule_get_is_regular :: proc "c" (h: ^Finance_Schedule, out_len: ^i64) -> [^]u8 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.is_regular))}
+	return ([^]u8)(raw_data(h.value.is_regular))
+}
+
+@(export, link_name = "wotan_finance_schedule_get_tenor")
+wotan_finance_schedule_get_tenor :: proc "c" (h: ^Finance_Schedule, out: ^Finance_Period) -> Status {
+	context = runtime.default_context()
+	if h == nil || out == nil {return _fail(.Invalid_Argument, "wotan_finance_schedule_get_tenor: invalid handle, index or output")}
+	out^ = _finance_period(h.value.tenor)
+	return .Ok
+}
+
+@(export, link_name = "wotan_finance_schedule_get_calendar")
+wotan_finance_schedule_get_calendar :: proc "c" (h: ^Finance_Schedule, ) -> u32 {
+	if h == nil {return 0}
+	return _set_out(h.value.calendar)
+}
+
+@(export, link_name = "wotan_finance_schedule_get_convention")
+wotan_finance_schedule_get_convention :: proc "c" (h: ^Finance_Schedule, ) -> Finance_BusinessDayConvention {
+	if h == nil {return {}}
+	return Finance_BusinessDayConvention(h.value.convention)
+}
+
+@(export, link_name = "wotan_finance_schedule_get_termination_convention")
+wotan_finance_schedule_get_termination_convention :: proc "c" (h: ^Finance_Schedule, ) -> Finance_BusinessDayConvention {
+	if h == nil {return {}}
+	return Finance_BusinessDayConvention(h.value.termination_convention)
+}
+
+@(export, link_name = "wotan_finance_schedule_get_end_of_month")
+wotan_finance_schedule_get_end_of_month :: proc "c" (h: ^Finance_Schedule, ) -> i32 {
+	if h == nil {return 0}
+	return 1 if h.value.end_of_month else 0
+}
+
 // A handle: read it with the wotan_finance_localvolsurface_get_... functions, free it with wotan_finance_localvolsurface_free.
 Finance_LocalVolSurface :: struct {
 	value: w_finance.LocalVolSurface,
@@ -1636,74 +1786,6 @@ wotan_finance_datedcds_get_upfront_date :: proc "c" (h: ^Finance_DatedCDS, ) -> 
 wotan_finance_datedcds_get_schedule :: proc "c" (h: ^Finance_DatedCDS) -> ^Finance_Schedule {
 	if h == nil {return nil}
 	return (^Finance_Schedule)(&h.value.schedule)
-}
-
-// dates[0] = effective … dates[n] = termination, adjusted; is_regular[k] says
-// whether period k (dates[k] → dates[k+1]) is a whole tenor (false for stubs)
-// A handle: read it with the wotan_finance_schedule_get_... functions, free it with wotan_finance_schedule_free.
-Finance_Schedule :: struct {
-	value: w_finance.Schedule,
-}
-
-// Frees the handle (NULL is ignored).
-@(export, link_name = "wotan_finance_schedule_free")
-wotan_finance_schedule_free :: proc "c" (h: ^Finance_Schedule) {
-	if h == nil {return}
-	context = runtime.default_context()
-	w_finance.free_schedule(&h.value)
-	free(h)
-}
-
-@(export, link_name = "wotan_finance_schedule_get_dates")
-wotan_finance_schedule_get_dates :: proc "c" (h: ^Finance_Schedule, out_len: ^i64) -> [^]Core_Date {
-	if h == nil {
-		if out_len != nil {out_len^ = 0}
-		return nil
-	}
-	if out_len != nil {out_len^ = i64(len(h.value.dates))}
-	return ([^]Core_Date)(raw_data(h.value.dates))
-}
-
-@(export, link_name = "wotan_finance_schedule_get_is_regular")
-wotan_finance_schedule_get_is_regular :: proc "c" (h: ^Finance_Schedule, out_len: ^i64) -> [^]u8 {
-	if h == nil {
-		if out_len != nil {out_len^ = 0}
-		return nil
-	}
-	if out_len != nil {out_len^ = i64(len(h.value.is_regular))}
-	return ([^]u8)(raw_data(h.value.is_regular))
-}
-
-@(export, link_name = "wotan_finance_schedule_get_tenor")
-wotan_finance_schedule_get_tenor :: proc "c" (h: ^Finance_Schedule, out: ^Finance_Period) -> Status {
-	context = runtime.default_context()
-	if h == nil || out == nil {return _fail(.Invalid_Argument, "wotan_finance_schedule_get_tenor: invalid handle, index or output")}
-	out^ = _finance_period(h.value.tenor)
-	return .Ok
-}
-
-@(export, link_name = "wotan_finance_schedule_get_calendar")
-wotan_finance_schedule_get_calendar :: proc "c" (h: ^Finance_Schedule, ) -> u32 {
-	if h == nil {return 0}
-	return _set_out(h.value.calendar)
-}
-
-@(export, link_name = "wotan_finance_schedule_get_convention")
-wotan_finance_schedule_get_convention :: proc "c" (h: ^Finance_Schedule, ) -> Finance_BusinessDayConvention {
-	if h == nil {return {}}
-	return Finance_BusinessDayConvention(h.value.convention)
-}
-
-@(export, link_name = "wotan_finance_schedule_get_termination_convention")
-wotan_finance_schedule_get_termination_convention :: proc "c" (h: ^Finance_Schedule, ) -> Finance_BusinessDayConvention {
-	if h == nil {return {}}
-	return Finance_BusinessDayConvention(h.value.termination_convention)
-}
-
-@(export, link_name = "wotan_finance_schedule_get_end_of_month")
-wotan_finance_schedule_get_end_of_month :: proc "c" (h: ^Finance_Schedule, ) -> i32 {
-	if h == nil {return 0}
-	return 1 if h.value.end_of_month else 0
 }
 
 // ============================================================================
@@ -2682,6 +2764,36 @@ _Finance_OptionPriceFn_Ctx :: struct {
 _finance_optionpricefn_tramp :: proc(K: f64, opt: w_finance.OptionType, data: rawptr) -> f64 {
 	ctx := (^_Finance_OptionPriceFn_Ctx)(data)
 	return ctx.fn(K, Finance_OptionType(opt), ctx.user_data)
+}
+
+// An array of Finance_DatedCashFlow a function returned: read it with wotan_finance_datedcashflow_array_count and
+// wotan_finance_datedcashflow_array_get, free it with wotan_finance_datedcashflow_array_free.
+Finance_DatedCashFlow_Array :: struct {
+	data: []w_finance.DatedCashFlow,
+}
+
+// The number of elements (0 for NULL).
+@(export, link_name = "wotan_finance_datedcashflow_array_count")
+wotan_finance_datedcashflow_array_count :: proc "c" (h: ^Finance_DatedCashFlow_Array) -> i64 {
+	return 0 if h == nil else i64(len(h.data))
+}
+
+// Element i.
+@(export, link_name = "wotan_finance_datedcashflow_array_get")
+wotan_finance_datedcashflow_array_get :: proc "c" (h: ^Finance_DatedCashFlow_Array, i: i64, out: ^Finance_DatedCashFlow) -> Status {
+	context = runtime.default_context()
+	if h == nil || out == nil || i < 0 || i >= i64(len(h.data)) {return _fail(.Invalid_Argument, "wotan_finance_datedcashflow_array_get: invalid handle, index or output")}
+	out^ = _finance_datedcashflow(h.data[i])
+	return .Ok
+}
+
+// Frees the array (NULL is ignored).
+@(export, link_name = "wotan_finance_datedcashflow_array_free")
+wotan_finance_datedcashflow_array_free :: proc "c" (h: ^Finance_DatedCashFlow_Array) {
+	if h == nil {return}
+	context = runtime.default_context()
+	delete(h.data)
+	free(h)
 }
 
 // Wraps finance.calibrate_hull_white.
@@ -4210,6 +4322,254 @@ wotan_finance_create_zero_coupon_bond :: proc "c" (
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_create_zero_coupon_bond: out_result is NULL")}
 	res_result := w_finance.create_zero_coupon_bond(face_value = face_value, maturity = maturity)
 	out_result^ = _finance_bond(res_result)
+	return .Ok
+}
+
+// Coupons in schedule order, then the redemption
+//
+// Wraps finance.dated_bond_cashflows.
+@(export, link_name = "wotan_finance_dated_bond_cashflows")
+wotan_finance_dated_bond_cashflows :: proc "c" (
+	bond: ^Finance_DatedBond,
+	out_result: ^^Finance_DatedCashFlow_Array,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_dated_bond_cashflows: out_result is NULL")}
+	out_result^ = nil
+	if bond == nil {return _fail(.Invalid_Argument, "wotan_finance_dated_bond_cashflows: bond is NULL")}
+	a_bond: w_finance.DatedBond
+	a_bond.face_value = bond.face_value
+	a_bond.coupon_rate = bond.coupon_rate
+	if bond.schedule == nil {return _fail(.Invalid_Argument, "wotan_finance_dated_bond_cashflows: bond.schedule is NULL")}
+	a_bond.schedule = bond.schedule.value
+	if bond.day_count < min(Finance_DayCountConvention) || bond.day_count > max(Finance_DayCountConvention) {return _fail(.Invalid_Argument, "wotan_finance_dated_bond_cashflows: bond.day_count is out of range")}
+	a_bond.day_count = w_finance.DayCountConvention(bond.day_count)
+	if bond.payment_convention < min(Finance_BusinessDayConvention) || bond.payment_convention > max(Finance_BusinessDayConvention) {return _fail(.Invalid_Argument, "wotan_finance_dated_bond_cashflows: bond.payment_convention is out of range")}
+	a_bond.payment_convention = w_finance.BusinessDayConvention(bond.payment_convention)
+	a_bond.settlement_days = int(bond.settlement_days)
+	res_result := w_finance.dated_bond_cashflows(bond = a_bond)
+	out_result^ = new_clone(Finance_DatedCashFlow_Array{res_result})
+	return .Ok
+}
+
+// settlement_days business days after the trade date
+//
+// Wraps finance.dated_bond_settlement_date.
+@(export, link_name = "wotan_finance_dated_bond_settlement_date")
+wotan_finance_dated_bond_settlement_date :: proc "c" (
+	bond: ^Finance_DatedBond,
+	trade_date: Core_Date,
+	out_result: ^Core_Date,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_dated_bond_settlement_date: out_result is NULL")}
+	if bond == nil {return _fail(.Invalid_Argument, "wotan_finance_dated_bond_settlement_date: bond is NULL")}
+	a_bond: w_finance.DatedBond
+	a_bond.face_value = bond.face_value
+	a_bond.coupon_rate = bond.coupon_rate
+	if bond.schedule == nil {return _fail(.Invalid_Argument, "wotan_finance_dated_bond_settlement_date: bond.schedule is NULL")}
+	a_bond.schedule = bond.schedule.value
+	if bond.day_count < min(Finance_DayCountConvention) || bond.day_count > max(Finance_DayCountConvention) {return _fail(.Invalid_Argument, "wotan_finance_dated_bond_settlement_date: bond.day_count is out of range")}
+	a_bond.day_count = w_finance.DayCountConvention(bond.day_count)
+	if bond.payment_convention < min(Finance_BusinessDayConvention) || bond.payment_convention > max(Finance_BusinessDayConvention) {return _fail(.Invalid_Argument, "wotan_finance_dated_bond_settlement_date: bond.payment_convention is out of range")}
+	a_bond.payment_convention = w_finance.BusinessDayConvention(bond.payment_convention)
+	a_bond.settlement_days = int(bond.settlement_days)
+	if _date_bad(trade_date) || trade_date == {} {return _fail(.Invalid_Argument, "wotan_finance_dated_bond_settlement_date: trade_date is not a valid date")}
+	res_result := w_finance.dated_bond_settlement_date(bond = a_bond, trade_date = _date_in(trade_date))
+	out_result^ = _date_out(res_result)
+	return .Ok
+}
+
+// Coupon accrued from the start of the current period to settlement
+//
+// Wraps finance.dated_bond_accrued_interest.
+@(export, link_name = "wotan_finance_dated_bond_accrued_interest")
+wotan_finance_dated_bond_accrued_interest :: proc "c" (
+	bond: ^Finance_DatedBond,
+	settlement: Core_Date,
+	out_result: ^f64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_dated_bond_accrued_interest: out_result is NULL")}
+	if bond == nil {return _fail(.Invalid_Argument, "wotan_finance_dated_bond_accrued_interest: bond is NULL")}
+	a_bond: w_finance.DatedBond
+	a_bond.face_value = bond.face_value
+	a_bond.coupon_rate = bond.coupon_rate
+	if bond.schedule == nil {return _fail(.Invalid_Argument, "wotan_finance_dated_bond_accrued_interest: bond.schedule is NULL")}
+	a_bond.schedule = bond.schedule.value
+	if bond.day_count < min(Finance_DayCountConvention) || bond.day_count > max(Finance_DayCountConvention) {return _fail(.Invalid_Argument, "wotan_finance_dated_bond_accrued_interest: bond.day_count is out of range")}
+	a_bond.day_count = w_finance.DayCountConvention(bond.day_count)
+	if bond.payment_convention < min(Finance_BusinessDayConvention) || bond.payment_convention > max(Finance_BusinessDayConvention) {return _fail(.Invalid_Argument, "wotan_finance_dated_bond_accrued_interest: bond.payment_convention is out of range")}
+	a_bond.payment_convention = w_finance.BusinessDayConvention(bond.payment_convention)
+	a_bond.settlement_days = int(bond.settlement_days)
+	if _date_bad(settlement) || settlement == {} {return _fail(.Invalid_Argument, "wotan_finance_dated_bond_accrued_interest: settlement is not a valid date")}
+	res_result := w_finance.dated_bond_accrued_interest(bond = a_bond, settlement = _date_in(settlement))
+	out_result^ = res_result
+	return .Ok
+}
+
+// Dirty price at settlement from a yield compounded at the coupon frequency in
+// the bond's day count
+//
+// Wraps finance.dated_bond_dirty_price.
+@(export, link_name = "wotan_finance_dated_bond_dirty_price")
+wotan_finance_dated_bond_dirty_price :: proc "c" (
+	bond: ^Finance_DatedBond,
+	yield: f64,
+	settlement: Core_Date,
+	out_result: ^f64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_dated_bond_dirty_price: out_result is NULL")}
+	if bond == nil {return _fail(.Invalid_Argument, "wotan_finance_dated_bond_dirty_price: bond is NULL")}
+	a_bond: w_finance.DatedBond
+	a_bond.face_value = bond.face_value
+	a_bond.coupon_rate = bond.coupon_rate
+	if bond.schedule == nil {return _fail(.Invalid_Argument, "wotan_finance_dated_bond_dirty_price: bond.schedule is NULL")}
+	a_bond.schedule = bond.schedule.value
+	if bond.day_count < min(Finance_DayCountConvention) || bond.day_count > max(Finance_DayCountConvention) {return _fail(.Invalid_Argument, "wotan_finance_dated_bond_dirty_price: bond.day_count is out of range")}
+	a_bond.day_count = w_finance.DayCountConvention(bond.day_count)
+	if bond.payment_convention < min(Finance_BusinessDayConvention) || bond.payment_convention > max(Finance_BusinessDayConvention) {return _fail(.Invalid_Argument, "wotan_finance_dated_bond_dirty_price: bond.payment_convention is out of range")}
+	a_bond.payment_convention = w_finance.BusinessDayConvention(bond.payment_convention)
+	a_bond.settlement_days = int(bond.settlement_days)
+	if _date_bad(settlement) || settlement == {} {return _fail(.Invalid_Argument, "wotan_finance_dated_bond_dirty_price: settlement is not a valid date")}
+	res_result := w_finance.dated_bond_dirty_price(bond = a_bond, yield = yield, settlement = _date_in(settlement))
+	out_result^ = res_result
+	return .Ok
+}
+
+// Wraps finance.dated_bond_clean_price.
+@(export, link_name = "wotan_finance_dated_bond_clean_price")
+wotan_finance_dated_bond_clean_price :: proc "c" (
+	bond: ^Finance_DatedBond,
+	yield: f64,
+	settlement: Core_Date,
+	out_result: ^f64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_dated_bond_clean_price: out_result is NULL")}
+	if bond == nil {return _fail(.Invalid_Argument, "wotan_finance_dated_bond_clean_price: bond is NULL")}
+	a_bond: w_finance.DatedBond
+	a_bond.face_value = bond.face_value
+	a_bond.coupon_rate = bond.coupon_rate
+	if bond.schedule == nil {return _fail(.Invalid_Argument, "wotan_finance_dated_bond_clean_price: bond.schedule is NULL")}
+	a_bond.schedule = bond.schedule.value
+	if bond.day_count < min(Finance_DayCountConvention) || bond.day_count > max(Finance_DayCountConvention) {return _fail(.Invalid_Argument, "wotan_finance_dated_bond_clean_price: bond.day_count is out of range")}
+	a_bond.day_count = w_finance.DayCountConvention(bond.day_count)
+	if bond.payment_convention < min(Finance_BusinessDayConvention) || bond.payment_convention > max(Finance_BusinessDayConvention) {return _fail(.Invalid_Argument, "wotan_finance_dated_bond_clean_price: bond.payment_convention is out of range")}
+	a_bond.payment_convention = w_finance.BusinessDayConvention(bond.payment_convention)
+	a_bond.settlement_days = int(bond.settlement_days)
+	if _date_bad(settlement) || settlement == {} {return _fail(.Invalid_Argument, "wotan_finance_dated_bond_clean_price: settlement is not a valid date")}
+	res_result := w_finance.dated_bond_clean_price(bond = a_bond, yield = yield, settlement = _date_in(settlement))
+	out_result^ = res_result
+	return .Ok
+}
+
+// Yield (compounded at the coupon frequency) of a clean price at settlement
+//
+// Wraps finance.dated_bond_yield.
+@(export, link_name = "wotan_finance_dated_bond_yield")
+wotan_finance_dated_bond_yield :: proc "c" (
+	bond: ^Finance_DatedBond,
+	clean_price: f64,
+	settlement: Core_Date,
+	out_result: ^f64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_dated_bond_yield: out_result is NULL")}
+	if bond == nil {return _fail(.Invalid_Argument, "wotan_finance_dated_bond_yield: bond is NULL")}
+	a_bond: w_finance.DatedBond
+	a_bond.face_value = bond.face_value
+	a_bond.coupon_rate = bond.coupon_rate
+	if bond.schedule == nil {return _fail(.Invalid_Argument, "wotan_finance_dated_bond_yield: bond.schedule is NULL")}
+	a_bond.schedule = bond.schedule.value
+	if bond.day_count < min(Finance_DayCountConvention) || bond.day_count > max(Finance_DayCountConvention) {return _fail(.Invalid_Argument, "wotan_finance_dated_bond_yield: bond.day_count is out of range")}
+	a_bond.day_count = w_finance.DayCountConvention(bond.day_count)
+	if bond.payment_convention < min(Finance_BusinessDayConvention) || bond.payment_convention > max(Finance_BusinessDayConvention) {return _fail(.Invalid_Argument, "wotan_finance_dated_bond_yield: bond.payment_convention is out of range")}
+	a_bond.payment_convention = w_finance.BusinessDayConvention(bond.payment_convention)
+	a_bond.settlement_days = int(bond.settlement_days)
+	if _date_bad(settlement) || settlement == {} {return _fail(.Invalid_Argument, "wotan_finance_dated_bond_yield: settlement is not a valid date")}
+	res_result := w_finance.dated_bond_yield(bond = a_bond, clean_price = clean_price, settlement = _date_in(settlement))
+	out_result^ = res_result
+	return .Ok
+}
+
+// Modified duration −P'(y)/P and convexity P''(y)/P of the dirty price
+//
+// Wraps finance.dated_bond_duration_convexity.
+@(export, link_name = "wotan_finance_dated_bond_duration_convexity")
+wotan_finance_dated_bond_duration_convexity :: proc "c" (
+	bond: ^Finance_DatedBond,
+	yield: f64,
+	settlement: Core_Date,
+	out_modified_duration: ^f64,
+	out_convexity: ^f64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_modified_duration == nil {return _fail(.Invalid_Argument, "wotan_finance_dated_bond_duration_convexity: out_modified_duration is NULL")}
+	if out_convexity == nil {return _fail(.Invalid_Argument, "wotan_finance_dated_bond_duration_convexity: out_convexity is NULL")}
+	if bond == nil {return _fail(.Invalid_Argument, "wotan_finance_dated_bond_duration_convexity: bond is NULL")}
+	a_bond: w_finance.DatedBond
+	a_bond.face_value = bond.face_value
+	a_bond.coupon_rate = bond.coupon_rate
+	if bond.schedule == nil {return _fail(.Invalid_Argument, "wotan_finance_dated_bond_duration_convexity: bond.schedule is NULL")}
+	a_bond.schedule = bond.schedule.value
+	if bond.day_count < min(Finance_DayCountConvention) || bond.day_count > max(Finance_DayCountConvention) {return _fail(.Invalid_Argument, "wotan_finance_dated_bond_duration_convexity: bond.day_count is out of range")}
+	a_bond.day_count = w_finance.DayCountConvention(bond.day_count)
+	if bond.payment_convention < min(Finance_BusinessDayConvention) || bond.payment_convention > max(Finance_BusinessDayConvention) {return _fail(.Invalid_Argument, "wotan_finance_dated_bond_duration_convexity: bond.payment_convention is out of range")}
+	a_bond.payment_convention = w_finance.BusinessDayConvention(bond.payment_convention)
+	a_bond.settlement_days = int(bond.settlement_days)
+	if _date_bad(settlement) || settlement == {} {return _fail(.Invalid_Argument, "wotan_finance_dated_bond_duration_convexity: settlement is not a valid date")}
+	res_modified_duration, res_convexity := w_finance.dated_bond_duration_convexity(bond = a_bond, yield = yield, settlement = _date_in(settlement))
+	out_modified_duration^ = res_modified_duration
+	out_convexity^ = res_convexity
+	return .Ok
+}
+
+// Prices on a curve with a reference_date: dirty = Σ cf DF(pay) / DF(settlement)
+// over the flows after settlement, with the yield and risk measures implied
+//
+// Wraps finance.price_dated_bond.
+@(export, link_name = "wotan_finance_price_dated_bond")
+wotan_finance_price_dated_bond :: proc "c" (
+	bond: ^Finance_DatedBond,
+	curve: ^Finance_YieldCurve,
+	settlement: Core_Date,
+	out_result: ^Finance_BondPriceResult,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_price_dated_bond: out_result is NULL")}
+	if bond == nil {return _fail(.Invalid_Argument, "wotan_finance_price_dated_bond: bond is NULL")}
+	a_bond: w_finance.DatedBond
+	a_bond.face_value = bond.face_value
+	a_bond.coupon_rate = bond.coupon_rate
+	if bond.schedule == nil {return _fail(.Invalid_Argument, "wotan_finance_price_dated_bond: bond.schedule is NULL")}
+	a_bond.schedule = bond.schedule.value
+	if bond.day_count < min(Finance_DayCountConvention) || bond.day_count > max(Finance_DayCountConvention) {return _fail(.Invalid_Argument, "wotan_finance_price_dated_bond: bond.day_count is out of range")}
+	a_bond.day_count = w_finance.DayCountConvention(bond.day_count)
+	if bond.payment_convention < min(Finance_BusinessDayConvention) || bond.payment_convention > max(Finance_BusinessDayConvention) {return _fail(.Invalid_Argument, "wotan_finance_price_dated_bond: bond.payment_convention is out of range")}
+	a_bond.payment_convention = w_finance.BusinessDayConvention(bond.payment_convention)
+	a_bond.settlement_days = int(bond.settlement_days)
+	if curve == nil {return _fail(.Invalid_Argument, "wotan_finance_price_dated_bond: curve is NULL")}
+	if _date_bad(settlement) || settlement == {} {return _fail(.Invalid_Argument, "wotan_finance_price_dated_bond: settlement is not a valid date")}
+	res_result := w_finance.price_dated_bond(bond = a_bond, curve = &curve.value, settlement = _date_in(settlement))
+	out_result^ = _finance_bondpriceresult(res_result)
 	return .Ok
 }
 
@@ -7518,6 +7878,426 @@ wotan_finance_zero_inflation_rate :: proc "c" (
 	if c == nil {return _fail(.Invalid_Argument, "wotan_finance_zero_inflation_rate: c is NULL")}
 	if _date_bad(d) || d == {} {return _fail(.Invalid_Argument, "wotan_finance_zero_inflation_rate: d is not a valid date")}
 	res_result := w_finance.zero_inflation_rate(c = &c.value, d = _date_in(d))
+	out_result^ = res_result
+	return .Ok
+}
+
+// Index level of the month of d: the published fixing, else the forecast from
+// the curve after the last published month; NaN before the first one or
+// without a curve
+//
+// Wraps finance.cpi_fixing.
+@(export, link_name = "wotan_finance_cpi_fixing")
+wotan_finance_cpi_fixing :: proc "c" (
+	index: ^Finance_CPIIndex,
+	d: Core_Date,
+	out_result: ^f64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_cpi_fixing: out_result is NULL")}
+	if index == nil {return _fail(.Invalid_Argument, "wotan_finance_cpi_fixing: index is NULL")}
+	if _date_bad(d) || d == {} {return _fail(.Invalid_Argument, "wotan_finance_cpi_fixing: d is not a valid date")}
+	res_result := w_finance.cpi_fixing(index = &index.value, d = _date_in(d))
+	out_result^ = res_result
+	return .Ok
+}
+
+// Index observation for date d with a lag of `lag_months`
+//
+// Wraps finance.cpi_observation.
+@(export, link_name = "wotan_finance_cpi_observation")
+wotan_finance_cpi_observation :: proc "c" (
+	index: ^Finance_CPIIndex,
+	d: Core_Date,
+	lag_months: i64,
+	interp: Finance_CPIInterpolation,
+	out_result: ^f64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_cpi_observation: out_result is NULL")}
+	if index == nil {return _fail(.Invalid_Argument, "wotan_finance_cpi_observation: index is NULL")}
+	if _date_bad(d) || d == {} {return _fail(.Invalid_Argument, "wotan_finance_cpi_observation: d is not a valid date")}
+	if interp < min(Finance_CPIInterpolation) || interp > max(Finance_CPIInterpolation) {return _fail(.Invalid_Argument, "wotan_finance_cpi_observation: interp is not a valid finance_cpiinterpolation")}
+	res_result := w_finance.cpi_observation(index = &index.value, d = _date_in(d), lag_months = int(lag_months), interp = w_finance.CPIInterpolation(interp))
+	out_result^ = res_result
+	return .Ok
+}
+
+// Inflation and fixed amounts and their payment date
+//
+// Wraps finance.zcis_cashflows. s_calendar: bits 1 << wotan_finance_calendarmarket.
+@(export, link_name = "wotan_finance_zcis_cashflows")
+wotan_finance_zcis_cashflows :: proc "c" (
+	s_notional: f64,
+	s_fixed_rate: f64,
+	s_start: Core_Date,
+	s_maturity: Core_Date,
+	s_lag_months: i64,
+	s_interpolation: Finance_CPIInterpolation,
+	s_calendar: u32,
+	s_convention: Finance_BusinessDayConvention,
+	s_day_count: Finance_DayCountConvention,
+	index: ^Finance_CPIIndex,
+	out_inflation_amount: ^f64,
+	out_fixed_amount: ^f64,
+	out_pay: ^Core_Date,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_inflation_amount == nil {return _fail(.Invalid_Argument, "wotan_finance_zcis_cashflows: out_inflation_amount is NULL")}
+	if out_fixed_amount == nil {return _fail(.Invalid_Argument, "wotan_finance_zcis_cashflows: out_fixed_amount is NULL")}
+	if out_pay == nil {return _fail(.Invalid_Argument, "wotan_finance_zcis_cashflows: out_pay is NULL")}
+	if _date_bad(s_start) {return _fail(.Invalid_Argument, "wotan_finance_zcis_cashflows: s_start is not a valid date")}
+	if _date_bad(s_maturity) {return _fail(.Invalid_Argument, "wotan_finance_zcis_cashflows: s_maturity is not a valid date")}
+	if s_interpolation < min(Finance_CPIInterpolation) || s_interpolation > max(Finance_CPIInterpolation) {return _fail(.Invalid_Argument, "wotan_finance_zcis_cashflows: s_interpolation is not a valid finance_cpiinterpolation")}
+	if _set_bad(s_calendar, w_finance.Calendar) {return _fail(.Invalid_Argument, "wotan_finance_zcis_cashflows: s_calendar has bits of no wotan_finance_calendarmarket")}
+	if s_convention < min(Finance_BusinessDayConvention) || s_convention > max(Finance_BusinessDayConvention) {return _fail(.Invalid_Argument, "wotan_finance_zcis_cashflows: s_convention is not a valid finance_businessdayconvention")}
+	if s_day_count < min(Finance_DayCountConvention) || s_day_count > max(Finance_DayCountConvention) {return _fail(.Invalid_Argument, "wotan_finance_zcis_cashflows: s_day_count is not a valid finance_daycountconvention")}
+	if index == nil {return _fail(.Invalid_Argument, "wotan_finance_zcis_cashflows: index is NULL")}
+	res_inflation_amount, res_fixed_amount, res_pay := w_finance.zcis_cashflows(s = w_finance.ZeroCouponInflationSwap{notional = s_notional, fixed_rate = s_fixed_rate, start = _date_in(s_start), maturity = _date_in(s_maturity), lag_months = int(s_lag_months), interpolation = w_finance.CPIInterpolation(s_interpolation), calendar = _set_of(s_calendar, w_finance.Calendar), convention = w_finance.BusinessDayConvention(s_convention), day_count = w_finance.DayCountConvention(s_day_count)}, index = &index.value)
+	out_inflation_amount^ = res_inflation_amount
+	out_fixed_amount^ = res_fixed_amount
+	out_pay^ = _date_out(res_pay)
+	return .Ok
+}
+
+// Fixed rate with zero value: (I(T − L)/I(S − L))^{1/τ} − 1 (no discounting needed)
+//
+// Wraps finance.zcis_fair_rate. s_calendar: bits 1 << wotan_finance_calendarmarket.
+@(export, link_name = "wotan_finance_zcis_fair_rate")
+wotan_finance_zcis_fair_rate :: proc "c" (
+	s_notional: f64,
+	s_fixed_rate: f64,
+	s_start: Core_Date,
+	s_maturity: Core_Date,
+	s_lag_months: i64,
+	s_interpolation: Finance_CPIInterpolation,
+	s_calendar: u32,
+	s_convention: Finance_BusinessDayConvention,
+	s_day_count: Finance_DayCountConvention,
+	index: ^Finance_CPIIndex,
+	out_result: ^f64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_zcis_fair_rate: out_result is NULL")}
+	if _date_bad(s_start) {return _fail(.Invalid_Argument, "wotan_finance_zcis_fair_rate: s_start is not a valid date")}
+	if _date_bad(s_maturity) {return _fail(.Invalid_Argument, "wotan_finance_zcis_fair_rate: s_maturity is not a valid date")}
+	if s_interpolation < min(Finance_CPIInterpolation) || s_interpolation > max(Finance_CPIInterpolation) {return _fail(.Invalid_Argument, "wotan_finance_zcis_fair_rate: s_interpolation is not a valid finance_cpiinterpolation")}
+	if _set_bad(s_calendar, w_finance.Calendar) {return _fail(.Invalid_Argument, "wotan_finance_zcis_fair_rate: s_calendar has bits of no wotan_finance_calendarmarket")}
+	if s_convention < min(Finance_BusinessDayConvention) || s_convention > max(Finance_BusinessDayConvention) {return _fail(.Invalid_Argument, "wotan_finance_zcis_fair_rate: s_convention is not a valid finance_businessdayconvention")}
+	if s_day_count < min(Finance_DayCountConvention) || s_day_count > max(Finance_DayCountConvention) {return _fail(.Invalid_Argument, "wotan_finance_zcis_fair_rate: s_day_count is not a valid finance_daycountconvention")}
+	if index == nil {return _fail(.Invalid_Argument, "wotan_finance_zcis_fair_rate: index is NULL")}
+	res_result := w_finance.zcis_fair_rate(s = w_finance.ZeroCouponInflationSwap{notional = s_notional, fixed_rate = s_fixed_rate, start = _date_in(s_start), maturity = _date_in(s_maturity), lag_months = int(s_lag_months), interpolation = w_finance.CPIInterpolation(s_interpolation), calendar = _set_of(s_calendar, w_finance.Calendar), convention = w_finance.BusinessDayConvention(s_convention), day_count = w_finance.DayCountConvention(s_day_count)}, index = &index.value)
+	out_result^ = res_result
+	return .Ok
+}
+
+// Value to the inflation receiver (fixed payer) on a nominal curve
+//
+// Wraps finance.zcis_npv. s_calendar: bits 1 << wotan_finance_calendarmarket.
+@(export, link_name = "wotan_finance_zcis_npv")
+wotan_finance_zcis_npv :: proc "c" (
+	s_notional: f64,
+	s_fixed_rate: f64,
+	s_start: Core_Date,
+	s_maturity: Core_Date,
+	s_lag_months: i64,
+	s_interpolation: Finance_CPIInterpolation,
+	s_calendar: u32,
+	s_convention: Finance_BusinessDayConvention,
+	s_day_count: Finance_DayCountConvention,
+	index: ^Finance_CPIIndex,
+	nominal: ^Finance_YieldCurve,
+	out_result: ^f64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_zcis_npv: out_result is NULL")}
+	if _date_bad(s_start) {return _fail(.Invalid_Argument, "wotan_finance_zcis_npv: s_start is not a valid date")}
+	if _date_bad(s_maturity) {return _fail(.Invalid_Argument, "wotan_finance_zcis_npv: s_maturity is not a valid date")}
+	if s_interpolation < min(Finance_CPIInterpolation) || s_interpolation > max(Finance_CPIInterpolation) {return _fail(.Invalid_Argument, "wotan_finance_zcis_npv: s_interpolation is not a valid finance_cpiinterpolation")}
+	if _set_bad(s_calendar, w_finance.Calendar) {return _fail(.Invalid_Argument, "wotan_finance_zcis_npv: s_calendar has bits of no wotan_finance_calendarmarket")}
+	if s_convention < min(Finance_BusinessDayConvention) || s_convention > max(Finance_BusinessDayConvention) {return _fail(.Invalid_Argument, "wotan_finance_zcis_npv: s_convention is not a valid finance_businessdayconvention")}
+	if s_day_count < min(Finance_DayCountConvention) || s_day_count > max(Finance_DayCountConvention) {return _fail(.Invalid_Argument, "wotan_finance_zcis_npv: s_day_count is not a valid finance_daycountconvention")}
+	if index == nil {return _fail(.Invalid_Argument, "wotan_finance_zcis_npv: index is NULL")}
+	if nominal == nil {return _fail(.Invalid_Argument, "wotan_finance_zcis_npv: nominal is NULL")}
+	res_result := w_finance.zcis_npv(s = w_finance.ZeroCouponInflationSwap{notional = s_notional, fixed_rate = s_fixed_rate, start = _date_in(s_start), maturity = _date_in(s_maturity), lag_months = int(s_lag_months), interpolation = w_finance.CPIInterpolation(s_interpolation), calendar = _set_of(s_calendar, w_finance.Calendar), convention = w_finance.BusinessDayConvention(s_convention), day_count = w_finance.DayCountConvention(s_day_count)}, index = &index.value, nominal = &nominal.value)
+	out_result^ = res_result
+	return .Ok
+}
+
+// Bootstraps the zero-inflation curve from zero-coupon swap quotes starting on
+// `start` (QuantLib ZeroCouponInflationSwapHelper / PiecewiseZeroInflation):
+// the pillar of each quote is the month of its lagged maturity, and its rate
+// is solved so that the swap's fair rate is the quote. Under Linear
+// observation a quote also reads the month after its pillar, which the next
+// pillar moves, so the pillars are re-solved on the full curve until they no
+// longer change (QuantLib's iterative bootstrap). `index` holds the published
+// fixings up to base_date; its curve is restored on return.
+//
+// Wraps finance.bootstrap_zero_inflation_curve. Defaults in Odin: convention = WOTAN_FINANCE_BUSINESSDAYCONVENTION_MODIFIEDFOLLOWING, day_count = WOTAN_FINANCE_DAYCOUNTCONVENTION_ACT_365. calendar: bits 1 << wotan_finance_calendarmarket.
+@(export, link_name = "wotan_finance_bootstrap_zero_inflation_curve")
+wotan_finance_bootstrap_zero_inflation_curve :: proc "c" (
+	index: ^Finance_CPIIndex,
+	start: Core_Date,
+	base_date: Core_Date,
+	quotes: [^]Finance_ZCISQuote,
+	quotes_len: i64,
+	lag_months: i64,
+	interpolation: Finance_CPIInterpolation,
+	calendar: u32,
+	convention: Finance_BusinessDayConvention,
+	day_count: Finance_DayCountConvention,
+	out_result: ^^Finance_ZeroInflationCurve,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_bootstrap_zero_inflation_curve: out_result is NULL")}
+	out_result^ = nil
+	if index == nil {return _fail(.Invalid_Argument, "wotan_finance_bootstrap_zero_inflation_curve: index is NULL")}
+	if _date_bad(start) || start == {} {return _fail(.Invalid_Argument, "wotan_finance_bootstrap_zero_inflation_curve: start is not a valid date")}
+	if _date_bad(base_date) || base_date == {} {return _fail(.Invalid_Argument, "wotan_finance_bootstrap_zero_inflation_curve: base_date is not a valid date")}
+	a_quotes_c, a_quotes_ok := _slice(quotes, quotes_len)
+	if !a_quotes_ok {return _fail(.Invalid_Argument, "wotan_finance_bootstrap_zero_inflation_curve: quotes is NULL or its length is negative")}
+	a_quotes := make([]w_finance.ZCISQuote, len(a_quotes_c), context.temp_allocator)
+	for &e, i in a_quotes_c {
+		a_quotes[i].tenor.n = int(e.tenor.n)
+		if e.tenor.unit < min(Finance_TimeUnit) || e.tenor.unit > max(Finance_TimeUnit) {return _fail(.Invalid_Argument, "wotan_finance_bootstrap_zero_inflation_curve: quotes[i].tenor.unit is out of range")}
+		a_quotes[i].tenor.unit = w_finance.TimeUnit(e.tenor.unit)
+		a_quotes[i].rate = e.rate
+	}
+	if interpolation < min(Finance_CPIInterpolation) || interpolation > max(Finance_CPIInterpolation) {return _fail(.Invalid_Argument, "wotan_finance_bootstrap_zero_inflation_curve: interpolation is not a valid finance_cpiinterpolation")}
+	if _set_bad(calendar, w_finance.Calendar) {return _fail(.Invalid_Argument, "wotan_finance_bootstrap_zero_inflation_curve: calendar has bits of no wotan_finance_calendarmarket")}
+	if convention < min(Finance_BusinessDayConvention) || convention > max(Finance_BusinessDayConvention) {return _fail(.Invalid_Argument, "wotan_finance_bootstrap_zero_inflation_curve: convention is not a valid finance_businessdayconvention")}
+	if day_count < min(Finance_DayCountConvention) || day_count > max(Finance_DayCountConvention) {return _fail(.Invalid_Argument, "wotan_finance_bootstrap_zero_inflation_curve: day_count is not a valid finance_daycountconvention")}
+	res_result := w_finance.bootstrap_zero_inflation_curve(index = &index.value, start = _date_in(start), base_date = _date_in(base_date), quotes = a_quotes, lag_months = int(lag_months), interpolation = w_finance.CPIInterpolation(interpolation), calendar = _set_of(calendar, w_finance.Calendar), convention = w_finance.BusinessDayConvention(convention), day_count = w_finance.DayCountConvention(day_count))
+	out_result^ = new_clone(Finance_ZeroInflationCurve{res_result})
+	return .Ok
+}
+
+// Cash flows in schedule order, then the indexed redemption
+//
+// Wraps finance.inflation_linked_bond_cashflows.
+@(export, link_name = "wotan_finance_inflation_linked_bond_cashflows")
+wotan_finance_inflation_linked_bond_cashflows :: proc "c" (
+	b: ^Finance_InflationLinkedBond,
+	index: ^Finance_CPIIndex,
+	out_result: ^^Finance_DatedCashFlow_Array,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_inflation_linked_bond_cashflows: out_result is NULL")}
+	out_result^ = nil
+	if b == nil {return _fail(.Invalid_Argument, "wotan_finance_inflation_linked_bond_cashflows: b is NULL")}
+	a_b: w_finance.InflationLinkedBond
+	a_b.face_value = b.face_value
+	a_b.real_coupon = b.real_coupon
+	a_b.base_cpi = b.base_cpi
+	if b.schedule == nil {return _fail(.Invalid_Argument, "wotan_finance_inflation_linked_bond_cashflows: b.schedule is NULL")}
+	a_b.schedule = b.schedule.value
+	if b.day_count < min(Finance_DayCountConvention) || b.day_count > max(Finance_DayCountConvention) {return _fail(.Invalid_Argument, "wotan_finance_inflation_linked_bond_cashflows: b.day_count is out of range")}
+	a_b.day_count = w_finance.DayCountConvention(b.day_count)
+	if b.payment_convention < min(Finance_BusinessDayConvention) || b.payment_convention > max(Finance_BusinessDayConvention) {return _fail(.Invalid_Argument, "wotan_finance_inflation_linked_bond_cashflows: b.payment_convention is out of range")}
+	a_b.payment_convention = w_finance.BusinessDayConvention(b.payment_convention)
+	a_b.lag_months = int(b.lag_months)
+	if b.interpolation < min(Finance_CPIInterpolation) || b.interpolation > max(Finance_CPIInterpolation) {return _fail(.Invalid_Argument, "wotan_finance_inflation_linked_bond_cashflows: b.interpolation is out of range")}
+	a_b.interpolation = w_finance.CPIInterpolation(b.interpolation)
+	if index == nil {return _fail(.Invalid_Argument, "wotan_finance_inflation_linked_bond_cashflows: index is NULL")}
+	res_result := w_finance.inflation_linked_bond_cashflows(b = a_b, index = &index.value)
+	out_result^ = new_clone(Finance_DatedCashFlow_Array{res_result})
+	return .Ok
+}
+
+// Dirty value at settlement on a nominal curve: Σ cf DF(pay) / DF(settlement)
+// over the flows after settlement
+//
+// Wraps finance.inflation_linked_bond_dirty_price.
+@(export, link_name = "wotan_finance_inflation_linked_bond_dirty_price")
+wotan_finance_inflation_linked_bond_dirty_price :: proc "c" (
+	b: ^Finance_InflationLinkedBond,
+	index: ^Finance_CPIIndex,
+	nominal: ^Finance_YieldCurve,
+	settlement: Core_Date,
+	out_result: ^f64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_inflation_linked_bond_dirty_price: out_result is NULL")}
+	if b == nil {return _fail(.Invalid_Argument, "wotan_finance_inflation_linked_bond_dirty_price: b is NULL")}
+	a_b: w_finance.InflationLinkedBond
+	a_b.face_value = b.face_value
+	a_b.real_coupon = b.real_coupon
+	a_b.base_cpi = b.base_cpi
+	if b.schedule == nil {return _fail(.Invalid_Argument, "wotan_finance_inflation_linked_bond_dirty_price: b.schedule is NULL")}
+	a_b.schedule = b.schedule.value
+	if b.day_count < min(Finance_DayCountConvention) || b.day_count > max(Finance_DayCountConvention) {return _fail(.Invalid_Argument, "wotan_finance_inflation_linked_bond_dirty_price: b.day_count is out of range")}
+	a_b.day_count = w_finance.DayCountConvention(b.day_count)
+	if b.payment_convention < min(Finance_BusinessDayConvention) || b.payment_convention > max(Finance_BusinessDayConvention) {return _fail(.Invalid_Argument, "wotan_finance_inflation_linked_bond_dirty_price: b.payment_convention is out of range")}
+	a_b.payment_convention = w_finance.BusinessDayConvention(b.payment_convention)
+	a_b.lag_months = int(b.lag_months)
+	if b.interpolation < min(Finance_CPIInterpolation) || b.interpolation > max(Finance_CPIInterpolation) {return _fail(.Invalid_Argument, "wotan_finance_inflation_linked_bond_dirty_price: b.interpolation is out of range")}
+	a_b.interpolation = w_finance.CPIInterpolation(b.interpolation)
+	if index == nil {return _fail(.Invalid_Argument, "wotan_finance_inflation_linked_bond_dirty_price: index is NULL")}
+	if nominal == nil {return _fail(.Invalid_Argument, "wotan_finance_inflation_linked_bond_dirty_price: nominal is NULL")}
+	if _date_bad(settlement) || settlement == {} {return _fail(.Invalid_Argument, "wotan_finance_inflation_linked_bond_dirty_price: settlement is not a valid date")}
+	res_result := w_finance.inflation_linked_bond_dirty_price(b = a_b, index = &index.value, nominal = &nominal.value, settlement = _date_in(settlement))
+	out_result^ = res_result
+	return .Ok
+}
+
+// Index ratio I(date, lagged)/base_cpi of the bond
+//
+// Wraps finance.inflation_linked_bond_index_ratio.
+@(export, link_name = "wotan_finance_inflation_linked_bond_index_ratio")
+wotan_finance_inflation_linked_bond_index_ratio :: proc "c" (
+	b: ^Finance_InflationLinkedBond,
+	index: ^Finance_CPIIndex,
+	date: Core_Date,
+	out_result: ^f64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_inflation_linked_bond_index_ratio: out_result is NULL")}
+	if b == nil {return _fail(.Invalid_Argument, "wotan_finance_inflation_linked_bond_index_ratio: b is NULL")}
+	a_b: w_finance.InflationLinkedBond
+	a_b.face_value = b.face_value
+	a_b.real_coupon = b.real_coupon
+	a_b.base_cpi = b.base_cpi
+	if b.schedule == nil {return _fail(.Invalid_Argument, "wotan_finance_inflation_linked_bond_index_ratio: b.schedule is NULL")}
+	a_b.schedule = b.schedule.value
+	if b.day_count < min(Finance_DayCountConvention) || b.day_count > max(Finance_DayCountConvention) {return _fail(.Invalid_Argument, "wotan_finance_inflation_linked_bond_index_ratio: b.day_count is out of range")}
+	a_b.day_count = w_finance.DayCountConvention(b.day_count)
+	if b.payment_convention < min(Finance_BusinessDayConvention) || b.payment_convention > max(Finance_BusinessDayConvention) {return _fail(.Invalid_Argument, "wotan_finance_inflation_linked_bond_index_ratio: b.payment_convention is out of range")}
+	a_b.payment_convention = w_finance.BusinessDayConvention(b.payment_convention)
+	a_b.lag_months = int(b.lag_months)
+	if b.interpolation < min(Finance_CPIInterpolation) || b.interpolation > max(Finance_CPIInterpolation) {return _fail(.Invalid_Argument, "wotan_finance_inflation_linked_bond_index_ratio: b.interpolation is out of range")}
+	a_b.interpolation = w_finance.CPIInterpolation(b.interpolation)
+	if index == nil {return _fail(.Invalid_Argument, "wotan_finance_inflation_linked_bond_index_ratio: index is NULL")}
+	if _date_bad(date) || date == {} {return _fail(.Invalid_Argument, "wotan_finance_inflation_linked_bond_index_ratio: date is not a valid date")}
+	res_result := w_finance.inflation_linked_bond_index_ratio(b = a_b, index = &index.value, date = _date_in(date))
+	out_result^ = res_result
+	return .Ok
+}
+
+// Accrued interest at settlement: the real coupon accrued over the period in
+// progress, times the index ratio at settlement (QuantLib's CPICoupon)
+//
+// Wraps finance.inflation_linked_bond_accrued_interest.
+@(export, link_name = "wotan_finance_inflation_linked_bond_accrued_interest")
+wotan_finance_inflation_linked_bond_accrued_interest :: proc "c" (
+	b: ^Finance_InflationLinkedBond,
+	index: ^Finance_CPIIndex,
+	settlement: Core_Date,
+	out_result: ^f64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_inflation_linked_bond_accrued_interest: out_result is NULL")}
+	if b == nil {return _fail(.Invalid_Argument, "wotan_finance_inflation_linked_bond_accrued_interest: b is NULL")}
+	a_b: w_finance.InflationLinkedBond
+	a_b.face_value = b.face_value
+	a_b.real_coupon = b.real_coupon
+	a_b.base_cpi = b.base_cpi
+	if b.schedule == nil {return _fail(.Invalid_Argument, "wotan_finance_inflation_linked_bond_accrued_interest: b.schedule is NULL")}
+	a_b.schedule = b.schedule.value
+	if b.day_count < min(Finance_DayCountConvention) || b.day_count > max(Finance_DayCountConvention) {return _fail(.Invalid_Argument, "wotan_finance_inflation_linked_bond_accrued_interest: b.day_count is out of range")}
+	a_b.day_count = w_finance.DayCountConvention(b.day_count)
+	if b.payment_convention < min(Finance_BusinessDayConvention) || b.payment_convention > max(Finance_BusinessDayConvention) {return _fail(.Invalid_Argument, "wotan_finance_inflation_linked_bond_accrued_interest: b.payment_convention is out of range")}
+	a_b.payment_convention = w_finance.BusinessDayConvention(b.payment_convention)
+	a_b.lag_months = int(b.lag_months)
+	if b.interpolation < min(Finance_CPIInterpolation) || b.interpolation > max(Finance_CPIInterpolation) {return _fail(.Invalid_Argument, "wotan_finance_inflation_linked_bond_accrued_interest: b.interpolation is out of range")}
+	a_b.interpolation = w_finance.CPIInterpolation(b.interpolation)
+	if index == nil {return _fail(.Invalid_Argument, "wotan_finance_inflation_linked_bond_accrued_interest: index is NULL")}
+	if _date_bad(settlement) || settlement == {} {return _fail(.Invalid_Argument, "wotan_finance_inflation_linked_bond_accrued_interest: settlement is not a valid date")}
+	res_result := w_finance.inflation_linked_bond_accrued_interest(b = a_b, index = &index.value, settlement = _date_in(settlement))
+	out_result^ = res_result
+	return .Ok
+}
+
+// Clean value at settlement: the dirty price less the accrued interest
+//
+// Wraps finance.inflation_linked_bond_clean_price.
+@(export, link_name = "wotan_finance_inflation_linked_bond_clean_price")
+wotan_finance_inflation_linked_bond_clean_price :: proc "c" (
+	b: ^Finance_InflationLinkedBond,
+	index: ^Finance_CPIIndex,
+	nominal: ^Finance_YieldCurve,
+	settlement: Core_Date,
+	out_result: ^f64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_inflation_linked_bond_clean_price: out_result is NULL")}
+	if b == nil {return _fail(.Invalid_Argument, "wotan_finance_inflation_linked_bond_clean_price: b is NULL")}
+	a_b: w_finance.InflationLinkedBond
+	a_b.face_value = b.face_value
+	a_b.real_coupon = b.real_coupon
+	a_b.base_cpi = b.base_cpi
+	if b.schedule == nil {return _fail(.Invalid_Argument, "wotan_finance_inflation_linked_bond_clean_price: b.schedule is NULL")}
+	a_b.schedule = b.schedule.value
+	if b.day_count < min(Finance_DayCountConvention) || b.day_count > max(Finance_DayCountConvention) {return _fail(.Invalid_Argument, "wotan_finance_inflation_linked_bond_clean_price: b.day_count is out of range")}
+	a_b.day_count = w_finance.DayCountConvention(b.day_count)
+	if b.payment_convention < min(Finance_BusinessDayConvention) || b.payment_convention > max(Finance_BusinessDayConvention) {return _fail(.Invalid_Argument, "wotan_finance_inflation_linked_bond_clean_price: b.payment_convention is out of range")}
+	a_b.payment_convention = w_finance.BusinessDayConvention(b.payment_convention)
+	a_b.lag_months = int(b.lag_months)
+	if b.interpolation < min(Finance_CPIInterpolation) || b.interpolation > max(Finance_CPIInterpolation) {return _fail(.Invalid_Argument, "wotan_finance_inflation_linked_bond_clean_price: b.interpolation is out of range")}
+	a_b.interpolation = w_finance.CPIInterpolation(b.interpolation)
+	if index == nil {return _fail(.Invalid_Argument, "wotan_finance_inflation_linked_bond_clean_price: index is NULL")}
+	if nominal == nil {return _fail(.Invalid_Argument, "wotan_finance_inflation_linked_bond_clean_price: nominal is NULL")}
+	if _date_bad(settlement) || settlement == {} {return _fail(.Invalid_Argument, "wotan_finance_inflation_linked_bond_clean_price: settlement is not a valid date")}
+	res_result := w_finance.inflation_linked_bond_clean_price(b = a_b, index = &index.value, nominal = &nominal.value, settlement = _date_in(settlement))
+	out_result^ = res_result
+	return .Ok
+}
+
+// Real yield of a clean price: the yield of the real bond (see _real_bond) at
+// the real clean price clean_price / index ratio at settlement, compounded at
+// the coupon frequency in the bond's day count (as dated_bond_yield)
+//
+// Wraps finance.inflation_linked_bond_real_yield.
+@(export, link_name = "wotan_finance_inflation_linked_bond_real_yield")
+wotan_finance_inflation_linked_bond_real_yield :: proc "c" (
+	b: ^Finance_InflationLinkedBond,
+	index: ^Finance_CPIIndex,
+	clean_price: f64,
+	settlement: Core_Date,
+	out_result: ^f64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_inflation_linked_bond_real_yield: out_result is NULL")}
+	if b == nil {return _fail(.Invalid_Argument, "wotan_finance_inflation_linked_bond_real_yield: b is NULL")}
+	a_b: w_finance.InflationLinkedBond
+	a_b.face_value = b.face_value
+	a_b.real_coupon = b.real_coupon
+	a_b.base_cpi = b.base_cpi
+	if b.schedule == nil {return _fail(.Invalid_Argument, "wotan_finance_inflation_linked_bond_real_yield: b.schedule is NULL")}
+	a_b.schedule = b.schedule.value
+	if b.day_count < min(Finance_DayCountConvention) || b.day_count > max(Finance_DayCountConvention) {return _fail(.Invalid_Argument, "wotan_finance_inflation_linked_bond_real_yield: b.day_count is out of range")}
+	a_b.day_count = w_finance.DayCountConvention(b.day_count)
+	if b.payment_convention < min(Finance_BusinessDayConvention) || b.payment_convention > max(Finance_BusinessDayConvention) {return _fail(.Invalid_Argument, "wotan_finance_inflation_linked_bond_real_yield: b.payment_convention is out of range")}
+	a_b.payment_convention = w_finance.BusinessDayConvention(b.payment_convention)
+	a_b.lag_months = int(b.lag_months)
+	if b.interpolation < min(Finance_CPIInterpolation) || b.interpolation > max(Finance_CPIInterpolation) {return _fail(.Invalid_Argument, "wotan_finance_inflation_linked_bond_real_yield: b.interpolation is out of range")}
+	a_b.interpolation = w_finance.CPIInterpolation(b.interpolation)
+	if index == nil {return _fail(.Invalid_Argument, "wotan_finance_inflation_linked_bond_real_yield: index is NULL")}
+	if _date_bad(settlement) || settlement == {} {return _fail(.Invalid_Argument, "wotan_finance_inflation_linked_bond_real_yield: settlement is not a valid date")}
+	res_result := w_finance.inflation_linked_bond_real_yield(b = a_b, index = &index.value, clean_price = clean_price, settlement = _date_in(settlement))
 	out_result^ = res_result
 	return .Ok
 }

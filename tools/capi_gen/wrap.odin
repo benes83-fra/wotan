@@ -59,6 +59,7 @@ Kind :: enum {
 	Complex, // complex128: a Complex {re, im}
 	Column, // results: core's Column of floats, as an Array_F64 (NaN for nulls)
 	Rate_Curve, // finance.Rate_Curve: a Finance_Rate_Curve by pointer
+	Extern_Ptr, // ^ of a struct whose handle is hand-written (EXTERN_HANDLES): its mirror by pointer
 }
 
 Ty :: struct {
@@ -163,7 +164,7 @@ _ty :: proc(info: ^Package_Info, t: ^ast.Expr, depth := 0) -> Ty {
 		if _, ok := info.structs[v.name]; ok {
 			if _, has := info.destroy[v.name]; has {return {kind = .Handle, name = v.name}}
 			// a struct named ..._Options is always an options struct, also inside another one
-			if !strings.has_suffix(v.name, "_Options") && _fields_ok(info, v.name, {.F64, .Int, .Bool, .Enum, .Fixed_F64, .Fixed_Int, .Struct, .U8, .Date, .Bit_Set, .Complex}, depth) {
+			if !strings.has_suffix(v.name, "_Options") && _fields_ok(info, v.name, {.F64, .Int, .Bool, .Enum, .Fixed_F64, .Fixed_Int, .Struct, .U8, .Date, .Bit_Set, .Complex, .Handle}, depth) {
 				return {kind = .Struct, name = v.name}
 			}
 			if _fields_ok(info, v.name, {.F64, .Int, .Bool, .Enum, .String, .Maybe_F64, .Maybe_Int, .Slice_F64, .Slice_Int, .Slice_Bool, .Slice_String, .Slice_Slice_F64, .Fixed_F64, .Fixed_Int, .U64, .Struct, .Slice_Struct, .Options, .Enum_Array, .Slice_Row, .Callback, .Proc_Field, .Date, .Bit_Set}, depth) &&
@@ -174,6 +175,7 @@ _ty :: proc(info: ^Package_Info, t: ^ast.Expr, depth := 0) -> Ty {
 	case ^ast.Proc_Type:
 		return {kind = .Proc_Field}
 	case ^ast.Pointer_Type:
+		if slice.contains(EXTERN_HANDLES, _name_of(v.elem)) && _name_of(v.elem) in info.structs {return {kind = .Extern_Ptr, name = _name_of(v.elem)}}
 		inner := _ty(info, v.elem, depth + 1)
 		#partial switch inner.kind {
 		case .Handle:
@@ -336,10 +338,27 @@ _default_ty :: proc(info: ^Package_Info, e: ^ast.Expr) -> Ty {
 	return {}
 }
 
+// structs of the packages whose handles capi writes by hand (the mirror's
+// value field is the struct): a pointer to one is passed as that handle
+EXTERN_HANDLES := []string{"CPIIndex"}
+
+// a struct holding a handle (by value, not owned): it can go in, by pointer,
+// but not come back
+_holds_handle :: proc(info: ^Package_Info, name: string, depth := 0) -> bool {
+	st, ok := info.structs[name]
+	if !ok || st.fields == nil || depth > 4 {return false}
+	for f in st.fields.list {
+		ty := _ty(info, f.type)
+		if ty.kind == .Handle {return true}
+		if (ty.kind == .Struct || ty.kind == .Slice_Struct) && _holds_handle(info, ty.name, depth + 1) {return true}
+	}
+	return false
+}
+
 // a struct of numbers, enums, dates, fixed arrays and such structs: read
 // from its C mirror field by field (_write_flat_in)
 _nested :: proc(info: ^Package_Info, name: string, depth: int) -> bool {
-	if depth > 4 || !_fields_ok(info, name, {.F64, .Int, .Bool, .Enum, .U8, .Date, .Bit_Set, .Complex, .Fixed_F64, .Fixed_Int, .Struct}, 0) {return false}
+	if depth > 4 || !_fields_ok(info, name, {.F64, .Int, .Bool, .Enum, .U8, .Date, .Bit_Set, .Complex, .Fixed_F64, .Fixed_Int, .Struct, .Handle}, 0) {return false}
 	for f in info.structs[name].fields.list {
 		ty := _ty(info, f.type)
 		if ty.kind == .Struct && !_nested(info, ty.name, depth + 1) {return false}
@@ -376,7 +395,7 @@ PARAM_KINDS :: bit_set[Kind]{
 	.Fixed_F64, .Fixed_Int, .Fixed2_F64, .Fixed2_Int,
 	.Slice_Slice_F64, .Slice_Slice_Int, .Flat_Struct, .Options, .Slice_Row, .Handle, .Handle_Ptr, .Frame_Ptr, .Drop,
 	.Callback, .User_Data, .Matrix, .Matrix_Ptr, .Slice_Struct, .Options_Ptr, .Date, .Bit_Set, .Slice_Date,
-	.Struct_Ptr, .Complex, .U64, .Rate_Curve,
+	.Struct_Ptr, .Complex, .U64, .Rate_Curve, .Extern_Ptr,
 }
 RESULT_KINDS :: bit_set[Kind]{.F64, .Int, .Bool, .Enum, .Struct, .Date, .Bit_Set, .Complex, .Column, .Fixed_F64, .Fixed_Int, .Slice_F64, .Slice_Int, .Slice_Bool, .Slice_Slice_F64, .Slice_Struct, .Handle, .Frame, .Matrix}
 
@@ -435,6 +454,7 @@ _signature :: proc(info: ^Package_Info, pd: Proc_Decl) -> (sig: Signature, reaso
 			// a pointer to a struct whose destroy procedure frees it: the
 			// library's pointer becomes the handle (value is its only field)
 			if ty.kind == .Handle_Ptr && !info.destroy_frees[ty.name] {return {}, "result: pointer to a handle type its destroy procedure does not free"}
+			if (ty.kind == .Struct || ty.kind == .Slice_Struct) && _holds_handle(info, ty.name) {return {}, "result: struct holding a handle"}
 			if ty.kind not_in RESULT_KINDS && ty.kind != .Handle_Ptr {
 				if ty.kind == .Options {return {}, "result: struct holding other types"}
 				return {}, fmt.aprintf("result: %s", _reason(f.type))
@@ -801,6 +821,8 @@ _mirror_field_type :: proc(s: ^Wrap_State, ty: Ty) -> string {
 		return "u32"
 	case .Complex:
 		return "Complex"
+	case .Handle:
+		return fmt.aprintf("^%s", _mirror(s, ty.name))
 	}
 	return "?"
 }
@@ -848,7 +870,9 @@ _write_struct :: proc(b: ^strings.Builder, s: ^Wrap_State, name: string) {
 		ty := _ty(s.info, f.type)
 		for fn in f.names {
 			fname := _name_of(fn)
-			if ty.kind == .Fixed_Int {
+			if ty.kind == .Handle {
+				fmt.sbprintf(b, "\tr.%s = nil // a handle the struct does not own: not handed out\n", fname)
+			} else if ty.kind == .Fixed_Int {
 				fmt.sbprintf(b, "\tfor i in 0 ..< %d {{r.%s[i] = i64(v.%s[i])}}\n", ty.n, fname, fname)
 			} else {
 				fmt.sbprintf(b, "\tr.%s = %s\n", fname, _to_mirror(s, ty, fmt.tprintf("v.%s", fname)))
@@ -1075,6 +1099,13 @@ _write_flat_in :: proc(b: ^strings.Builder, s: ^Wrap_State, name, src, dst, labe
 				fmt.sbprintf(b, "%sfor v, i in %s.%s {{%s.%s[i] = int(v)}}\n", indent, src, n, dst, n)
 			case .Struct:
 				_write_flat_in(b, s, ty.name, fmt.tprintf("%s.%s", src, n), fmt.tprintf("%s.%s", dst, n), fmt.tprintf("%s.%s", label, n), indent, cfn)
+			case .Handle:
+				if cfn != "" {
+					fmt.sbprintf(b, "%sif %s.%s == nil {{return _fail(.Invalid_Argument, \"%s: %s.%s is NULL\")}}\n", indent, src, n, cfn, label, n)
+				} else {
+					fmt.sbprintf(b, "%sif %s.%s == nil {{return {{}}, \"%s.%s is NULL\"}}\n", indent, src, n, label, n)
+				}
+				fmt.sbprintf(b, "%s%s.%s = %s.%s.value\n", indent, dst, n, src, n)
 			}
 		}
 	}
@@ -1130,7 +1161,7 @@ _write_handle :: proc(b: ^strings.Builder, s: ^Wrap_State, name: string, r: ^Rep
 				s.accessors += 1
 				continue
 			}
-			if ty.kind not_in ACCESSOR_KINDS {
+			if ty.kind not_in ACCESSOR_KINDS || ((ty.kind == .Struct || ty.kind == .Slice_Struct) && _holds_handle(s.info, ty.name)) {
 				append(&s.no_accessor, fmt.aprintf("%s.%s", name, fname))
 				continue
 			}
@@ -1275,6 +1306,8 @@ _param_decl :: proc(b: ^strings.Builder, s: ^Wrap_State, prm: Param) {
 		fmt.sbprintf(b, "\t%s: u64,\n", n)
 	case .Rate_Curve:
 		fmt.sbprintf(b, "\t%s: ^Finance_Rate_Curve,\n", n)
+	case .Extern_Ptr:
+		fmt.sbprintf(b, "\t%s: ^%s,\n", n, _mirror(s, ty.name))
 	case .Enum:
 		fmt.sbprintf(b, "\t%s: %s,\n", n, _mirror(s, ty.name))
 	case .String:
@@ -1475,6 +1508,8 @@ _write_wrapper :: proc(b: ^strings.Builder, s: ^Wrap_State, pd: Proc_Decl, sig: 
 			}
 		case .Bit_Set:
 			fmt.sbprintf(b, "\tif _set_bad(%s, %s) {{return _fail(.Invalid_Argument, \"%s: %s has bits of no %s\")}}\n", n, _odin_type(s, prm.ty.name), cfn, n, strings.to_lower(_c_base(s, prm.ty.key)))
+		case .Extern_Ptr:
+			fmt.sbprintf(b, "\tif %s == nil {{return _fail(.Invalid_Argument, \"%s: %s is NULL\")}}\n", n, cfn, n)
 		case .Struct_Ptr:
 			fmt.sbprintf(b, "\tif %s == nil {{return _fail(.Invalid_Argument, \"%s: %s is NULL\")}}\n\ta_%s: %s\n", n, cfn, n, n, _odin_type(s, prm.ty.name))
 			_write_flat_in(b, s, prm.ty.name, n, fmt.tprintf("a_%s", n), n, "\t", cfn)
@@ -1620,6 +1655,8 @@ _write_wrapper :: proc(b: ^strings.Builder, s: ^Wrap_State, pd: Proc_Decl, sig: 
 			fmt.sbprintf(b, "_%s_tramp", strings.to_lower(_mirror(s, prm.ty.name)))
 		case .User_Data:
 			for q in sig.params {if q.ty.kind == .Callback {fmt.sbprintf(b, "&a_%s", q.cname)}}
+		case .Extern_Ptr:
+			fmt.sbprintf(b, "&%s.value", n)
 		case .Handle_Ptr:
 			if strings.trim_space(prm.default) == "nil" {
 				fmt.sbprintf(b, "nil if %s == nil else &%s.value", n, n)
