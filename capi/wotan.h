@@ -34935,6 +34935,232 @@ WOTAN_API wotan_status wotan_ml_finance_compute_vrp(
     int64_t recommendation_buf_len,
     wotan_ml_finance_vrp_signal *out);
 
+/* The kind of a cross-validation splitter (ml.CVKind) */
+typedef int32_t wotan_ml_cv_kind;
+enum {
+    WOTAN_ML_CV_KIND_KFOLD = 0,
+    WOTAN_ML_CV_KIND_STRATIFIED_KFOLD = 1,
+    WOTAN_ML_CV_KIND_TIME_SERIES = 2,
+    WOTAN_ML_CV_KIND_PURGED_KFOLD = 3,
+    WOTAN_ML_CV_KIND_COMBINATORIAL_PURGED = 4,
+};
+
+/*
+ * A cross-validation splitter (ml.CVSplitter); the fields a kind does not
+ * use are ignored (set them to 0)
+ */
+typedef struct wotan_ml_cv_splitter {
+    wotan_ml_cv_kind kind;
+    int64_t n_splits; /* train/test splits (>= 2); groups for the purged kinds */
+    int32_t shuffle; /* KFold, Stratified_KFold: shuffle first (not with the purged kinds) */
+    int64_t random_state; /* seed of the shuffle */
+    int64_t test_size; /* Time_Series: samples per test block (0: n / (n_splits + 1)) */
+    int64_t gap; /* Time_Series: samples dropped between train and test */
+    int64_t max_train_size; /* Time_Series: 0 = expanding window, else rolling */
+    int64_t label_horizon; /* purged: sample i's label uses observations i ..= i + label_horizon */
+    const int64_t *label_end; /* purged: per sample the last observation of its label (NULL: label_horizon) */
+    int64_t label_end_len;
+    int64_t embargo; /* purged: samples after each test block also kept out of training */
+    int64_t n_test_groups; /* Combinatorial_Purged: test groups per split (0: 2) */
+} wotan_ml_cv_splitter;
+
+/*
+ * Fits a classifier to X [rows, cols] row-major, labels y and sample weights
+ * (NULL when none were given); returns the fitted model, or NULL on failure
+ */
+typedef void *(*wotan_ml_finance_importance_fit)(
+    const double *X,
+    int64_t rows,
+    int64_t cols,
+    const double *y,
+    const double *sample_weight,
+    void *user);
+
+/*
+ * Writes the class probabilities of X [rows, cols] into out_proba [rows,
+ * n_classes] row-major, for the given classes (the sorted labels of the whole
+ * sample; a class the model never saw gets 0); returns 0 on failure
+ */
+typedef int32_t (*wotan_ml_finance_importance_predict_proba)(
+    void *model,
+    const double *X,
+    int64_t rows,
+    int64_t cols,
+    const double *classes,
+    int64_t n_classes,
+    double *out_proba,
+    void *user);
+
+/* Frees a model of the fit callback */
+typedef void (*wotan_ml_finance_importance_free)(void *model, void *user);
+
+/*
+ * A classifier for the MDA and SFI importances: a random forest, a decision
+ * tree or C callbacks
+ */
+typedef struct wotan_ml_finance_importance_model wotan_ml_finance_importance_model;
+
+/*
+ * An importance model of a random forest with these settings (a
+ * classification criterion). Free it with
+ * wotan_ml_finance_importance_model_free.
+ */
+WOTAN_API wotan_status wotan_ml_finance_rf_importance_model(
+    int64_t params_n_trees,
+    int64_t params_max_features,
+    int64_t params_min_samples,
+    int64_t params_max_depth,
+    int32_t params_bootstrap,
+    int32_t params_oob_score,
+    wotan_ml_treecriterion params_criterion,
+    wotan_ml_classweight params_class_weight,
+    wotan_ml_finance_importance_model **out);
+
+/*
+ * An importance model of a decision tree with these settings (a
+ * classification criterion). Free it with
+ * wotan_ml_finance_importance_model_free.
+ */
+WOTAN_API wotan_status wotan_ml_finance_dt_importance_model(
+    int64_t params_max_depth,
+    int64_t params_min_samples,
+    int64_t params_max_features,
+    wotan_ml_treecriterion params_criterion,
+    wotan_ml_classweight params_class_weight,
+    wotan_ml_finance_importance_model **out);
+
+/*
+ * An importance model of your own classifier: fit and predict_proba are
+ * required, free_fn may be NULL; user is passed to each. Free it with
+ * wotan_ml_finance_importance_model_free.
+ */
+WOTAN_API wotan_status wotan_ml_finance_importance_model_new(
+    wotan_ml_finance_importance_fit fit,
+    wotan_ml_finance_importance_predict_proba predict_proba,
+    wotan_ml_finance_importance_free free_fn,
+    void *user,
+    wotan_ml_finance_importance_model **out);
+
+/* Frees an importance model (NULL is ignored) */
+WOTAN_API void wotan_ml_finance_importance_model_free(wotan_ml_finance_importance_model *m);
+
+/*
+ * Mean decrease accuracy (López de Prado): for each split of cv, the model is
+ * fitted on the training rows and scored on the test rows (negative log loss
+ * or accuracy), then again with each feature (or each group of features:
+ * groups of column indices, NULL for none) permuted. The result holds the
+ * mean relative drop and its standard error per feature or group;
+ * out_oos_score gets the mean unpermuted score. seed 0 draws the
+ * permutations from the generator of wotan_set_seed, else from its own
+ * sequence. A callback that fails gives WOTAN_STATUS_FAILED.
+ */
+WOTAN_API wotan_status wotan_ml_finance_mda_importance(
+    wotan_ml_finance_importance_model *model,
+    const double *X,
+    int64_t X_rows,
+    int64_t X_cols,
+    const double *y,
+    int64_t y_len,
+    const wotan_ml_cv_splitter *cv,
+    const double *sample_weight,
+    int64_t sample_weight_len,
+    wotan_ml_finance_importancescoring scoring,
+    const int64_t * const *groups,
+    const int64_t *groups_lens,
+    int64_t groups_count,
+    uint64_t seed,
+    wotan_ml_finance_importanceresult **out_result,
+    double *out_oos_score);
+
+/*
+ * Single feature importance: for each feature, the model fitted on that
+ * feature alone and scored out of sample over the splits of cv; the result
+ * holds the mean score and its standard error per feature. A callback that
+ * fails gives WOTAN_STATUS_FAILED.
+ */
+WOTAN_API wotan_status wotan_ml_finance_sfi_importance(
+    wotan_ml_finance_importance_model *model,
+    const double *X,
+    int64_t X_rows,
+    int64_t X_cols,
+    const double *y,
+    int64_t y_len,
+    const wotan_ml_cv_splitter *cv,
+    const double *sample_weight,
+    int64_t sample_weight_len,
+    wotan_ml_finance_importancescoring scoring,
+    wotan_ml_finance_importanceresult **out_result);
+
+/*
+ * Mean decrease impurity of a fitted random forest: each feature's (or
+ * group's) impurity decrease per tree, averaged over the trees and scaled to
+ * sum to 1, with standard errors. n_features: the forest's training columns.
+ */
+WOTAN_API wotan_status wotan_ml_finance_mdi_importance(
+    wotan_ml_randomforest *forest,
+    int64_t n_features,
+    const int64_t * const *groups,
+    const int64_t *groups_lens,
+    int64_t groups_count,
+    wotan_ml_finance_importanceresult **out_result);
+
+/*
+ * The numbers of an orchestrator decision; the per-asset arrays go to the
+ * caller's buffers
+ */
+typedef struct wotan_ml_finance_orchestrator_decision {
+    wotan_ml_finance_regimeaction action;
+    int64_t regime;
+    double vol_forecast;
+    double vol_lower;
+    double vol_upper;
+    double vrp_signal;
+    double position_mult;
+    double exposure; /* sum of the target weights (the rest is cash) */
+} wotan_ml_finance_orchestrator_decision;
+
+/*
+ * One day of the orchestrator: the regime (with its annualised mean and
+ * volatility) picks an action, the volatility forecast and its interval set
+ * the confidence, the VRP signal and confidence scale the exposure (capped at
+ * max_gross), and the HRP weights of the equities (all but the last asset, a
+ * bond) fill the equity share. The state records the targets, trades,
+ * Avellaneda-Stoikov quotes and the day. out_target_weights, out_trades,
+ * out_bid_quotes and out_ask_quotes (n_assets values each, out_len =
+ * n_assets) may each be NULL.
+ */
+WOTAN_API wotan_status wotan_ml_finance_orchestrator_step(
+    wotan_ml_finance_orchestratorstate *state,
+    int64_t regime,
+    double regime_mean,
+    double regime_vol,
+    double vol_forecast,
+    double vol_lower,
+    double vol_upper,
+    double vrp_signal,
+    const double *hrp_weights,
+    int64_t hrp_weights_len,
+    const double *prices,
+    int64_t prices_len,
+    double total_capital,
+    double as_params_sigma,
+    double as_params_gamma,
+    double as_params_k,
+    double as_params_T,
+    double max_gross,
+    wotan_ml_finance_orchestrator_decision *out_decision,
+    double *out_target_weights,
+    double *out_trades,
+    double *out_bid_quotes,
+    double *out_ask_quotes,
+    int64_t out_len);
+
+/*
+ * The regime of every day so far (borrowed, valid until the next step or the
+ * state's free); out_len gets their number
+ */
+WOTAN_API const int64_t *wotan_ml_finance_orchestratorstate_get_regime_history(wotan_ml_finance_orchestratorstate *h, int64_t *out_len);
+
 /* ---- nn ---- */
 
 /*
@@ -36506,7 +36732,7 @@ WOTAN_API wotan_status wotan_ml_finance_inception_block_forward(
  * later over the last one, minus 1. out_inputs is a new leaf of logical shape
  * [n, 3, time_steps, levels] (mid, spread and imbalance per level, not
  * normalised; free it with wotan_tensor_free), n = n_rows - time_steps -
- * horizon + 1; too few rows: WOTAN_FAILED.
+ * horizon + 1; too few rows: WOTAN_STATUS_FAILED.
  */
 WOTAN_API wotan_status wotan_ml_finance_deeplob_lobster_windows(
     const double *book,
@@ -37421,6 +37647,51 @@ WOTAN_API wotan_status wotan_ml_finance_sentiment_predict(
     int64_t row,
     wotan_ml_finance_sentiment_label *out_label,
     double *out_probability);
+
+/*
+ * The correlation graph of the assets: features of logical shape [batch,
+ * num_assets, time_steps, 1] (or [batch, num_assets, h, w] with h * w =
+ * time_steps), each asset's values pooled over batch and time; the
+ * non-negative correlations (1 on the diagonal), each row scaled to sum to 1.
+ * A new tensor [num_assets, num_assets].
+ */
+WOTAN_API wotan_status wotan_ml_finance_compute_correlation_adjacency(
+    wotan_tensor *features,
+    int64_t num_assets,
+    int64_t time_steps,
+    wotan_tensor **out);
+
+/* The result of one fold of wotan_ml_finance_gat_cross_val_score */
+typedef struct wotan_ml_finance_gat_fold_result {
+    double mean_ic; /* mean rank IC on the validation block (NaN: no training windows) */
+    double val_loss; /* best validation MSE */
+    int64_t early_stop_epoch; /* epochs trained */
+} wotan_ml_finance_gat_fold_result;
+
+/*
+ * Blocked K-fold cross-validation of a graph-attention forecaster: features
+ * [windows, assets, time_steps, 1] (windows in time order) and targets
+ * [windows, assets, 1, 1]. In each of n_splits folds the validation block's
+ * neighbours within embargo windows (-1: time_steps) leave the training set;
+ * a GAT layer (hidden_dim, num_heads) on the training windows' correlation
+ * graph and a linear head train with full-batch Adam, stopping after 10
+ * epochs without a lower validation MSE, and the best epoch's model is scored.
+ * out_results gets n_splits results (out_len = n_splits). verbose non-zero
+ * prints a line per fold. Weights are drawn from the generator of
+ * wotan_set_seed.
+ */
+WOTAN_API wotan_status wotan_ml_finance_gat_cross_val_score(
+    wotan_tensor *features,
+    wotan_tensor *targets,
+    int64_t n_splits,
+    int64_t hidden_dim,
+    int64_t num_heads,
+    int64_t epochs,
+    double learning_rate,
+    int64_t embargo,
+    int32_t verbose,
+    wotan_ml_finance_gat_fold_result *out_results,
+    int64_t out_len);
 
 /* ---- stats ---- */
 

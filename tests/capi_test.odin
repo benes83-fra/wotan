@@ -4387,6 +4387,326 @@ capi_test :: proc(allocator: mem.Allocator) {
 		ok &&= wt.global_tensors_created - wt.global_tensors_freed == live // every node freed
 		expect(&passed, &total, ok, "remaining ml_finance models from C: CQL (generated and rebuilt datasets, trading states, forward, loss and its gradient in a scope), deep BSDE (forward and loss with seeded paths), the deep Heston calibrator (dataset and forward), the feed-forward, recurrent (every sequence layer) and ensemble volatility forecasters, the probabilistic forecaster (Gaussian, quantiles, Student-t: forward, loss) and the sentiment analyzer (logits, probabilities, prediction, its BERT model) give the library's bits under the same seeds; bad shapes, actions, levels, ids and settings are refused; every node is freed")
 	}
+	// 32. feature importances and the orchestrator from C: MDA, SFI and MDI
+	// with random forests and decision trees under KFold, stratified, time
+	// series and purged splitters give the library's bits under the same
+	// seeds; a classifier of C callbacks gives the library model's results and
+	// a failing callback gives Failed; splitters the library would stop on are
+	// refused; three orchestrator days give the library's decisions and state
+	{
+		ok := true
+		check :: proc(ok: ^bool, s: c.Status, what: string) {
+			if s != .Ok {
+				fmt.println("  failed:", what, string(c.wotan_last_error()))
+				ok^ = false
+			}
+		}
+		lib_seed :: proc(state: ^rand.Default_Random_State, seed: u64) -> runtime.Random_Generator {
+			state^ = rand.create(seed)
+			return rand.default_random_generator(state)
+		}
+		same :: proc(h: ^c.Ml_Finance_ImportanceResult, r: mlf.ImportanceResult) -> bool {
+			if h == nil {return false}
+			n1, n2: i64
+			m := c.wotan_ml_finance_importanceresult_get_mean(h, &n1)
+			s := c.wotan_ml_finance_importanceresult_get_std_err(h, &n2)
+			return _bits_equal(m[:n1], r.mean) && _bits_equal(s[:n2], r.std_err)
+		}
+		state: rand.Default_Random_State
+		// 60 samples, 4 features: feature 0 decides the label, 2 follows it, 1 and 3 are noise
+		N, F :: 60, 4
+		X: [N * F]f64
+		y: [N]f64
+		for i in 0 ..< N {
+			X[i * F] = math.sin(f64(i) * 1.3)
+			X[i * F + 1] = math.cos(f64(i) * 2.9)
+			X[i * F + 2] = X[i * F] + 0.3 * math.sin(f64(i) * 7.1)
+			X[i * F + 3] = math.sin(f64(i * i) * 0.37)
+			y[i] = 1 if X[i * F] + 0.2 * math.cos(f64(i) * 5.3) > 0 else 0
+		}
+		lX := la.matrix_from_flat(X[:], N, F, context.temp_allocator)
+		rfp := ml.RFParams{n_trees = 12, max_features = 2, min_samples = 2, max_depth = 4, bootstrap = true, criterion = .Gini}
+		dtp := ml.TreeParams{max_depth = 3, min_samples = 2, criterion = .Entropy}
+		rf, dt: ^c.Ml_Finance_Importance_Model
+		check(&ok, c.wotan_ml_finance_rf_importance_model(12, 2, 2, 4, 1, 0, .Gini, .None, &rf), "rf model")
+		check(&ok, c.wotan_ml_finance_dt_importance_model(3, 2, 0, .Entropy, .None, &dt), "dt model")
+		ok &&= c.wotan_ml_finance_rf_importance_model(12, 2, 2, 4, 1, 0, .MSE, .None, &rf) == .Invalid_Argument && rf == nil
+		check(&ok, c.wotan_ml_finance_rf_importance_model(12, 2, 2, 4, 1, 0, .Gini, .None, &rf), "rf model")
+		groups_a := [2]i64{0, 2}
+		groups_b := [2]i64{1, 3}
+		gptr := [2][^]i64{&groups_a[0], &groups_b[0]}
+		glen := [2]i64{2, 2}
+		lgroups := [][]int{{0, 2}, {1, 3}}
+		// MDA with a forest, KFold, the permutations of seed 7, with and without groups
+		kf := c.Ml_CV_Splitter{kind = .KFold, n_splits = 4}
+		lkf := ml.CVSplitter{kind = .KFold, n_splits = 4}
+		for grouped in 0 ..= 1 {
+			res: ^c.Ml_Finance_ImportanceResult
+			oos: f64
+			c.wotan_set_seed(101)
+			check(&ok, c.wotan_ml_finance_mda_importance(rf, &X[0], N, F, &y[0], N, &kf, nil, 0, .Neg_Log_Loss, &gptr[0] if grouped == 1 else nil, &glen[0] if grouped == 1 else nil, i64(2 * grouped), 7, &res, &oos), "mda rf")
+			lr: mlf.ImportanceResult
+			loos: f64
+			{
+				context.random_generator = lib_seed(&state, 101)
+				lr, loos = mlf.mda_importance(mlf.rf_importance_model(&rfp), &lX, y[:], lkf, nil, .Neg_Log_Loss, lgroups if grouped == 1 else nil, 7)
+			}
+			ok &&= same(res, lr) && oos == loos && len(lr.mean) == (2 if grouped == 1 else F)
+			c.wotan_ml_finance_importanceresult_free(res)
+			mlf.importance_result_free(&lr)
+		}
+		// SFI with a tree, accuracy, stratified folds and sample weights
+		wts: [N]f64
+		for &v, i in wts {v = 1 + f64(i % 3)}
+		sk := c.Ml_CV_Splitter{kind = .Stratified_KFold, n_splits = 3, shuffle = 1, random_state = 5}
+		lsk := ml.CVSplitter{kind = .Stratified_KFold, n_splits = 3, shuffle = true, random_state = 5}
+		{
+			res: ^c.Ml_Finance_ImportanceResult
+			check(&ok, c.wotan_ml_finance_sfi_importance(dt, &X[0], N, F, &y[0], N, &sk, &wts[0], N, .Accuracy, &res), "sfi dt")
+			lr := mlf.sfi_importance(mlf.dt_importance_model(&dtp), &lX, y[:], lsk, wts[:], .Accuracy)
+			ok &&= same(res, lr)
+			c.wotan_ml_finance_importanceresult_free(res)
+			mlf.importance_result_free(&lr)
+		}
+		// MDA with a tree under purged KFold (labels over 3 days, embargo 2) and time-series folds
+		pk := c.Ml_CV_Splitter{kind = .Purged_KFold, n_splits = 4, label_horizon = 3, embargo = 2}
+		lpk := ml.CVSplitter{kind = .Purged_KFold, n_splits = 4, label_horizon = 3, embargo = 2}
+		tsk := c.Ml_CV_Splitter{kind = .Time_Series, n_splits = 3, gap = 2}
+		ltsk := ml.CVSplitter{kind = .Time_Series, n_splits = 3, gap = 2}
+		for k in 0 ..= 1 {
+			res: ^c.Ml_Finance_ImportanceResult
+			oos: f64
+			check(&ok, c.wotan_ml_finance_mda_importance(dt, &X[0], N, F, &y[0], N, &pk if k == 0 else &tsk, nil, 0, .Neg_Log_Loss, nil, nil, 0, 3, &res, &oos), "mda purged")
+			lr, loos := mlf.mda_importance(mlf.dt_importance_model(&dtp), &lX, y[:], lpk if k == 0 else ltsk, nil, .Neg_Log_Loss, nil, 3)
+			ok &&= same(res, lr) && oos == loos
+			c.wotan_ml_finance_importanceresult_free(res)
+			mlf.importance_result_free(&lr)
+		}
+		// a classifier of C callbacks: the same tree, fitted and applied through C
+		Cb :: struct {
+			fits, frees: int,
+			fail:        bool,
+		}
+		cb_fit :: proc "c" (X: [^]f64, rows, cols: i64, y: [^]f64, w: [^]f64, user: rawptr) -> rawptr {
+			context = runtime.default_context()
+			u := (^Cb)(user)
+			if u.fail {return nil}
+			u.fits += 1
+			Xm := la.matrix_from_flat(X[:rows * cols], int(rows), int(cols))
+			defer la.matrix_free(&Xm)
+			t := new(ml.DecisionTree)
+			t^ = ml.dt_fit(&Xm, y[:rows], {max_depth = 3, min_samples = 2, criterion = .Entropy}, sample_weight = w[:rows] if w != nil else nil)
+			return t
+		}
+		cb_predict :: proc "c" (model: rawptr, X: [^]f64, rows, cols: i64, classes: [^]f64, n_classes: i64, out: [^]f64, user: rawptr) -> i32 {
+			context = runtime.default_context()
+			t := (^ml.DecisionTree)(model)
+			Xm := la.matrix_from_flat(X[:rows * cols], int(rows), int(cols))
+			defer la.matrix_free(&Xm)
+			p := ml.dt_predict_proba(t, &Xm)
+			defer la.matrix_free(&p)
+			for i in 0 ..< rows * n_classes {out[i] = 0}
+			for cl, k in t.classes {
+				for g in 0 ..< n_classes {
+					if classes[g] == cl {for i in 0 ..< int(rows) {out[i64(i) * n_classes + g] = p.data[i * len(t.classes) + k]}}
+				}
+			}
+			return 1
+		}
+		cb_free :: proc "c" (model: rawptr, user: rawptr) {
+			context = runtime.default_context()
+			(^Cb)(user).frees += 1
+			t := (^ml.DecisionTree)(model)
+			ml.dt_free(t)
+			free(t)
+		}
+		u: Cb
+		cm: ^c.Ml_Finance_Importance_Model
+		check(&ok, c.wotan_ml_finance_importance_model_new(cb_fit, cb_predict, cb_free, &u, &cm), "callback model")
+		{
+			res: ^c.Ml_Finance_ImportanceResult
+			oos: f64
+			check(&ok, c.wotan_ml_finance_mda_importance(cm, &X[0], N, F, &y[0], N, &kf, nil, 0, .Neg_Log_Loss, nil, nil, 0, 7, &res, &oos), "mda callbacks")
+			lr, loos := mlf.mda_importance(mlf.dt_importance_model(&dtp), &lX, y[:], lkf, nil, .Neg_Log_Loss, nil, 7)
+			ok &&= same(res, lr) && oos == loos && u.fits == 4 && u.frees == 4
+			c.wotan_ml_finance_importanceresult_free(res)
+			mlf.importance_result_free(&lr)
+			check(&ok, c.wotan_ml_finance_sfi_importance(cm, &X[0], N, F, &y[0], N, &sk, &wts[0], N, .Accuracy, &res), "sfi callbacks")
+			lr2 := mlf.sfi_importance(mlf.dt_importance_model(&dtp), &lX, y[:], lsk, wts[:], .Accuracy)
+			ok &&= same(res, lr2) && u.fits == 4 + 3 * F && u.frees == u.fits
+			c.wotan_ml_finance_importanceresult_free(res)
+			mlf.importance_result_free(&lr2)
+			u.fail = true
+			ok &&= c.wotan_ml_finance_sfi_importance(cm, &X[0], N, F, &y[0], N, &kf, nil, 0, .Accuracy, &res) == .Failed && res == nil
+			ok &&= c.wotan_ml_finance_importance_model_new(nil, cb_predict, nil, nil, &cm) == .Invalid_Argument
+		}
+		// splitters the library would stop the process on, and bad groups
+		{
+			res: ^c.Ml_Finance_ImportanceResult
+			oos: f64
+			bad_cvs := []c.Ml_CV_Splitter {
+				{kind = .KFold, n_splits = 1},
+				{kind = .KFold, n_splits = N + 1},
+				{kind = .Stratified_KFold, n_splits = 40}, // more than either class has
+				{kind = .Time_Series, n_splits = 3, test_size = 20, gap = 1},
+				{kind = .Purged_KFold, n_splits = 4, shuffle = 1},
+				{kind = .Purged_KFold, n_splits = 4, embargo = -1},
+				{kind = .Combinatorial_Purged, n_splits = 4, n_test_groups = 4},
+				{kind = .Combinatorial_Purged, n_splits = 30, n_test_groups = 10}, // C(30, 10) splits
+				{kind = .Purged_KFold, n_splits = 2, label_horizon = 40}, // purging empties a training split
+				{kind = c.Ml_CV_Kind(9), n_splits = 3},
+			}
+			for &b in bad_cvs {ok &&= c.wotan_ml_finance_mda_importance(rf, &X[0], N, F, &y[0], N, &b, nil, 0, .Neg_Log_Loss, nil, nil, 0, 7, &res, &oos) == .Invalid_Argument && res == nil}
+			le := make([]i64, N, context.temp_allocator)
+			le[5] = 4 // before its own sample
+			bad_le := c.Ml_CV_Splitter{kind = .Purged_KFold, n_splits = 3, label_end = raw_data(le), label_end_len = N}
+			ok &&= c.wotan_ml_finance_sfi_importance(dt, &X[0], N, F, &y[0], N, &bad_le, nil, 0, .Accuracy, &res) == .Invalid_Argument
+			bad_g := [1]i64{F}
+			bptr := [1][^]i64{&bad_g[0]}
+			blen := [1]i64{1}
+			ok &&= c.wotan_ml_finance_mda_importance(rf, &X[0], N, F, &y[0], N, &kf, nil, 0, .Neg_Log_Loss, &bptr[0], &blen[0], 1, 7, &res, &oos) == .Invalid_Argument
+			ny := y
+			ny[3] = math.nan_f64()
+			ok &&= c.wotan_ml_finance_sfi_importance(dt, &X[0], N, F, &ny[0], N, &kf, nil, 0, .Accuracy, &res) == .Invalid_Argument
+		}
+		// MDI of a forest fitted from C
+		{
+			forest: ^c.Ml_RandomForest
+			c.wotan_set_seed(103)
+			check(&ok, c.wotan_ml_rf_fit(&X[0], N, F, &y[0], N, 12, 2, 2, 4, 1, 0, .Gini, .None, nil, 0, &forest), "rf fit")
+			lforest: ml.RandomForest
+			{
+				context.random_generator = lib_seed(&state, 103)
+				lforest = ml.rf_fit(&lX, y[:], rfp)
+			}
+			for grouped in 0 ..= 1 {
+				res: ^c.Ml_Finance_ImportanceResult
+				check(&ok, c.wotan_ml_finance_mdi_importance(forest, F, &gptr[0] if grouped == 1 else nil, &glen[0] if grouped == 1 else nil, i64(2 * grouped), &res), "mdi")
+				lr := mlf.mdi_importance(&lforest, F, lgroups if grouped == 1 else nil)
+				ok &&= same(res, lr)
+				c.wotan_ml_finance_importanceresult_free(res)
+				mlf.importance_result_free(&lr)
+			}
+			res: ^c.Ml_Finance_ImportanceResult
+			ok &&= c.wotan_ml_finance_mdi_importance(forest, 0, nil, nil, 0, &res) == .Invalid_Argument
+			c.wotan_ml_randomforest_free(forest)
+			ml.rf_free(&lforest)
+		}
+		c.wotan_ml_finance_importance_model_free(rf)
+		c.wotan_ml_finance_importance_model_free(dt)
+		c.wotan_ml_finance_importance_model_free(cm)
+		// --- the orchestrator: three days of 3 assets (two equities and a bond)
+		{
+			st: ^c.Ml_Finance_OrchestratorState
+			check(&ok, c.wotan_ml_finance_orchestrator_init(3, &st), "orchestrator")
+			lst := mlf.orchestrator_init(3)
+			hrp := []f64{0.3, 0.5, 0.2}
+			prices := []f64{100, 50, 95}
+			asp := mlf.AvellanedaStoikovParams{sigma = 0.02, gamma = 0.1, k = 1.5, T = 1}
+			days := [3][4]f64{{1, 0.12, 0.12, 0.14}, {0, -0.1, 0.35, 0.3}, {2, 0.05, 0.27, 0.2}}
+			for dd in days {
+				dec: c.Ml_Finance_Orchestrator_Decision
+				tw, tr, bq, aq: [3]f64
+				check(&ok, c.wotan_ml_finance_orchestrator_step(st, i64(dd[0]), dd[1], dd[2], dd[3], dd[3] * 0.8, dd[3] * 1.2, 0.4, raw_data(hrp), 3, raw_data(prices), 3, 1e6, asp.sigma, asp.gamma, asp.k, asp.T, 1, &dec, &tw[0], &tr[0], &bq[0], &aq[0], 3), "orchestrator step")
+				ld := mlf.orchestrator_step(&lst, int(dd[0]), dd[1], dd[2], dd[3], dd[3] * 0.8, dd[3] * 1.2, 0.4, hrp, prices, 1e6, asp, 1)
+				ok &&= int(dec.action) == int(ld.action) && dec.regime == i64(ld.regime) && dec.position_mult == ld.position_mult && dec.exposure == ld.exposure
+				ok &&= _bits_equal(tw[:], ld.target_weights) && _bits_equal(tr[:], ld.trades) && _bits_equal(bq[:], ld.bid_quotes) && _bits_equal(aq[:], ld.ask_quotes)
+				mlf.decision_free(&ld, context.allocator)
+				rp: f64
+				rets := []f64{0.01, -0.02, 0.001}
+				check(&ok, c.wotan_ml_finance_orchestrator_mark_to_market(st, raw_data(rets), 3, 1e6, &rp), "mark to market")
+				ok &&= rp == mlf.orchestrator_mark_to_market(&lst, rets, 1e6)
+			}
+			ok &&= c.wotan_ml_finance_orchestratorstate_get_day(st) == 3 && c.wotan_ml_finance_orchestratorstate_get_cumulative_pnl(st) == lst.cumulative_pnl
+			hn: i64
+			hist := c.wotan_ml_finance_orchestratorstate_get_regime_history(st, &hn)
+			ok &&= hn == 3 && hist[0] == 1 && hist[1] == 0 && hist[2] == 2
+			dec: c.Ml_Finance_Orchestrator_Decision
+			tw: [3]f64
+			ok &&= c.wotan_ml_finance_orchestrator_step(st, 1, 0, 0, 0, 0, 0, 0, raw_data(hrp), 2, raw_data(prices), 3, 1e6, 0.02, 0.1, 1.5, 1, 1, &dec, nil, nil, nil, nil, 0) == .Invalid_Argument
+			ok &&= c.wotan_ml_finance_orchestrator_step(st, 1, 0, 0, 0, 0, 0, 0, raw_data(hrp), 3, raw_data(prices), 3, 1e6, 0.02, 0.1, 1.5, 1, 1, &dec, &tw[0], nil, nil, nil, 2) == .Invalid_Argument
+			ok &&= c.wotan_ml_finance_orchestratorstate_get_day(st) == 3 // refused steps leave the state
+			rp: f64
+			ok &&= c.wotan_ml_finance_orchestrator_mark_to_market(st, raw_data(hrp), 2, 1e6, &rp) == .Invalid_Argument
+			ok &&= c.wotan_ml_finance_generate_quotes(st, raw_data(prices), 2, 0.02, 0.1, 1.5, 1, 1e6, 0.5) == .Invalid_Argument
+			ok &&= c.wotan_ml_finance_compute_rebalance_trades(st, raw_data(hrp), 3, 1e6, raw_data(prices), 2) == .Invalid_Argument
+			one: ^c.Ml_Finance_OrchestratorState
+			check(&ok, c.wotan_ml_finance_orchestrator_init(1, &one), "orchestrator of one asset")
+			ok &&= c.wotan_ml_finance_orchestrator_step(one, 1, 0, 0, 0, 0, 0, 0, raw_data(hrp), 1, raw_data(prices), 1, 1e6, 0.02, 0.1, 1.5, 1, 1, &dec, nil, nil, nil, nil, 0) == .Invalid_Argument
+			c.wotan_ml_finance_orchestratorstate_free(one)
+			c.wotan_ml_finance_orchestratorstate_free(st)
+			mlf.orchestrator_free(&lst)
+		}
+		expect(&passed, &total, ok, "feature importances and the orchestrator from C: MDA (with and without groups), SFI and MDI with random forests and decision trees under KFold, stratified, time-series and purged splitters give the library's bits under the same seeds; a classifier of C callbacks gives the library tree's results, each fit freed, and a failing callback gives Failed; splitters the library would stop on, bad groups and NaN labels are refused; three orchestrator days give the library's decisions, quotes and state, bad steps leave the state, and arrays shorter than the state's assets are refused")
+	}
+	// 33. asset graphs from C: the correlation adjacency equals the library's,
+	// and a cross-validated graph-attention forecaster gives the library's
+	// fold results under the same seed (with the default and a given
+	// embargo); bad shapes and settings are refused; every node is freed
+	{
+		ok := true
+		live := wt.global_tensors_created - wt.global_tensors_freed
+		check :: proc(ok: ^bool, s: c.Status, what: string) {
+			if s != .Ok {
+				fmt.println("  failed:", what, string(c.wotan_last_error()))
+				ok^ = false
+			}
+		}
+		state: rand.Default_Random_State
+		B, A, T :: 12, 3, 4
+		fd: [B * A * T]f64
+		td: [B * A]f64
+		for b in 0 ..< B {
+			for a in 0 ..< A {
+				for s in 0 ..< T {fd[(b * A + a) * T + s] = math.sin(f64(b + s) * 0.7 + f64(a)) + 0.1 * math.cos(f64(b * a + s))}
+				td[b * A + a] = math.sin(f64(b + T) * 0.7 + f64(a))
+			}
+		}
+		feat, targ, flat, adj: ^c.Tensor
+		c.wotan_tensor_new_4d(&fd[0], len(fd), B, A, T, 1, 0, &feat)
+		c.wotan_tensor_new_4d(&td[0], len(td), B, A, 1, 1, 0, &targ)
+		c.wotan_tensor_new(&td[0], len(td), A, B, 0, &flat)
+		check(&ok, c.wotan_ml_finance_compute_correlation_adjacency(feat, A, T, &adj), "adjacency")
+		ladj := mlf.compute_correlation_adjacency(tt_(feat), A, T, context.allocator)
+		ok &&= adj != nil && _bits_equal(tt_(adj).data.data, ladj.data.data) && tt_(adj).shape == [4]int{A, A, 1, 1}
+		c.wotan_tensor_free(adj)
+		wt.tensor_free(ladj)
+		ok &&= c.wotan_ml_finance_compute_correlation_adjacency(feat, A + 1, T, &adj) == .Invalid_Argument && adj == nil
+		ok &&= c.wotan_ml_finance_compute_correlation_adjacency(feat, A, T - 1, &adj) == .Invalid_Argument
+		for embargo in ([]i64{-1, 1}) {
+			res: [3]c.Ml_Finance_GAT_Fold_Result
+			c.wotan_set_seed(107)
+			check(&ok, c.wotan_ml_finance_gat_cross_val_score(feat, targ, 3, 4, 2, 15, 0.01, embargo, 0, &res[0], 3), "gat cv")
+			lres: []mlf.GATFoldResult
+			{
+				context.random_generator = rand.default_random_generator(&state)
+				state = rand.create(107)
+				lres = mlf.gat_cross_val_score(tt_(feat), tt_(targ), 3, 4, 2, 15, 0.01, context.allocator, int(embargo))
+			}
+			for r, i in lres {
+				ok &&= _bits_equal([]f64{res[i].mean_ic, res[i].val_loss}, []f64{r.mean_ic, r.val_loss}) && res[i].early_stop_epoch == i64(r.early_stop_epoch)
+			}
+			// the default embargo (4 windows) purges every training window around the middle block
+			ok &&= embargo == -1 ? math.is_nan(res[1].mean_ic) && res[1].early_stop_epoch == 0 : !math.is_nan(res[1].mean_ic) && res[1].early_stop_epoch >= 1
+			delete(lres)
+		}
+		res: [3]c.Ml_Finance_GAT_Fold_Result
+		ok &&= c.wotan_ml_finance_gat_cross_val_score(feat, targ, 3, 4, 2, 5, 0.01, 1, 0, &res[0], 2) == .Invalid_Argument // out_len
+		ok &&= c.wotan_ml_finance_gat_cross_val_score(feat, targ, 1, 4, 2, 5, 0.01, 1, 0, &res[0], 1) == .Invalid_Argument
+		ok &&= c.wotan_ml_finance_gat_cross_val_score(feat, targ, 3, 5, 2, 5, 0.01, 1, 0, &res[0], 3) == .Invalid_Argument // heads
+		ok &&= c.wotan_ml_finance_gat_cross_val_score(feat, flat, 3, 4, 2, 5, 0.01, 1, 0, &res[0], 3) == .Invalid_Argument // targets [3, 12]
+		one, one_t: ^c.Tensor // one asset, one window per fold: attention over a single node
+		c.wotan_tensor_new_4d(&fd[0], 3 * T, 3, 1, T, 1, 0, &one)
+		c.wotan_tensor_new_4d(&td[0], 3, 3, 1, 1, 1, 0, &one_t)
+		ok &&= c.wotan_ml_finance_gat_cross_val_score(one, one_t, 3, 4, 2, 5, 0.01, 0, 0, &res[0], 3) == .Invalid_Argument
+		c.wotan_tensor_free(one)
+		c.wotan_tensor_free(one_t)
+		c.wotan_tensor_free(feat)
+		c.wotan_tensor_free(targ)
+		c.wotan_tensor_free(flat)
+		ok &&= wt.global_tensors_created - wt.global_tensors_freed == live // every node freed
+		expect(&passed, &total, ok, "asset graphs from C: the correlation adjacency equals the library's; a cross-validated graph-attention forecaster gives the library's fold results under the same seed, with the default and a given embargo; bad shapes, splits, heads and output lengths are refused; every node is freed")
+	}
 	fmt.printf("capi: %d/%d passed\n", passed, total)
 }
 

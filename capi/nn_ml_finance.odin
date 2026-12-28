@@ -8,8 +8,9 @@ package capi
 // neural SDF and the conditional autoencoder, TimeGAN's losses and scaler, the
 // Sharpe loss and the rank IC on tensors, and the remaining models: CQL, deep
 // BSDE, deep Heston calibration, the volatility forecasters, the probabilistic
-// forecaster and the sentiment analyzer. Every procedure checks its shapes
-// first and fails with WOTAN_INVALID_ARGUMENT instead of stopping the process.
+// forecaster and the sentiment analyzer; and the asset correlation graph
+// with the cross-validation of a graph-attention forecaster. Every procedure checks its shapes
+// first and fails with WOTAN_STATUS_INVALID_ARGUMENT instead of stopping the process.
 
 import "base:runtime"
 import "core:fmt"
@@ -150,7 +151,7 @@ wotan_ml_finance_inception_block_forward :: proc "c" (block: ^Ml_Finance_Incepti
 // later over the last one, minus 1. out_inputs is a new leaf of logical shape
 // [n, 3, time_steps, levels] (mid, spread and imbalance per level, not
 // normalised; free it with wotan_tensor_free), n = n_rows - time_steps -
-// horizon + 1; too few rows: WOTAN_FAILED.
+// horizon + 1; too few rows: WOTAN_STATUS_FAILED.
 @(export, link_name = "wotan_ml_finance_deeplob_lobster_windows")
 wotan_ml_finance_deeplob_lobster_windows :: proc "c" (
 	book: [^]f64,
@@ -2058,5 +2059,80 @@ wotan_ml_finance_sentiment_predict :: proc "c" (analyzer: ^Ml_Finance_SentimentA
 	if s := _sentiment_row(fn, analyzer, logits, row); s != .Ok {return s}
 	lab, p := mlf.sentiment_predict(&analyzer.value, _tt(logits), int(row))
 	out_label^, out_probability^ = Ml_Finance_Sentiment_Label(lab), p
+	return .Ok
+}
+
+// ---------------------------------------------------------------------------
+// Asset graphs
+// ---------------------------------------------------------------------------
+
+// The correlation graph of the assets: features of logical shape [batch,
+// num_assets, time_steps, 1] (or [batch, num_assets, h, w] with h * w =
+// time_steps), each asset's values pooled over batch and time; the
+// non-negative correlations (1 on the diagonal), each row scaled to sum to 1.
+// A new tensor [num_assets, num_assets].
+@(export, link_name = "wotan_ml_finance_compute_correlation_adjacency")
+wotan_ml_finance_compute_correlation_adjacency :: proc "c" (features: ^Tensor, num_assets, time_steps: i64, out: ^^Tensor) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	fn :: "wotan_ml_finance_compute_correlation_adjacency"
+	if s := _begin(fn, out, features); s != .Ok {return s}
+	sh := features.value.shape
+	if num_assets < 1 || time_steps < 1 || i64(sh[1]) != num_assets || i64(sh[2] * sh[3]) != time_steps || sh[0] < 1 || sh[0] * sh[1] * sh[2] * sh[3] != _numel(features) {
+		return _fail_in(.Invalid_Argument, fn, "features must have the logical shape [batch, num_assets, time_steps, 1]")
+	}
+	if !_fits(num_assets, num_assets) {return _fail_in(.Invalid_Argument, fn, "num_assets^2 exceeds 2^28")}
+	out^ = _th(mlf.compute_correlation_adjacency(_tt(features), int(num_assets), int(time_steps), context.allocator))
+	return .Ok
+}
+
+// The result of one fold of wotan_ml_finance_gat_cross_val_score
+Ml_Finance_GAT_Fold_Result :: struct {
+	mean_ic:          f64, // mean rank IC on the validation block (NaN: no training windows)
+	val_loss:         f64, // best validation MSE
+	early_stop_epoch: i64, // epochs trained
+}
+
+// Blocked K-fold cross-validation of a graph-attention forecaster: features
+// [windows, assets, time_steps, 1] (windows in time order) and targets
+// [windows, assets, 1, 1]. In each of n_splits folds the validation block's
+// neighbours within embargo windows (-1: time_steps) leave the training set;
+// a GAT layer (hidden_dim, num_heads) on the training windows' correlation
+// graph and a linear head train with full-batch Adam, stopping after 10
+// epochs without a lower validation MSE, and the best epoch's model is scored.
+// out_results gets n_splits results (out_len = n_splits). verbose non-zero
+// prints a line per fold. Weights are drawn from the generator of
+// wotan_set_seed.
+@(export, link_name = "wotan_ml_finance_gat_cross_val_score")
+wotan_ml_finance_gat_cross_val_score :: proc "c" (
+	features, targets: ^Tensor,
+	n_splits, hidden_dim, num_heads, epochs: i64,
+	learning_rate: f64,
+	embargo: i64,
+	verbose: i32,
+	out_results: [^]Ml_Finance_GAT_Fold_Result,
+	out_len: i64,
+) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	fn :: "wotan_ml_finance_gat_cross_val_score"
+	if features == nil || targets == nil || out_results == nil {return _fail_in(.Invalid_Argument, fn, "features, targets or out_results is NULL")}
+	fs, ts := features.value.shape, targets.value.shape
+	B, A, T := i64(fs[0]), i64(fs[1]), i64(fs[2])
+	if B < 2 || A < 2 || T < 1 || fs[3] != 1 || fs[0] * fs[1] * fs[2] != _numel(features) {
+		return _fail_in(.Invalid_Argument, fn, "features must have the logical shape [windows >= 2, assets >= 2, time_steps, 1]")
+	}
+	if ts != ([4]int{fs[0], fs[1], 1, 1}) || _numel(targets) != fs[0] * fs[1] {return _fail_in(.Invalid_Argument, fn, "targets must have the logical shape [windows, assets, 1, 1]")}
+	if n_splits < 2 || n_splits > B {return _fail_in(.Invalid_Argument, fn, "n_splits must be in 2 ..= windows")}
+	if out_len != n_splits {return _fail_in(.Invalid_Argument, fn, "out_len must be n_splits")}
+	if hidden_dim < 1 || num_heads < 1 || hidden_dim % num_heads != 0 {return _fail_in(.Invalid_Argument, fn, "hidden_dim must be at least 1 and a multiple of num_heads")}
+	if !_fits(T, hidden_dim) || !_fits(hidden_dim, 4 * hidden_dim) {return _fail_in(.Invalid_Argument, fn, "a weight of these sizes exceeds 2^28 values")}
+	if epochs < 0 {return _fail_in(.Invalid_Argument, fn, "epochs must not be negative")}
+	if embargo > B {return _fail_in(.Invalid_Argument, fn, "embargo must not exceed the number of windows")}
+	if !_fits(B, A, A, num_heads) || !_fits(B, A, 4 * max(T, hidden_dim)) {return _fail_in(.Invalid_Argument, fn, "windows * assets * the attention exceeds 2^28 values")}
+	res := mlf.gat_cross_val_score(_tt(features), _tt(targets), int(n_splits), int(hidden_dim), int(num_heads), int(epochs), learning_rate, context.allocator, int(embargo), verbose != 0)
+	defer delete(res)
+	for r, i in res {out_results[i] = {r.mean_ic, r.val_loss, i64(r.early_stop_epoch)}}
 	return .Ok
 }

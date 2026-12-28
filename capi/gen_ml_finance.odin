@@ -4721,6 +4721,7 @@ wotan_ml_finance_compute_rebalance_trades :: proc "c" (
 	if !a_target_weights_ok {return _fail(.Invalid_Argument, "wotan_ml_finance_compute_rebalance_trades: target_weights is NULL or its length is negative")}
 	a_prices, a_prices_ok := _slice(prices, prices_len)
 	if !a_prices_ok {return _fail(.Invalid_Argument, "wotan_ml_finance_compute_rebalance_trades: prices is NULL or its length is negative")}
+	if len(a_target_weights) < state.value.n_assets || len(a_prices) < state.value.n_assets {return _fail(.Invalid_Argument, "wotan_ml_finance_compute_rebalance_trades: needs a target weight and a price per asset of the state")}
 	w_ml_finance.compute_rebalance_trades(state = &state.value, target_weights = a_target_weights, total_capital = total_capital, prices = a_prices)
 	return .Ok
 }
@@ -4751,6 +4752,7 @@ wotan_ml_finance_generate_quotes :: proc "c" (
 	if state == nil {return _fail(.Invalid_Argument, "wotan_ml_finance_generate_quotes: state is NULL")}
 	a_prices, a_prices_ok := _slice(prices, prices_len)
 	if !a_prices_ok {return _fail(.Invalid_Argument, "wotan_ml_finance_generate_quotes: prices is NULL or its length is negative")}
+	if len(a_prices) < state.value.n_assets {return _fail(.Invalid_Argument, "wotan_ml_finance_generate_quotes: needs a price per asset of the state")}
 	w_ml_finance.generate_quotes(state = &state.value, prices = a_prices, as_params = w_ml_finance.AvellanedaStoikovParams{sigma = as_params_sigma, gamma = as_params_gamma, k = as_params_k, T = as_params_T}, total_capital = total_capital, time_fraction = time_fraction)
 	return .Ok
 }
@@ -4812,6 +4814,7 @@ wotan_ml_finance_orchestrator_mark_to_market :: proc "c" (
 	if state == nil {return _fail(.Invalid_Argument, "wotan_ml_finance_orchestrator_mark_to_market: state is NULL")}
 	a_returns, a_returns_ok := _slice(returns, returns_len)
 	if !a_returns_ok {return _fail(.Invalid_Argument, "wotan_ml_finance_orchestrator_mark_to_market: returns is NULL or its length is negative")}
+	if len(a_returns) != state.value.n_assets {return _fail(.Invalid_Argument, "wotan_ml_finance_orchestrator_mark_to_market: needs one return per asset of the state")}
 	res_result := w_ml_finance.orchestrator_mark_to_market(state = &state.value, returns = a_returns, total_capital = total_capital)
 	out_result^ = res_result
 	return .Ok

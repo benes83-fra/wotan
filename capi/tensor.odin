@@ -3,7 +3,7 @@ package capi
 // Hand-written wrappers of tensor: the reverse-mode autodiff engine. A
 // wotan_tensor is a node of the computation graph itself (not a copy), so the
 // result of an op keeps pointers to its inputs; every op checks its shapes
-// first and fails with WOTAN_INVALID_ARGUMENT instead of stopping the process.
+// first and fails with WOTAN_STATUS_INVALID_ARGUMENT instead of stopping the process.
 
 import "base:runtime"
 import la "../wotan/linalg"

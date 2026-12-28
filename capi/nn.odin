@@ -8,7 +8,7 @@ package capi
 // Adam (also on a learning-rate schedule) and SGD optimizers, parameter files
 // and checkpoints, image augmentation and the probabilistic losses. A
 // forward pass checks the input of every layer before running it, so a shape
-// that does not fit fails with WOTAN_INVALID_ARGUMENT instead of stopping the
+// that does not fit fails with WOTAN_STATUS_INVALID_ARGUMENT instead of stopping the
 // process.
 
 import "base:runtime"

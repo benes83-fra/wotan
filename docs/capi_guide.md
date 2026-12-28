@@ -2,7 +2,7 @@
 
 `capi` turns Wotan into a shared library with a C interface, `wotan.dll` (`wotan.so`, `wotan.dylib`), described by one header, [`capi/wotan.h`](../capi/wotan.h). Every language that can call C can use it: C and C++ directly, Python through `ctypes` (or cffi), Rust through `extern "C"`, Java through the Foreign Function & Memory API, and others such as C#, Go, Julia and R in the same way.
 
-The header declares 4489 functions:
+The header declares 4500 functions:
 
 - **The `stats` package, generated from its source:** 673 procedures, which is all of `stats` except about 80 (section 12 says which). They cover distributions, hypothesis tests, ANOVA, GLMs, survival analysis, mixed models, multivariate methods, smoothing, meta-analysis, power analysis and more. A fitted model is a *handle*, read through generated functions and freed with its `_free`; there are 65 kinds, from `wotan_stats_glm_result` to `wotan_stats_cox_result`.
 - **The `finance` and `analytics` packages, generated the same way:** 275 procedures of `finance` (option pricing and Greeks, implied volatility, Heston and SABR calibration to a volatility surface, Heston and Merton prices of a strike grid by COS, local and rough volatility, Monte Carlo paths, bonds, variance swaps, Value at Risk, factor models, portfolio measures, mean-variance, constrained, minimum-CVaR and Black-Litterman portfolios, yield, CDS and inflation curves, copula fits, dated bonds, swaps and CDS, Sobol sequences) and 107 of `analytics` (returns, stationarity, unit-root and cointegration tests, the HP filter, seasonal and STL decompositions, Holt-Winters, GARCH, Kalman filtering, ARIMA, SARIMA and ARIMAX fits and forecasts, regime-switching GARCH, PCA, VAR fits, regression diagnostics, rolling covariance matrices of a DataFrame). Section 12 says what is left out.
@@ -19,7 +19,7 @@ The header declares 4489 functions:
   - deep hedgers and neural SDFs: creating, saving, loading (training is hand-written);
   - the multi-asset trading environment's observations.
 
-  N-BEATS, PatchTST and PPO agents are created and read here. Running and training them, DeepLOB, the trading environments' steps, the training of deep hedgers, neural SDFs and conditional autoencoders, TimeGAN's losses, and the remaining models (CQL, deep BSDE, deep Heston calibration, the volatility forecasters, the probabilistic forecaster, the sentiment analyzer) are hand-written ([Neural models of ml_finance](#neural-models-of-ml_finance-from-c)).
+  N-BEATS, PatchTST and PPO agents are created and read here. Running and training them, DeepLOB, the trading environments' steps, the training of deep hedgers, neural SDFs and conditional autoencoders, TimeGAN's losses, and the remaining models (CQL, deep BSDE, deep Heston calibration, the volatility forecasters, the probabilistic forecaster, the sentiment analyzer) are hand-written ([Neural models of ml_finance](#neural-models-of-ml_finance-from-c)), and so are the feature importances, the orchestrator's daily step, the correlation graph of assets and the cross-validation of a graph-attention forecaster ([Feature importance and the orchestrator](#feature-importance-and-the-orchestrator-from-c)).
 - **The `plot` package, generated the same way:** 35 procedures: PNG charts written to a path (line, multi-line, scatter and bar charts, histograms, heatmaps, Q-Q plots, forest and funnel plots of meta-analyses, and the Bayesian plots: traces, rank histograms, autocorrelation, pairs, posterior densities and intervals, energy, posterior predictive densities and statistics, Pareto k, PIT ECDF, power-scaling), each with a `wotan_plot_plotconfig` (NULL: the default chart), and a small raster API (`wotan_plot_image_new`, lines, rectangles, text, `wotan_plot_image_save_png`). Images are at most 16384 pixels a side.
 - **Tensors (`tensor`), hand-written:** 104 functions: tensors as nodes of a computation graph, about 80 differentiable ops and layers (element-wise, reductions, matrix products, Cholesky solves, losses, convolutions, pooling, normalisations, embeddings, RNN, GRU and LSTM cells, a state-space scan, attention, sequence ops, CTC), back-propagation, and graph scopes (section 4, [Tensors](#tensors-gradients-from-c)).
 - **Neural networks (`nn`), hand-written:** 163 functions: Sequential models of 22 kinds of layers (dense, convolutional, recurrent, attention, Transformer encoders, Mamba, mixtures of experts, graph attention, TCN) and their layers on their own, positional encodings, cross-attention and Transformer decoder blocks, GPT models with cached generation and sampling, BERT models, the GPT-2, WordPiece and time-series tokenizers, VAEs, GANs and MLPs, the Adam (also on a learning-rate schedule) and SGD optimizers, parameter and model files, checkpoints of whole training states, image augmentation and probabilistic losses (section 4, [Neural networks](#neural-networks-from-c), [GPT](#gpt-from-c), [the GPT-2 tokenizer](#the-gpt-2-tokenizer-from-c), [BERT and WordPiece](#bert-and-wordpiece-from-c), [VAEs, GANs and MLPs](#vaes-gans-and-mlps-from-c), [time series as tokens](#time-series-as-tokens-from-c), [layers on their own](#layers-on-their-own-from-c), [checkpoints and schedules](#checkpoints-and-learning-rate-schedules-from-c) and [image augmentation](#image-augmentation-from-c)).
@@ -1408,7 +1408,7 @@ episode 4  reward  -0.2653  cash 99888.12  policy loss   0.0001  entropy 1.0832
 
 `wotan_ml_finance_sharpe_loss` and `wotan_ml_finance_cross_sectional_rank_ic` score portfolio returns and cross-sectional predictions.
 
-Losses that build constant tensors of their own must be called inside a graph scope (`wotan_tensor_scope_begin`). These are the hedging loss, the SDF loss, the four TimeGAN losses and the PPO minibatch loss. Outside a scope these functions fail with `WOTAN_INVALID_ARGUMENT`, because nothing would free those tensors.
+Losses that build constant tensors of their own must be called inside a graph scope (`wotan_tensor_scope_begin`). These are the hedging loss, the SDF loss, the four TimeGAN losses and the PPO minibatch loss. Outside a scope these functions fail with `WOTAN_STATUS_INVALID_ARGUMENT`, because nothing would free those tensors.
 
 The example hedges an at-the-money call on paths of geometric Brownian motion, rebalanced ten times over three months. The paths come from the C library's `rand()`, so the numbers differ between platforms.
 
@@ -1575,6 +1575,116 @@ network 0.0404 1.705  0.0513 0.522  -0.622
 ```
 
 Four of the five parameters land within 6%. Kappa, the speed of mean reversion, is the hardest to read from a surface of four expiries.
+
+### Feature importance and the orchestrator from C
+
+The feature importances of López de Prado score a classifier out of sample.
+- **The classifier** is a `wotan_ml_finance_importance_model`. `wotan_ml_finance_rf_importance_model` and `wotan_ml_finance_dt_importance_model` make a random forest or a decision tree with the settings of `wotan_ml_rf_fit` and `wotan_ml_dt_fit`, with a Gini or entropy criterion. `wotan_ml_finance_importance_model_new` takes your own classifier as three callbacks (section 9):
+  - `fit` gets the training rows, their labels and the sample weights (NULL when there are none), and returns your model, or NULL on failure;
+  - `predict_proba` writes the probability of every class for the test rows. Wotan passes the classes: the sorted labels of the whole sample, so a class the training rows lacked gets 0. It returns 0 on failure;
+  - `free_fn` frees a model (it may be NULL).
+
+  A callback that fails makes the call return `WOTAN_STATUS_FAILED`.
+- **The splits** come from a `wotan_ml_cv_splitter`. Its kind is KFold, stratified KFold, time series, purged KFold (labels that span several days, with an embargo after each test block) or combinatorial purged. Settings that would leave a training split empty are refused, and so is a combinatorial splitter of more than 4096 splits.
+- **MDA** (`wotan_ml_finance_mda_importance`) permutes each feature, or each group of features, in the test rows and measures the drop of the score: negative log loss or accuracy. A nonzero `seed` fixes the permutations; with 0 they come from the generator of `wotan_set_seed`.
+- **SFI** (`wotan_ml_finance_sfi_importance`) fits the classifier on each feature alone.
+- **MDI** (`wotan_ml_finance_mdi_importance`) reads the impurity decreases of a forest fitted with `wotan_ml_rf_fit`.
+
+Each gives a `wotan_ml_finance_importanceresult` with a mean and a standard error per feature or group.
+
+In the example, the label follows feature 0, feature 1 is a noisy copy of it, and features 2 and 3 are noise. The forest is scored on purged 5-fold CV.
+
+```c
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include "wotan.h"
+
+#define N 400
+#define F 4
+
+static void print_result(const char *name, wotan_ml_finance_importanceresult *r) {
+    int64_t n;
+    const double *mean = wotan_ml_finance_importanceresult_get_mean(r, &n);
+    const double *se = wotan_ml_finance_importanceresult_get_std_err(r, &n);
+    printf("%-4s", name);
+    for (int64_t j = 0; j < n; j++) printf("  %7.3f (%.3f)", mean[j], se[j]);
+    printf("\n");
+}
+
+int main(void) {
+    wotan_set_seed(5);
+    srand(5);
+
+    /* the label follows feature 0; feature 1 copies it with noise; 2 and 3 are noise */
+    static double X[N * F], y[N];
+    for (int i = 0; i < N; i++) {
+        double signal = rand() / (double)RAND_MAX - 0.5;
+        X[i * F + 0] = signal;
+        X[i * F + 1] = signal + 0.2 * (rand() / (double)RAND_MAX - 0.5);
+        X[i * F + 2] = rand() / (double)RAND_MAX - 0.5;
+        X[i * F + 3] = rand() / (double)RAND_MAX - 0.5;
+        double noise = 0.3 * (rand() / (double)RAND_MAX - 0.5);
+        y[i] = signal + noise > 0 ? 1 : 0;
+    }
+
+    /* a random forest of 50 trees, scored out of sample on purged 5-fold CV
+       (each label spans 3 days, 2 days of embargo) */
+    wotan_ml_finance_importance_model *rf;
+    wotan_ml_finance_rf_importance_model(50, 1, 2, 5, 1, 0, WOTAN_ML_TREECRITERION_GINI, WOTAN_ML_CLASSWEIGHT_NONE, &rf);
+    wotan_ml_cv_splitter cv = {0};
+    cv.kind = WOTAN_ML_CV_KIND_PURGED_KFOLD;
+    cv.n_splits = 5;
+    cv.label_horizon = 3;
+    cv.embargo = 2;
+
+    printf("          feature 0        feature 1        feature 2        feature 3\n");
+    wotan_ml_finance_importanceresult *mda, *sfi;
+    double oos;
+    wotan_ml_finance_mda_importance(rf, X, N, F, y, N, &cv, NULL, 0, WOTAN_ML_FINANCE_IMPORTANCESCORING_NEG_LOG_LOSS, NULL, NULL, 0, 1, &mda, &oos);
+    print_result("MDA", mda);
+    wotan_ml_finance_sfi_importance(rf, X, N, F, y, N, &cv, NULL, 0, WOTAN_ML_FINANCE_IMPORTANCESCORING_NEG_LOG_LOSS, &sfi);
+    print_result("SFI", sfi);
+    printf("out-of-sample score of the full model: %.3f\n", oos);
+
+    /* MDA again with features 0 and 1 as one group */
+    int64_t g0[] = {0, 1}, g1[] = {2}, g2[] = {3};
+    const int64_t *groups[] = {g0, g1, g2};
+    int64_t lens[] = {2, 1, 1};
+    wotan_ml_finance_importanceresult *grouped;
+    wotan_ml_finance_mda_importance(rf, X, N, F, y, N, &cv, NULL, 0, WOTAN_ML_FINANCE_IMPORTANCESCORING_NEG_LOG_LOSS, groups, lens, 3, 1, &grouped, &oos);
+    printf("          features 0+1     feature 2        feature 3\n");
+    print_result("MDA", grouped);
+
+    wotan_ml_finance_importanceresult_free(mda);
+    wotan_ml_finance_importanceresult_free(sfi);
+    wotan_ml_finance_importanceresult_free(grouped);
+    wotan_ml_finance_importance_model_free(rf);
+    return 0;
+}
+```
+
+```
+          feature 0        feature 1        feature 2        feature 3
+MDA     0.611 (0.046)    0.504 (0.056)   -0.012 (0.018)   -0.030 (0.061)
+SFI    -0.336 (0.169)   -0.462 (0.172)   -0.778 (0.093)   -0.727 (0.024)
+out-of-sample score of the full model: -0.197
+          features 0+1     feature 2        feature 3
+MDA     0.810 (0.023)   -0.015 (0.013)   -0.017 (0.056)
+```
+
+MDA and SFI both rank the two informative features above the noise. Permuting features 0 and 1 together costs more than permuting either alone, because the forest can fall back on the other copy when only one is permuted.
+
+**The orchestrator** runs one trading day with `wotan_ml_finance_orchestrator_step`. It takes the current regime and its annualised mean and volatility, a volatility forecast with its interval, the VRP signal, HRP weights and prices. The last asset is the bond.
+- **Decision:** the action and exposure go into a `wotan_ml_finance_orchestrator_decision`. The target weights, trades and Avellaneda-Stoikov bid and ask quotes go into your arrays of `n_assets` values; pass NULL for any you don't need.
+- **State:** the `wotan_ml_finance_orchestratorstate` from `wotan_ml_finance_orchestrator_init` keeps the same values, and `wotan_ml_finance_orchestratorstate_get_regime_history` returns its regimes so far. `wotan_ml_finance_orchestrator_mark_to_market` books the day's returns.
+
+**Asset graphs** connect assets by the correlation of their features.
+- **The graph:** `wotan_ml_finance_compute_correlation_adjacency` builds it from features of logical shape `[batch, assets, time_steps, 1]`: the non-negative correlations, with each row scaled to sum to 1. It can serve as the adjacency of `wotan_nn_sequential_add_gat`.
+- **Cross-validation:** `wotan_ml_finance_gat_cross_val_score` cross-validates a graph-attention forecaster on windows `[windows, assets, time_steps, 1]` in time order, with targets `[windows, assets, 1, 1]`. It needs at least two assets.
+  - In each block fold, the training windows within `embargo` of the validation block are purged (-1: `time_steps`), and the graph comes from the training windows.
+  - The model trains with early stopping, and the results go into your array of `n_splits` `wotan_ml_finance_gat_fold_result`: the validation block's mean rank IC, its best loss and the epochs trained.
+  - A fold whose training windows were all purged gives NaN.
 
 ## 5. Python
 
@@ -1804,7 +1914,7 @@ Java 22 renamed two methods: `allocateArray` is `allocateFrom` and `getUtf8Strin
 
 ## 9. Your own functions: callbacks
 
-Optimizers, root finders, `stats.nls` and the samplers of `bayes` call a function you write. You pass a function pointer and a `void *` for your data, which Wotan hands back to every call unchanged. Each callback type is in the header, named after its Odin type (`wotan_optimize_valuegradfunc` for `optimize.ValueGradFunc`). In a callback:
+Optimizers, root finders, `stats.nls`, the samplers of `bayes` and the feature importances of `ml_finance` call a function you write. You pass a function pointer and a `void *` for your data, which Wotan hands back to every call unchanged. Each callback type is in the header, named after its Odin type (`wotan_optimize_valuegradfunc` for `optimize.ValueGradFunc`). In a callback:
 
 - An array comes as a pointer and its length, as everywhere else: `x` and `x_len`.
 - The first array is the point to evaluate, and you only read it (`const`). The arrays after it are for you to fill, such as `grad` or `out_residuals`.
@@ -1999,13 +2109,13 @@ The generator fails with a message when two declarations would get the same C na
 
 - **The interface changes no bit.** Five programs ran the same computations: native Odin calling Wotan directly, and C (gcc), Python (`ctypes`), Rust (`rustc`) and Java 21 through the DLL. They printed the raw bits of every result: the t-test, the draws, summaries and posterior means of a seeded Bayesian GLM, and NUTS draws of a log density written in each language. All five printed the same bits. The callbacks of the other languages ran on Wotan's worker threads.
 - **The values are right.** The t-test matches scipy's `ttest_ind(equal_var = False)` within 7e-16. The Bayesian GLM's posterior means and standard deviations on the Challenger data are within 0.84 Monte Carlo standard errors of the exact posterior (from quadrature), with R-hat below 1.001.
-- **Invalid input does not crash.** A sweep called each of the 4489 functions in its own process, four times. The arguments were:
+- **Invalid input does not crash.** A sweep called each of the 4500 functions in its own process, four times. The arguments were:
   1. empty arrays and zeros;
   2. one element of 1.0;
   3. three NaNs;
   4. varied values in arrays of unequal length (the first 5 long, the others 3), with a DataFrame holding a numeric column `x` wherever a DataFrame is taken, a fitted binomial GLM wherever a `wotan_bayes_bayes_glm` is taken, and a NUTS sample wherever a `wotan_bayes_sample_result` is taken.
 
-  Options were at their defaults and other handles NULL. Callbacks were NULL in the first case; in the others a stub computed Σ (x_i − 0.3)² (negated for log densities) and its gradient. Before the checks of `PRECHECKS` were added, 60 functions of `finance` and `analytics`, 53 of `behavioral_finance` (argument assertions), 39 of `ml_finance`, 46 of `ml`, 29 of `linalg`, 5 of `bayes`, 3 of `optimize` and 1 of `stats` crashed on some of these inputs (one, `min_cvar_portfolio` at a confidence of 1, looped forever). With them, none of the 17956 calls crashes or hangs: each returns a status, NaN or an empty result. The sweep catches crashes: a deliberate write through a NULL pointer showed up as one. Functions that take a handle other than a DataFrame, a GLM fit or a sample were only called with NULL.
+  Options were at their defaults and other handles NULL. Callbacks were NULL in the first case; in the others a stub computed Σ (x_i − 0.3)² (negated for log densities) and its gradient. Before the checks of `PRECHECKS` were added, 60 functions of `finance` and `analytics`, 53 of `behavioral_finance` (argument assertions), 39 of `ml_finance`, 46 of `ml`, 29 of `linalg`, 5 of `bayes`, 3 of `optimize` and 1 of `stats` crashed on some of these inputs (one, `min_cvar_portfolio` at a confidence of 1, looped forever). With them, none of the 18000 calls crashes or hangs: each returns a status, NaN or an empty result. The sweep catches crashes: a deliberate write through a NULL pointer showed up as one. Functions that take a handle other than a DataFrame, a GLM fit or a sample were only called with NULL.
 - **Threads.** Eight host threads fitting the same seeded GLM at once got the same bits as one thread. Each thread got its own error message.
 - **Memory.** 300 fits in a row with create and free left the process memory unchanged. The tests run under a tracking allocator and leak nothing.
 - **The tests.** `capi_test` and `capi_handles_test` (see the [test catalog](test_catalog.md)) run in the test suite. They check that the generated files are current, and compare generated and hand-written functions with the Odin procedures they wrap, bit for bit:
@@ -2059,13 +2169,20 @@ The generator fails with a message when two declarations would get the same C na
     - the sentiment analyzer: logits, probabilities, predictions and its BERT model.
 
     Bad shapes, actions, quantile levels, ids and settings are refused. A fuzz run outside the suite called these functions about 50,000 times. It covered random sizes, every sequence layer with random batches and steps, inputs stored in the wrong layout, NaN and infinite values, and ids out of range, without a crash;
+  - feature importances and the orchestrator:
+    - under the same seeds, MDA (with and without groups), SFI and MDI with forests and trees give the library's results bit for bit, under KFold, stratified, time-series and purged splitters;
+    - a classifier of C callbacks gives the results of the same tree in the library, and each fitted model is freed once. A failing callback gives `WOTAN_STATUS_FAILED`;
+    - three orchestrator days give the library's decisions, quotes and state.
+
+    Splitters the library would stop on, bad groups, NaN labels, and orchestrator arrays shorter than the state's assets are refused. A fuzz run outside the suite made about 84,000 calls, about 2,000 of them complete importance runs. It used random splitters of every kind, random data with NaN and infinite values, zero weights, callbacks that fail or write NaN, and orchestrator days with NaN, infinite and zero inputs and wrong lengths, without a crash;
+  - asset graphs: the correlation adjacency equals the library's bit for bit. A graph-attention forecaster cross-validated from C gives the library's fold results under the same seed, with the default embargo (which leaves the middle fold without training windows) and a given one. A single asset, bad shapes, splits and heads are refused. A fuzz run outside the suite made about 5,000 calls, 2,400 of them on mostly valid inputs. About 1,200 complete cross-validations ran on data with NaN, infinite and constant values, without a crash;
   - C callbacks: L-BFGS and Nelder-Mead on Rosenbrock's function, a root, and least squares of a curve with user data (also checked against scipy), `out_ok = 0`, and a NULL callback;
   - every error path and the versioning of options structs.
 
 ## 12. Limits
 
 - **Platforms.** Built and tested on Windows x64 only. Linux and macOS builds should need only the output name, but have not been tried.
-- **Coverage.** All of `stats` but about 80 procedures, 275 of `finance`'s 435, 107 of `analytics`'s 206, 133 of `bayes`'s 298, 88 of `linalg`'s 112, 39 of `optimize`'s 50, 146 of `ml`'s 274 and all of `behavioral_finance` but its frees and one internal objective (82 generated, 5 hand-written), 235 of `ml_finance`'s 286 (151 generated, 84 hand-written) and 35 of `plot`'s 67; `-- -list` names the rest. In `stats`, those left out are mostly:
+- **Coverage.** All of `stats` but about 80 procedures, 275 of `finance`'s 435, 107 of `analytics`'s 206, 133 of `bayes`'s 298, 88 of `linalg`'s 112, 39 of `optimize`'s 50, 146 of `ml`'s 274 and all of `behavioral_finance` but its frees and one internal objective (82 generated, 5 hand-written), 243 of `ml_finance`'s 286 (151 generated, 92 hand-written) and 35 of `plot`'s 67; `-- -list` names the rest. In `stats`, those left out are mostly:
   - procedures whose callback takes other types (`bootstrap` and `permutation_test`, whose statistic takes `[][]f64`) or that take `rawptr` without a callback;
   - procedures that take a distribution as a type (`fit`, `ks_test_one_sample`, `prob_plot`) or a procedure (`ks_test_one_sample_fn`);
   - procedures whose results hold texts or other structs (the `*_summary` tables, `icc`, the `permutation_test_*` results), or whose parameters are arrays of tables (`cmh_test`, `box_m`, `meta_peto`);
@@ -2080,7 +2197,7 @@ The generator fails with a message when two declarations would get the same C na
   - the conjugate updates and HDIs of `stats` distributions (`binomial_posterior`, `hdi_gamma`), which take a type of another package;
   - the tensor log densities (`lp_normal` and the rest) and procedures that take a log density as `rawptr`, which are for Odin models.
 
-  In `ml_finance`, those left out are the feature importances (`mdi_importance`, and `mda_importance` and `sfi_importance`, which take a model as a struct of callbacks), `gat_cross_val_score`, `compute_correlation_adjacency` and `orchestrator_step`.
+  In `ml_finance`, the procedures left out are frees and internals whose work other functions do: `decision_free`, `event_study_result_free` and `timegan_scaler_free` (their results come as copies), `env_reset` and `env_step` (each environment's `_reset` and `_step`), and `new_trading_env` (`wotan_ml_finance_trading_env_new`).
 
   In `ml`, those left out are mostly:
   - cross-validation and grid or random searches, which take a model as a `rawptr` with a callback or are generic (`cross_val_score`, `grid_search_*`);
@@ -2237,6 +2354,9 @@ The generator fails with a message when two declarations would get the same C na
 | `wotan_ml_finance_deep_heston_calibrator_forward` / `_add_to_adam`, `_generate_heston_calibration_dataset` | deep Heston calibration |
 | `wotan_ml_finance_lstm_volatility_forecaster_new` / `_forward`, `_ensemble_volatility_new`, `_prob_forecaster_new` / `_forward` / `_loss` | volatility and probabilistic forecasters |
 | `wotan_ml_finance_analyze_text`, `_sentiment_probabilities` / `_predict`, `_sentiment_analyzer_get_bert` | sentiment |
+| `wotan_ml_finance_rf_importance_model` / `_dt_importance_model` / `_importance_model_new(fit, predict_proba, free, user, &m)`, `_mda_importance` / `_sfi_importance(m, X, rows, cols, y, n, &cv, ...)`, `_mdi_importance(forest, ...)` | feature importance |
+| `wotan_ml_finance_orchestrator_init`, `_orchestrator_step(state, ..., &decision, weights, trades, bids, asks, n)`, `_orchestrator_mark_to_market` | orchestrator |
+| `wotan_ml_finance_compute_correlation_adjacency(features, assets, steps, &adj)`, `_gat_cross_val_score(features, targets, n_splits, ..., results, n_splits)` | asset graphs |
 | `wotan_nn_ts_encode` / `_encode_context` / `_decode`, `wotan_nn_ts_encode_batch(t, series, lens, n, &ids, &mask, &scales)` | values to tokens and back |
 | `wotan_ml_finance_token_forecaster_new` / `_loss` / `_add_to_adam` / `_sample`, `wotan_ml_finance_tokenforecaster_free` | a token forecaster |
 
