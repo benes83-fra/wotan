@@ -1,6 +1,7 @@
 package capi
 
 import "base:runtime"
+import "core:math"
 import w "../wotan/core"
 
 // The type of a DataFrame column
@@ -16,6 +17,55 @@ Core_Column_Type :: enum i32 {
 	Duration,
 }
 #assert(len(Core_Column_Type) == len(w.ColumnType))
+
+// A calendar date. The zero date {0, 0, 0} stands for "no date" where a
+// function documents a default of {0, 0, 0}; any other date must exist (years
+// 1 to 9999).
+Core_Date :: struct {
+	year:  i32,
+	month: i32, // 1 to 12
+	day:   i32, // 1 to the month's length
+}
+#assert(size_of(Core_Date) == size_of(w.Date))
+
+// a date that is neither the zero date nor a real date of years 1 to 9999
+@(private)
+_date_bad :: proc "contextless" (d: Core_Date) -> bool {
+	if d == {} {return false}
+	if d.year < 1 || d.year > 9999 || d.month < 1 || d.month > 12 || d.day < 1 {return true}
+	days := [12]i32{31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31}
+	leap := d.year % 4 == 0 && (d.year % 100 != 0 || d.year % 400 == 0)
+	last := days[d.month - 1] + (1 if d.month == 2 && leap else 0)
+	return d.day > last
+}
+
+@(private)
+_date_in :: proc "contextless" (d: Core_Date) -> w.Date {return w.Date{d.year, d.month, d.day}}
+
+@(private)
+_date_out :: proc "contextless" (d: w.Date) -> Core_Date {return {d.year, d.month, d.day}}
+
+// dates from C: NULL, a negative length or a date _date_bad refuses fail
+@(private)
+_dates_in :: proc(p: [^]Core_Date, n: i64) -> ([]w.Date, bool) {
+	s, ok := _slice(p, n)
+	if !ok {return nil, false}
+	for d in s {if _date_bad(d) {return nil, false}}
+	return transmute([]w.Date)s, true
+}
+
+// The values of a float column a procedure returned (NaN for nulls, nothing
+// for another type), the column freed
+@(private)
+_column_f64 :: proc(c: ^w.Column) -> []f64 {
+	defer w.destroy_column(c)
+	out := make([]f64, c.len if c.type == .Float else 0)
+	if c.type != .Float || c.data == nil {return out}
+	src := ([^]f64)(c.data)[:c.len]
+	copy(out, src)
+	for null, i in c.nulls {if null && i < len(out) {out[i] = math.nan_f64()}}
+	return out
+}
 
 // A DataFrame: named, typed columns of equal length. Build it column by
 // column, or read it from a file (wotan_importer_*); free it with

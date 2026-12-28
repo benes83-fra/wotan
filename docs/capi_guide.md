@@ -2,14 +2,14 @@
 
 `capi` turns Wotan into a shared library with a C interface, `wotan.dll` (`wotan.so`, `wotan.dylib`), described by one header, [`capi/wotan.h`](../capi/wotan.h). Every language that can call C can use it: C and C++ directly, Python through `ctypes` (or cffi), Rust through `extern "C"`, Java through the Foreign Function & Memory API, and others such as C#, Go, Julia and R in the same way.
 
-The header declares 4500 functions:
+The header declares 4577 functions:
 
 - **The `stats` package, generated from its source:** 673 procedures, which is all of `stats` except about 80 (section 12 says which). They cover distributions, hypothesis tests, ANOVA, GLMs, survival analysis, mixed models, multivariate methods, smoothing, meta-analysis, power analysis and more. A fitted model is a *handle*, read through generated functions and freed with its `_free`; there are 65 kinds, from `wotan_stats_glm_result` to `wotan_stats_cox_result`.
-- **The `finance` and `analytics` packages, generated the same way:** 275 procedures of `finance` (option pricing and Greeks, implied volatility, Heston and SABR calibration to a volatility surface, Heston and Merton prices of a strike grid by COS, local and rough volatility, Monte Carlo paths, bonds, variance swaps, Value at Risk, factor models, portfolio measures, mean-variance, constrained, minimum-CVaR and Black-Litterman portfolios, yield, CDS and inflation curves, copula fits, dated bonds, swaps and CDS, Sobol sequences) and 107 of `analytics` (returns, stationarity, unit-root and cointegration tests, the HP filter, seasonal and STL decompositions, Holt-Winters, GARCH, Kalman filtering, ARIMA, SARIMA and ARIMAX fits and forecasts, regime-switching GARCH, PCA, VAR fits, regression diagnostics, rolling covariance matrices of a DataFrame). Section 12 says what is left out.
+- **The `finance` and `analytics` packages, generated the same way:** 333 procedures of `finance` (dates, calendars, schedules and day counts, option pricing and Greeks, implied volatility, Heston and SABR calibration to a volatility surface, Heston and Merton prices of a strike grid by COS, local and rough volatility, Monte Carlo paths, bonds, variance swaps, Value at Risk, factor models, portfolio measures, mean-variance, constrained, minimum-CVaR and Black-Litterman portfolios, yield, CDS and inflation curves, copula fits, dated bonds, swaps and CDS, Sobol sequences) and 109 of `analytics` (the autocorrelations of a DataFrame column, returns, stationarity, unit-root and cointegration tests, the HP filter, seasonal and STL decompositions, Holt-Winters, GARCH, Kalman filtering, ARIMA, SARIMA and ARIMAX fits and forecasts, regime-switching GARCH, PCA, VAR fits, regression diagnostics, rolling covariance matrices of a DataFrame). Section 12 says what is left out.
 - **The `bayes` package, generated the same way:** 133 procedures: model fits (Bayesian GARCH and ARMA, Gaussian processes, dynamic linear models, multivariate regression, meta-analysis), Laplace approximations, variational inference and bridge sampling of a log density you write, posterior diagnostics (R-hat, ESS, MCSE, HDI), PSIS-LOO and WAIC, Bayesian meta-analysis, Bayes factors (t-tests, correlations, proportions, contingency tables, regressions), Bayesian linear regression and model averaging, the Kalman machinery of dynamic linear models, Gaussian-process prediction, power-scaling sensitivity, and the predictions, LOO and saved files of a fitted GLM.
 - **The `linalg` package, generated the same way:** 88 procedures: matrix inverses, LU, QR and Cholesky factorizations and solves (also in place on factors you keep), symmetric and general eigenvalues, the SVD and pseudo-inverse, condition numbers, covariance and correlation matrices, products and Kronecker products, products accumulated into a matrix, and the SIMD vector kernels (sums, products, `axpy`, activations and their derivatives). A matrix goes in as a row-major array with its numbers of rows and columns, and comes back as a `wotan_matrix_f64`.
 - **The `optimize` package, generated the same way:** 39 procedures: L-BFGS, Nelder-Mead, Newton's method, least squares and calibration of a function you write, scalar root finding and minimisation, the assignment problem, the stateful optimizers (SGD, Adam, RMSProp, L-BFGS) as handles, single SGD, Adam and RMSProp steps on arrays you keep, a Hessian from a gradient you write, and learning-rate schedules.
-- **The `ml` package (`wotan/analytics/ML`), generated the same way:** 146 procedures: OLS, WLS, GLS, ridge, lasso and elastic net, regression with robust covariances, logistic regression, linear and kernel SVMs, support vector regression, multilayer perceptrons, one-vs-rest classifiers, decision trees, random forests, gradient boosting, k-nearest neighbours, Gaussian naive Bayes, k-means, Gaussian mixtures and principal-component regression as handles with their predictions; scalers, label and one-hot encoders, pipelines (built step by step, fitted, saved and loaded), cross-validation splits and the classification, regression and clustering metrics.
+- **The `ml` package (`wotan/analytics/ML`), generated the same way:** 149 procedures: OLS, WLS, GLS, ridge, lasso and elastic net, regression with robust covariances, logistic regression, linear and kernel SVMs, support vector regression, multilayer perceptrons, one-vs-rest classifiers, decision trees, random forests, gradient boosting, k-nearest neighbours, Gaussian naive Bayes, k-means, Gaussian mixtures and principal-component regression as handles with their predictions; scalers, label and one-hot encoders, pipelines (built step by step, fitted, saved and loaded), cross-validation splits and the classification, regression and clustering metrics.
 - **The `behavioral_finance` package, generated the same way:** 82 procedures: prospect theory (values, decision weights, option prices under a log-normal or Heston distribution, Tversky-Kahneman values of return series), behavioral portfolio theory with mental accounts, the models of Barberis-Shleifer-Vishny, Hong-Stein, De Long-Shleifer-Summers-Waldmann and extrapolative CAPM (solutions and simulations), anchoring and the 52-week-high signal, the disposition effect (reference prices, capital-gains overhang, Odean's counts from trades), herding (cross-sectional dispersion, Christie-Huang and Chang-Cheng-Khorana regressions), investor sentiment (Baker-Wurgler index), lottery and salience measures, momentum, information discreteness and double sorts. Cross-sectional signals come back as a `wotan_array_array_f64`, one row per asset.
 - **The `ml_finance` package, generated the same way:** 151 procedures: backtest statistics (probabilistic and deflated Sharpe ratios, minimum track record length, the probability of backtest overfitting), hierarchical risk parity, labeling (CUSUM filter, daily volatility, triple-barrier labels, sample uniqueness and sequential bootstrap, time-decay weights, fractional differentiation), feature importance from fitted importances and scores, feature clustering, IPCA, hidden Markov regimes, Kalman pairs trading, the volatility risk premium and dispersion backtests, Almgren-Chriss execution and Avellaneda-Stoikov quotes, transaction costs, rank IC, probabilistic forecast scores (pinball, coverage, CRPS, VaR and ES of Gaussian and Student t forecasts), and the procedures of the deep models whose arguments are numbers and handles:
   - creating a deep Heston calibrator or a CQL trading network and applying it, and switching a model's training mode (training them is hand-written);
@@ -134,6 +134,13 @@ double z;
 wotan_stats_normal_ppf(0.0, 1.0, 0.975, &z);   /* 1.959964 */
 ```
 
+A struct that holds other structs, such as the swap conventions `wotan_finance_swapconventions` (whose tenors are `wotan_finance_period` structs), is passed by `const` pointer instead.
+
+**Dates, calendars and complex numbers.**
+- **Dates** are a `wotan_core_date` of `year`, `month` and `day`, passed by value. A parameter whose Odin default is the zero date (`termination` of `wotan_finance_day_count_days`) takes `{0, 0, 0}` for "no date". Every other date must exist, in years 1 to 9999. Arrays of dates are a pointer and a length, like other arrays.
+- **Calendars** (`finance.Calendar`, a set of markets) are a `uint32_t` with bit `1 << WOTAN_FINANCE_CALENDARMARKET_...` set for each market. A day is a business day when it is one in every market of the set, and 0 is the calendar without holidays. A bit of no market is refused.
+- **Complex numbers** are a `wotan_complex` of `re` and `im`.
+
 **Options structs.** A parameter that holds arrays or texts, such as `wotan_stats_glm_options`, is passed by pointer, and NULL gives the defaults. These structs start with `struct_size` and a zero field means the default, so zero the struct and set `struct_size`, which is what each `*_options_init` function does. An array in an options struct is a pointer with a `_len` field (a `[]bool` is an array of `int32_t`, a `[][]f64` a pointer to arrays with `_lens` and `_count`), and a fixed-size array such as `tuning[3]` is held in the struct. An optional number (`Maybe(f64)` or `Maybe(int)` in Odin) is a number with a `has_` flag: set `has_trim = 1` and `trim = 0.2` to give it. When a later version adds fields at the end, a program compiled against the older, shorter struct keeps working: Wotan reads only the bytes `struct_size` says are there and gives the new fields their defaults. A `struct_size` of 0 is refused with `WOTAN_STATUS_INVALID_ARGUMENT`.
 
 An options struct can hold others. A nested options struct is a pointer, NULL for its defaults: `wotan_bayes_dlm_options` points to the sampler's `wotan_bayes_sample_options` through its `sample` field. A small struct of numbers, such as a prior (`wotan_bayes_scale_prior`), is held by value, and a zero one is the default; an array of them is a fixed array (`priors[4]`, indexed by an enum the comment names) or a pointer with `_len`. An array of options structs, such as the terms of `wotan_bayes_gp`, is a pointer with `_len`, and each element needs its `struct_size` (call its `_init`). An error in a nested field names its path: `options.sample.metric is out of range`.
@@ -252,6 +259,98 @@ The predictors of `glm` are columns, one array per predictor. The interface gene
 | an array of rows with texts or arrays, `terms: []Anova_Term` | `..._count_terms(h)`, then one function per field of a row with the row index: `..._get_terms_name(h, i, buf, buf_len)`, `..._get_terms_p_value(h, i)` |
 
 An index out of range returns 0, NULL or −1 (for texts), or `WOTAN_STATUS_INVALID_ARGUMENT` (for structs). A few fields have no function: the allocator a result keeps, data a model keeps for its own refits, and texts the handle does not own. `odin run tools/capi_gen/cmd -- -list` lists them.
+
+### Dates, calendars and curves from C
+
+The functions of `finance` that work on real dates take `wotan_core_date` values and calendars as bitmasks (section 3).
+- **Calendar arithmetic:** business days, holidays, adjustments by a business-day convention, IMM and Easter dates, day counts and year fractions.
+- **Schedules:** `wotan_finance_make_schedule` gives a handle whose dates `wotan_finance_schedule_get_dates` returns. A schedule must run forward and have at most 10000 periods: generating it takes time that grows with the square of its periods.
+- **Swaps and curves:** dated swaps and CDS take conventions such as `wotan_finance_swapconventions`. `wotan_finance_bootstrap_yield_curve_dated` builds a curve on real dates from deposits and par swaps.
+- **Rate curves:** the Hull-White and G2++ pricers start from a `wotan_finance_rate_curve`. Its `kind` selects a flat rate, a yield curve handle, or a discount function of yours with its `user_data`.
+
+The example checks a TARGET holiday, bootstraps a EUR curve on real dates, reads discount factors on the dates of a schedule, and hands the curve to a Hull-White pricer's rate curve.
+
+```c
+#include <stdio.h>
+#include "wotan.h"
+
+int main(void) {
+    /* a calendar is a bitmask of markets: here euro TARGET2 */
+    uint32_t target = 1u << WOTAN_FINANCE_CALENDARMARKET_TARGET;
+    wotan_core_date christmas = {2025, 12, 25}, adjusted;
+    int32_t open;
+    wotan_finance_is_business_day(target, christmas, &open);
+    wotan_finance_calendar_adjust(target, christmas, WOTAN_FINANCE_BUSINESSDAYCONVENTION_FOLLOWING, &adjusted);
+    printf("25 Dec 2025 is a business day: %d; following: %04d-%02d-%02d\n", open, adjusted.year, adjusted.month, adjusted.day);
+
+    /* EUR swap conventions: T+2, fixed 1Y 30/360, float 6M ACT/360, modified following */
+    wotan_finance_swapconventions conv = {0};
+    conv.calendar = target;
+    conv.settlement_days = 2;
+    conv.fixed_tenor = (wotan_finance_period){1, WOTAN_FINANCE_TIMEUNIT_YEARS};
+    conv.fixed_convention = WOTAN_FINANCE_BUSINESSDAYCONVENTION_MODIFIEDFOLLOWING;
+    conv.fixed_day_count = WOTAN_FINANCE_DAYCOUNTCONVENTION_THIRTY_360;
+    conv.float_tenor = (wotan_finance_period){6, WOTAN_FINANCE_TIMEUNIT_MONTHS};
+    conv.float_convention = WOTAN_FINANCE_BUSINESSDAYCONVENTION_MODIFIEDFOLLOWING;
+    conv.float_day_count = WOTAN_FINANCE_DAYCOUNTCONVENTION_ACT_360;
+    conv.fixing_days = 2;
+
+    /* a curve on real dates from a 6M deposit and 2Y, 5Y and 10Y par swaps */
+    wotan_core_date today = {2025, 12, 22}, spot;
+    wotan_finance_swap_spot_date(&conv, today, &spot);
+    wotan_finance_curvequote quotes[] = {
+        {WOTAN_FINANCE_CURVEQUOTEKIND_DEPOSIT, {6, WOTAN_FINANCE_TIMEUNIT_MONTHS}, 0.0215},
+        {WOTAN_FINANCE_CURVEQUOTEKIND_SWAP, {2, WOTAN_FINANCE_TIMEUNIT_YEARS}, 0.0225},
+        {WOTAN_FINANCE_CURVEQUOTEKIND_SWAP, {5, WOTAN_FINANCE_TIMEUNIT_YEARS}, 0.0245},
+        {WOTAN_FINANCE_CURVEQUOTEKIND_SWAP, {10, WOTAN_FINANCE_TIMEUNIT_YEARS}, 0.0270},
+    };
+    wotan_finance_yieldcurve *curve;
+    if (wotan_finance_bootstrap_yield_curve_dated(today, quotes, 4, &conv, NULL,
+                                                  WOTAN_FINANCE_CURVEINTERPOLATION_LINEARZERO, &curve) != WOTAN_STATUS_OK) {
+        printf("error: %s\n", wotan_last_error());
+        return 1;
+    }
+    printf("spot date %04d-%02d-%02d\n", spot.year, spot.month, spot.day);
+
+    /* discount factors on the annual fixed-leg dates of a 5Y swap */
+    wotan_finance_schedule *sch;
+    wotan_core_date end = {spot.year + 5, spot.month, spot.day}, none = {0, 0, 0};
+    wotan_finance_make_schedule(spot, end, 1, WOTAN_FINANCE_TIMEUNIT_YEARS, target,
+                                WOTAN_FINANCE_BUSINESSDAYCONVENTION_MODIFIEDFOLLOWING,
+                                WOTAN_FINANCE_BUSINESSDAYCONVENTION_MODIFIEDFOLLOWING,
+                                WOTAN_FINANCE_DATEGENERATIONRULE_BACKWARD, 0, none, none, &sch);
+    int64_t n;
+    const wotan_core_date *dates = wotan_finance_schedule_get_dates(sch, &n);
+    for (int64_t i = 1; i < n; i++) {
+        double df;
+        wotan_finance_yield_curve_discount_factor_date(curve, dates[i], &df);
+        printf("%04d-%02d-%02d  discount factor %.6f\n", dates[i].year, dates[i].month, dates[i].day, df);
+    }
+
+    /* the same curve as the initial curve of a Hull-White model: 5Y forward rate */
+    wotan_finance_rate_curve rc = {WOTAN_FINANCE_RATE_CURVE_KIND_YIELD_CURVE, 0, curve, NULL, NULL};
+    double fwd;
+    wotan_finance_rate_curve_forward(&rc, 5.0, &fwd);
+    printf("instantaneous forward at 5y: %.4f%%\n", 100 * fwd);
+
+    wotan_finance_schedule_free(sch);
+    wotan_finance_yieldcurve_free(curve);
+    return 0;
+}
+```
+
+```
+25 Dec 2025 is a business day: 0; following: 2025-12-29
+spot date 2025-12-24
+2026-12-24  discount factor 0.978248
+2027-12-24  discount factor 0.956353
+2028-12-27  discount factor 0.933182
+2029-12-24  discount factor 0.909792
+2030-12-24  discount factor 0.885628
+instantaneous forward at 5y: 2.7574%
+```
+
+The 26th of December is a TARGET holiday and the 27th and 28th fall on a weekend, so Christmas 2025 adjusts to the 29th. The 2028 payment date, a Sunday before two holidays, moves to the 27th.
 
 ### In C++
 
@@ -2109,13 +2208,13 @@ The generator fails with a message when two declarations would get the same C na
 
 - **The interface changes no bit.** Five programs ran the same computations: native Odin calling Wotan directly, and C (gcc), Python (`ctypes`), Rust (`rustc`) and Java 21 through the DLL. They printed the raw bits of every result: the t-test, the draws, summaries and posterior means of a seeded Bayesian GLM, and NUTS draws of a log density written in each language. All five printed the same bits. The callbacks of the other languages ran on Wotan's worker threads.
 - **The values are right.** The t-test matches scipy's `ttest_ind(equal_var = False)` within 7e-16. The Bayesian GLM's posterior means and standard deviations on the Challenger data are within 0.84 Monte Carlo standard errors of the exact posterior (from quadrature), with R-hat below 1.001.
-- **Invalid input does not crash.** A sweep called each of the 4500 functions in its own process, four times. The arguments were:
+- **Invalid input does not crash.** A sweep called each of the 4577 functions in its own process, four times. The arguments were:
   1. empty arrays and zeros;
   2. one element of 1.0;
   3. three NaNs;
   4. varied values in arrays of unequal length (the first 5 long, the others 3), with a DataFrame holding a numeric column `x` wherever a DataFrame is taken, a fitted binomial GLM wherever a `wotan_bayes_bayes_glm` is taken, and a NUTS sample wherever a `wotan_bayes_sample_result` is taken.
 
-  Options were at their defaults and other handles NULL. Callbacks were NULL in the first case; in the others a stub computed Σ (x_i − 0.3)² (negated for log densities) and its gradient. Before the checks of `PRECHECKS` were added, 60 functions of `finance` and `analytics`, 53 of `behavioral_finance` (argument assertions), 39 of `ml_finance`, 46 of `ml`, 29 of `linalg`, 5 of `bayes`, 3 of `optimize` and 1 of `stats` crashed on some of these inputs (one, `min_cvar_portfolio` at a confidence of 1, looped forever). With them, none of the 18000 calls crashes or hangs: each returns a status, NaN or an empty result. The sweep catches crashes: a deliberate write through a NULL pointer showed up as one. Functions that take a handle other than a DataFrame, a GLM fit or a sample were only called with NULL.
+  Options and other structs passed by pointer were NULL in the first case and zeroed in the others, and handles other than those were NULL. Dates were the zero date, 29 February 2024, 29 February 2023 (refused) and 30 June 2025; calendars 0, 1, every bit (refused) and 3. Callbacks were NULL in the first case; in the others a stub computed Σ (x_i − 0.3)² (negated for log densities) and its gradient. Before the checks of `PRECHECKS` were added, 60 functions of `finance` and `analytics`, 53 of `behavioral_finance` (argument assertions), 39 of `ml_finance`, 46 of `ml`, 29 of `linalg`, 5 of `bayes`, 3 of `optimize` and 1 of `stats` crashed on some of these inputs (one, `min_cvar_portfolio` at a confidence of 1, looped forever). With them, none of the 18308 calls crashes or hangs: each returns a status, NaN or an empty result. The sweep catches crashes: a deliberate write through a NULL pointer showed up as one. Functions that take a handle other than a DataFrame, a GLM fit or a sample were only called with NULL.
 - **Threads.** Eight host threads fitting the same seeded GLM at once got the same bits as one thread. Each thread got its own error message.
 - **Memory.** 300 fits in a row with create and free left the process memory unchanged. The tests run under a tracking allocator and leak nothing.
 - **The tests.** `capi_test` and `capi_handles_test` (see the [test catalog](test_catalog.md)) run in the test suite. They check that the generated files are current, and compare generated and hand-written functions with the Odin procedures they wrap, bit for bit:
@@ -2176,19 +2275,27 @@ The generator fails with a message when two declarations would get the same C na
 
     Splitters the library would stop on, bad groups, NaN labels, and orchestrator arrays shorter than the state's assets are refused. A fuzz run outside the suite made about 84,000 calls, about 2,000 of them complete importance runs. It used random splitters of every kind, random data with NaN and infinite values, zero weights, callbacks that fail or write NaN, and orchestrator days with NaN, infinite and zero inputs and wrong lengths, without a crash;
   - asset graphs: the correlation adjacency equals the library's bit for bit. A graph-attention forecaster cross-validated from C gives the library's fold results under the same seed, with the default embargo (which leaves the middle fold without training windows) and a given one. A single asset, bad shapes, splits and heads are refused. A fuzz run outside the suite made about 5,000 calls, 2,400 of them on mostly valid inputs. About 1,200 complete cross-validations ran on data with NaN, infinite and constant values, without a crash;
+  - dates and the other new argument types: under the same seeds or inputs, these give the library's results:
+    - business days under TARGET, US and joint calendars, adjustments, advances, IMM and Easter dates, day counts and year fractions;
+    - a schedule read back from its handle;
+    - swap conventions passed as a struct holding periods (spot dates, dated swaps) and a curve bootstrapped on dates;
+    - complex functions, Sobol points with 64-bit seeds and a rolling volatility returned as an array;
+    - rate curves of all three kinds, including a C discount function.
+
+    Invalid dates, calendar bits, curve kinds, enums inside structs, short arrays and Sobol points past the sequence's end are refused. A fuzz run outside the suite made about 167,000 calls with random dates (the zero date, invalid ones, years 1 and 9999), calendars, conventions, schedules, quotes, rate curves and Hull-White pricer arguments, without a crash or a hang;
   - C callbacks: L-BFGS and Nelder-Mead on Rosenbrock's function, a root, and least squares of a curve with user data (also checked against scipy), `out_ok = 0`, and a NULL callback;
   - every error path and the versioning of options structs.
 
 ## 12. Limits
 
 - **Platforms.** Built and tested on Windows x64 only. Linux and macOS builds should need only the output name, but have not been tried.
-- **Coverage.** All of `stats` but about 80 procedures, 275 of `finance`'s 435, 107 of `analytics`'s 206, 133 of `bayes`'s 298, 88 of `linalg`'s 112, 39 of `optimize`'s 50, 146 of `ml`'s 274 and all of `behavioral_finance` but its frees and one internal objective (82 generated, 5 hand-written), 243 of `ml_finance`'s 286 (151 generated, 92 hand-written) and 35 of `plot`'s 67; `-- -list` names the rest. In `stats`, those left out are mostly:
+- **Coverage.** All of `stats` but about 80 procedures, 333 of `finance`'s 435, 109 of `analytics`'s 206, 133 of `bayes`'s 298, 88 of `linalg`'s 112, 39 of `optimize`'s 50, 149 of `ml`'s 274 and all of `behavioral_finance` but its frees and one internal objective (82 generated, 5 hand-written), 243 of `ml_finance`'s 286 (151 generated, 92 hand-written) and 35 of `plot`'s 67; `-- -list` names the rest. In `stats`, those left out are mostly:
   - procedures whose callback takes other types (`bootstrap` and `permutation_test`, whose statistic takes `[][]f64`) or that take `rawptr` without a callback;
   - procedures that take a distribution as a type (`fit`, `ks_test_one_sample`, `prob_plot`) or a procedure (`ks_test_one_sample_fn`);
   - procedures whose results hold texts or other structs (the `*_summary` tables, `icc`, the `permutation_test_*` results), or whose parameters are arrays of tables (`cmh_test`, `box_m`, `meta_peto`);
   - procedures that return arrays of texts or of arrays (`bs_basis`, `meta_predict`).
 
-  In `finance` and `analytics`, most of those left out take a struct with dates or other structs as a value (`Calendar`, `DatedBond`, `Rate_Curve`, the `RollingWindow` of a DataFrame), use `complex128`, a backtest strategy callback, tensors or plots, or return a struct without a free procedure (`PortfolioMetrics`, `InterestRateSwap`).
+  In `finance` and `analytics`, most of those left out take a struct holding a schedule or another handle (`DatedBond`, `InflationLinkedBond`, a zero-coupon inflation swap), a backtest strategy callback, the GARCH model type of `analytics`, tensors or plots, or return a struct without a free procedure (`PortfolioMetrics`, `InterestRateSwap`, a calibrated SDF).
 
   In `bayes`, those left out are mostly:
   - fits that take a model as a struct of callbacks (`smc`, `sbc`, `kfold`, `loo_moment_match`) and `laplace_normal`, which returns a `stats` distribution;
@@ -2357,6 +2464,8 @@ The generator fails with a message when two declarations would get the same C na
 | `wotan_ml_finance_rf_importance_model` / `_dt_importance_model` / `_importance_model_new(fit, predict_proba, free, user, &m)`, `_mda_importance` / `_sfi_importance(m, X, rows, cols, y, n, &cv, ...)`, `_mdi_importance(forest, ...)` | feature importance |
 | `wotan_ml_finance_orchestrator_init`, `_orchestrator_step(state, ..., &decision, weights, trades, bids, asks, n)`, `_orchestrator_mark_to_market` | orchestrator |
 | `wotan_ml_finance_compute_correlation_adjacency(features, assets, steps, &adj)`, `_gat_cross_val_score(features, targets, n_splits, ..., results, n_splits)` | asset graphs |
+| `wotan_core_date`, `wotan_finance_is_business_day(cal, d, &ok)`, `_calendar_adjust` / `_advance`, `_year_fraction`, `_make_schedule`, `_bootstrap_yield_curve_dated` | dates, calendars, dated curves |
+| `wotan_finance_rate_curve{kind, rate, curve, fn, user_data}` | the initial curve of the Hull-White and G2++ pricers |
 | `wotan_nn_ts_encode` / `_encode_context` / `_decode`, `wotan_nn_ts_encode_batch(t, series, lens, n, &ids, &mask, &scales)` | values to tokens and back |
 | `wotan_ml_finance_token_forecaster_new` / `_loss` / `_add_to_adam` / `_sample`, `wotan_ml_finance_tokenforecaster_free` | a token forecaster |
 

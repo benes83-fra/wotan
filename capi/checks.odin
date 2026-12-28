@@ -795,3 +795,91 @@ _timegan_too_large :: proc(tg: ^Ml_Finance_TimeGAN, n: i64, steps: i64 = 0) -> b
 	}
 	return !_fits(n, steps if steps > 0 else i64(v.seq_len), i64(widest))
 }
+
+// triple-barrier labels whose spans leave the bars 0 ..< n_bars (or a bar
+// count that is negative or above 2^28)
+@(private)
+_labels_bad :: proc "contextless" (labels: []wmlf.TripleBarrierLabel, n_bars: i64) -> bool {
+	if n_bars < 0 || n_bars > 1 << 28 {return true}
+	for l in labels {
+		if l.start > l.end {continue}
+		if l.start < 0 || i64(l.end) >= n_bars {return true}
+	}
+	return false
+}
+
+@(private)
+_date_lt :: proc "contextless" (a, b: Core_Date) -> bool {
+	if a.year != b.year {return a.year < b.year}
+	if a.month != b.month {return a.month < b.month}
+	return a.day < b.day
+}
+
+// make_schedule: the dates must run forward (effective < termination, stubs
+// inside); the library loops on a schedule that never reaches its end
+@(private)
+_schedule_bad :: proc(effective, termination: Core_Date, tenor_n: i64, unit: fin.TimeUnit, first, next_to_last: Core_Date) -> bool {
+	if tenor_n < 0 || !_date_lt(effective, termination) {return true}
+	if tenor_n > 0 && _span_periods(fin.date_to_time(_date_in(effective), _date_in(termination)) * 365, tenor_n, unit) > SCHEDULE_MAX_PERIODS {return true}
+	if first != {} && (_date_lt(first, effective) || _date_lt(termination, first)) {return true}
+	if next_to_last != {} && (_date_lt(next_to_last, effective) || _date_lt(termination, next_to_last)) {return true}
+	return false
+}
+
+// The most periods a schedule may have: the library's schedule generation
+// takes time quadratic in them (10000 periods: about 3 s)
+SCHEDULE_MAX_PERIODS :: 10000
+
+// the fewest days of n units (months as 28 days)
+@(private)
+_period_days :: proc "contextless" (n: i64, unit: fin.TimeUnit) -> f64 {
+	switch unit {
+	case .Days:
+		return f64(n)
+	case .Weeks:
+		return 7 * f64(n)
+	case .Months:
+		return 28 * f64(n)
+	case .Years:
+		return 365 * f64(n)
+	}
+	return f64(n)
+}
+
+// the periods of length (n, unit) in a span of days, at most
+@(private)
+_span_periods :: proc "contextless" (days: f64, n: i64, unit: fin.TimeUnit) -> f64 {
+	return days / max(_period_days(n, unit), 1)
+}
+
+// make_standard_cds: a tenor whose maturity is not after the trade date
+@(private)
+_standard_cds_bad :: proc(trade: Core_Date, tenor_n: i64, unit: fin.TimeUnit, rule: fin.DateGenerationRule) -> bool {
+	if tenor_n < 1 || tenor_n > 1200 || _span_periods(_period_days(tenor_n, unit), 3, .Months) > SCHEDULE_MAX_PERIODS {return true}
+	end := fin.cds_maturity_date(_date_in(trade), {int(tenor_n), unit}, rule)
+	return !_date_lt(trade, _date_out(end))
+}
+
+// swap conventions the library cannot build schedules with
+@(private)
+_swap_conv_bad :: proc "contextless" (c: fin.SwapConventions) -> bool {
+	return c.fixed_tenor.n < 1 || c.float_tenor.n < 1 || c.settlement_days < 0 || c.payment_lag < 0 || c.fixing_days < 0 || c.lookback_days < 0 || c.lockout_days < 0
+}
+
+// a swap of tenor (n, unit) whose schedules would exceed SCHEDULE_MAX_PERIODS
+// (or a tenor outside 1 ..= 1200 units)
+@(private)
+_swap_tenor_bad :: proc "contextless" (n: i64, unit: fin.TimeUnit, c: fin.SwapConventions) -> bool {
+	if n < 1 || n > 1200 {return true}
+	days := _period_days(n, unit)
+	return _span_periods(days, i64(c.fixed_tenor.n), c.fixed_tenor.unit) > SCHEDULE_MAX_PERIODS || _span_periods(days, i64(c.float_tenor.n), c.float_tenor.unit) > SCHEDULE_MAX_PERIODS
+}
+
+// bootstrap_yield_curve_dated: quotes of tenors 1 to 1200 units (each swap
+// quote builds a dated swap) under conventions it can build
+@(private)
+_dated_bootstrap_bad :: proc "contextless" (quotes: []fin.CurveQuote, conv: fin.SwapConventions) -> bool {
+	if _swap_conv_bad(conv) {return true}
+	for q in quotes {if _swap_tenor_bad(i64(q.tenor.n), q.tenor.unit, conv) {return true}}
+	return false
+}

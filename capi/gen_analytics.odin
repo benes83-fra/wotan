@@ -2521,6 +2521,44 @@ wotan_analytics_pacf :: proc "c" (
 	return .Ok
 }
 
+// Wraps analytics.df_acf.
+@(export, link_name = "wotan_analytics_df_acf")
+wotan_analytics_df_acf :: proc "c" (
+	df: ^Core_Dataframe,
+	col: cstring,
+	max_lag: i64,
+	out_result: ^^Array_F64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_analytics_df_acf: out_result is NULL")}
+	out_result^ = nil
+	if df == nil {return _fail(.Invalid_Argument, "wotan_analytics_df_acf: df is NULL")}
+	res_result := w_analytics.df_acf(df = &df.df, col = string(col), max_lag = int(max_lag))
+	out_result^ = new_clone(Array_F64{_column_f64(&res_result)})
+	return .Ok
+}
+
+// Wraps analytics.df_pacf.
+@(export, link_name = "wotan_analytics_df_pacf")
+wotan_analytics_df_pacf :: proc "c" (
+	df: ^Core_Dataframe,
+	col: cstring,
+	max_lag: i64,
+	out_result: ^^Array_F64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_analytics_df_pacf: out_result is NULL")}
+	out_result^ = nil
+	if df == nil {return _fail(.Invalid_Argument, "wotan_analytics_df_pacf: df is NULL")}
+	res_result := w_analytics.df_pacf(df = &df.df, col = string(col), max_lag = int(max_lag))
+	out_result^ = new_clone(Array_F64{_column_f64(&res_result)})
+	return .Ok
+}
+
 // MacKinnon (1994) approximate asymptotic p-value of a unit-root / cointegration
 // t-statistic for N = 1 … 6 integrated variables (statsmodels mackinnonp)
 //

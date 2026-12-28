@@ -363,3 +363,59 @@ wotan_string_list_free :: proc "c" (h: ^String_List) {
 	delete(h.items)
 	free(h)
 }
+
+// A bit_set of an enum as the bits 1 << value (the enum's values start at 0
+// and run on)
+@(private)
+_set_bad :: proc "contextless" (bits: u32, $S: typeid/bit_set[$E]) -> bool {
+	n := u32(len(E))
+	return n < 32 && bits >> n != 0
+}
+
+@(private)
+_set_of :: proc "contextless" (bits: u32, $S: typeid/bit_set[$E]) -> (s: S) {
+	for e in E {if bits & (1 << u32(e)) != 0 {s += {e}}}
+	return
+}
+
+@(private)
+_set_in :: proc "contextless" (bits: u32, $S: typeid/bit_set[$E]) -> (S, bool) {
+	if _set_bad(bits, S) {return {}, false}
+	return _set_of(bits, S), true
+}
+
+@(private)
+_set_out :: proc "contextless" (s: $S/bit_set[$E]) -> (bits: u32) {
+	for e in s {bits |= 1 << u32(e)}
+	return
+}
+
+// A complex number
+Complex :: struct {
+	re: f64,
+	im: f64,
+}
+
+@(private)
+_complex_out :: proc "contextless" (z: complex128) -> Complex {return {real(z), imag(z)}}
+
+// The kind of a Finance_Rate_Curve
+Finance_Rate_Curve_Kind :: enum i32 {
+	Flat        = 0, // a flat continuously compounded rate: P(0, t) = exp(-rate t)
+	Yield_Curve = 1, // a bootstrapped curve (curve: a wotan_finance_yieldcurve *)
+	Discount_Fn = 2, // your discount function P(0, t)
+}
+
+// A discount function P(0, t) for a Finance_Rate_Curve; user_data is the
+// curve's. It may be called from several threads at once.
+Finance_Rate_Curve_Fn :: #type proc "c" (t: f64, user_data: rawptr) -> f64
+
+// The initial discount curve of the Hull-White and G2++ pricers
+// (finance.Rate_Curve): set kind and its field
+Finance_Rate_Curve :: struct {
+	kind:      Finance_Rate_Curve_Kind,
+	rate:      f64, // Flat
+	curve:     rawptr, // Yield_Curve: a wotan_finance_yieldcurve * (borrowed)
+	fn:        Finance_Rate_Curve_Fn, // Discount_Fn
+	user_data: rawptr, // Discount_Fn: passed to fn
+}

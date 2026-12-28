@@ -1929,6 +1929,31 @@ wotan_ml_transform_dataset :: proc "c" (
 }
 
 // ============================================================================
+// K-Fold Cross-Validation Indices
+// Returns a slice of fold assignments: fold[i] ∈ {0, 1, ..., k-1}
+// Uses deterministic shuffling based on seed (no external rand dependency)
+// ============================================================================
+//
+// Wraps ml.cv_folds. Defaults in Odin: seed = 0.
+@(export, link_name = "wotan_ml_cv_folds")
+wotan_ml_cv_folds :: proc "c" (
+	n: i64,
+	k: i64,
+	seed: u64,
+	out_result: ^^Array_I64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_ml_cv_folds: out_result is NULL")}
+	out_result^ = nil
+	if k < 2 || k > n || n > 1 << 28 {return _fail(.Invalid_Argument, "wotan_ml_cv_folds: needs 2 <= k <= n (n at most 2^28)")}
+	res_result := w_ml.cv_folds(n = int(n), k = int(k), seed = seed)
+	out_result^ = new_clone(Array_I64{transmute([]i64)res_result})
+	return .Ok
+}
+
+// ============================================================================
 // Split data into train/val indices given fold assignments
 // ============================================================================
 //
@@ -2780,6 +2805,7 @@ wotan_ml_grid_search_logistic :: proc "c" (
 		if e.class_weight < min(Ml_ClassWeight) || e.class_weight > max(Ml_ClassWeight) {return _fail(.Invalid_Argument, "wotan_ml_grid_search_logistic: param_grid[i].class_weight is out of range")}
 		a_param_grid[i].class_weight = w_ml.ClassWeight(e.class_weight)
 	}
+	if n_splits < 2 || n_splits > X_rows || i64(len(a_y)) != X_rows {return _fail(.Invalid_Argument, "wotan_ml_grid_search_logistic: needs one y per row of X and 2 <= n_splits <= rows")}
 	res_result0, res_result1 := w_ml.grid_search_logistic(X = &a_X, y = a_y, n_splits = int(n_splits), param_grid = a_param_grid)
 	out_result0^ = _ml_logisticparams(res_result0)
 	out_result1^ = res_result1
@@ -2826,6 +2852,7 @@ wotan_ml_grid_search_svr :: proc "c" (
 		if e.optimizer_type < min(Optimize_OptimizerType) || e.optimizer_type > max(Optimize_OptimizerType) {return _fail(.Invalid_Argument, "wotan_ml_grid_search_svr: param_grid[i].optimizer_type is out of range")}
 		a_param_grid[i].optimizer_type = w_optimize.OptimizerType(e.optimizer_type)
 	}
+	if n_splits < 2 || n_splits > X_rows || i64(len(a_y)) != X_rows {return _fail(.Invalid_Argument, "wotan_ml_grid_search_svr: needs one y per row of X and 2 <= n_splits <= rows")}
 	res_result0, res_result1 := w_ml.grid_search_svr(X = &a_X, y = a_y, n_splits = int(n_splits), param_grid = a_param_grid)
 	out_result0^ = _ml_svrparams(res_result0)
 	out_result1^ = res_result1
@@ -2863,6 +2890,7 @@ wotan_ml_grid_search_knn :: proc "c" (
 		if e.weights < min(Ml_KNNWeights) || e.weights > max(Ml_KNNWeights) {return _fail(.Invalid_Argument, "wotan_ml_grid_search_knn: param_grid[i].weights is out of range")}
 		a_param_grid[i].weights = w_ml.KNNWeights(e.weights)
 	}
+	if n_splits < 2 || n_splits > X_rows || i64(len(a_y)) != X_rows {return _fail(.Invalid_Argument, "wotan_ml_grid_search_knn: needs one y per row of X and 2 <= n_splits <= rows")}
 	res_result0, res_result1 := w_ml.grid_search_knn(X = &a_X, y = a_y, n_splits = int(n_splits), param_grid = a_param_grid)
 	out_result0^ = _ml_knnparams(res_result0)
 	out_result1^ = res_result1
@@ -2907,6 +2935,7 @@ wotan_ml_grid_search_random_forest :: proc "c" (
 		if e.class_weight < min(Ml_ClassWeight) || e.class_weight > max(Ml_ClassWeight) {return _fail(.Invalid_Argument, "wotan_ml_grid_search_random_forest: param_grid[i].class_weight is out of range")}
 		a_param_grid[i].class_weight = w_ml.ClassWeight(e.class_weight)
 	}
+	if n_splits < 2 || n_splits > X_rows || i64(len(a_y)) != X_rows {return _fail(.Invalid_Argument, "wotan_ml_grid_search_random_forest: needs one y per row of X and 2 <= n_splits <= rows")}
 	res_result0, res_result1 := w_ml.grid_search_random_forest(X = &a_X, y = a_y, n_splits = int(n_splits), param_grid = a_param_grid)
 	out_result0^ = _ml_rfparams(res_result0)
 	out_result1^ = res_result1
@@ -2945,6 +2974,7 @@ wotan_ml_grid_search_elastic_net :: proc "c" (
 		a_param_grid[i].max_iter = int(e.max_iter)
 		a_param_grid[i].tol = e.tol
 	}
+	if n_splits < 2 || n_splits > X_rows || i64(len(a_y)) != X_rows {return _fail(.Invalid_Argument, "wotan_ml_grid_search_elastic_net: needs one y per row of X and 2 <= n_splits <= rows")}
 	res_result0, res_result1 := w_ml.grid_search_elastic_net(X = &a_X, y = a_y, n_splits = int(n_splits), param_grid = a_param_grid)
 	out_result0^ = _ml_elasticnetparams(res_result0)
 	out_result1^ = res_result1
@@ -2982,6 +3012,7 @@ wotan_ml_grid_search_ridge :: proc "c" (
 		if e.method < min(Ml_OLSMethod) || e.method > max(Ml_OLSMethod) {return _fail(.Invalid_Argument, "wotan_ml_grid_search_ridge: param_grid[i].method is out of range")}
 		a_param_grid[i].method = w_ml.OLSMethod(e.method)
 	}
+	if n_splits < 2 || n_splits > X_rows || i64(len(a_y)) != X_rows {return _fail(.Invalid_Argument, "wotan_ml_grid_search_ridge: needs one y per row of X and 2 <= n_splits <= rows")}
 	res_result0, res_result1 := w_ml.grid_search_ridge(X = &a_X, y = a_y, n_splits = int(n_splits), param_grid = a_param_grid)
 	out_result0^ = _ml_ridgeparams(res_result0)
 	out_result1^ = res_result1
@@ -3019,6 +3050,7 @@ wotan_ml_grid_search_lasso :: proc "c" (
 		a_param_grid[i].max_iter = int(e.max_iter)
 		a_param_grid[i].tol = e.tol
 	}
+	if n_splits < 2 || n_splits > X_rows || i64(len(a_y)) != X_rows {return _fail(.Invalid_Argument, "wotan_ml_grid_search_lasso: needs one y per row of X and 2 <= n_splits <= rows")}
 	res_result0, res_result1 := w_ml.grid_search_lasso(X = &a_X, y = a_y, n_splits = int(n_splits), param_grid = a_param_grid)
 	out_result0^ = _ml_lassoparams(res_result0)
 	out_result1^ = res_result1
@@ -3062,6 +3094,7 @@ wotan_ml_grid_search_linear_svm :: proc "c" (
 		if e.class_weight < min(Ml_ClassWeight) || e.class_weight > max(Ml_ClassWeight) {return _fail(.Invalid_Argument, "wotan_ml_grid_search_linear_svm: param_grid[i].class_weight is out of range")}
 		a_param_grid[i].class_weight = w_ml.ClassWeight(e.class_weight)
 	}
+	if n_splits < 2 || n_splits > X_rows || i64(len(a_y)) != X_rows {return _fail(.Invalid_Argument, "wotan_ml_grid_search_linear_svm: needs one y per row of X and 2 <= n_splits <= rows")}
 	res_result0, res_result1 := w_ml.grid_search_linear_svm(X = &a_X, y = a_y, n_splits = int(n_splits), param_grid = a_param_grid)
 	out_result0^ = _ml_svmparams(res_result0)
 	out_result1^ = res_result1
@@ -3109,6 +3142,7 @@ wotan_ml_grid_search_kernel_svm :: proc "c" (
 		if e.class_weight < min(Ml_ClassWeight) || e.class_weight > max(Ml_ClassWeight) {return _fail(.Invalid_Argument, "wotan_ml_grid_search_kernel_svm: param_grid[i].class_weight is out of range")}
 		a_param_grid[i].class_weight = w_ml.ClassWeight(e.class_weight)
 	}
+	if n_splits < 2 || n_splits > X_rows || i64(len(a_y)) != X_rows {return _fail(.Invalid_Argument, "wotan_ml_grid_search_kernel_svm: needs one y per row of X and 2 <= n_splits <= rows")}
 	res_result0, res_result1 := w_ml.grid_search_kernel_svm(X = &a_X, y = a_y, n_splits = int(n_splits), param_grid = a_param_grid)
 	out_result0^ = _ml_kernelsvmparams(res_result0)
 	out_result1^ = res_result1
@@ -3150,6 +3184,7 @@ wotan_ml_grid_search_decision_tree :: proc "c" (
 		if e.class_weight < min(Ml_ClassWeight) || e.class_weight > max(Ml_ClassWeight) {return _fail(.Invalid_Argument, "wotan_ml_grid_search_decision_tree: param_grid[i].class_weight is out of range")}
 		a_param_grid[i].class_weight = w_ml.ClassWeight(e.class_weight)
 	}
+	if n_splits < 2 || n_splits > X_rows || i64(len(a_y)) != X_rows {return _fail(.Invalid_Argument, "wotan_ml_grid_search_decision_tree: needs one y per row of X and 2 <= n_splits <= rows")}
 	res_result0, res_result1 := w_ml.grid_search_decision_tree(X = &a_X, y = a_y, n_splits = int(n_splits), param_grid = a_param_grid)
 	out_result0^ = _ml_treeparams(res_result0)
 	out_result1^ = res_result1
@@ -3195,6 +3230,7 @@ wotan_ml_grid_search_gradient_boosting :: proc "c" (
 		a_param_grid[i].tol = e.tol
 		a_param_grid[i].random_state = int(e.random_state)
 	}
+	if n_splits < 2 || n_splits > X_rows || i64(len(a_y)) != X_rows {return _fail(.Invalid_Argument, "wotan_ml_grid_search_gradient_boosting: needs one y per row of X and 2 <= n_splits <= rows")}
 	res_result0, res_result1 := w_ml.grid_search_gradient_boosting(X = &a_X, y = a_y, n_splits = int(n_splits), param_grid = a_param_grid)
 	out_result0^ = _ml_gbparams(res_result0)
 	out_result1^ = res_result1
@@ -3425,6 +3461,51 @@ wotan_ml_elastic_net_fit :: proc "c" (
 	if i64(len(a_y)) != X_rows || !(lambda >= 0) || !(l1_ratio >= 0 && l1_ratio <= 1) {return _fail(.Invalid_Argument, "wotan_ml_elastic_net_fit: need one y per row, lambda >= 0, 0 <= l1_ratio <= 1")}
 	res_result := w_ml.elastic_net_fit(X = &a_X, y = a_y, lambda = lambda, l1_ratio = l1_ratio, max_iter = int(max_iter), tol = tol)
 	out_result^ = new_clone(Ml_OLSResult{res_result})
+	return .Ok
+}
+
+// ============================================================================
+// Lasso Regression with K-Fold Cross-Validation
+// Returns best lambda and corresponding OLSResult
+// ============================================================================
+//
+// Wraps ml.lasso_cv. Defaults in Odin: k = 5, seed = 42, max_iter = 1000, tol = 1e-4. X: X_rows x X_cols values, row-major.
+@(export, link_name = "wotan_ml_lasso_cv")
+wotan_ml_lasso_cv :: proc "c" (
+	X: [^]f64,
+	X_rows: i64,
+	X_cols: i64,
+	y: [^]f64,
+	y_len: i64,
+	lambdas: [^]f64,
+	lambdas_len: i64,
+	k: i64,
+	seed: u64,
+	max_iter: i64,
+	tol: f64,
+	out_best_lambda: ^f64,
+	out_best_result: ^^Ml_OLSResult,
+	out_cv_errors: ^^Array_F64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_best_lambda == nil {return _fail(.Invalid_Argument, "wotan_ml_lasso_cv: out_best_lambda is NULL")}
+	if out_best_result == nil {return _fail(.Invalid_Argument, "wotan_ml_lasso_cv: out_best_result is NULL")}
+	out_best_result^ = nil
+	if out_cv_errors == nil {return _fail(.Invalid_Argument, "wotan_ml_lasso_cv: out_cv_errors is NULL")}
+	out_cv_errors^ = nil
+	a_X, a_X_ok := _matrix(X, X_rows, X_cols)
+	if !a_X_ok {return _fail(.Invalid_Argument, "wotan_ml_lasso_cv: X is NULL or its dimensions are negative")}
+	a_y, a_y_ok := _slice(y, y_len)
+	if !a_y_ok {return _fail(.Invalid_Argument, "wotan_ml_lasso_cv: y is NULL or its length is negative")}
+	a_lambdas, a_lambdas_ok := _slice(lambdas, lambdas_len)
+	if !a_lambdas_ok {return _fail(.Invalid_Argument, "wotan_ml_lasso_cv: lambdas is NULL or its length is negative")}
+	if len(a_lambdas) == 0 || i64(len(a_y)) != X_rows || k < 2 || k > X_rows {return _fail(.Invalid_Argument, "wotan_ml_lasso_cv: needs lambdas, one y per row of X and 2 <= k <= rows")}
+	res_best_lambda, res_best_result, res_cv_errors := w_ml.lasso_cv(X = &a_X, y = a_y, lambdas = a_lambdas, k = int(k), seed = seed, max_iter = int(max_iter), tol = tol)
+	out_best_lambda^ = res_best_lambda
+	out_best_result^ = new_clone(Ml_OLSResult{res_best_result})
+	out_cv_errors^ = new_clone(Array_F64{res_cv_errors})
 	return .Ok
 }
 
@@ -5208,6 +5289,51 @@ wotan_ml_ridge_fit :: proc "c" (
 	if i64(len(a_y)) != X_rows || !(lambda >= 0) {return _fail(.Invalid_Argument, "wotan_ml_ridge_fit: need one y per row and lambda >= 0")}
 	res_result := w_ml.ridge_fit(X = &a_X, y = a_y, lambda = lambda, method = w_ml.OLSMethod(method))
 	out_result^ = new_clone(Ml_OLSResult{res_result})
+	return .Ok
+}
+
+// ============================================================================
+// Ridge Regression with K-Fold Cross-Validation
+// Returns best lambda and corresponding OLSResult
+// ============================================================================
+//
+// Wraps ml.ridge_cv. Defaults in Odin: k = 5, seed = 42, method = WOTAN_ML_OLSMETHOD_CHOLESKY. X: X_rows x X_cols values, row-major.
+@(export, link_name = "wotan_ml_ridge_cv")
+wotan_ml_ridge_cv :: proc "c" (
+	X: [^]f64,
+	X_rows: i64,
+	X_cols: i64,
+	y: [^]f64,
+	y_len: i64,
+	lambdas: [^]f64,
+	lambdas_len: i64,
+	k: i64,
+	seed: u64,
+	method: Ml_OLSMethod,
+	out_best_lambda: ^f64,
+	out_best_result: ^^Ml_OLSResult,
+	out_cv_errors: ^^Array_F64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_best_lambda == nil {return _fail(.Invalid_Argument, "wotan_ml_ridge_cv: out_best_lambda is NULL")}
+	if out_best_result == nil {return _fail(.Invalid_Argument, "wotan_ml_ridge_cv: out_best_result is NULL")}
+	out_best_result^ = nil
+	if out_cv_errors == nil {return _fail(.Invalid_Argument, "wotan_ml_ridge_cv: out_cv_errors is NULL")}
+	out_cv_errors^ = nil
+	a_X, a_X_ok := _matrix(X, X_rows, X_cols)
+	if !a_X_ok {return _fail(.Invalid_Argument, "wotan_ml_ridge_cv: X is NULL or its dimensions are negative")}
+	a_y, a_y_ok := _slice(y, y_len)
+	if !a_y_ok {return _fail(.Invalid_Argument, "wotan_ml_ridge_cv: y is NULL or its length is negative")}
+	a_lambdas, a_lambdas_ok := _slice(lambdas, lambdas_len)
+	if !a_lambdas_ok {return _fail(.Invalid_Argument, "wotan_ml_ridge_cv: lambdas is NULL or its length is negative")}
+	if method < min(Ml_OLSMethod) || method > max(Ml_OLSMethod) {return _fail(.Invalid_Argument, "wotan_ml_ridge_cv: method is not a valid ml_olsmethod")}
+	if len(a_lambdas) == 0 || i64(len(a_y)) != X_rows || k < 2 || k > X_rows {return _fail(.Invalid_Argument, "wotan_ml_ridge_cv: needs lambdas, one y per row of X and 2 <= k <= rows")}
+	res_best_lambda, res_best_result, res_cv_errors := w_ml.ridge_cv(X = &a_X, y = a_y, lambdas = a_lambdas, k = int(k), seed = seed, method = w_ml.OLSMethod(method))
+	out_best_lambda^ = res_best_lambda
+	out_best_result^ = new_clone(Ml_OLSResult{res_best_result})
+	out_cv_errors^ = new_clone(Array_F64{res_cv_errors})
 	return .Ok
 }
 

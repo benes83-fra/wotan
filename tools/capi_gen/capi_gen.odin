@@ -42,6 +42,7 @@ PACKAGES := []Wrapped_Package{{"finance", "finance", ""}, {"behavioral_finance",
 // (package.procedure); hand-written in capi instead
 EXCLUDE := []string {
 	"ml.dt_build_node", // one recursion step of dt_fit: grows a tree in place from row indices
+	"finance.load_option_chain", // panics on a file without the expected columns: try_load_option_chain reports it
 	"bayes.sample",
 	"bayes.sample_summary", // hand-written beside bayes.sample
 	// LINPACK-style kernels that factor in place (a []bool output, packed
@@ -234,6 +235,39 @@ PRECHECKS := []Precheck {
 	{"ml_finance.ca_factors", "_ca_misfit(m, p)", "needs panels with n_chars characteristics (and lambda empty or of n_factors values)"},
 	{"ml_finance.ca_mean_factor", "_ca_misfit(m, p)", "needs panels with n_chars characteristics (and lambda empty or of n_factors values)"},
 	{"ml_finance.ca_r2", "_ca_misfit(m, p, a_lambda)", "needs panels with n_chars characteristics (and lambda empty or of n_factors values)"},
+	{"finance.make_sobol", "dims < 1 || dims > 2048", "needs 1 to 2048 dimensions"},
+	{"finance.mc_generate_sobol_normals", "n_paths < 0 || n_steps < 1 || n_factors < 1 || n_steps > 2048 || n_factors > 2048 || n_steps * n_factors > 2048 || !_fits(n_paths, n_steps * n_factors)", "needs n_paths >= 0 and 1 <= n_steps * n_factors <= 2048 (the values at most 2^28)"},
+	{"finance.sobol_next", "i64(len(a_out)) < i64(s.value.dims) || s.value.index >= (1 << 32) - 1", "needs room for dims values, and the sequence ends at point 2^32 - 1"},
+	{"ml.grid_search_decision_tree", "n_splits < 2 || n_splits > X_rows || i64(len(a_y)) != X_rows", "needs one y per row of X and 2 <= n_splits <= rows"},
+	{"ml.grid_search_elastic_net", "n_splits < 2 || n_splits > X_rows || i64(len(a_y)) != X_rows", "needs one y per row of X and 2 <= n_splits <= rows"},
+	{"ml.grid_search_gradient_boosting", "n_splits < 2 || n_splits > X_rows || i64(len(a_y)) != X_rows", "needs one y per row of X and 2 <= n_splits <= rows"},
+	{"ml.grid_search_kernel_svm", "n_splits < 2 || n_splits > X_rows || i64(len(a_y)) != X_rows", "needs one y per row of X and 2 <= n_splits <= rows"},
+	{"ml.grid_search_knn", "n_splits < 2 || n_splits > X_rows || i64(len(a_y)) != X_rows", "needs one y per row of X and 2 <= n_splits <= rows"},
+	{"ml.grid_search_lasso", "n_splits < 2 || n_splits > X_rows || i64(len(a_y)) != X_rows", "needs one y per row of X and 2 <= n_splits <= rows"},
+	{"ml.grid_search_linear_svm", "n_splits < 2 || n_splits > X_rows || i64(len(a_y)) != X_rows", "needs one y per row of X and 2 <= n_splits <= rows"},
+	{"ml.grid_search_logistic", "n_splits < 2 || n_splits > X_rows || i64(len(a_y)) != X_rows", "needs one y per row of X and 2 <= n_splits <= rows"},
+	{"ml.grid_search_random_forest", "n_splits < 2 || n_splits > X_rows || i64(len(a_y)) != X_rows", "needs one y per row of X and 2 <= n_splits <= rows"},
+	{"ml.grid_search_ridge", "n_splits < 2 || n_splits > X_rows || i64(len(a_y)) != X_rows", "needs one y per row of X and 2 <= n_splits <= rows"},
+	{"ml.grid_search_svr", "n_splits < 2 || n_splits > X_rows || i64(len(a_y)) != X_rows", "needs one y per row of X and 2 <= n_splits <= rows"},
+	{"ml_finance.label_concurrency", "_labels_bad(a_labels, n_bars)", "needs n_bars in 0 ..= 2^28 and label spans inside 0 ..< n_bars"},
+	{"ml_finance.sequential_bootstrap", "_labels_bad(a_labels, n_bars) || n_draws > 1 << 28 || (len(a_labels) == 0 && n_draws > 0)", "needs labels with spans inside 0 ..< n_bars (n_bars, n_draws at most 2^28)"},
+	{"finance.bates_prices_cos", "len(a_out) != len(a_strikes)", "needs one out value per strike"},
+	{"finance.schedule_reference_period", "k < 0 || k + 1 >= i64(len(s.value.dates))", "needs k in 0 ..< the schedule's periods"},
+	{"finance.hw_mc_cap_option", "n_caplets < 1 || i64(len(a_T_start)) < n_caplets || i64(len(a_T_end)) < n_caplets || i64(len(a_delta)) < n_caplets || n_paths < 1 || !_fits(n_paths, n_caplets, 4)", "needs n_caplets >= 1 with as many start, end and delta values, and n_paths >= 1"},
+	{"finance.hw2_mc_cap_option", "n_caplets < 1 || i64(len(a_T_start)) < n_caplets || i64(len(a_T_end)) < n_caplets || i64(len(a_delta)) < n_caplets || n_paths < 1 || !_fits(n_paths, n_caplets, 4)", "needs n_caplets >= 1 with as many start, end and delta values, and n_paths >= 1"},
+	{"finance.hw_mc_floor_option", "n_floorlets < 1 || i64(len(a_T_start)) < n_floorlets || i64(len(a_T_end)) < n_floorlets || i64(len(a_delta)) < n_floorlets || n_paths < 1 || !_fits(n_paths, n_floorlets, 4)", "needs n_floorlets >= 1 with as many start, end and delta values, and n_paths >= 1"},
+	{"finance.hw_mc_swaption_option", "n_paths < 1 || n_paths > 1 << 22 || !(delta > 0) || !(T_maturity > T_exp) || !(T_exp >= 0) || (T_maturity - T_exp) / delta > 10000", "needs 1 <= n_paths <= 2^22, delta > 0, 0 <= T_exp < T_maturity and at most 10000 payments"},
+	{"finance.hw2f_mc_bermudan_option", "n_paths < 1 || n_paths > 1 << 22 || !(delta > 0) || !(maturity >= 0) || maturity / delta > 10000 || len(a_exercise_dates) > 10000", "needs 1 <= n_paths <= 2^22, delta > 0, a maturity >= 0 with at most 10000 payments, at most 10000 exercise dates"},
+	{"finance.hw2f_swaption_price_strip", "n_swaptions < 0 || n_swaptions > i64(len(a_swaptions))", "needs n_swaptions in 0 ..= the swaptions given"},
+	{"finance.calibrate_hull_white_2f_joint", "n_caplets < 0 || n_swaptions < 0 || i64(min(len(a_cap_market), len(a_cap_T_start), len(a_cap_T_end), len(a_cap_F), len(a_cap_K), len(a_cap_P))) < n_caplets || i64(min(len(a_swaption_specs), len(a_swaption_market))) < n_swaptions", "needs n_caplets values in every cap array and n_swaptions specs and market prices"},
+	{"finance.make_schedule", "_schedule_bad(effective, termination, tenor_n, w_finance.TimeUnit(tenor_unit), first_date, next_to_last_date)", "needs effective < termination, stub dates between them, a tenor >= 0 and at most 10000 periods"},
+	{"finance.make_standard_cds", "_standard_cds_bad(trade_date, tenor_n, w_finance.TimeUnit(tenor_unit), w_finance.DateGenerationRule(rule))", "needs a tenor of 1 to 1200 units (at most 10000 quarterly periods) whose maturity is after the trade date"},
+	{"finance.make_dated_swap", "_swap_conv_bad(a_conv) || _swap_tenor_bad(tenor_n, w_finance.TimeUnit(tenor_unit), a_conv)", "needs tenors of at least 1 (the swap's at most 1200), lags >= 0 and at most 10000 periods per leg"},
+	{"finance.bootstrap_yield_curve_dated", "_dated_bootstrap_bad(a_quotes, a_conv)", "needs quote tenors of 1 to 1200 units (at most 10000 periods per leg), convention tenors of at least 1 and lags >= 0"},
+	{"finance.dated_swap_last_relevant_date", "len(swap.value.float_schedule.dates) < 2 || len(swap.value.fixed_schedule.dates) < 1", "needs a swap with at least one floating period"},
+	{"ml.cv_folds", "k < 2 || k > n || n > 1 << 28", "needs 2 <= k <= n (n at most 2^28)"},
+	{"ml.ridge_cv", "len(a_lambdas) == 0 || i64(len(a_y)) != X_rows || k < 2 || k > X_rows", "needs lambdas, one y per row of X and 2 <= k <= rows"},
+	{"ml.lasso_cv", "len(a_lambdas) == 0 || i64(len(a_y)) != X_rows || k < 2 || k > X_rows", "needs lambdas, one y per row of X and 2 <= k <= rows"},
 	{"ml_finance.orchestrator_mark_to_market", "len(a_returns) != state.value.n_assets", "needs one return per asset of the state"},
 	{"ml_finance.generate_quotes", "len(a_prices) < state.value.n_assets", "needs a price per asset of the state"},
 	{"ml_finance.compute_rebalance_trades", "len(a_target_weights) < state.value.n_assets || len(a_prices) < state.value.n_assets", "needs a target weight and a price per asset of the state"},
@@ -615,6 +649,7 @@ Package_Info :: struct {
 	other_enums: map[string]Foreign_Enum, // "optim.OptimizerType" as written -> the enum of another wrapped package
 	other_structs: map[string]Foreign_Enum, // "fin.Heston_Params" as written -> a struct of numbers of another wrapped package (in structs as "finance.Heston_Params")
 	struct_consts: map[string]^ast.Expr, // constants that are struct literals: their type
+	bit_sets:    map[string]string, // bit_set types of an enum of the package: name -> the enum
 }
 
 Callback_Info :: struct {
@@ -776,6 +811,10 @@ _collect :: proc(pkg: ^ast.Package) -> Package_Info {
 				// a backing integer type keeps the values 0, 1, ... (the mirror is int32_t)
 				base_ok := v.base_type == nil || slice.contains([]string{"u8", "i8", "u16", "i16", "u32", "i32", "int", "i64", "u64"}, _name_of(v.base_type))
 				info.enums[name] = {names[:], contiguous && base_ok}
+			case ^ast.Bit_Set_Type:
+				if v.underlying == nil {
+					if e, eok := v.elem.derived_expr.(^ast.Ident); eok {info.bit_sets[name] = e.name}
+				}
 			case ^ast.Struct_Type:
 				if v.poly_params == nil && !v.is_raw_union {
 					info.structs[name] = v

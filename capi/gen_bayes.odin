@@ -6680,8 +6680,7 @@ wotan_bayes_bayes_glm_draws_frame :: proc "c" (
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_bayes_bayes_glm_draws_frame: out_result is NULL")}
 	out_result^ = nil
 	if fit == nil {return _fail(.Invalid_Argument, "wotan_bayes_bayes_glm_draws_frame: fit is NULL")}
-	if design == nil {return _fail(.Invalid_Argument, "wotan_bayes_bayes_glm_draws_frame: design is NULL")}
-	res_result := w_bayes.bayes_glm_draws_frame(fit = &fit.value, design = &design.value)
+	res_result := w_bayes.bayes_glm_draws_frame(fit = &fit.value, design = nil if design == nil else &design.value)
 	out_result^ = new_clone(Core_Dataframe{res_result})
 	return .Ok
 }
@@ -8323,8 +8322,7 @@ wotan_bayes_bayes_mvreg_draws_frame :: proc "c" (
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_bayes_bayes_mvreg_draws_frame: out_result is NULL")}
 	out_result^ = nil
 	if fit == nil {return _fail(.Invalid_Argument, "wotan_bayes_bayes_mvreg_draws_frame: fit is NULL")}
-	if design == nil {return _fail(.Invalid_Argument, "wotan_bayes_bayes_mvreg_draws_frame: design is NULL")}
-	res_result := w_bayes.bayes_mvreg_draws_frame(fit = &fit.value, design = &design.value)
+	res_result := w_bayes.bayes_mvreg_draws_frame(fit = &fit.value, design = nil if design == nil else &design.value)
 	out_result^ = new_clone(Core_Dataframe{res_result})
 	return .Ok
 }

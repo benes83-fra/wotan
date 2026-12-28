@@ -153,6 +153,38 @@ WOTAN_API int64_t wotan_string_list_get(wotan_string_list *h, int64_t i, char *o
 /* Frees the list (NULL is ignored). */
 WOTAN_API void wotan_string_list_free(wotan_string_list *h);
 
+/* A complex number */
+typedef struct wotan_complex {
+    double re;
+    double im;
+} wotan_complex;
+
+/* The kind of a Finance_Rate_Curve */
+typedef int32_t wotan_finance_rate_curve_kind;
+enum {
+    WOTAN_FINANCE_RATE_CURVE_KIND_FLAT = 0,
+    WOTAN_FINANCE_RATE_CURVE_KIND_YIELD_CURVE = 1,
+    WOTAN_FINANCE_RATE_CURVE_KIND_DISCOUNT_FN = 2,
+};
+
+/*
+ * A discount function P(0, t) for a Finance_Rate_Curve; user_data is the
+ * curve's. It may be called from several threads at once.
+ */
+typedef double (*wotan_finance_rate_curve_fn)(double t, void *user_data);
+
+/*
+ * The initial discount curve of the Hull-White and G2++ pricers
+ * (finance.Rate_Curve): set kind and its field
+ */
+typedef struct wotan_finance_rate_curve {
+    wotan_finance_rate_curve_kind kind;
+    double rate; /* Flat */
+    void *curve; /* Yield_Curve: a wotan_finance_yieldcurve * (borrowed) */
+    wotan_finance_rate_curve_fn fn; /* Discount_Fn */
+    void *user_data; /* Discount_Fn: passed to fn */
+} wotan_finance_rate_curve;
+
 /* ---- core ---- */
 
 /* The type of a DataFrame column */
@@ -168,6 +200,17 @@ enum {
     WOTAN_CORE_COLUMN_TYPE_DATETIME = 7,
     WOTAN_CORE_COLUMN_TYPE_DURATION = 8,
 };
+
+/*
+ * A calendar date. The zero date {0, 0, 0} stands for "no date" where a
+ * function documents a default of {0, 0, 0}; any other date must exist (years
+ * 1 to 9999).
+ */
+typedef struct wotan_core_date {
+    int32_t year;
+    int32_t month; /* 1 to 12 */
+    int32_t day; /* 1 to the month's length */
+} wotan_core_date;
 
 /*
  * A DataFrame: named, typed columns of equal length. Build it column by
@@ -292,6 +335,15 @@ enum {
     WOTAN_FINANCE_CDSSIDE_SELLER = 1,
 };
 
+typedef int32_t wotan_finance_calendarmarket;
+enum {
+    WOTAN_FINANCE_CALENDARMARKET_WEEKENDS = 0,
+    WOTAN_FINANCE_CALENDARMARKET_TARGET = 1,
+    WOTAN_FINANCE_CALENDARMARKET_US_SETTLEMENT = 2,
+    WOTAN_FINANCE_CALENDARMARKET_US_GOVERNMENT_BOND = 3,
+    WOTAN_FINANCE_CALENDARMARKET_UK_SETTLEMENT = 4,
+};
+
 typedef int32_t wotan_finance_copulatype;
 enum {
     WOTAN_FINANCE_COPULATYPE_GAUSSIAN = 0,
@@ -313,6 +365,12 @@ typedef int32_t wotan_finance_curveinterpolation;
 enum {
     WOTAN_FINANCE_CURVEINTERPOLATION_LINEARZERO = 0,
     WOTAN_FINANCE_CURVEINTERPOLATION_FLATFORWARD = 1,
+};
+
+typedef int32_t wotan_finance_curvequotekind;
+enum {
+    WOTAN_FINANCE_CURVEQUOTEKIND_DEPOSIT = 0,
+    WOTAN_FINANCE_CURVEQUOTEKIND_SWAP = 1,
 };
 
 typedef int32_t wotan_finance_dategenerationrule;
@@ -411,6 +469,22 @@ typedef struct wotan_finance_hw2_calibrationresult {
     int32_t converged;
     int64_t iterations;
 } wotan_finance_hw2_calibrationresult;
+
+typedef struct wotan_finance_swaptionspec {
+    double T_exp;
+    int64_t swap_length; /* number of fixed payments, at T_exp + k·delta */
+    double F; /* Forward swap rate */
+    double K; /* Strike */
+    double annuity; /* PV01 / Annuity factor */
+    double delta; /* years between fixed payments (0 = 1, annual) */
+} wotan_finance_swaptionspec;
+
+typedef struct wotan_finance_hw2f_jointresult {
+    wotan_finance_hw2_params params;
+    double rmse; /* relative RMSE of caplets + relative RMSE of swaptions (dimensionless) */
+    int32_t converged;
+    int64_t iterations;
+} wotan_finance_hw2f_jointresult;
 
 typedef struct wotan_finance_americanoptionresult {
     double price;
@@ -518,6 +592,21 @@ typedef struct wotan_finance_greeks {
     double theta; /* ∂V/∂T  (per day, divide by 365) */
     double rho; /* ∂V/∂r  (per 1% move, divide by 100) */
 } wotan_finance_greeks;
+
+typedef struct wotan_finance_heston_params {
+    double v0; /* initial variance */
+    double kappa; /* mean reversion speed */
+    double theta; /* long-run variance */
+    double sigma; /* vol of vol */
+    double rho; /* correlation */
+} wotan_finance_heston_params;
+
+typedef struct wotan_finance_bates_params {
+    wotan_finance_heston_params heston;
+    double lambda; /* jump intensity */
+    double mu_j; /* mean log jump */
+    double sigma_j; /* volatility of the log jump */
+} wotan_finance_bates_params;
 
 typedef struct wotan_finance_fxgkresult {
     double price;
@@ -656,6 +745,29 @@ typedef struct wotan_finance_swapvaluationresult {
     double convexity;
 } wotan_finance_swapvaluationresult;
 
+typedef struct wotan_finance_swapconventions {
+    uint32_t calendar;
+    int64_t settlement_days;
+    wotan_finance_period fixed_tenor;
+    wotan_finance_businessdayconvention fixed_convention;
+    wotan_finance_daycountconvention fixed_day_count;
+    wotan_finance_period float_tenor; /* also the index tenor of indexed coupons */
+    wotan_finance_businessdayconvention float_convention;
+    wotan_finance_daycountconvention float_day_count;
+    int32_t end_of_month;
+    int64_t payment_lag; /* business days from accrual end to payment (both legs) */
+    int64_t fixing_days; /* index fixing lag in business days (indexed coupons) */
+    int32_t indexed_coupons;
+    int64_t lookback_days;
+    int64_t lockout_days;
+    int32_t observation_shift;
+} wotan_finance_swapconventions;
+
+typedef struct wotan_finance_overnight_fixing {
+    wotan_core_date date;
+    double rate;
+} wotan_finance_overnight_fixing;
+
 typedef struct wotan_finance_volsurfacepoint {
     double strike;
     double expiry;
@@ -677,14 +789,6 @@ typedef struct wotan_finance_sabr_calibrationresult {
     int64_t iterations;
 } wotan_finance_sabr_calibrationresult;
 
-typedef struct wotan_finance_heston_params {
-    double v0; /* initial variance */
-    double kappa; /* mean reversion speed */
-    double theta; /* long-run variance */
-    double sigma; /* vol of vol */
-    double rho; /* correlation */
-} wotan_finance_heston_params;
-
 typedef struct wotan_finance_heston_calibrationresult {
     wotan_finance_heston_params params;
     double rmse; /* pricing RMSE (excludes any Feller penalty) */
@@ -693,6 +797,12 @@ typedef struct wotan_finance_heston_calibrationresult {
     int64_t iterations;
     double feller_margin; /* 2*kappa*theta - sigma^2; > 0 means the Feller condition holds */
 } wotan_finance_heston_calibrationresult;
+
+typedef struct wotan_finance_curvequote {
+    wotan_finance_curvequotekind kind;
+    wotan_finance_period tenor;
+    double rate;
+} wotan_finance_curvequote;
 
 /*
  * Coupons are paid at maturity − k/coupon_frequency. Each coupon accrues from
@@ -880,6 +990,9 @@ WOTAN_API const double *wotan_finance_yieldcurve_get_tenors(wotan_finance_yieldc
 /* Continuously compounded zero rates */
 WOTAN_API const double *wotan_finance_yieldcurve_get_zero_rates(wotan_finance_yieldcurve *h, int64_t *out_len);
 
+/* date of t = 0 for dated instruments (times ACT/365F); unset for time-only curves */
+WOTAN_API wotan_core_date wotan_finance_yieldcurve_get_reference_date(wotan_finance_yieldcurve *h);
+
 WOTAN_API wotan_finance_curveinterpolation wotan_finance_yieldcurve_get_interpolation(wotan_finance_yieldcurve *h);
 
 /* A handle: read it with the wotan_finance_localvolsurface_get_... functions, free it with wotan_finance_localvolsurface_free. */
@@ -936,6 +1049,9 @@ WOTAN_API double wotan_finance_cds_curve_get_recovery(wotan_finance_cds_curve *h
 /* flat rate of the year-fraction pricers (dated pricers use a YieldCurve) */
 WOTAN_API double wotan_finance_cds_curve_get_r(wotan_finance_cds_curve *h);
 
+/* dated curves: tenors are ACT/365F years from this date */
+WOTAN_API wotan_core_date wotan_finance_cds_curve_get_reference_date(wotan_finance_cds_curve *h);
+
 /* A handle: read it with the wotan_finance_datedcds_get_... functions, free it with wotan_finance_datedcds_free. */
 typedef struct wotan_finance_datedcds wotan_finance_datedcds;
 
@@ -952,6 +1068,13 @@ WOTAN_API double wotan_finance_datedcds_get_coupon(wotan_finance_datedcds *h);
 /* paid by the buyer on upfront_date, fraction of notional */
 WOTAN_API double wotan_finance_datedcds_get_upfront(wotan_finance_datedcds *h);
 
+WOTAN_API wotan_core_date wotan_finance_datedcds_get_trade_date(wotan_finance_datedcds *h);
+
+WOTAN_API wotan_core_date wotan_finance_datedcds_get_protection_start(wotan_finance_datedcds *h);
+
+/* cash settlement: trade date + 3 business days */
+WOTAN_API wotan_core_date wotan_finance_datedcds_get_upfront_date(wotan_finance_datedcds *h);
+
 /* Borrowed: valid while h lives; do not free it. */
 WOTAN_API struct wotan_finance_schedule *wotan_finance_datedcds_get_schedule(wotan_finance_datedcds *h);
 
@@ -965,9 +1088,13 @@ typedef struct wotan_finance_schedule wotan_finance_schedule;
 /* Frees the handle (NULL is ignored). */
 WOTAN_API void wotan_finance_schedule_free(wotan_finance_schedule *h);
 
+WOTAN_API const wotan_core_date *wotan_finance_schedule_get_dates(wotan_finance_schedule *h, int64_t *out_len);
+
 WOTAN_API const uint8_t *wotan_finance_schedule_get_is_regular(wotan_finance_schedule *h, int64_t *out_len);
 
 WOTAN_API wotan_status wotan_finance_schedule_get_tenor(wotan_finance_schedule *h, wotan_finance_period *out);
+
+WOTAN_API uint32_t wotan_finance_schedule_get_calendar(wotan_finance_schedule *h);
 
 WOTAN_API wotan_finance_businessdayconvention wotan_finance_schedule_get_convention(wotan_finance_schedule *h);
 
@@ -1043,11 +1170,30 @@ WOTAN_API double wotan_finance_defaultprobresult_get_pd_risk_neutral(wotan_finan
 /* PV of E[(K_default - S_T)^+], the put at K_default (Merton's expected loss to the debt) */
 WOTAN_API double wotan_finance_defaultprobresult_get_expected_loss(wotan_finance_defaultprobresult *h);
 
+/* A handle: read it with the wotan_finance_zeroinflationcurve_get_... functions, free it with wotan_finance_zeroinflationcurve_free. */
+typedef struct wotan_finance_zeroinflationcurve wotan_finance_zeroinflationcurve;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_finance_zeroinflationcurve_free(wotan_finance_zeroinflationcurve *h);
+
+/* first of the base month (normally the last published fixing) */
+WOTAN_API wotan_core_date wotan_finance_zeroinflationcurve_get_base_date(wotan_finance_zeroinflationcurve *h);
+
+WOTAN_API wotan_finance_daycountconvention wotan_finance_zeroinflationcurve_get_day_count(wotan_finance_zeroinflationcurve *h);
+
+/* pillar months (first of month), increasing */
+WOTAN_API const wotan_core_date *wotan_finance_zeroinflationcurve_get_months(wotan_finance_zeroinflationcurve *h, int64_t *out_len);
+
+/* annually compounded zero inflation rates at the pillars */
+WOTAN_API const double *wotan_finance_zeroinflationcurve_get_rates(wotan_finance_zeroinflationcurve *h, int64_t *out_len);
+
 /* A handle: read it with the wotan_finance_marketdata_get_... functions, free it with wotan_finance_marketdata_free. */
 typedef struct wotan_finance_marketdata wotan_finance_marketdata;
 
 /* Frees the handle (NULL is ignored). */
 WOTAN_API void wotan_finance_marketdata_free(wotan_finance_marketdata *h);
+
+WOTAN_API const wotan_core_date *wotan_finance_marketdata_get_dates(wotan_finance_marketdata *h, int64_t *out_len);
 
 WOTAN_API const double *wotan_finance_marketdata_get_prices(wotan_finance_marketdata *h, int64_t *out_len);
 
@@ -1056,6 +1202,36 @@ WOTAN_API const double *wotan_finance_marketdata_get_volumes(wotan_finance_marke
 WOTAN_API const double *wotan_finance_marketdata_get_returns(wotan_finance_marketdata *h, int64_t *out_len);
 
 WOTAN_API int64_t wotan_finance_marketdata_get_n_obs(wotan_finance_marketdata *h);
+
+/*
+ * option_types holds the literals "call" and "put", not allocated strings
+ * A handle: read it with the wotan_finance_optionchain_get_... functions, free it with wotan_finance_optionchain_free.
+ */
+typedef struct wotan_finance_optionchain wotan_finance_optionchain;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_finance_optionchain_free(wotan_finance_optionchain *h);
+
+WOTAN_API const double *wotan_finance_optionchain_get_strikes(wotan_finance_optionchain *h, int64_t *out_len);
+
+/* Time to expiry in years */
+WOTAN_API const double *wotan_finance_optionchain_get_expiries(wotan_finance_optionchain *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_finance_optionchain_get_implied_vols(wotan_finance_optionchain *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_finance_optionchain_get_market_prices(wotan_finance_optionchain *h, int64_t *out_len);
+
+/* The number of elements of option_types. */
+WOTAN_API int64_t wotan_finance_optionchain_count_option_types(wotan_finance_optionchain *h);
+
+/* "call" or "put" */
+WOTAN_API int64_t wotan_finance_optionchain_get_option_types(
+    wotan_finance_optionchain *h,
+    int64_t i,
+    char *out_buf,
+    int64_t buf_len);
+
+WOTAN_API int64_t wotan_finance_optionchain_get_n_options(wotan_finance_optionchain *h);
 
 /* A handle: read it with the wotan_finance_stochasticdiscountfactor_get_... functions, free it with wotan_finance_stochasticdiscountfactor_free. */
 typedef struct wotan_finance_stochasticdiscountfactor wotan_finance_stochasticdiscountfactor;
@@ -1152,36 +1328,6 @@ WOTAN_API double wotan_finance_pdpmresult_get_correlation_with_sdf(wotan_finance
 
 /* Risk-adjusted value */
 WOTAN_API double wotan_finance_pdpmresult_get_certainty_equivalent(wotan_finance_pdpmresult *h);
-
-/*
- * option_types holds the literals "call" and "put", not allocated strings
- * A handle: read it with the wotan_finance_optionchain_get_... functions, free it with wotan_finance_optionchain_free.
- */
-typedef struct wotan_finance_optionchain wotan_finance_optionchain;
-
-/* Frees the handle (NULL is ignored). */
-WOTAN_API void wotan_finance_optionchain_free(wotan_finance_optionchain *h);
-
-WOTAN_API const double *wotan_finance_optionchain_get_strikes(wotan_finance_optionchain *h, int64_t *out_len);
-
-/* Time to expiry in years */
-WOTAN_API const double *wotan_finance_optionchain_get_expiries(wotan_finance_optionchain *h, int64_t *out_len);
-
-WOTAN_API const double *wotan_finance_optionchain_get_implied_vols(wotan_finance_optionchain *h, int64_t *out_len);
-
-WOTAN_API const double *wotan_finance_optionchain_get_market_prices(wotan_finance_optionchain *h, int64_t *out_len);
-
-/* The number of elements of option_types. */
-WOTAN_API int64_t wotan_finance_optionchain_count_option_types(wotan_finance_optionchain *h);
-
-/* "call" or "put" */
-WOTAN_API int64_t wotan_finance_optionchain_get_option_types(
-    wotan_finance_optionchain *h,
-    int64_t i,
-    char *out_buf,
-    int64_t buf_len);
-
-WOTAN_API int64_t wotan_finance_optionchain_get_n_options(wotan_finance_optionchain *h);
 
 /*
  * Sobol' sequence (Joe-Kuo direction numbers, 32 bits, Gray-code order as
@@ -1286,6 +1432,8 @@ WOTAN_API struct wotan_finance_schedule *wotan_finance_datedswap_get_fixed_sched
 /* Borrowed: valid while h lives; do not free it. */
 WOTAN_API struct wotan_finance_schedule *wotan_finance_datedswap_get_float_schedule(wotan_finance_datedswap *h);
 
+WOTAN_API wotan_status wotan_finance_datedswap_get_conventions(wotan_finance_datedswap *h, wotan_finance_swapconventions *out);
+
 /*
  * Market discount curve P(0, t). user_data is passed through unchanged, so a
  * curve can be given without a global (see discount_fn_yield_curve).
@@ -1319,6 +1467,49 @@ WOTAN_API wotan_status wotan_finance_calibrate_hull_white(
     int64_t n_caplets,
     wotan_finance_hw_calibrationresult *out_result);
 
+/*
+ * P(0, t) of a rate curve
+ *
+ * Wraps finance.rate_curve_discount.
+ */
+WOTAN_API wotan_status wotan_finance_rate_curve_discount(const wotan_finance_rate_curve *curve, double t, double *out_result);
+
+/*
+ * Instantaneous forward f(0, t) = −∂ ln P(0, t)/∂t (exact for a flat rate,
+ * else a central difference with step 1e-5)
+ *
+ * Wraps finance.rate_curve_forward.
+ */
+WOTAN_API wotan_status wotan_finance_rate_curve_forward(const wotan_finance_rate_curve *curve, double t, double *out_result);
+
+/*
+ * ============================================================================
+ * Hull-White Monte Carlo: Cap Option (with CRN Greeks)
+ * ============================================================================
+ * Cap Σ δ_i (L_i − K)⁺ under Hull-White 1F fitted to `curve` (a flat rate, a
+ * YieldCurve or a discount function). T_start must be non-decreasing. Matches
+ * hw_price_cap_floor_strip up to Monte Carlo error (exact sampling at the
+ * fixing dates).
+ *
+ * Wraps finance.hw_mc_cap_option.
+ */
+WOTAN_API wotan_status wotan_finance_hw_mc_cap_option(
+    const wotan_finance_rate_curve *curve,
+    double K,
+    const double *T_start,
+    int64_t T_start_len,
+    const double *T_end,
+    int64_t T_end_len,
+    const double *delta,
+    int64_t delta_len,
+    int64_t n_caplets,
+    double params_a,
+    double params_sigma,
+    int64_t n_paths,
+    double *out_price,
+    double *out_delta_r,
+    double *out_vega);
+
 /* Wraps finance.calibrate_hull_white_2f. */
 WOTAN_API wotan_status wotan_finance_calibrate_hull_white_2f(
     const double *market_prices,
@@ -1335,6 +1526,199 @@ WOTAN_API wotan_status wotan_finance_calibrate_hull_white_2f(
     int64_t P_len,
     int64_t n_caplets,
     wotan_finance_hw2_calibrationresult *out_result);
+
+/*
+ * ============================================================================
+ * Hull-White 2-Factor Monte Carlo: Cap Option (with CRN Greeks)
+ * ============================================================================
+ * Cap under G2++ fitted to `curve`; vega is ∂/∂σ (first factor). Matches
+ * hull_white_2f_caplet_price_tensor up to Monte Carlo error (exact sampling at
+ * the fixing dates).
+ *
+ * Wraps finance.hw2_mc_cap_option.
+ */
+WOTAN_API wotan_status wotan_finance_hw2_mc_cap_option(
+    const wotan_finance_rate_curve *curve,
+    double K,
+    const double *T_start,
+    int64_t T_start_len,
+    const double *T_end,
+    int64_t T_end_len,
+    const double *delta,
+    int64_t delta_len,
+    int64_t n_caplets,
+    double params_a,
+    double params_b,
+    double params_sigma,
+    double params_eta,
+    double params_rho,
+    int64_t n_paths,
+    double *out_price,
+    double *out_delta_r,
+    double *out_vega);
+
+/*
+ * Total normal (Bachelier) variance of the forward swap rate at expiry under
+ * G2++, frozen-weights approximation (Schrager-Pelsser style).
+ *
+ * With bond sensitivities dP(t,T_i)/dx = -B_a(T_i - t) P frozen on today's
+ * curve P(0,t), the swap rate responds to the factors with
+ *   C_x(t) = [-B_a(T0-t) P(T0) + B_a(Tn-t) P(Tn) + F sum_i B_a(Ti-t) P(Ti)] / A
+ *          = alpha_x + kappa_x e^{a t}     (alpha_x = 0 when F is the par rate)
+ * and the variance integrates in closed form over [0, T]. Matches the exact
+ * G2++ swaption price to ~0.03% (see tests/hull_white_test.odin).
+ *
+ * Wraps finance.compute_hw2f_swap_variance.
+ */
+WOTAN_API wotan_status wotan_finance_compute_hw2f_swap_variance(
+    double spec_T_exp,
+    int64_t spec_swap_length,
+    double spec_F,
+    double spec_K,
+    double spec_annuity,
+    double spec_delta,
+    double params_a,
+    double params_b,
+    double params_sigma,
+    double params_eta,
+    double params_rho,
+    const wotan_finance_rate_curve *curve,
+    double *out_result);
+
+/*
+ * Price a strip of payer swaptions under G2++ with the Bachelier (normal)
+ * formula on the frozen-weights swap-rate variance.
+ *
+ * Wraps finance.hw2f_swaption_price_strip.
+ */
+WOTAN_API wotan_status wotan_finance_hw2f_swaption_price_strip(
+    double params_a,
+    double params_b,
+    double params_sigma,
+    double params_eta,
+    double params_rho,
+    const wotan_finance_swaptionspec *swaptions,
+    int64_t swaptions_len,
+    int64_t n_swaptions,
+    const wotan_finance_rate_curve *curve,
+    wotan_array_f64 **out_result);
+
+/* Wraps finance.calibrate_hull_white_2f_joint. */
+WOTAN_API wotan_status wotan_finance_calibrate_hull_white_2f_joint(
+    const double *cap_market,
+    int64_t cap_market_len,
+    const double *cap_T_start,
+    int64_t cap_T_start_len,
+    const double *cap_T_end,
+    int64_t cap_T_end_len,
+    const double *cap_F,
+    int64_t cap_F_len,
+    const double *cap_K,
+    int64_t cap_K_len,
+    const double *cap_P,
+    int64_t cap_P_len,
+    int64_t n_caplets,
+    const wotan_finance_swaptionspec *swaption_specs,
+    int64_t swaption_specs_len,
+    const double *swaption_market,
+    int64_t swaption_market_len,
+    int64_t n_swaptions,
+    const wotan_finance_rate_curve *curve,
+    wotan_finance_hw2f_jointresult *out_result);
+
+/*
+ * G2++ zero-coupon bond P(t, T) fitted to `curve`, given the short rate r_t and
+ * the second factor x_t (the y factor of Brigo–Mercurio); the first factor is
+ * r_t − φ(t) − x_t with φ(t) = f(0,t) + σ²/2 B_a(t)² + η²/2 B_b(t)² + ρση B_a(t) B_b(t)
+ * and f(0,t) the curve's instantaneous forward (r0 on a flat curve).
+ *
+ * Wraps finance.hw2f_zero_coupon_bond.
+ */
+WOTAN_API wotan_status wotan_finance_hw2f_zero_coupon_bond(
+    double t,
+    double T,
+    double r_t,
+    double x_t,
+    double params_a,
+    double params_b,
+    double params_sigma,
+    double params_eta,
+    double params_rho,
+    const wotan_finance_rate_curve *curve,
+    double *out_result);
+
+/*
+ * Hull-White 2-Factor Monte Carlo: Bermudan swaption. Exercising a payer at
+ * exercise_dates[i] enters a swap paying K·δ at t + δ, t + 2δ, …, maturity and
+ * receiving floating (worth 1 − P(t, maturity)); a receiver (is_payer = false)
+ * enters the opposite swap. Longstaff–Schwartz on exact G2++ paths fitted to
+ * `curve`, regressing on 1, x, y, x², xy, y² and the exercise value over
+ * in-the-money paths (1, x, x² and the exercise value when η = 0, the
+ * Hull-White 1F case).
+ *
+ * Wraps finance.hw2f_mc_bermudan_option. Defaults in Odin: is_payer = 1.
+ */
+WOTAN_API wotan_status wotan_finance_hw2f_mc_bermudan_option(
+    const wotan_finance_rate_curve *curve,
+    double K,
+    const double *exercise_dates,
+    int64_t exercise_dates_len,
+    double maturity,
+    double delta,
+    double params_a,
+    double params_b,
+    double params_sigma,
+    double params_eta,
+    double params_rho,
+    int64_t n_paths,
+    int32_t is_payer,
+    double *out_result);
+
+/*
+ * Hull-White Monte Carlo: Floor Option (with CRN Greeks); see hw_mc_cap_option.
+ *
+ * Wraps finance.hw_mc_floor_option.
+ */
+WOTAN_API wotan_status wotan_finance_hw_mc_floor_option(
+    const wotan_finance_rate_curve *curve,
+    double K,
+    const double *T_start,
+    int64_t T_start_len,
+    const double *T_end,
+    int64_t T_end_len,
+    const double *delta,
+    int64_t delta_len,
+    int64_t n_floorlets,
+    double params_a,
+    double params_sigma,
+    int64_t n_paths,
+    double *out_price,
+    double *out_delta_r,
+    double *out_vega);
+
+/*
+ * ============================================================================
+ * 2. HULL-WHITE 1F EUROPEAN SWAPTION PRICING (Monte Carlo)
+ * ============================================================================
+ * Payer (receiver) swaption expiring at T_exp on a swap paying K·δ at
+ * T_exp + jδ up to T_maturity, under Hull-White 1F fitted to `curve`. Matches
+ * Jamshidian's formula up to Monte Carlo error.
+ *
+ * Wraps finance.hw_mc_swaption_option.
+ */
+WOTAN_API wotan_status wotan_finance_hw_mc_swaption_option(
+    const wotan_finance_rate_curve *curve,
+    double K,
+    double T_exp,
+    double T_maturity,
+    double delta,
+    int32_t is_payer,
+    double params_a,
+    double params_sigma,
+    int64_t n_paths,
+    double *out_price,
+    double *out_delta_r,
+    double *out_vega);
 
 /*
  * ============================================================================
@@ -1621,6 +2005,65 @@ WOTAN_API wotan_status wotan_finance_risk_decomposition(
     int64_t cov_rows,
     int64_t cov_cols,
     wotan_finance_riskdecomp **out_result);
+
+/*
+ * Annualised rolling sample volatility of a returns column (pandas
+ * rolling(window, min_periods).std() · sqrt(periods_per_year)); same as
+ * historical_volatility_rolling
+ *
+ * Wraps finance.rolling_volatility. Defaults in Odin: periods_per_year = 252.0.
+ */
+WOTAN_API wotan_status wotan_finance_rolling_volatility(
+    wotan_core_dataframe *df,
+    const char *col,
+    int64_t window,
+    int64_t min_periods,
+    double periods_per_year,
+    wotan_array_f64 **out_result);
+
+/*
+ * Rolling annualised Sharpe ratio of a returns column: mean / sample std of the
+ * excess returns r - rf_annual/periods over the non-null values of each window.
+ * The first window - 1 rows are null, as are windows with fewer than 2 values or
+ * a constant excess return
+ *
+ * Wraps finance.rolling_sharpe. Defaults in Odin: rf_annual = 0.0, periods = 252.0.
+ */
+WOTAN_API wotan_status wotan_finance_rolling_sharpe(
+    wotan_core_dataframe *df,
+    const char *col,
+    int64_t window,
+    double rf_annual,
+    double periods,
+    wotan_array_f64 **out_result);
+
+/*
+ * Annualised EWM volatility (pandas ewm(alpha, adjust=False).var(bias)); same as
+ * ewma_volatility_df
+ *
+ * Wraps finance.ewma_rolling_volatility. Defaults in Odin: bias = 0, periods_per_year = 252.0.
+ */
+WOTAN_API wotan_status wotan_finance_ewma_rolling_volatility(
+    wotan_core_dataframe *df,
+    const char *col,
+    double alpha,
+    int64_t min_periods,
+    int32_t bias,
+    double periods_per_year,
+    wotan_array_f64 **out_result);
+
+/*
+ * Rolling beta of a portfolio against a benchmark over the last `window` rows
+ * (pairwise-complete rows; the first window - 1 rows are null)
+ *
+ * Wraps finance.rolling_beta.
+ */
+WOTAN_API wotan_status wotan_finance_rolling_beta(
+    wotan_core_dataframe *df,
+    const char *port_col,
+    const char *bench_col,
+    int64_t window,
+    wotan_array_f64 **out_result);
 
 /* Wraps finance.rolling_corr_matrix. */
 WOTAN_API wotan_status wotan_finance_rolling_corr_matrix(
@@ -2659,6 +3102,24 @@ WOTAN_API wotan_status wotan_finance_price_cds_full(
     wotan_finance_cds_price_result *out_result);
 
 /*
+ * Standard CDS traded on trade_date for `tenor` (maturity cds_maturity_date);
+ * free with free_dated_cds
+ *
+ * Wraps finance.make_standard_cds. Defaults in Odin: notional = 1.0, side = WOTAN_FINANCE_CDSSIDE_BUYER, upfront = 0.0, rule = WOTAN_FINANCE_DATEGENERATIONRULE_CDS2015, cash_settlement_days = 3.
+ */
+WOTAN_API wotan_status wotan_finance_make_standard_cds(
+    wotan_core_date trade_date,
+    int64_t tenor_n,
+    wotan_finance_timeunit tenor_unit,
+    double coupon,
+    double notional,
+    wotan_finance_cdsside side,
+    double upfront,
+    wotan_finance_dategenerationrule rule,
+    int64_t cash_settlement_days,
+    wotan_finance_datedcds **out_result);
+
+/*
  * Values the CDS on a hazard curve and a discount curve sharing the valuation
  * date as reference_date
  *
@@ -2743,11 +3204,206 @@ WOTAN_API wotan_status wotan_finance_cds_quoted_spread_from_upfront(
     double *out_result);
 
 /*
+ * Calendar arithmetic without business-day adjustment (QuantLib Date + Period):
+ * months and years clamp the day to the end of a shorter month
+ *
+ * Wraps finance.date_add_period.
+ */
+WOTAN_API wotan_status wotan_finance_date_add_period(
+    wotan_core_date d,
+    int64_t p_n,
+    wotan_finance_timeunit p_unit,
+    wotan_core_date *out_result);
+
+/*
+ * Western Easter Sunday (anonymous Gregorian algorithm)
+ *
+ * Wraps finance.easter_sunday.
+ */
+WOTAN_API wotan_status wotan_finance_easter_sunday(int64_t year, wotan_core_date *out_result);
+
+/* Wraps finance.is_business_day. cal: bits 1 << wotan_finance_calendarmarket. */
+WOTAN_API wotan_status wotan_finance_is_business_day(uint32_t cal, wotan_core_date d, int32_t *out_result);
+
+/* Wraps finance.is_holiday. cal: bits 1 << wotan_finance_calendarmarket. */
+WOTAN_API wotan_status wotan_finance_is_holiday(uint32_t cal, wotan_core_date d, int32_t *out_result);
+
+/* Wraps finance.calendar_adjust. Defaults in Odin: bdc = WOTAN_FINANCE_BUSINESSDAYCONVENTION_FOLLOWING. cal: bits 1 << wotan_finance_calendarmarket. */
+WOTAN_API wotan_status wotan_finance_calendar_adjust(
+    uint32_t cal,
+    wotan_core_date d,
+    wotan_finance_businessdayconvention bdc,
+    wotan_core_date *out_result);
+
+/*
+ * Last business day of d's month
+ *
+ * Wraps finance.calendar_end_of_month. cal: bits 1 << wotan_finance_calendarmarket.
+ */
+WOTAN_API wotan_status wotan_finance_calendar_end_of_month(uint32_t cal, wotan_core_date d, wotan_core_date *out_result);
+
+/*
+ * True when d is the last business day of its month
+ *
+ * Wraps finance.calendar_is_end_of_month. cal: bits 1 << wotan_finance_calendarmarket.
+ */
+WOTAN_API wotan_status wotan_finance_calendar_is_end_of_month(uint32_t cal, wotan_core_date d, int32_t *out_result);
+
+/*
+ * Moves d by n units (QuantLib Calendar::advance): days count business days;
+ * weeks, months and years are calendar arithmetic followed by the adjustment.
+ * With end_of_month, a d at the end of its month (the last business day, or the
+ * last calendar day when unadjusted) maps to the end of the target month.
+ *
+ * Wraps finance.calendar_advance. Defaults in Odin: bdc = WOTAN_FINANCE_BUSINESSDAYCONVENTION_FOLLOWING, end_of_month = 0. cal: bits 1 << wotan_finance_calendarmarket.
+ */
+WOTAN_API wotan_status wotan_finance_calendar_advance(
+    uint32_t cal,
+    wotan_core_date d,
+    int64_t n,
+    wotan_finance_timeunit unit,
+    wotan_finance_businessdayconvention bdc,
+    int32_t end_of_month,
+    wotan_core_date *out_result);
+
+/* Wraps finance.calendar_advance_period. Defaults in Odin: bdc = WOTAN_FINANCE_BUSINESSDAYCONVENTION_FOLLOWING, end_of_month = 0. cal: bits 1 << wotan_finance_calendarmarket. */
+WOTAN_API wotan_status wotan_finance_calendar_advance_period(
+    uint32_t cal,
+    wotan_core_date d,
+    int64_t p_n,
+    wotan_finance_timeunit p_unit,
+    wotan_finance_businessdayconvention bdc,
+    int32_t end_of_month,
+    wotan_core_date *out_result);
+
+/*
+ * Business days between the dates, counting `from` when include_first and `to`
+ * when include_last; negative when to < from
+ *
+ * Wraps finance.business_days_between. Defaults in Odin: include_first = 1, include_last = 0. cal: bits 1 << wotan_finance_calendarmarket.
+ */
+WOTAN_API wotan_status wotan_finance_business_days_between(
+    uint32_t cal,
+    wotan_core_date from,
+    wotan_core_date to,
+    int32_t include_first,
+    int32_t include_last,
+    int64_t *out_result);
+
+/*
+ * Day count under the convention; `termination` is the maturity for
+ * THIRTY_E_360_ISDA (whose last day of February is not moved to the 30th)
+ *
+ * Wraps finance.day_count_days. Defaults in Odin: termination = {0, 0, 0} (no date).
+ */
+WOTAN_API wotan_status wotan_finance_day_count_days(
+    wotan_finance_daycountconvention dc,
+    wotan_core_date d1,
+    wotan_core_date d2,
+    wotan_core_date termination,
+    int64_t *out_result);
+
+/*
+ * Year fraction between dates (QuantLib DayCounter::yearFraction). ACT_ACT is
+ * ISDA; ACT_ACT_ICMA uses the coupon's reference period [ref_start, ref_end]
+ * (defaulting to [d1, d2]) and handles long stubs by extending it by whole
+ * periods. ACT_365 is Actual/365 Fixed.
+ *
+ * Wraps finance.year_fraction. Defaults in Odin: ref_start = {0, 0, 0} (no date), ref_end = {0, 0, 0} (no date), termination = {0, 0, 0} (no date).
+ */
+WOTAN_API wotan_status wotan_finance_year_fraction(
+    wotan_finance_daycountconvention dc,
+    wotan_core_date d1,
+    wotan_core_date d2,
+    wotan_core_date ref_start,
+    wotan_core_date ref_end,
+    wotan_core_date termination,
+    double *out_result);
+
+/*
+ * IMM dates: third Wednesdays of March, June, September and December (of any
+ * month when main_cycle is false)
+ *
+ * Wraps finance.is_imm_date. Defaults in Odin: main_cycle = 1.
+ */
+WOTAN_API wotan_status wotan_finance_is_imm_date(wotan_core_date d, int32_t main_cycle, int32_t *out_result);
+
+/*
+ * First IMM date strictly after d
+ *
+ * Wraps finance.imm_next_date. Defaults in Odin: main_cycle = 1.
+ */
+WOTAN_API wotan_status wotan_finance_imm_next_date(wotan_core_date d, int32_t main_cycle, wotan_core_date *out_result);
+
+/*
+ * Scheduled termination of a standard CDS traded on trade_date for `tenor`
+ * (whole years or multiples of 3 months; QuantLib cdsMaturity): the IMM 20th
+ * on or before the trade date + tenor + 3 months. Under CDS2015 maturities
+ * are Jun 20 and Dec 20 only and roll on Mar 20 and Sep 20: a trade from Mar 20
+ * to Sep 19 matures on a Jun 20, one from Sep 20 to Mar 19 on a Dec 20 (5Y
+ * traded 1 Jul 2026: 20 Jun 2031). A zero tenor is only defined before the
+ * June / December 20th (else returns the zero date).
+ *
+ * Wraps finance.cds_maturity_date. Defaults in Odin: rule = WOTAN_FINANCE_DATEGENERATIONRULE_CDS2015.
+ */
+WOTAN_API wotan_status wotan_finance_cds_maturity_date(
+    wotan_core_date trade_date,
+    int64_t tenor_n,
+    wotan_finance_timeunit tenor_unit,
+    wotan_finance_dategenerationrule rule,
+    wotan_core_date *out_result);
+
+/*
+ * Generates a schedule as QuantLib's Schedule: unadjusted dates stepped by
+ * whole multiples of the tenor from the seed (termination for Backward,
+ * effective for Forward), optional explicit first / next-to-last dates (stubs),
+ * then adjustment; with end_of_month and a seed on the month's last business
+ * day the intermediate dates roll to their month end first. The termination
+ * date is adjusted with termination_convention.
+ *
+ * Wraps finance.make_schedule. Defaults in Odin: convention = WOTAN_FINANCE_BUSINESSDAYCONVENTION_MODIFIEDFOLLOWING, termination_convention = WOTAN_FINANCE_BUSINESSDAYCONVENTION_MODIFIEDFOLLOWING, rule = WOTAN_FINANCE_DATEGENERATIONRULE_BACKWARD, end_of_month = 0, first_date = {0, 0, 0} (no date), next_to_last_date = {0, 0, 0} (no date). calendar: bits 1 << wotan_finance_calendarmarket.
+ */
+WOTAN_API wotan_status wotan_finance_make_schedule(
+    wotan_core_date effective,
+    wotan_core_date termination,
+    int64_t tenor_n,
+    wotan_finance_timeunit tenor_unit,
+    uint32_t calendar,
+    wotan_finance_businessdayconvention convention,
+    wotan_finance_businessdayconvention termination_convention,
+    wotan_finance_dategenerationrule rule,
+    int32_t end_of_month,
+    wotan_core_date first_date,
+    wotan_core_date next_to_last_date,
+    wotan_finance_schedule **out_result);
+
+/*
+ * Reference period of accrual period k for coupon day counting (QuantLib
+ * FixedRateLeg): an irregular first period is measured against the regular
+ * period ending at its end, an irregular last one against the regular period
+ * starting at its start
+ *
+ * Wraps finance.schedule_reference_period.
+ */
+WOTAN_API wotan_status wotan_finance_schedule_reference_period(
+    wotan_finance_schedule *s,
+    int64_t k,
+    wotan_core_date *out_ref_start,
+    wotan_core_date *out_ref_end);
+
+/*
  * Coupons per year of a tenor (0 when it does not divide a year)
  *
  * Wraps finance.period_frequency.
  */
 WOTAN_API wotan_status wotan_finance_period_frequency(int64_t p_n, wotan_finance_timeunit p_unit, int64_t *out_result);
+
+/*
+ * ACT/365 Fixed time from the reference date, the time axis of dated curves
+ *
+ * Wraps finance.date_to_time.
+ */
+WOTAN_API wotan_status wotan_finance_date_to_time(wotan_core_date reference, wotan_core_date d, double *out_result);
 
 /*
  * ============================================================================
@@ -3184,6 +3840,19 @@ WOTAN_API wotan_status wotan_finance_merton_prices_cos(
     int64_t out_len,
     double q);
 
+/* Wraps finance.bates_prices_cos. Defaults in Odin: q = 0.0. */
+WOTAN_API wotan_status wotan_finance_bates_prices_cos(
+    double S,
+    const double *strikes,
+    int64_t strikes_len,
+    double T,
+    double r,
+    const wotan_finance_bates_params *params,
+    wotan_finance_optiontype opt,
+    double *out,
+    int64_t out_len,
+    double q);
+
 /*
  * Garman-Kohlhagen price; σ = 0 gives the discounted forward intrinsic value
  *
@@ -3420,6 +4089,16 @@ WOTAN_API wotan_status wotan_finance_implied_default_probability(
     wotan_finance_defaultprobresult **out_result);
 
 /*
+ * Zero inflation rate at the month of d
+ *
+ * Wraps finance.zero_inflation_rate.
+ */
+WOTAN_API wotan_status wotan_finance_zero_inflation_rate(
+    wotan_finance_zeroinflationcurve *c,
+    wotan_core_date d,
+    double *out_result);
+
+/*
  * load_market_data, with ok = false (and the reason on stderr) instead of a
  * panic
  *
@@ -3428,6 +4107,18 @@ WOTAN_API wotan_status wotan_finance_implied_default_probability(
 WOTAN_API wotan_status wotan_finance_try_load_market_data(
     const char *path,
     wotan_finance_marketdata **out_result0,
+    int32_t *out_result1);
+
+/*
+ * load_option_chain, with ok = false (and the reason on stderr) instead of a
+ * panic
+ *
+ * Wraps finance.try_load_option_chain.
+ */
+WOTAN_API wotan_status wotan_finance_try_load_option_chain(
+    const char *path,
+    wotan_core_date current_date,
+    wotan_finance_optionchain **out_result0,
     int32_t *out_result1);
 
 /*
@@ -4182,6 +4873,27 @@ WOTAN_API wotan_status wotan_finance_puttable_bond_lsm_hw1f(
     wotan_finance_puttablebondresult *out_result);
 
 /*
+ * Sequence of `dims` dimensions (at most 2048) starting at point `skip`;
+ * shift_seed ≠ 0 applies a digital shift drawn from that seed. Point 0 of the
+ * unshifted sequence is the origin (as in scipy); pass skip = 1 (QuantLib's
+ * SobolRsg) before mapping the points through an inverse CDF.
+ *
+ * Wraps finance.make_sobol. Defaults in Odin: skip = 0, shift_seed = 0.
+ */
+WOTAN_API wotan_status wotan_finance_make_sobol(
+    int64_t dims,
+    uint64_t skip,
+    uint64_t shift_seed,
+    wotan_finance_sobolsequence **out_result);
+
+/*
+ * Positions the sequence so that the next point is point n
+ *
+ * Wraps finance.sobol_skip_to.
+ */
+WOTAN_API wotan_status wotan_finance_sobol_skip_to(wotan_finance_sobolsequence *s, uint64_t n);
+
+/*
  * Next point in [0, 1)^dims
  *
  * Wraps finance.sobol_next.
@@ -4216,6 +4928,29 @@ WOTAN_API wotan_status wotan_finance_brownian_bridge_transform(
     int64_t z_len,
     double *out,
     int64_t out_len);
+
+/*
+ * n_paths × n_steps × n_factors standard normals from a Sobol' sequence, in the
+ * layout of the mc_generate_* path generators (path-major, then step, then
+ * factor: e.g. Heston's (Z_v, Z_⊥) per step). Without a shift (shift_seed = 0)
+ * the points start at index 1, skipping the origin as QuantLib's SobolRsg does:
+ * the origin would map to z ≈ −6.4 in every dimension. shift_seed ≠ 0
+ * randomizes by a digital shift (average independent shifts for an error
+ * estimate) and starts at index 0, so 2^k paths form a complete shifted net.
+ * Each coordinate is mapped by Φ⁻¹((x + ½)/2^32). With brownian_bridge, factor f's
+ * normals come from a bridge whose variate j uses dimension j·n_factors + f, so
+ * the terminal values of all factors take the first dimensions. n_steps ·
+ * n_factors ≤ 2048.
+ *
+ * Wraps finance.mc_generate_sobol_normals. Defaults in Odin: n_factors = 1, brownian_bridge = 1, shift_seed = 0.
+ */
+WOTAN_API wotan_status wotan_finance_mc_generate_sobol_normals(
+    int64_t n_paths,
+    int64_t n_steps,
+    int64_t n_factors,
+    int32_t brownian_bridge,
+    uint64_t shift_seed,
+    wotan_array_f64 **out_result);
 
 /* Wraps finance.gpd_pdf. */
 WOTAN_API wotan_status wotan_finance_gpd_pdf(double y, double xi, double beta, double *out_result);
@@ -4384,6 +5119,30 @@ WOTAN_API wotan_status wotan_finance_backtest_var(
     double confidence,
     wotan_finance_var_backtestresult *out_result);
 
+/* Wraps finance.historical_volatility_rolling. Defaults in Odin: window = 252, min_periods = 20, periods_per_year = 252.0. */
+WOTAN_API wotan_status wotan_finance_historical_volatility_rolling(
+    wotan_core_dataframe *df,
+    const char *returns_col,
+    int64_t window,
+    int64_t min_periods,
+    double periods_per_year,
+    wotan_array_f64 **out_result);
+
+/*
+ * Annualized EWM volatility of a column: pandas ewm(alpha, adjust=False).var(bias),
+ * i.e. demeaned and recursively weighted (ewma_volatility is the zero-mean RiskMetrics form)
+ *
+ * Wraps finance.ewma_volatility_df. Defaults in Odin: alpha = 0.06, min_periods = 20, bias = 0, periods_per_year = 252.0.
+ */
+WOTAN_API wotan_status wotan_finance_ewma_volatility_df(
+    wotan_core_dataframe *df,
+    const char *returns_col,
+    double alpha,
+    int64_t min_periods,
+    int32_t bias,
+    double periods_per_year,
+    wotan_array_f64 **out_result);
+
 /*
  * Annualized sample standard deviation (n - 1)
  *
@@ -4468,6 +5227,24 @@ WOTAN_API wotan_status wotan_finance_calmar_ratio(
     int64_t returns_len,
     double periods_per_year,
     double *out_result);
+
+/* Wraps finance.rolling_correlation_df. Defaults in Odin: window = 252, min_periods = 20. */
+WOTAN_API wotan_status wotan_finance_rolling_correlation_df(
+    wotan_core_dataframe *df,
+    const char *returns_col,
+    const char *benchmark_col,
+    int64_t window,
+    int64_t min_periods,
+    wotan_array_f64 **out_result);
+
+/* Wraps finance.rolling_beta_df. Defaults in Odin: window = 252, min_periods = 20. */
+WOTAN_API wotan_status wotan_finance_rolling_beta_df(
+    wotan_core_dataframe *df,
+    const char *returns_col,
+    const char *benchmark_col,
+    int64_t window,
+    int64_t min_periods,
+    wotan_array_f64 **out_result);
 
 /*
  * cov(r, b) / var(b)
@@ -4834,6 +5611,54 @@ WOTAN_API wotan_status wotan_finance_price_swap(
     wotan_finance_swapvaluationresult *out_result);
 
 /*
+ * Spot date: settlement_days business days after the trade date (moved to a
+ * business day first)
+ *
+ * Wraps finance.swap_spot_date.
+ */
+WOTAN_API wotan_status wotan_finance_swap_spot_date(
+    const wotan_finance_swapconventions *conv,
+    wotan_core_date trade_date,
+    wotan_core_date *out_result);
+
+/*
+ * Maturity of a swap starting on `start`: start + tenor, unadjusted (the
+ * schedules adjust it), or the end-of-month advance under the end-of-month rule
+ *
+ * Wraps finance.swap_maturity_date.
+ */
+WOTAN_API wotan_status wotan_finance_swap_maturity_date(
+    const wotan_finance_swapconventions *conv,
+    wotan_core_date start,
+    int64_t tenor_n,
+    wotan_finance_timeunit tenor_unit,
+    wotan_core_date *out_result);
+
+/*
+ * Swap from `start` (usually swap_spot_date) for `tenor` under the conventions;
+ * free with free_dated_swap
+ *
+ * Wraps finance.make_dated_swap. Defaults in Odin: notional = 1.0, direction = WOTAN_FINANCE_SWAPDIRECTION_PAYER, float_spread = 0.0.
+ */
+WOTAN_API wotan_status wotan_finance_make_dated_swap(
+    const wotan_finance_swapconventions *conv,
+    wotan_core_date start,
+    int64_t tenor_n,
+    wotan_finance_timeunit tenor_unit,
+    double fixed_rate,
+    double notional,
+    wotan_finance_swapdirection direction,
+    double float_spread,
+    wotan_finance_datedswap **out_result);
+
+/*
+ * Last date the swap depends on: final payment or end of the last forward period
+ *
+ * Wraps finance.dated_swap_last_relevant_date.
+ */
+WOTAN_API wotan_status wotan_finance_dated_swap_last_relevant_date(wotan_finance_datedswap *swap, wotan_core_date *out_result);
+
+/*
  * Leg values, NPV for the direction, par rate, PV01 and fixed-leg duration /
  * convexity as price_swap. Cash flows are discounted on `discount`; floating
  * coupons are projected on `forecast` (the discount curve when nil). Both
@@ -5072,6 +5897,39 @@ WOTAN_API wotan_status wotan_finance_black_scholes_call(
     double *out_result);
 
 /*
+ * / Complex helpers
+ *
+ * Wraps finance.cmath_sqrt.
+ */
+WOTAN_API wotan_status wotan_finance_cmath_sqrt(wotan_complex z, wotan_complex *out_result);
+
+/*
+ * e^(x + iy) = e^x · (cos y + i sin y)
+ *
+ * Wraps finance.cmath_exp.
+ */
+WOTAN_API wotan_status wotan_finance_cmath_exp(wotan_complex z, wotan_complex *out_result);
+
+/* Wraps finance.cmath_log. */
+WOTAN_API wotan_status wotan_finance_cmath_log(wotan_complex z, wotan_complex *out_result);
+
+/* Wraps finance.cmath_abs. */
+WOTAN_API wotan_status wotan_finance_cmath_abs(wotan_complex z, double *out_result);
+
+/* Wraps finance.cmath_arg. */
+WOTAN_API wotan_status wotan_finance_cmath_arg(wotan_complex z, double *out_result);
+
+/* Wraps finance.cmath_polar. */
+WOTAN_API wotan_status wotan_finance_cmath_polar(double r, double theta, wotan_complex *out_result);
+
+/*
+ * ln(1 + z), accurate for small |z| (Kahan: the rounding of 1 + z is undone)
+ *
+ * Wraps finance.cmath_log1p.
+ */
+WOTAN_API wotan_status wotan_finance_cmath_log1p(wotan_complex z, wotan_complex *out_result);
+
+/*
  * Calibrate one SABR parameter set to all quotes by Levenberg-Marquardt on the
  * implied-volatility errors. Starts from β = 0.7, ρ = −0.3, ν = 0.4 and the α
  * that reproduces the at-the-money volatility of the shortest expiry. β and ρ
@@ -5105,6 +5963,25 @@ WOTAN_API wotan_status wotan_finance_calibrate_heston(
     double true_sigma,
     double feller_weight,
     wotan_finance_heston_calibrationresult *out_result);
+
+/*
+ * Heston log-price characteristic function (Risk-Neutral Measure)
+ * To get the stock measure (P1), evaluate at u - i (i.e., u_complex = complex(u, -1.0))
+ * To get the risk-neutral measure (P2), evaluate at u (i.e., u_complex = complex(u, 0.0))
+ *
+ * Wraps finance.heston_char_func.
+ */
+WOTAN_API wotan_status wotan_finance_heston_char_func(
+    wotan_complex u_complex,
+    double S,
+    double r,
+    double T,
+    double params_v0,
+    double params_kappa,
+    double params_theta,
+    double params_sigma,
+    double params_rho,
+    wotan_complex *out_result);
 
 /* Wraps finance.heston_price. Defaults in Odin: n_points = 64, q = 0.0. */
 WOTAN_API wotan_status wotan_finance_heston_price(
@@ -5192,6 +6069,38 @@ WOTAN_API wotan_status wotan_finance_bootstrap_yield_curve_from_swaps(
     double payment_frequency,
     wotan_finance_daycountconvention day_count,
     wotan_finance_yieldcurve **out_result);
+
+/*
+ * Bootstraps a curve on real dates from deposits and par swaps (fixed-float or
+ * OIS) quoted under `conv`; deposits use the floating-leg calendar, convention
+ * and day count. Each instrument starts on the spot date; its pillar is the
+ * last date it depends on (maturity, last payment, end of the last forward
+ * period). Zero rates are linear in ACT/365F time from reference_date (flat
+ * outside the pillars), or flat forwards with `.FlatForward`, and each pillar
+ * is solved so that its instrument reprices exactly on the final curve, as
+ * QuantLib's PiecewiseLinearZero / PiecewiseFlatForward.
+ * With `discount` the result is a projection curve: swaps are discounted on the
+ * given curve (e.g. OIS) and project their floating coupons on the curve being
+ * built; without it the curve discounts itself. Quotes must be in increasing
+ * maturity.
+ *
+ * Wraps finance.bootstrap_yield_curve_dated. Defaults in Odin: discount = nil, interpolation = WOTAN_FINANCE_CURVEINTERPOLATION_LINEARZERO.
+ */
+WOTAN_API wotan_status wotan_finance_bootstrap_yield_curve_dated(
+    wotan_core_date reference_date,
+    const wotan_finance_curvequote *quotes,
+    int64_t quotes_len,
+    const wotan_finance_swapconventions *conv,
+    wotan_finance_yieldcurve *discount,
+    wotan_finance_curveinterpolation interpolation,
+    wotan_finance_yieldcurve **out_result);
+
+/*
+ * Discount factor to a date on a curve with a reference_date
+ *
+ * Wraps finance.yield_curve_discount_factor_date.
+ */
+WOTAN_API wotan_status wotan_finance_yield_curve_discount_factor_date(wotan_finance_yieldcurve *curve, wotan_core_date d, double *out_result);
 
 /*
  * Get discount factor for a given time t
@@ -8088,6 +8997,20 @@ WOTAN_API wotan_status wotan_analytics_acf(
 WOTAN_API wotan_status wotan_analytics_pacf(
     const double *y,
     int64_t y_len,
+    int64_t max_lag,
+    wotan_array_f64 **out_result);
+
+/* Wraps analytics.df_acf. */
+WOTAN_API wotan_status wotan_analytics_df_acf(
+    wotan_core_dataframe *df,
+    const char *col,
+    int64_t max_lag,
+    wotan_array_f64 **out_result);
+
+/* Wraps analytics.df_pacf. */
+WOTAN_API wotan_status wotan_analytics_df_pacf(
+    wotan_core_dataframe *df,
+    const char *col,
     int64_t max_lag,
     wotan_array_f64 **out_result);
 
@@ -28595,6 +29518,17 @@ WOTAN_API wotan_status wotan_ml_transform_dataset(
 
 /*
  * ============================================================================
+ * K-Fold Cross-Validation Indices
+ * Returns a slice of fold assignments: fold[i] ∈ {0, 1, ..., k-1}
+ * Uses deterministic shuffling based on seed (no external rand dependency)
+ * ============================================================================
+ *
+ * Wraps ml.cv_folds. Defaults in Odin: seed = 0.
+ */
+WOTAN_API wotan_status wotan_ml_cv_folds(int64_t n, int64_t k, uint64_t seed, wotan_array_i64 **out_result);
+
+/*
+ * ============================================================================
  * Split data into train/val indices given fold assignments
  * ============================================================================
  *
@@ -29242,6 +30176,30 @@ WOTAN_API wotan_status wotan_ml_elastic_net_fit(
     int64_t max_iter,
     double tol,
     wotan_ml_olsresult **out_result);
+
+/*
+ * ============================================================================
+ * Lasso Regression with K-Fold Cross-Validation
+ * Returns best lambda and corresponding OLSResult
+ * ============================================================================
+ *
+ * Wraps ml.lasso_cv. Defaults in Odin: k = 5, seed = 42, max_iter = 1000, tol = 1e-4. X: X_rows x X_cols values, row-major.
+ */
+WOTAN_API wotan_status wotan_ml_lasso_cv(
+    const double *X,
+    int64_t X_rows,
+    int64_t X_cols,
+    const double *y,
+    int64_t y_len,
+    const double *lambdas,
+    int64_t lambdas_len,
+    int64_t k,
+    uint64_t seed,
+    int64_t max_iter,
+    double tol,
+    double *out_best_lambda,
+    wotan_ml_olsresult **out_best_result,
+    wotan_array_f64 **out_cv_errors);
 
 /* Wraps ml.logistic_fit. X: X_rows x X_cols values, row-major. */
 WOTAN_API wotan_status wotan_ml_logistic_fit(
@@ -30054,6 +31012,29 @@ WOTAN_API wotan_status wotan_ml_ridge_fit(
     double lambda,
     wotan_ml_olsmethod method,
     wotan_ml_olsresult **out_result);
+
+/*
+ * ============================================================================
+ * Ridge Regression with K-Fold Cross-Validation
+ * Returns best lambda and corresponding OLSResult
+ * ============================================================================
+ *
+ * Wraps ml.ridge_cv. Defaults in Odin: k = 5, seed = 42, method = WOTAN_ML_OLSMETHOD_CHOLESKY. X: X_rows x X_cols values, row-major.
+ */
+WOTAN_API wotan_status wotan_ml_ridge_cv(
+    const double *X,
+    int64_t X_rows,
+    int64_t X_cols,
+    const double *y,
+    int64_t y_len,
+    const double *lambdas,
+    int64_t lambdas_len,
+    int64_t k,
+    uint64_t seed,
+    wotan_ml_olsmethod method,
+    double *out_best_lambda,
+    wotan_ml_olsresult **out_best_result,
+    wotan_array_f64 **out_cv_errors);
 
 /*
  * OLS fit with robust standard errors
@@ -34630,6 +35611,12 @@ WOTAN_API wotan_status wotan_behavioral_finance_mental_account_portfolio(
  * indexes an empty image
  */
 #define WOTAN_PLOT_MAX_SIDE 16384
+
+/*
+ * The most periods a schedule may have: the library's schedule generation
+ * takes time quadratic in them (10000 periods: about 3 s)
+ */
+#define WOTAN_SCHEDULE_MAX_PERIODS 10000
 
 /* ---- importer ---- */
 

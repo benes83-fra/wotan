@@ -7,6 +7,7 @@ import bf "../wotan/behavioral_finance"
 import by "../wotan/bayes"
 import c "../capi"
 import fin "../wotan/finance"
+import wc "../wotan/core"
 import la "../wotan/linalg"
 import ml "../wotan/analytics/ML"
 import mlf "../wotan/ml_finance"
@@ -4706,6 +4707,168 @@ capi_test :: proc(allocator: mem.Allocator) {
 		c.wotan_tensor_free(flat)
 		ok &&= wt.global_tensors_created - wt.global_tensors_freed == live // every node freed
 		expect(&passed, &total, ok, "asset graphs from C: the correlation adjacency equals the library's; a cross-validated graph-attention forecaster gives the library's fold results under the same seed, with the default and a given embargo; bad shapes, splits, heads and output lengths are refused; every node is freed")
+	}
+	// 34. dates, calendars and the other new kinds of the generator from C:
+	// business days, adjustments, day counts, IMM and Easter dates, schedules
+	// (their dates read back), swap conventions passed as a struct holding
+	// periods, a dated curve bootstrap, complex functions, Sobol sequences
+	// with u64 seeds, a rolling volatility as an array, and the rate curves of
+	// the Hull-White pricers (flat, a yield curve, a C discount function) give
+	// the library's results; invalid dates, calendar bits, curve kinds and
+	// short arrays are refused
+	{
+		ok := true
+		check :: proc(ok: ^bool, s: c.Status, what: string) {
+			if s != .Ok {
+				fmt.println("  failed:", what, string(c.wotan_last_error()))
+				ok^ = false
+			}
+		}
+		cd :: proc(y, m, d: i32) -> c.Core_Date {return {y, m, d}}
+		ld :: proc(d: c.Core_Date) -> wc.Date {return {d.year, d.month, d.day}}
+		same_date :: proc(a: c.Core_Date, b: wc.Date) -> bool {return a.year == b.year && a.month == b.month && a.day == b.day}
+		TARGET := u32(1) << u32(fin.CalendarMarket.TARGET)
+		US := u32(1) << u32(fin.CalendarMarket.US_Settlement)
+		lt := fin.Calendar{.TARGET}
+		lboth := fin.Calendar{.TARGET, .US_Settlement}
+		// business days and adjustments
+		for dd in ([]c.Core_Date{cd(2024, 12, 25), cd(2024, 12, 27), cd(2025, 7, 4), cd(2025, 4, 18), cd(2025, 3, 29)}) {
+			bd: i32
+			check(&ok, c.wotan_finance_is_business_day(TARGET | US, dd, &bd), "is_business_day")
+			ok &&= (bd != 0) == fin.is_business_day(lboth, ld(dd))
+			for bdc in ([]c.Finance_BusinessDayConvention{.Following, .ModifiedFollowing, .Preceding}) {
+				adj: c.Core_Date
+				check(&ok, c.wotan_finance_calendar_adjust(TARGET, dd, bdc, &adj), "adjust")
+				ok &&= same_date(adj, fin.calendar_adjust(lt, ld(dd), fin.BusinessDayConvention(bdc)))
+			}
+			adv: c.Core_Date
+			check(&ok, c.wotan_finance_calendar_advance(TARGET | US, dd, 5, .Days, .Following, 0, &adv), "advance")
+			ok &&= same_date(adv, fin.calendar_advance(lboth, ld(dd), 5, .Days, .Following))
+			imm: c.Core_Date
+			check(&ok, c.wotan_finance_imm_next_date(dd, 1, &imm), "imm")
+			ok &&= same_date(imm, fin.imm_next_date(ld(dd)))
+		}
+		bd: i32
+		ok &&= c.wotan_finance_is_business_day(TARGET, cd(2024, 12, 25), &bd) == .Ok && bd == 0 // Christmas
+		ok &&= c.wotan_finance_is_business_day(US, cd(2025, 7, 4), &bd) == .Ok && bd == 0 // Independence Day
+		ok &&= c.wotan_finance_is_business_day(TARGET, cd(2023, 2, 29), &bd) == .Invalid_Argument // no such day
+		ok &&= c.wotan_finance_is_business_day(1 << 10, cd(2024, 1, 2), &bd) == .Invalid_Argument // no such market
+		easter: c.Core_Date
+		check(&ok, c.wotan_finance_easter_sunday(2025, &easter), "easter")
+		ok &&= easter == cd(2025, 4, 20)
+		yf: f64
+		for dc in ([]c.Finance_DayCountConvention{.ACT_360, .ACT_365, .ACT_ACT, .THIRTY_360}) {
+			check(&ok, c.wotan_finance_year_fraction(dc, cd(2024, 1, 31), cd(2025, 3, 31), {}, {}, {}, &yf), "year fraction")
+			ok &&= yf == fin.year_fraction(fin.DayCountConvention(dc), {2024, 1, 31}, {2025, 3, 31})
+		}
+		n: i64
+		check(&ok, c.wotan_finance_business_days_between(TARGET, cd(2024, 12, 20), cd(2025, 1, 10), 1, 0, &n), "business days")
+		ok &&= n == i64(fin.business_days_between(lt, {2024, 12, 20}, {2025, 1, 10}))
+		added: c.Core_Date
+		check(&ok, c.wotan_finance_date_add_period(cd(2024, 1, 31), 1, .Months, &added), "add period")
+		ok &&= same_date(added, fin.date_add_period({2024, 1, 31}, {1, .Months}))
+		// a schedule: its dates read back from the handle
+		sch: ^c.Finance_Schedule
+		check(&ok, c.wotan_finance_make_schedule(cd(2024, 3, 15), cd(2026, 3, 15), 6, .Months, TARGET, .ModifiedFollowing, .ModifiedFollowing, .Backward, 0, {}, {}, &sch), "schedule")
+		lsch := fin.make_schedule({2024, 3, 15}, {2026, 3, 15}, {6, .Months}, lt)
+		sn: i64
+		sd := c.wotan_finance_schedule_get_dates(sch, &sn)
+		ok &&= sn == i64(len(lsch.dates)) && sn == 5
+		for d, i in lsch.dates {ok &&= same_date(sd[i], d)}
+		ok &&= c.wotan_finance_schedule_get_calendar(sch) == TARGET
+		rs, re: c.Core_Date
+		check(&ok, c.wotan_finance_schedule_reference_period(sch, 1, &rs, &re), "reference period")
+		lrs, lre := fin.schedule_reference_period(lsch, 1)
+		ok &&= same_date(rs, lrs) && same_date(re, lre)
+		c.wotan_finance_schedule_free(sch)
+		fin.free_schedule(&lsch)
+		// swap conventions: a struct holding periods, by pointer
+		conv := c.Finance_SwapConventions{calendar = TARGET, settlement_days = 2, fixed_tenor = {1, .Years}, fixed_convention = .ModifiedFollowing, fixed_day_count = .THIRTY_360, float_tenor = {6, .Months}, float_convention = .ModifiedFollowing, float_day_count = .ACT_360, fixing_days = 2, indexed_coupons = 1}
+		lconv := fin.SwapConventions{calendar = lt, settlement_days = 2, fixed_tenor = {1, .Years}, fixed_convention = .ModifiedFollowing, fixed_day_count = .THIRTY_360, float_tenor = {6, .Months}, float_convention = .ModifiedFollowing, float_day_count = .ACT_360, fixing_days = 2, indexed_coupons = true}
+		spot: c.Core_Date
+		check(&ok, c.wotan_finance_swap_spot_date(&conv, cd(2024, 12, 23), &spot), "spot date")
+		ok &&= same_date(spot, fin.swap_spot_date(lconv, {2024, 12, 23}))
+		ok &&= c.wotan_finance_swap_spot_date(nil, cd(2024, 12, 23), &spot) == .Invalid_Argument
+		bad_conv := conv
+		bad_conv.fixed_tenor.unit = c.Finance_TimeUnit(9)
+		ok &&= c.wotan_finance_swap_spot_date(&bad_conv, cd(2024, 12, 23), &spot) == .Invalid_Argument
+		swap: ^c.Finance_DatedSwap
+		check(&ok, c.wotan_finance_make_dated_swap(&conv, cd(2025, 1, 6), 5, .Years, 0.025, 1e6, .Payer, 0, &swap), "dated swap")
+		lswap := fin.make_dated_swap(lconv, {2025, 1, 6}, {5, .Years}, 0.025, 1e6, .Payer, 0)
+		last: c.Core_Date
+		check(&ok, c.wotan_finance_dated_swap_last_relevant_date(swap, &last), "last date")
+		ok &&= same_date(last, fin.dated_swap_last_relevant_date(lswap))
+		c.wotan_finance_datedswap_free(swap)
+		fin.free_dated_swap(&lswap)
+		// a curve bootstrapped on dates from deposits and swaps (quotes hold periods)
+		quotes := []c.Finance_CurveQuote{{.Deposit, {6, .Months}, 0.030}, {.Swap, {2, .Years}, 0.028}, {.Swap, {5, .Years}, 0.027}}
+		lquotes := []fin.CurveQuote{{.Deposit, {6, .Months}, 0.030}, {.Swap, {2, .Years}, 0.028}, {.Swap, {5, .Years}, 0.027}}
+		curve: ^c.Finance_YieldCurve
+		check(&ok, c.wotan_finance_bootstrap_yield_curve_dated(cd(2024, 12, 23), raw_data(quotes), 3, &conv, nil, .LinearZero, &curve), "dated bootstrap")
+		lcurve := fin.bootstrap_yield_curve_dated({2024, 12, 23}, lquotes, lconv)
+		df: f64
+		check(&ok, c.wotan_finance_yield_curve_discount_factor_date(curve, cd(2027, 6, 30), &df), "discount on a date")
+		ok &&= df == fin.yield_curve_discount_factor_date(&lcurve, {2027, 6, 30}) && df > 0.9 && df < 1
+		// complex functions
+		z: c.Complex
+		check(&ok, c.wotan_finance_cmath_exp({0.3, 1.2}, &z), "cmath exp")
+		lz := fin.cmath_exp(complex(0.3, 1.2))
+		ok &&= z.re == real(lz) && z.im == imag(lz)
+		// Sobol points with u64 seeds
+		sob: ^c.Finance_SobolSequence
+		check(&ok, c.wotan_finance_make_sobol(3, 5, 123456789, &sob), "sobol")
+		lsob := fin.make_sobol(3, 5, 123456789)
+		pt, lpt: [3]f64
+		for _ in 0 ..< 4 {
+			check(&ok, c.wotan_finance_sobol_next(sob, &pt[0], 3), "sobol next")
+			fin.sobol_next(&lsob, lpt[:])
+			ok &&= _bits_equal(pt[:], lpt[:])
+		}
+		ok &&= c.wotan_finance_sobol_next(sob, &pt[0], 2) == .Invalid_Argument // room for 2 of 3
+		check(&ok, c.wotan_finance_sobol_skip_to(sob, (1 << 32) - 1), "sobol skip")
+		ok &&= c.wotan_finance_sobol_next(sob, &pt[0], 3) == .Invalid_Argument // past the sequence's end
+		ok &&= c.wotan_finance_make_sobol(0, 0, 0, &sob) == .Invalid_Argument
+		c.wotan_finance_sobolsequence_free(sob)
+		fin.free_sobol(&lsob)
+		// a rolling volatility: the column as an array
+		prices: [40]f64
+		for &v, i in prices {v = 100 * math.exp(0.01 * math.sin(f64(i)) + 0.001 * f64(i))}
+		frame: ^c.Core_Dataframe
+		c.wotan_core_dataframe_new(&frame)
+		c.wotan_core_dataframe_add_f64(frame, "close", &prices[0], 40)
+		rv: ^c.Array_F64
+		check(&ok, c.wotan_finance_rolling_volatility(frame, "close", 10, 5, 252, &rv), "rolling volatility")
+		lcol := fin.rolling_volatility(&frame.df, "close", 10, 5, 252)
+		lvals := ([^]f64)(lcol.data)[:lcol.len]
+		ok &&= rv != nil && len(rv.data) == 40
+		for v, i in lvals {
+			if i < len(lcol.nulls) && lcol.nulls[i] {ok &&= math.is_nan(rv.data[i])} else {ok &&= rv.data[i] == v}
+		}
+		wc.destroy_column(&lcol)
+		c.wotan_array_f64_free(rv)
+		c.wotan_core_dataframe_free(frame)
+		// rate curves: flat, a yield curve, a C discount function
+		disc :: proc "c" (t: f64, user: rawptr) -> f64 {return math.exp(-(^f64)(user)^ * t)}
+		r0 := 0.031
+		kinds := []c.Finance_Rate_Curve{{kind = .Flat, rate = 0.031}, {kind = .Yield_Curve, curve = curve}, {kind = .Discount_Fn, fn = disc, user_data = &r0}}
+		lkinds := []fin.Rate_Curve{0.031, &lcurve, fin.Discount_Curve{proc(t: f64, user: rawptr) -> f64 {return math.exp(-(^f64)(user)^ * t)}, &r0}}
+		for &k, i in kinds {
+			p, fw: f64
+			check(&ok, c.wotan_finance_rate_curve_discount(&k, 2.5, &p), "rate curve discount")
+			check(&ok, c.wotan_finance_rate_curve_forward(&k, 2.5, &fw), "rate curve forward")
+			ok &&= p == fin.rate_curve_discount(lkinds[i], 2.5) && fw == fin.rate_curve_forward(lkinds[i], 2.5)
+		}
+		ok &&= c.wotan_finance_rate_curve_discount(&kinds[2], 1, nil) == .Invalid_Argument
+		bad_kinds := []c.Finance_Rate_Curve{{kind = .Yield_Curve}, {kind = .Discount_Fn}, {kind = c.Finance_Rate_Curve_Kind(5)}}
+		for &k in bad_kinds {
+			p: f64
+			ok &&= c.wotan_finance_rate_curve_discount(&k, 1, &p) == .Invalid_Argument
+		}
+		p: f64
+		ok &&= c.wotan_finance_rate_curve_discount(nil, 1, &p) == .Invalid_Argument
+		c.wotan_finance_yieldcurve_free(curve)
+		fin.free_yield_curve(&lcurve)
+		expect(&passed, &total, ok, "dates and the new generator kinds from C: business days (TARGET, US, joint), adjustments, advances, IMM and Easter dates, day counts, a schedule read back, swap conventions as a struct of periods (spot date, dated swap), a dated curve bootstrap, complex exp, Sobol points with u64 seeds, a rolling volatility as an array and rate curves (flat, yield curve, C discount function) give the library's results; invalid dates, calendar bits, curve kinds, enums inside structs and short arrays are refused")
 	}
 	fmt.printf("capi: %d/%d passed\n", passed, total)
 }

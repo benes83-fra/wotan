@@ -2359,9 +2359,8 @@ wotan_ml_finance_ca_fit :: proc "c" (
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_ml_finance_ca_fit: out_result is NULL")}
 	if m == nil {return _fail(.Invalid_Argument, "wotan_ml_finance_ca_fit: m is NULL")}
 	if train == nil {return _fail(.Invalid_Argument, "wotan_ml_finance_ca_fit: train is NULL")}
-	if valid == nil {return _fail(.Invalid_Argument, "wotan_ml_finance_ca_fit: valid is NULL")}
 	if _ca_misfit(m, train) || _ca_misfit(m, valid) {return _fail(.Invalid_Argument, "wotan_ml_finance_ca_fit: needs panels with n_chars characteristics (and lambda empty or of n_factors values)")}
-	res_result := w_ml_finance.ca_fit(m = &m.value, train = &train.value, valid = &valid.value, epochs = int(epochs), learning_rate = learning_rate, patience = int(patience))
+	res_result := w_ml_finance.ca_fit(m = &m.value, train = &train.value, valid = nil if valid == nil else &valid.value, epochs = int(epochs), learning_rate = learning_rate, patience = int(patience))
 	out_result^ = _ml_finance_cafitresult(res_result)
 	return .Ok
 }
@@ -4030,6 +4029,7 @@ wotan_ml_finance_label_concurrency :: proc "c" (
 		a_labels[i].target = e.target
 		a_labels[i].side = e.side
 	}
+	if _labels_bad(a_labels, n_bars) {return _fail(.Invalid_Argument, "wotan_ml_finance_label_concurrency: needs n_bars in 0 ..= 2^28 and label spans inside 0 ..< n_bars")}
 	res_result := w_ml_finance.label_concurrency(n_bars = int(n_bars), labels = a_labels)
 	out_result^ = new_clone(Array_I64{transmute([]i64)res_result})
 	return .Ok
@@ -4209,6 +4209,7 @@ wotan_ml_finance_sequential_bootstrap :: proc "c" (
 		a_labels[i].target = e.target
 		a_labels[i].side = e.side
 	}
+	if _labels_bad(a_labels, n_bars) || n_draws > 1 << 28 || (len(a_labels) == 0 && n_draws > 0) {return _fail(.Invalid_Argument, "wotan_ml_finance_sequential_bootstrap: needs labels with spans inside 0 ..< n_bars (n_bars, n_draws at most 2^28)")}
 	res_result := w_ml_finance.sequential_bootstrap(labels = a_labels, n_bars = int(n_bars), n_draws = int(n_draws))
 	out_result^ = new_clone(Array_I64{transmute([]i64)res_result})
 	return .Ok

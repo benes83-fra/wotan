@@ -30,6 +30,15 @@ Finance_CDSSide :: enum i32 {
 }
 #assert(len(Finance_CDSSide) == len(w_finance.CDSSide))
 
+Finance_CalendarMarket :: enum i32 {
+	Weekends,
+	TARGET,
+	US_Settlement,
+	US_Government_Bond,
+	UK_Settlement,
+}
+#assert(len(Finance_CalendarMarket) == len(w_finance.CalendarMarket))
+
 Finance_CopulaType :: enum i32 {
 	Gaussian,
 	StudentT,
@@ -52,6 +61,12 @@ Finance_CurveInterpolation :: enum i32 {
 	FlatForward,
 }
 #assert(len(Finance_CurveInterpolation) == len(w_finance.CurveInterpolation))
+
+Finance_CurveQuoteKind :: enum i32 {
+	Deposit,
+	Swap,
+}
+#assert(len(Finance_CurveQuoteKind) == len(w_finance.CurveQuoteKind))
 
 Finance_DateGenerationRule :: enum i32 {
 	Backward,
@@ -178,6 +193,42 @@ Finance_HW2_CalibrationResult :: struct {
 
 @(private)
 _finance_hw2_calibrationresult :: proc "contextless" (v: w_finance.HW2_CalibrationResult) -> (r: Finance_HW2_CalibrationResult) {
+	r.params = _finance_hw2_params(v.params)
+	r.rmse = v.rmse
+	r.converged = 1 if v.converged else 0
+	r.iterations = i64(v.iterations)
+	return
+}
+
+Finance_SwaptionSpec :: struct {
+	T_exp: f64,
+	swap_length: i64, // number of fixed payments, at T_exp + k·delta
+	F: f64, // Forward swap rate
+	K: f64, // Strike
+	annuity: f64, // PV01 / Annuity factor
+	delta: f64, // years between fixed payments (0 = 1, annual)
+}
+
+@(private)
+_finance_swaptionspec :: proc "contextless" (v: w_finance.SwaptionSpec) -> (r: Finance_SwaptionSpec) {
+	r.T_exp = v.T_exp
+	r.swap_length = i64(v.swap_length)
+	r.F = v.F
+	r.K = v.K
+	r.annuity = v.annuity
+	r.delta = v.delta
+	return
+}
+
+Finance_HW2F_JointResult :: struct {
+	params: Finance_HW2_Params,
+	rmse: f64, // relative RMSE of caplets + relative RMSE of swaptions (dimensionless)
+	converged: i32,
+	iterations: i64,
+}
+
+@(private)
+_finance_hw2f_jointresult :: proc "contextless" (v: w_finance.HW2F_JointResult) -> (r: Finance_HW2F_JointResult) {
 	r.params = _finance_hw2_params(v.params)
 	r.rmse = v.rmse
 	r.converged = 1 if v.converged else 0
@@ -422,6 +473,40 @@ _finance_greeks :: proc "contextless" (v: w_finance.Greeks) -> (r: Finance_Greek
 	r.vega = v.vega
 	r.theta = v.theta
 	r.rho = v.rho
+	return
+}
+
+Finance_Heston_Params :: struct {
+	v0: f64, // initial variance
+	kappa: f64, // mean reversion speed
+	theta: f64, // long-run variance
+	sigma: f64, // vol of vol
+	rho: f64, // correlation
+}
+
+@(private)
+_finance_heston_params :: proc "contextless" (v: w_finance.Heston_Params) -> (r: Finance_Heston_Params) {
+	r.v0 = v.v0
+	r.kappa = v.kappa
+	r.theta = v.theta
+	r.sigma = v.sigma
+	r.rho = v.rho
+	return
+}
+
+Finance_Bates_Params :: struct {
+	heston: Finance_Heston_Params,
+	lambda: f64, // jump intensity
+	mu_j: f64, // mean log jump
+	sigma_j: f64, // volatility of the log jump
+}
+
+@(private)
+_finance_bates_params :: proc "contextless" (v: w_finance.Bates_Params) -> (r: Finance_Bates_Params) {
+	r.heston = _finance_heston_params(v.heston)
+	r.lambda = v.lambda
+	r.mu_j = v.mu_j
+	r.sigma_j = v.sigma_j
 	return
 }
 
@@ -725,6 +810,56 @@ _finance_swapvaluationresult :: proc "contextless" (v: w_finance.SwapValuationRe
 	return
 }
 
+Finance_SwapConventions :: struct {
+	calendar: u32,
+	settlement_days: i64,
+	fixed_tenor: Finance_Period,
+	fixed_convention: Finance_BusinessDayConvention,
+	fixed_day_count: Finance_DayCountConvention,
+	float_tenor: Finance_Period, // also the index tenor of indexed coupons
+	float_convention: Finance_BusinessDayConvention,
+	float_day_count: Finance_DayCountConvention,
+	end_of_month: i32,
+	payment_lag: i64, // business days from accrual end to payment (both legs)
+	fixing_days: i64, // index fixing lag in business days (indexed coupons)
+	indexed_coupons: i32,
+	lookback_days: i64,
+	lockout_days: i64,
+	observation_shift: i32,
+}
+
+@(private)
+_finance_swapconventions :: proc "contextless" (v: w_finance.SwapConventions) -> (r: Finance_SwapConventions) {
+	r.calendar = _set_out(v.calendar)
+	r.settlement_days = i64(v.settlement_days)
+	r.fixed_tenor = _finance_period(v.fixed_tenor)
+	r.fixed_convention = Finance_BusinessDayConvention(v.fixed_convention)
+	r.fixed_day_count = Finance_DayCountConvention(v.fixed_day_count)
+	r.float_tenor = _finance_period(v.float_tenor)
+	r.float_convention = Finance_BusinessDayConvention(v.float_convention)
+	r.float_day_count = Finance_DayCountConvention(v.float_day_count)
+	r.end_of_month = 1 if v.end_of_month else 0
+	r.payment_lag = i64(v.payment_lag)
+	r.fixing_days = i64(v.fixing_days)
+	r.indexed_coupons = 1 if v.indexed_coupons else 0
+	r.lookback_days = i64(v.lookback_days)
+	r.lockout_days = i64(v.lockout_days)
+	r.observation_shift = 1 if v.observation_shift else 0
+	return
+}
+
+Finance_Overnight_Fixing :: struct {
+	date: Core_Date,
+	rate: f64,
+}
+
+@(private)
+_finance_overnight_fixing :: proc "contextless" (v: w_finance.Overnight_Fixing) -> (r: Finance_Overnight_Fixing) {
+	r.date = _date_out(v.date)
+	r.rate = v.rate
+	return
+}
+
 Finance_VolSurfacePoint :: struct {
 	strike: f64,
 	expiry: f64,
@@ -773,24 +908,6 @@ _finance_sabr_calibrationresult :: proc "contextless" (v: w_finance.SABR_Calibra
 	return
 }
 
-Finance_Heston_Params :: struct {
-	v0: f64, // initial variance
-	kappa: f64, // mean reversion speed
-	theta: f64, // long-run variance
-	sigma: f64, // vol of vol
-	rho: f64, // correlation
-}
-
-@(private)
-_finance_heston_params :: proc "contextless" (v: w_finance.Heston_Params) -> (r: Finance_Heston_Params) {
-	r.v0 = v.v0
-	r.kappa = v.kappa
-	r.theta = v.theta
-	r.sigma = v.sigma
-	r.rho = v.rho
-	return
-}
-
 Finance_Heston_CalibrationResult :: struct {
 	params: Finance_Heston_Params,
 	rmse: f64, // pricing RMSE (excludes any Feller penalty)
@@ -808,6 +925,20 @@ _finance_heston_calibrationresult :: proc "contextless" (v: w_finance.Heston_Cal
 	r.converged = 1 if v.converged else 0
 	r.iterations = i64(v.iterations)
 	r.feller_margin = v.feller_margin
+	return
+}
+
+Finance_CurveQuote :: struct {
+	kind: Finance_CurveQuoteKind,
+	tenor: Finance_Period,
+	rate: f64,
+}
+
+@(private)
+_finance_curvequote :: proc "contextless" (v: w_finance.CurveQuote) -> (r: Finance_CurveQuote) {
+	r.kind = Finance_CurveQuoteKind(v.kind)
+	r.tenor = _finance_period(v.tenor)
+	r.rate = v.rate
 	return
 }
 
@@ -1255,6 +1386,13 @@ wotan_finance_yieldcurve_get_zero_rates :: proc "c" (h: ^Finance_YieldCurve, out
 	return ([^]f64)(raw_data(h.value.zero_rates))
 }
 
+// date of t = 0 for dated instruments (times ACT/365F); unset for time-only curves
+@(export, link_name = "wotan_finance_yieldcurve_get_reference_date")
+wotan_finance_yieldcurve_get_reference_date :: proc "c" (h: ^Finance_YieldCurve, ) -> Core_Date {
+	if h == nil {return {}}
+	return _date_out(h.value.reference_date)
+}
+
 @(export, link_name = "wotan_finance_yieldcurve_get_interpolation")
 wotan_finance_yieldcurve_get_interpolation :: proc "c" (h: ^Finance_YieldCurve, ) -> Finance_CurveInterpolation {
 	if h == nil {return {}}
@@ -1427,6 +1565,13 @@ wotan_finance_cds_curve_get_r :: proc "c" (h: ^Finance_CDS_Curve, ) -> f64 {
 	return h.value.r
 }
 
+// dated curves: tenors are ACT/365F years from this date
+@(export, link_name = "wotan_finance_cds_curve_get_reference_date")
+wotan_finance_cds_curve_get_reference_date :: proc "c" (h: ^Finance_CDS_Curve, ) -> Core_Date {
+	if h == nil {return {}}
+	return _date_out(h.value.reference_date)
+}
+
 // A handle: read it with the wotan_finance_datedcds_get_... functions, free it with wotan_finance_datedcds_free.
 Finance_DatedCDS :: struct {
 	value: w_finance.DatedCDS,
@@ -1467,6 +1612,25 @@ wotan_finance_datedcds_get_upfront :: proc "c" (h: ^Finance_DatedCDS, ) -> f64 {
 	return h.value.upfront
 }
 
+@(export, link_name = "wotan_finance_datedcds_get_trade_date")
+wotan_finance_datedcds_get_trade_date :: proc "c" (h: ^Finance_DatedCDS, ) -> Core_Date {
+	if h == nil {return {}}
+	return _date_out(h.value.trade_date)
+}
+
+@(export, link_name = "wotan_finance_datedcds_get_protection_start")
+wotan_finance_datedcds_get_protection_start :: proc "c" (h: ^Finance_DatedCDS, ) -> Core_Date {
+	if h == nil {return {}}
+	return _date_out(h.value.protection_start)
+}
+
+// cash settlement: trade date + 3 business days
+@(export, link_name = "wotan_finance_datedcds_get_upfront_date")
+wotan_finance_datedcds_get_upfront_date :: proc "c" (h: ^Finance_DatedCDS, ) -> Core_Date {
+	if h == nil {return {}}
+	return _date_out(h.value.upfront_date)
+}
+
 // Borrowed: valid while h lives; do not free it.
 @(export, link_name = "wotan_finance_datedcds_get_schedule")
 wotan_finance_datedcds_get_schedule :: proc "c" (h: ^Finance_DatedCDS) -> ^Finance_Schedule {
@@ -1490,6 +1654,16 @@ wotan_finance_schedule_free :: proc "c" (h: ^Finance_Schedule) {
 	free(h)
 }
 
+@(export, link_name = "wotan_finance_schedule_get_dates")
+wotan_finance_schedule_get_dates :: proc "c" (h: ^Finance_Schedule, out_len: ^i64) -> [^]Core_Date {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.dates))}
+	return ([^]Core_Date)(raw_data(h.value.dates))
+}
+
 @(export, link_name = "wotan_finance_schedule_get_is_regular")
 wotan_finance_schedule_get_is_regular :: proc "c" (h: ^Finance_Schedule, out_len: ^i64) -> [^]u8 {
 	if h == nil {
@@ -1506,6 +1680,12 @@ wotan_finance_schedule_get_tenor :: proc "c" (h: ^Finance_Schedule, out: ^Financ
 	if h == nil || out == nil {return _fail(.Invalid_Argument, "wotan_finance_schedule_get_tenor: invalid handle, index or output")}
 	out^ = _finance_period(h.value.tenor)
 	return .Ok
+}
+
+@(export, link_name = "wotan_finance_schedule_get_calendar")
+wotan_finance_schedule_get_calendar :: proc "c" (h: ^Finance_Schedule, ) -> u32 {
+	if h == nil {return 0}
+	return _set_out(h.value.calendar)
 }
 
 @(export, link_name = "wotan_finance_schedule_get_convention")
@@ -1722,6 +1902,55 @@ wotan_finance_defaultprobresult_get_expected_loss :: proc "c" (h: ^Finance_Defau
 	return h.value.expected_loss
 }
 
+// A handle: read it with the wotan_finance_zeroinflationcurve_get_... functions, free it with wotan_finance_zeroinflationcurve_free.
+Finance_ZeroInflationCurve :: struct {
+	value: w_finance.ZeroInflationCurve,
+}
+
+// Frees the handle (NULL is ignored).
+@(export, link_name = "wotan_finance_zeroinflationcurve_free")
+wotan_finance_zeroinflationcurve_free :: proc "c" (h: ^Finance_ZeroInflationCurve) {
+	if h == nil {return}
+	context = runtime.default_context()
+	w_finance.free_zero_inflation_curve(&h.value)
+	free(h)
+}
+
+// first of the base month (normally the last published fixing)
+@(export, link_name = "wotan_finance_zeroinflationcurve_get_base_date")
+wotan_finance_zeroinflationcurve_get_base_date :: proc "c" (h: ^Finance_ZeroInflationCurve, ) -> Core_Date {
+	if h == nil {return {}}
+	return _date_out(h.value.base_date)
+}
+
+@(export, link_name = "wotan_finance_zeroinflationcurve_get_day_count")
+wotan_finance_zeroinflationcurve_get_day_count :: proc "c" (h: ^Finance_ZeroInflationCurve, ) -> Finance_DayCountConvention {
+	if h == nil {return {}}
+	return Finance_DayCountConvention(h.value.day_count)
+}
+
+// pillar months (first of month), increasing
+@(export, link_name = "wotan_finance_zeroinflationcurve_get_months")
+wotan_finance_zeroinflationcurve_get_months :: proc "c" (h: ^Finance_ZeroInflationCurve, out_len: ^i64) -> [^]Core_Date {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.months))}
+	return ([^]Core_Date)(raw_data(h.value.months))
+}
+
+// annually compounded zero inflation rates at the pillars
+@(export, link_name = "wotan_finance_zeroinflationcurve_get_rates")
+wotan_finance_zeroinflationcurve_get_rates :: proc "c" (h: ^Finance_ZeroInflationCurve, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.rates))}
+	return ([^]f64)(raw_data(h.value.rates))
+}
+
 // A handle: read it with the wotan_finance_marketdata_get_... functions, free it with wotan_finance_marketdata_free.
 Finance_MarketData :: struct {
 	value: w_finance.MarketData,
@@ -1734,6 +1963,16 @@ wotan_finance_marketdata_free :: proc "c" (h: ^Finance_MarketData) {
 	context = runtime.default_context()
 	w_finance.free_market_data(&h.value)
 	free(h)
+}
+
+@(export, link_name = "wotan_finance_marketdata_get_dates")
+wotan_finance_marketdata_get_dates :: proc "c" (h: ^Finance_MarketData, out_len: ^i64) -> [^]Core_Date {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.dates))}
+	return ([^]Core_Date)(raw_data(h.value.dates))
 }
 
 @(export, link_name = "wotan_finance_marketdata_get_prices")
@@ -1770,6 +2009,82 @@ wotan_finance_marketdata_get_returns :: proc "c" (h: ^Finance_MarketData, out_le
 wotan_finance_marketdata_get_n_obs :: proc "c" (h: ^Finance_MarketData, ) -> i64 {
 	if h == nil {return 0}
 	return i64(h.value.n_obs)
+}
+
+// option_types holds the literals "call" and "put", not allocated strings
+// A handle: read it with the wotan_finance_optionchain_get_... functions, free it with wotan_finance_optionchain_free.
+Finance_OptionChain :: struct {
+	value: w_finance.OptionChain,
+}
+
+// Frees the handle (NULL is ignored).
+@(export, link_name = "wotan_finance_optionchain_free")
+wotan_finance_optionchain_free :: proc "c" (h: ^Finance_OptionChain) {
+	if h == nil {return}
+	context = runtime.default_context()
+	w_finance.free_option_chain(&h.value)
+	free(h)
+}
+
+@(export, link_name = "wotan_finance_optionchain_get_strikes")
+wotan_finance_optionchain_get_strikes :: proc "c" (h: ^Finance_OptionChain, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.strikes))}
+	return ([^]f64)(raw_data(h.value.strikes))
+}
+
+// Time to expiry in years
+@(export, link_name = "wotan_finance_optionchain_get_expiries")
+wotan_finance_optionchain_get_expiries :: proc "c" (h: ^Finance_OptionChain, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.expiries))}
+	return ([^]f64)(raw_data(h.value.expiries))
+}
+
+@(export, link_name = "wotan_finance_optionchain_get_implied_vols")
+wotan_finance_optionchain_get_implied_vols :: proc "c" (h: ^Finance_OptionChain, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.implied_vols))}
+	return ([^]f64)(raw_data(h.value.implied_vols))
+}
+
+@(export, link_name = "wotan_finance_optionchain_get_market_prices")
+wotan_finance_optionchain_get_market_prices :: proc "c" (h: ^Finance_OptionChain, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.market_prices))}
+	return ([^]f64)(raw_data(h.value.market_prices))
+}
+
+// The number of elements of option_types.
+@(export, link_name = "wotan_finance_optionchain_count_option_types")
+wotan_finance_optionchain_count_option_types :: proc "c" (h: ^Finance_OptionChain) -> i64 {
+	if h == nil {return 0}
+	return i64(len(h.value.option_types))
+}
+
+// "call" or "put"
+@(export, link_name = "wotan_finance_optionchain_get_option_types")
+wotan_finance_optionchain_get_option_types :: proc "c" (h: ^Finance_OptionChain, i: i64, out_buf: [^]byte, buf_len: i64) -> i64 {
+	if h == nil || i < 0 || i >= i64(len(h.value.option_types)) {return -1}
+	return _copy_string(h.value.option_types[i], out_buf, buf_len)
+}
+
+@(export, link_name = "wotan_finance_optionchain_get_n_options")
+wotan_finance_optionchain_get_n_options :: proc "c" (h: ^Finance_OptionChain, ) -> i64 {
+	if h == nil {return 0}
+	return i64(h.value.n_options)
 }
 
 // A handle: read it with the wotan_finance_stochasticdiscountfactor_get_... functions, free it with wotan_finance_stochasticdiscountfactor_free.
@@ -2032,82 +2347,6 @@ wotan_finance_pdpmresult_get_correlation_with_sdf :: proc "c" (h: ^Finance_PDPMR
 wotan_finance_pdpmresult_get_certainty_equivalent :: proc "c" (h: ^Finance_PDPMResult, ) -> f64 {
 	if h == nil {return 0}
 	return h.value.certainty_equivalent
-}
-
-// option_types holds the literals "call" and "put", not allocated strings
-// A handle: read it with the wotan_finance_optionchain_get_... functions, free it with wotan_finance_optionchain_free.
-Finance_OptionChain :: struct {
-	value: w_finance.OptionChain,
-}
-
-// Frees the handle (NULL is ignored).
-@(export, link_name = "wotan_finance_optionchain_free")
-wotan_finance_optionchain_free :: proc "c" (h: ^Finance_OptionChain) {
-	if h == nil {return}
-	context = runtime.default_context()
-	w_finance.free_option_chain(&h.value)
-	free(h)
-}
-
-@(export, link_name = "wotan_finance_optionchain_get_strikes")
-wotan_finance_optionchain_get_strikes :: proc "c" (h: ^Finance_OptionChain, out_len: ^i64) -> [^]f64 {
-	if h == nil {
-		if out_len != nil {out_len^ = 0}
-		return nil
-	}
-	if out_len != nil {out_len^ = i64(len(h.value.strikes))}
-	return ([^]f64)(raw_data(h.value.strikes))
-}
-
-// Time to expiry in years
-@(export, link_name = "wotan_finance_optionchain_get_expiries")
-wotan_finance_optionchain_get_expiries :: proc "c" (h: ^Finance_OptionChain, out_len: ^i64) -> [^]f64 {
-	if h == nil {
-		if out_len != nil {out_len^ = 0}
-		return nil
-	}
-	if out_len != nil {out_len^ = i64(len(h.value.expiries))}
-	return ([^]f64)(raw_data(h.value.expiries))
-}
-
-@(export, link_name = "wotan_finance_optionchain_get_implied_vols")
-wotan_finance_optionchain_get_implied_vols :: proc "c" (h: ^Finance_OptionChain, out_len: ^i64) -> [^]f64 {
-	if h == nil {
-		if out_len != nil {out_len^ = 0}
-		return nil
-	}
-	if out_len != nil {out_len^ = i64(len(h.value.implied_vols))}
-	return ([^]f64)(raw_data(h.value.implied_vols))
-}
-
-@(export, link_name = "wotan_finance_optionchain_get_market_prices")
-wotan_finance_optionchain_get_market_prices :: proc "c" (h: ^Finance_OptionChain, out_len: ^i64) -> [^]f64 {
-	if h == nil {
-		if out_len != nil {out_len^ = 0}
-		return nil
-	}
-	if out_len != nil {out_len^ = i64(len(h.value.market_prices))}
-	return ([^]f64)(raw_data(h.value.market_prices))
-}
-
-// The number of elements of option_types.
-@(export, link_name = "wotan_finance_optionchain_count_option_types")
-wotan_finance_optionchain_count_option_types :: proc "c" (h: ^Finance_OptionChain) -> i64 {
-	if h == nil {return 0}
-	return i64(len(h.value.option_types))
-}
-
-// "call" or "put"
-@(export, link_name = "wotan_finance_optionchain_get_option_types")
-wotan_finance_optionchain_get_option_types :: proc "c" (h: ^Finance_OptionChain, i: i64, out_buf: [^]byte, buf_len: i64) -> i64 {
-	if h == nil || i < 0 || i >= i64(len(h.value.option_types)) {return -1}
-	return _copy_string(h.value.option_types[i], out_buf, buf_len)
-}
-
-@(export, link_name = "wotan_finance_optionchain_get_n_options")
-wotan_finance_optionchain_get_n_options :: proc "c" (h: ^Finance_OptionChain, ) -> i64 {
-	if h == nil {return 0}
-	return i64(h.value.n_options)
 }
 
 // Sobol' sequence (Joe-Kuo direction numbers, 32 bits, Gray-code order as
@@ -2401,6 +2640,14 @@ wotan_finance_datedswap_get_float_schedule :: proc "c" (h: ^Finance_DatedSwap) -
 	return (^Finance_Schedule)(&h.value.float_schedule)
 }
 
+@(export, link_name = "wotan_finance_datedswap_get_conventions")
+wotan_finance_datedswap_get_conventions :: proc "c" (h: ^Finance_DatedSwap, out: ^Finance_SwapConventions) -> Status {
+	context = runtime.default_context()
+	if h == nil || out == nil {return _fail(.Invalid_Argument, "wotan_finance_datedswap_get_conventions: invalid handle, index or output")}
+	out^ = _finance_swapconventions(h.value.conventions)
+	return .Ok
+}
+
 // Market discount curve P(0, t). user_data is passed through unchanged, so a
 // curve can be given without a global (see discount_fn_yield_curve).
 //
@@ -2476,6 +2723,96 @@ wotan_finance_calibrate_hull_white :: proc "c" (
 	return .Ok
 }
 
+// P(0, t) of a rate curve
+//
+// Wraps finance.rate_curve_discount.
+@(export, link_name = "wotan_finance_rate_curve_discount")
+wotan_finance_rate_curve_discount :: proc "c" (
+	curve: ^Finance_Rate_Curve,
+	t: f64,
+	out_result: ^f64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_rate_curve_discount: out_result is NULL")}
+	a_curve, a_curve_msg := _rate_curve_in(curve)
+	if a_curve_msg != "" {return _fail_in(.Invalid_Argument, "wotan_finance_rate_curve_discount", a_curve_msg)}
+	res_result := w_finance.rate_curve_discount(curve = a_curve, t = t)
+	out_result^ = res_result
+	return .Ok
+}
+
+// Instantaneous forward f(0, t) = −∂ ln P(0, t)/∂t (exact for a flat rate,
+// else a central difference with step 1e-5)
+//
+// Wraps finance.rate_curve_forward.
+@(export, link_name = "wotan_finance_rate_curve_forward")
+wotan_finance_rate_curve_forward :: proc "c" (
+	curve: ^Finance_Rate_Curve,
+	t: f64,
+	out_result: ^f64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_rate_curve_forward: out_result is NULL")}
+	a_curve, a_curve_msg := _rate_curve_in(curve)
+	if a_curve_msg != "" {return _fail_in(.Invalid_Argument, "wotan_finance_rate_curve_forward", a_curve_msg)}
+	res_result := w_finance.rate_curve_forward(curve = a_curve, t = t)
+	out_result^ = res_result
+	return .Ok
+}
+
+// ============================================================================
+// Hull-White Monte Carlo: Cap Option (with CRN Greeks)
+// ============================================================================
+// Cap Σ δ_i (L_i − K)⁺ under Hull-White 1F fitted to `curve` (a flat rate, a
+// YieldCurve or a discount function). T_start must be non-decreasing. Matches
+// hw_price_cap_floor_strip up to Monte Carlo error (exact sampling at the
+// fixing dates).
+//
+// Wraps finance.hw_mc_cap_option.
+@(export, link_name = "wotan_finance_hw_mc_cap_option")
+wotan_finance_hw_mc_cap_option :: proc "c" (
+	curve: ^Finance_Rate_Curve,
+	K: f64,
+	T_start: [^]f64,
+	T_start_len: i64,
+	T_end: [^]f64,
+	T_end_len: i64,
+	delta: [^]f64,
+	delta_len: i64,
+	n_caplets: i64,
+	params_a: f64,
+	params_sigma: f64,
+	n_paths: i64,
+	out_price: ^f64,
+	out_delta_r: ^f64,
+	out_vega: ^f64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_price == nil {return _fail(.Invalid_Argument, "wotan_finance_hw_mc_cap_option: out_price is NULL")}
+	if out_delta_r == nil {return _fail(.Invalid_Argument, "wotan_finance_hw_mc_cap_option: out_delta_r is NULL")}
+	if out_vega == nil {return _fail(.Invalid_Argument, "wotan_finance_hw_mc_cap_option: out_vega is NULL")}
+	a_curve, a_curve_msg := _rate_curve_in(curve)
+	if a_curve_msg != "" {return _fail_in(.Invalid_Argument, "wotan_finance_hw_mc_cap_option", a_curve_msg)}
+	a_T_start, a_T_start_ok := _slice(T_start, T_start_len)
+	if !a_T_start_ok {return _fail(.Invalid_Argument, "wotan_finance_hw_mc_cap_option: T_start is NULL or its length is negative")}
+	a_T_end, a_T_end_ok := _slice(T_end, T_end_len)
+	if !a_T_end_ok {return _fail(.Invalid_Argument, "wotan_finance_hw_mc_cap_option: T_end is NULL or its length is negative")}
+	a_delta, a_delta_ok := _slice(delta, delta_len)
+	if !a_delta_ok {return _fail(.Invalid_Argument, "wotan_finance_hw_mc_cap_option: delta is NULL or its length is negative")}
+	if n_caplets < 1 || i64(len(a_T_start)) < n_caplets || i64(len(a_T_end)) < n_caplets || i64(len(a_delta)) < n_caplets || n_paths < 1 || !_fits(n_paths, n_caplets, 4) {return _fail(.Invalid_Argument, "wotan_finance_hw_mc_cap_option: needs n_caplets >= 1 with as many start, end and delta values, and n_paths >= 1")}
+	res_price, res_delta_r, res_vega := w_finance.hw_mc_cap_option(curve = a_curve, K = K, T_start = a_T_start, T_end = a_T_end, delta = a_delta, n_caplets = int(n_caplets), params = w_finance.HW_Params{a = params_a, sigma = params_sigma}, n_paths = int(n_paths))
+	out_price^ = res_price
+	out_delta_r^ = res_delta_r
+	out_vega^ = res_vega
+	return .Ok
+}
+
 // Wraps finance.calibrate_hull_white_2f.
 @(export, link_name = "wotan_finance_calibrate_hull_white_2f")
 wotan_finance_calibrate_hull_white_2f :: proc "c" (
@@ -2512,6 +2849,350 @@ wotan_finance_calibrate_hull_white_2f :: proc "c" (
 	if !a_P_ok {return _fail(.Invalid_Argument, "wotan_finance_calibrate_hull_white_2f: P is NULL or its length is negative")}
 	res_result := w_finance.calibrate_hull_white_2f(market_prices = a_market_prices, T_start = a_T_start, T_end = a_T_end, F = a_F, K = a_K, P = a_P, n_caplets = int(n_caplets))
 	out_result^ = _finance_hw2_calibrationresult(res_result)
+	return .Ok
+}
+
+// ============================================================================
+// Hull-White 2-Factor Monte Carlo: Cap Option (with CRN Greeks)
+// ============================================================================
+// Cap under G2++ fitted to `curve`; vega is ∂/∂σ (first factor). Matches
+// hull_white_2f_caplet_price_tensor up to Monte Carlo error (exact sampling at
+// the fixing dates).
+//
+// Wraps finance.hw2_mc_cap_option.
+@(export, link_name = "wotan_finance_hw2_mc_cap_option")
+wotan_finance_hw2_mc_cap_option :: proc "c" (
+	curve: ^Finance_Rate_Curve,
+	K: f64,
+	T_start: [^]f64,
+	T_start_len: i64,
+	T_end: [^]f64,
+	T_end_len: i64,
+	delta: [^]f64,
+	delta_len: i64,
+	n_caplets: i64,
+	params_a: f64,
+	params_b: f64,
+	params_sigma: f64,
+	params_eta: f64,
+	params_rho: f64,
+	n_paths: i64,
+	out_price: ^f64,
+	out_delta_r: ^f64,
+	out_vega: ^f64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_price == nil {return _fail(.Invalid_Argument, "wotan_finance_hw2_mc_cap_option: out_price is NULL")}
+	if out_delta_r == nil {return _fail(.Invalid_Argument, "wotan_finance_hw2_mc_cap_option: out_delta_r is NULL")}
+	if out_vega == nil {return _fail(.Invalid_Argument, "wotan_finance_hw2_mc_cap_option: out_vega is NULL")}
+	a_curve, a_curve_msg := _rate_curve_in(curve)
+	if a_curve_msg != "" {return _fail_in(.Invalid_Argument, "wotan_finance_hw2_mc_cap_option", a_curve_msg)}
+	a_T_start, a_T_start_ok := _slice(T_start, T_start_len)
+	if !a_T_start_ok {return _fail(.Invalid_Argument, "wotan_finance_hw2_mc_cap_option: T_start is NULL or its length is negative")}
+	a_T_end, a_T_end_ok := _slice(T_end, T_end_len)
+	if !a_T_end_ok {return _fail(.Invalid_Argument, "wotan_finance_hw2_mc_cap_option: T_end is NULL or its length is negative")}
+	a_delta, a_delta_ok := _slice(delta, delta_len)
+	if !a_delta_ok {return _fail(.Invalid_Argument, "wotan_finance_hw2_mc_cap_option: delta is NULL or its length is negative")}
+	if n_caplets < 1 || i64(len(a_T_start)) < n_caplets || i64(len(a_T_end)) < n_caplets || i64(len(a_delta)) < n_caplets || n_paths < 1 || !_fits(n_paths, n_caplets, 4) {return _fail(.Invalid_Argument, "wotan_finance_hw2_mc_cap_option: needs n_caplets >= 1 with as many start, end and delta values, and n_paths >= 1")}
+	res_price, res_delta_r, res_vega := w_finance.hw2_mc_cap_option(curve = a_curve, K = K, T_start = a_T_start, T_end = a_T_end, delta = a_delta, n_caplets = int(n_caplets), params = w_finance.HW2_Params{a = params_a, b = params_b, sigma = params_sigma, eta = params_eta, rho = params_rho}, n_paths = int(n_paths))
+	out_price^ = res_price
+	out_delta_r^ = res_delta_r
+	out_vega^ = res_vega
+	return .Ok
+}
+
+// Total normal (Bachelier) variance of the forward swap rate at expiry under
+// G2++, frozen-weights approximation (Schrager-Pelsser style).
+//
+// With bond sensitivities dP(t,T_i)/dx = -B_a(T_i - t) P frozen on today's
+// curve P(0,t), the swap rate responds to the factors with
+//   C_x(t) = [-B_a(T0-t) P(T0) + B_a(Tn-t) P(Tn) + F sum_i B_a(Ti-t) P(Ti)] / A
+//          = alpha_x + kappa_x e^{a t}     (alpha_x = 0 when F is the par rate)
+// and the variance integrates in closed form over [0, T]. Matches the exact
+// G2++ swaption price to ~0.03% (see tests/hull_white_test.odin).
+//
+// Wraps finance.compute_hw2f_swap_variance.
+@(export, link_name = "wotan_finance_compute_hw2f_swap_variance")
+wotan_finance_compute_hw2f_swap_variance :: proc "c" (
+	spec_T_exp: f64,
+	spec_swap_length: i64,
+	spec_F: f64,
+	spec_K: f64,
+	spec_annuity: f64,
+	spec_delta: f64,
+	params_a: f64,
+	params_b: f64,
+	params_sigma: f64,
+	params_eta: f64,
+	params_rho: f64,
+	curve: ^Finance_Rate_Curve,
+	out_result: ^f64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_compute_hw2f_swap_variance: out_result is NULL")}
+	a_curve, a_curve_msg := _rate_curve_in(curve)
+	if a_curve_msg != "" {return _fail_in(.Invalid_Argument, "wotan_finance_compute_hw2f_swap_variance", a_curve_msg)}
+	res_result := w_finance.compute_hw2f_swap_variance(spec = w_finance.SwaptionSpec{T_exp = spec_T_exp, swap_length = int(spec_swap_length), F = spec_F, K = spec_K, annuity = spec_annuity, delta = spec_delta}, params = w_finance.HW2_Params{a = params_a, b = params_b, sigma = params_sigma, eta = params_eta, rho = params_rho}, curve = a_curve)
+	out_result^ = res_result
+	return .Ok
+}
+
+// Price a strip of payer swaptions under G2++ with the Bachelier (normal)
+// formula on the frozen-weights swap-rate variance.
+//
+// Wraps finance.hw2f_swaption_price_strip.
+@(export, link_name = "wotan_finance_hw2f_swaption_price_strip")
+wotan_finance_hw2f_swaption_price_strip :: proc "c" (
+	params_a: f64,
+	params_b: f64,
+	params_sigma: f64,
+	params_eta: f64,
+	params_rho: f64,
+	swaptions: [^]Finance_SwaptionSpec,
+	swaptions_len: i64,
+	n_swaptions: i64,
+	curve: ^Finance_Rate_Curve,
+	out_result: ^^Array_F64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_hw2f_swaption_price_strip: out_result is NULL")}
+	out_result^ = nil
+	a_swaptions_c, a_swaptions_ok := _slice(swaptions, swaptions_len)
+	if !a_swaptions_ok {return _fail(.Invalid_Argument, "wotan_finance_hw2f_swaption_price_strip: swaptions is NULL or its length is negative")}
+	a_swaptions := make([]w_finance.SwaptionSpec, len(a_swaptions_c), context.temp_allocator)
+	for &e, i in a_swaptions_c {
+		a_swaptions[i].T_exp = e.T_exp
+		a_swaptions[i].swap_length = int(e.swap_length)
+		a_swaptions[i].F = e.F
+		a_swaptions[i].K = e.K
+		a_swaptions[i].annuity = e.annuity
+		a_swaptions[i].delta = e.delta
+	}
+	a_curve, a_curve_msg := _rate_curve_in(curve)
+	if a_curve_msg != "" {return _fail_in(.Invalid_Argument, "wotan_finance_hw2f_swaption_price_strip", a_curve_msg)}
+	if n_swaptions < 0 || n_swaptions > i64(len(a_swaptions)) {return _fail(.Invalid_Argument, "wotan_finance_hw2f_swaption_price_strip: needs n_swaptions in 0 ..= the swaptions given")}
+	res_result := w_finance.hw2f_swaption_price_strip(params = w_finance.HW2_Params{a = params_a, b = params_b, sigma = params_sigma, eta = params_eta, rho = params_rho}, swaptions = a_swaptions, n_swaptions = int(n_swaptions), curve = a_curve, allocator = context.allocator)
+	out_result^ = new_clone(Array_F64{res_result})
+	return .Ok
+}
+
+// Wraps finance.calibrate_hull_white_2f_joint.
+@(export, link_name = "wotan_finance_calibrate_hull_white_2f_joint")
+wotan_finance_calibrate_hull_white_2f_joint :: proc "c" (
+	cap_market: [^]f64,
+	cap_market_len: i64,
+	cap_T_start: [^]f64,
+	cap_T_start_len: i64,
+	cap_T_end: [^]f64,
+	cap_T_end_len: i64,
+	cap_F: [^]f64,
+	cap_F_len: i64,
+	cap_K: [^]f64,
+	cap_K_len: i64,
+	cap_P: [^]f64,
+	cap_P_len: i64,
+	n_caplets: i64,
+	swaption_specs: [^]Finance_SwaptionSpec,
+	swaption_specs_len: i64,
+	swaption_market: [^]f64,
+	swaption_market_len: i64,
+	n_swaptions: i64,
+	curve: ^Finance_Rate_Curve,
+	out_result: ^Finance_HW2F_JointResult,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_calibrate_hull_white_2f_joint: out_result is NULL")}
+	a_cap_market, a_cap_market_ok := _slice(cap_market, cap_market_len)
+	if !a_cap_market_ok {return _fail(.Invalid_Argument, "wotan_finance_calibrate_hull_white_2f_joint: cap_market is NULL or its length is negative")}
+	a_cap_T_start, a_cap_T_start_ok := _slice(cap_T_start, cap_T_start_len)
+	if !a_cap_T_start_ok {return _fail(.Invalid_Argument, "wotan_finance_calibrate_hull_white_2f_joint: cap_T_start is NULL or its length is negative")}
+	a_cap_T_end, a_cap_T_end_ok := _slice(cap_T_end, cap_T_end_len)
+	if !a_cap_T_end_ok {return _fail(.Invalid_Argument, "wotan_finance_calibrate_hull_white_2f_joint: cap_T_end is NULL or its length is negative")}
+	a_cap_F, a_cap_F_ok := _slice(cap_F, cap_F_len)
+	if !a_cap_F_ok {return _fail(.Invalid_Argument, "wotan_finance_calibrate_hull_white_2f_joint: cap_F is NULL or its length is negative")}
+	a_cap_K, a_cap_K_ok := _slice(cap_K, cap_K_len)
+	if !a_cap_K_ok {return _fail(.Invalid_Argument, "wotan_finance_calibrate_hull_white_2f_joint: cap_K is NULL or its length is negative")}
+	a_cap_P, a_cap_P_ok := _slice(cap_P, cap_P_len)
+	if !a_cap_P_ok {return _fail(.Invalid_Argument, "wotan_finance_calibrate_hull_white_2f_joint: cap_P is NULL or its length is negative")}
+	a_swaption_specs_c, a_swaption_specs_ok := _slice(swaption_specs, swaption_specs_len)
+	if !a_swaption_specs_ok {return _fail(.Invalid_Argument, "wotan_finance_calibrate_hull_white_2f_joint: swaption_specs is NULL or its length is negative")}
+	a_swaption_specs := make([]w_finance.SwaptionSpec, len(a_swaption_specs_c), context.temp_allocator)
+	for &e, i in a_swaption_specs_c {
+		a_swaption_specs[i].T_exp = e.T_exp
+		a_swaption_specs[i].swap_length = int(e.swap_length)
+		a_swaption_specs[i].F = e.F
+		a_swaption_specs[i].K = e.K
+		a_swaption_specs[i].annuity = e.annuity
+		a_swaption_specs[i].delta = e.delta
+	}
+	a_swaption_market, a_swaption_market_ok := _slice(swaption_market, swaption_market_len)
+	if !a_swaption_market_ok {return _fail(.Invalid_Argument, "wotan_finance_calibrate_hull_white_2f_joint: swaption_market is NULL or its length is negative")}
+	a_curve, a_curve_msg := _rate_curve_in(curve)
+	if a_curve_msg != "" {return _fail_in(.Invalid_Argument, "wotan_finance_calibrate_hull_white_2f_joint", a_curve_msg)}
+	if n_caplets < 0 || n_swaptions < 0 || i64(min(len(a_cap_market), len(a_cap_T_start), len(a_cap_T_end), len(a_cap_F), len(a_cap_K), len(a_cap_P))) < n_caplets || i64(min(len(a_swaption_specs), len(a_swaption_market))) < n_swaptions {return _fail(.Invalid_Argument, "wotan_finance_calibrate_hull_white_2f_joint: needs n_caplets values in every cap array and n_swaptions specs and market prices")}
+	res_result := w_finance.calibrate_hull_white_2f_joint(cap_market = a_cap_market, cap_T_start = a_cap_T_start, cap_T_end = a_cap_T_end, cap_F = a_cap_F, cap_K = a_cap_K, cap_P = a_cap_P, n_caplets = int(n_caplets), swaption_specs = a_swaption_specs, swaption_market = a_swaption_market, n_swaptions = int(n_swaptions), curve = a_curve)
+	out_result^ = _finance_hw2f_jointresult(res_result)
+	return .Ok
+}
+
+// G2++ zero-coupon bond P(t, T) fitted to `curve`, given the short rate r_t and
+// the second factor x_t (the y factor of Brigo–Mercurio); the first factor is
+// r_t − φ(t) − x_t with φ(t) = f(0,t) + σ²/2 B_a(t)² + η²/2 B_b(t)² + ρση B_a(t) B_b(t)
+// and f(0,t) the curve's instantaneous forward (r0 on a flat curve).
+//
+// Wraps finance.hw2f_zero_coupon_bond.
+@(export, link_name = "wotan_finance_hw2f_zero_coupon_bond")
+wotan_finance_hw2f_zero_coupon_bond :: proc "c" (
+	t: f64,
+	T: f64,
+	r_t: f64,
+	x_t: f64,
+	params_a: f64,
+	params_b: f64,
+	params_sigma: f64,
+	params_eta: f64,
+	params_rho: f64,
+	curve: ^Finance_Rate_Curve,
+	out_result: ^f64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_hw2f_zero_coupon_bond: out_result is NULL")}
+	a_curve, a_curve_msg := _rate_curve_in(curve)
+	if a_curve_msg != "" {return _fail_in(.Invalid_Argument, "wotan_finance_hw2f_zero_coupon_bond", a_curve_msg)}
+	res_result := w_finance.hw2f_zero_coupon_bond(t = t, T = T, r_t = r_t, x_t = x_t, params = w_finance.HW2_Params{a = params_a, b = params_b, sigma = params_sigma, eta = params_eta, rho = params_rho}, curve = a_curve)
+	out_result^ = res_result
+	return .Ok
+}
+
+// Hull-White 2-Factor Monte Carlo: Bermudan swaption. Exercising a payer at
+// exercise_dates[i] enters a swap paying K·δ at t + δ, t + 2δ, …, maturity and
+// receiving floating (worth 1 − P(t, maturity)); a receiver (is_payer = false)
+// enters the opposite swap. Longstaff–Schwartz on exact G2++ paths fitted to
+// `curve`, regressing on 1, x, y, x², xy, y² and the exercise value over
+// in-the-money paths (1, x, x² and the exercise value when η = 0, the
+// Hull-White 1F case).
+//
+// Wraps finance.hw2f_mc_bermudan_option. Defaults in Odin: is_payer = 1.
+@(export, link_name = "wotan_finance_hw2f_mc_bermudan_option")
+wotan_finance_hw2f_mc_bermudan_option :: proc "c" (
+	curve: ^Finance_Rate_Curve,
+	K: f64,
+	exercise_dates: [^]f64,
+	exercise_dates_len: i64,
+	maturity: f64,
+	delta: f64,
+	params_a: f64,
+	params_b: f64,
+	params_sigma: f64,
+	params_eta: f64,
+	params_rho: f64,
+	n_paths: i64,
+	is_payer: i32,
+	out_result: ^f64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_hw2f_mc_bermudan_option: out_result is NULL")}
+	a_curve, a_curve_msg := _rate_curve_in(curve)
+	if a_curve_msg != "" {return _fail_in(.Invalid_Argument, "wotan_finance_hw2f_mc_bermudan_option", a_curve_msg)}
+	a_exercise_dates, a_exercise_dates_ok := _slice(exercise_dates, exercise_dates_len)
+	if !a_exercise_dates_ok {return _fail(.Invalid_Argument, "wotan_finance_hw2f_mc_bermudan_option: exercise_dates is NULL or its length is negative")}
+	if n_paths < 1 || n_paths > 1 << 22 || !(delta > 0) || !(maturity >= 0) || maturity / delta > 10000 || len(a_exercise_dates) > 10000 {return _fail(.Invalid_Argument, "wotan_finance_hw2f_mc_bermudan_option: needs 1 <= n_paths <= 2^22, delta > 0, a maturity >= 0 with at most 10000 payments, at most 10000 exercise dates")}
+	res_result := w_finance.hw2f_mc_bermudan_option(curve = a_curve, K = K, exercise_dates = a_exercise_dates, maturity = maturity, delta = delta, params = w_finance.HW2_Params{a = params_a, b = params_b, sigma = params_sigma, eta = params_eta, rho = params_rho}, n_paths = int(n_paths), is_payer = is_payer != 0)
+	out_result^ = res_result
+	return .Ok
+}
+
+// Hull-White Monte Carlo: Floor Option (with CRN Greeks); see hw_mc_cap_option.
+//
+// Wraps finance.hw_mc_floor_option.
+@(export, link_name = "wotan_finance_hw_mc_floor_option")
+wotan_finance_hw_mc_floor_option :: proc "c" (
+	curve: ^Finance_Rate_Curve,
+	K: f64,
+	T_start: [^]f64,
+	T_start_len: i64,
+	T_end: [^]f64,
+	T_end_len: i64,
+	delta: [^]f64,
+	delta_len: i64,
+	n_floorlets: i64,
+	params_a: f64,
+	params_sigma: f64,
+	n_paths: i64,
+	out_price: ^f64,
+	out_delta_r: ^f64,
+	out_vega: ^f64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_price == nil {return _fail(.Invalid_Argument, "wotan_finance_hw_mc_floor_option: out_price is NULL")}
+	if out_delta_r == nil {return _fail(.Invalid_Argument, "wotan_finance_hw_mc_floor_option: out_delta_r is NULL")}
+	if out_vega == nil {return _fail(.Invalid_Argument, "wotan_finance_hw_mc_floor_option: out_vega is NULL")}
+	a_curve, a_curve_msg := _rate_curve_in(curve)
+	if a_curve_msg != "" {return _fail_in(.Invalid_Argument, "wotan_finance_hw_mc_floor_option", a_curve_msg)}
+	a_T_start, a_T_start_ok := _slice(T_start, T_start_len)
+	if !a_T_start_ok {return _fail(.Invalid_Argument, "wotan_finance_hw_mc_floor_option: T_start is NULL or its length is negative")}
+	a_T_end, a_T_end_ok := _slice(T_end, T_end_len)
+	if !a_T_end_ok {return _fail(.Invalid_Argument, "wotan_finance_hw_mc_floor_option: T_end is NULL or its length is negative")}
+	a_delta, a_delta_ok := _slice(delta, delta_len)
+	if !a_delta_ok {return _fail(.Invalid_Argument, "wotan_finance_hw_mc_floor_option: delta is NULL or its length is negative")}
+	if n_floorlets < 1 || i64(len(a_T_start)) < n_floorlets || i64(len(a_T_end)) < n_floorlets || i64(len(a_delta)) < n_floorlets || n_paths < 1 || !_fits(n_paths, n_floorlets, 4) {return _fail(.Invalid_Argument, "wotan_finance_hw_mc_floor_option: needs n_floorlets >= 1 with as many start, end and delta values, and n_paths >= 1")}
+	res_price, res_delta_r, res_vega := w_finance.hw_mc_floor_option(curve = a_curve, K = K, T_start = a_T_start, T_end = a_T_end, delta = a_delta, n_floorlets = int(n_floorlets), params = w_finance.HW_Params{a = params_a, sigma = params_sigma}, n_paths = int(n_paths))
+	out_price^ = res_price
+	out_delta_r^ = res_delta_r
+	out_vega^ = res_vega
+	return .Ok
+}
+
+// ============================================================================
+// 2. HULL-WHITE 1F EUROPEAN SWAPTION PRICING (Monte Carlo)
+// ============================================================================
+// Payer (receiver) swaption expiring at T_exp on a swap paying K·δ at
+// T_exp + jδ up to T_maturity, under Hull-White 1F fitted to `curve`. Matches
+// Jamshidian's formula up to Monte Carlo error.
+//
+// Wraps finance.hw_mc_swaption_option.
+@(export, link_name = "wotan_finance_hw_mc_swaption_option")
+wotan_finance_hw_mc_swaption_option :: proc "c" (
+	curve: ^Finance_Rate_Curve,
+	K: f64,
+	T_exp: f64,
+	T_maturity: f64,
+	delta: f64,
+	is_payer: i32,
+	params_a: f64,
+	params_sigma: f64,
+	n_paths: i64,
+	out_price: ^f64,
+	out_delta_r: ^f64,
+	out_vega: ^f64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_price == nil {return _fail(.Invalid_Argument, "wotan_finance_hw_mc_swaption_option: out_price is NULL")}
+	if out_delta_r == nil {return _fail(.Invalid_Argument, "wotan_finance_hw_mc_swaption_option: out_delta_r is NULL")}
+	if out_vega == nil {return _fail(.Invalid_Argument, "wotan_finance_hw_mc_swaption_option: out_vega is NULL")}
+	a_curve, a_curve_msg := _rate_curve_in(curve)
+	if a_curve_msg != "" {return _fail_in(.Invalid_Argument, "wotan_finance_hw_mc_swaption_option", a_curve_msg)}
+	if n_paths < 1 || n_paths > 1 << 22 || !(delta > 0) || !(T_maturity > T_exp) || !(T_exp >= 0) || (T_maturity - T_exp) / delta > 10000 {return _fail(.Invalid_Argument, "wotan_finance_hw_mc_swaption_option: needs 1 <= n_paths <= 2^22, delta > 0, 0 <= T_exp < T_maturity and at most 10000 payments")}
+	res_price, res_delta_r, res_vega := w_finance.hw_mc_swaption_option(curve = a_curve, K = K, T_exp = T_exp, T_maturity = T_maturity, delta = delta, is_payer = is_payer != 0, params = w_finance.HW_Params{a = params_a, sigma = params_sigma}, n_paths = int(n_paths))
+	out_price^ = res_price
+	out_delta_r^ = res_delta_r
+	out_vega^ = res_vega
 	return .Ok
 }
 
@@ -2970,6 +3651,105 @@ wotan_finance_risk_decomposition :: proc "c" (
 	if _tri_bad(cov_rows, cov_cols, i64(len(a_weights))) {return _fail(.Invalid_Argument, "wotan_finance_risk_decomposition: cov must be n x n for the n weights")}
 	res_result := w_finance.risk_decomposition(weights = a_weights, cov = &a_cov)
 	out_result^ = new_clone(Finance_RiskDecomp{res_result})
+	return .Ok
+}
+
+// Annualised rolling sample volatility of a returns column (pandas
+// rolling(window, min_periods).std() · sqrt(periods_per_year)); same as
+// historical_volatility_rolling
+//
+// Wraps finance.rolling_volatility. Defaults in Odin: periods_per_year = 252.0.
+@(export, link_name = "wotan_finance_rolling_volatility")
+wotan_finance_rolling_volatility :: proc "c" (
+	df: ^Core_Dataframe,
+	col: cstring,
+	window: i64,
+	min_periods: i64,
+	periods_per_year: f64,
+	out_result: ^^Array_F64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_rolling_volatility: out_result is NULL")}
+	out_result^ = nil
+	if df == nil {return _fail(.Invalid_Argument, "wotan_finance_rolling_volatility: df is NULL")}
+	res_result := w_finance.rolling_volatility(df = &df.df, col = string(col), window = int(window), min_periods = int(min_periods), periods_per_year = periods_per_year)
+	out_result^ = new_clone(Array_F64{_column_f64(&res_result)})
+	return .Ok
+}
+
+// Rolling annualised Sharpe ratio of a returns column: mean / sample std of the
+// excess returns r - rf_annual/periods over the non-null values of each window.
+// The first window - 1 rows are null, as are windows with fewer than 2 values or
+// a constant excess return
+//
+// Wraps finance.rolling_sharpe. Defaults in Odin: rf_annual = 0.0, periods = 252.0.
+@(export, link_name = "wotan_finance_rolling_sharpe")
+wotan_finance_rolling_sharpe :: proc "c" (
+	df: ^Core_Dataframe,
+	col: cstring,
+	window: i64,
+	rf_annual: f64,
+	periods: f64,
+	out_result: ^^Array_F64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_rolling_sharpe: out_result is NULL")}
+	out_result^ = nil
+	if df == nil {return _fail(.Invalid_Argument, "wotan_finance_rolling_sharpe: df is NULL")}
+	res_result := w_finance.rolling_sharpe(df = &df.df, col = string(col), window = int(window), rf_annual = rf_annual, periods = periods)
+	out_result^ = new_clone(Array_F64{_column_f64(&res_result)})
+	return .Ok
+}
+
+// Annualised EWM volatility (pandas ewm(alpha, adjust=False).var(bias)); same as
+// ewma_volatility_df
+//
+// Wraps finance.ewma_rolling_volatility. Defaults in Odin: bias = 0, periods_per_year = 252.0.
+@(export, link_name = "wotan_finance_ewma_rolling_volatility")
+wotan_finance_ewma_rolling_volatility :: proc "c" (
+	df: ^Core_Dataframe,
+	col: cstring,
+	alpha: f64,
+	min_periods: i64,
+	bias: i32,
+	periods_per_year: f64,
+	out_result: ^^Array_F64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_ewma_rolling_volatility: out_result is NULL")}
+	out_result^ = nil
+	if df == nil {return _fail(.Invalid_Argument, "wotan_finance_ewma_rolling_volatility: df is NULL")}
+	res_result := w_finance.ewma_rolling_volatility(df = &df.df, col = string(col), alpha = alpha, min_periods = int(min_periods), bias = bias != 0, periods_per_year = periods_per_year)
+	out_result^ = new_clone(Array_F64{_column_f64(&res_result)})
+	return .Ok
+}
+
+// Rolling beta of a portfolio against a benchmark over the last `window` rows
+// (pairwise-complete rows; the first window - 1 rows are null)
+//
+// Wraps finance.rolling_beta.
+@(export, link_name = "wotan_finance_rolling_beta")
+wotan_finance_rolling_beta :: proc "c" (
+	df: ^Core_Dataframe,
+	port_col: cstring,
+	bench_col: cstring,
+	window: i64,
+	out_result: ^^Array_F64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_rolling_beta: out_result is NULL")}
+	out_result^ = nil
+	if df == nil {return _fail(.Invalid_Argument, "wotan_finance_rolling_beta: df is NULL")}
+	res_result := w_finance.rolling_beta(df = &df.df, port_col = string(port_col), bench_col = string(bench_col), window = int(window))
+	out_result^ = new_clone(Array_F64{_column_f64(&res_result)})
 	return .Ok
 }
 
@@ -4938,6 +5718,38 @@ wotan_finance_price_cds_full :: proc "c" (
 	return .Ok
 }
 
+// Standard CDS traded on trade_date for `tenor` (maturity cds_maturity_date);
+// free with free_dated_cds
+//
+// Wraps finance.make_standard_cds. Defaults in Odin: notional = 1.0, side = WOTAN_FINANCE_CDSSIDE_BUYER, upfront = 0.0, rule = WOTAN_FINANCE_DATEGENERATIONRULE_CDS2015, cash_settlement_days = 3.
+@(export, link_name = "wotan_finance_make_standard_cds")
+wotan_finance_make_standard_cds :: proc "c" (
+	trade_date: Core_Date,
+	tenor_n: i64,
+	tenor_unit: Finance_TimeUnit,
+	coupon: f64,
+	notional: f64,
+	side: Finance_CDSSide,
+	upfront: f64,
+	rule: Finance_DateGenerationRule,
+	cash_settlement_days: i64,
+	out_result: ^^Finance_DatedCDS,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_make_standard_cds: out_result is NULL")}
+	out_result^ = nil
+	if _date_bad(trade_date) || trade_date == {} {return _fail(.Invalid_Argument, "wotan_finance_make_standard_cds: trade_date is not a valid date")}
+	if tenor_unit < min(Finance_TimeUnit) || tenor_unit > max(Finance_TimeUnit) {return _fail(.Invalid_Argument, "wotan_finance_make_standard_cds: tenor_unit is not a valid finance_timeunit")}
+	if side < min(Finance_CDSSide) || side > max(Finance_CDSSide) {return _fail(.Invalid_Argument, "wotan_finance_make_standard_cds: side is not a valid finance_cdsside")}
+	if rule < min(Finance_DateGenerationRule) || rule > max(Finance_DateGenerationRule) {return _fail(.Invalid_Argument, "wotan_finance_make_standard_cds: rule is not a valid finance_dategenerationrule")}
+	if _standard_cds_bad(trade_date, tenor_n, w_finance.TimeUnit(tenor_unit), w_finance.DateGenerationRule(rule)) {return _fail(.Invalid_Argument, "wotan_finance_make_standard_cds: needs a tenor of 1 to 1200 units (at most 10000 quarterly periods) whose maturity is after the trade date")}
+	res_result := w_finance.make_standard_cds(trade_date = _date_in(trade_date), tenor = w_finance.Period{n = int(tenor_n), unit = w_finance.TimeUnit(tenor_unit)}, coupon = coupon, notional = notional, side = w_finance.CDSSide(side), upfront = upfront, rule = w_finance.DateGenerationRule(rule), cash_settlement_days = int(cash_settlement_days))
+	out_result^ = new_clone(Finance_DatedCDS{res_result})
+	return .Ok
+}
+
 // Values the CDS on a hazard curve and a discount curve sharing the valuation
 // date as reference_date
 //
@@ -5097,6 +5909,412 @@ wotan_finance_cds_quoted_spread_from_upfront :: proc "c" (
 	return .Ok
 }
 
+// Calendar arithmetic without business-day adjustment (QuantLib Date + Period):
+// months and years clamp the day to the end of a shorter month
+//
+// Wraps finance.date_add_period.
+@(export, link_name = "wotan_finance_date_add_period")
+wotan_finance_date_add_period :: proc "c" (
+	d: Core_Date,
+	p_n: i64,
+	p_unit: Finance_TimeUnit,
+	out_result: ^Core_Date,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_date_add_period: out_result is NULL")}
+	if _date_bad(d) || d == {} {return _fail(.Invalid_Argument, "wotan_finance_date_add_period: d is not a valid date")}
+	if p_unit < min(Finance_TimeUnit) || p_unit > max(Finance_TimeUnit) {return _fail(.Invalid_Argument, "wotan_finance_date_add_period: p_unit is not a valid finance_timeunit")}
+	res_result := w_finance.date_add_period(d = _date_in(d), p = w_finance.Period{n = int(p_n), unit = w_finance.TimeUnit(p_unit)})
+	out_result^ = _date_out(res_result)
+	return .Ok
+}
+
+// Western Easter Sunday (anonymous Gregorian algorithm)
+//
+// Wraps finance.easter_sunday.
+@(export, link_name = "wotan_finance_easter_sunday")
+wotan_finance_easter_sunday :: proc "c" (
+	year: i64,
+	out_result: ^Core_Date,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_easter_sunday: out_result is NULL")}
+	res_result := w_finance.easter_sunday(year = int(year))
+	out_result^ = _date_out(res_result)
+	return .Ok
+}
+
+// Wraps finance.is_business_day. cal: bits 1 << wotan_finance_calendarmarket.
+@(export, link_name = "wotan_finance_is_business_day")
+wotan_finance_is_business_day :: proc "c" (
+	cal: u32,
+	d: Core_Date,
+	out_result: ^i32,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_is_business_day: out_result is NULL")}
+	if _set_bad(cal, w_finance.Calendar) {return _fail(.Invalid_Argument, "wotan_finance_is_business_day: cal has bits of no wotan_finance_calendarmarket")}
+	if _date_bad(d) || d == {} {return _fail(.Invalid_Argument, "wotan_finance_is_business_day: d is not a valid date")}
+	res_result := w_finance.is_business_day(cal = _set_of(cal, w_finance.Calendar), d = _date_in(d))
+	out_result^ = 1 if res_result else 0
+	return .Ok
+}
+
+// Wraps finance.is_holiday. cal: bits 1 << wotan_finance_calendarmarket.
+@(export, link_name = "wotan_finance_is_holiday")
+wotan_finance_is_holiday :: proc "c" (
+	cal: u32,
+	d: Core_Date,
+	out_result: ^i32,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_is_holiday: out_result is NULL")}
+	if _set_bad(cal, w_finance.Calendar) {return _fail(.Invalid_Argument, "wotan_finance_is_holiday: cal has bits of no wotan_finance_calendarmarket")}
+	if _date_bad(d) || d == {} {return _fail(.Invalid_Argument, "wotan_finance_is_holiday: d is not a valid date")}
+	res_result := w_finance.is_holiday(cal = _set_of(cal, w_finance.Calendar), d = _date_in(d))
+	out_result^ = 1 if res_result else 0
+	return .Ok
+}
+
+// Wraps finance.calendar_adjust. Defaults in Odin: bdc = WOTAN_FINANCE_BUSINESSDAYCONVENTION_FOLLOWING. cal: bits 1 << wotan_finance_calendarmarket.
+@(export, link_name = "wotan_finance_calendar_adjust")
+wotan_finance_calendar_adjust :: proc "c" (
+	cal: u32,
+	d: Core_Date,
+	bdc: Finance_BusinessDayConvention,
+	out_result: ^Core_Date,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_calendar_adjust: out_result is NULL")}
+	if _set_bad(cal, w_finance.Calendar) {return _fail(.Invalid_Argument, "wotan_finance_calendar_adjust: cal has bits of no wotan_finance_calendarmarket")}
+	if _date_bad(d) || d == {} {return _fail(.Invalid_Argument, "wotan_finance_calendar_adjust: d is not a valid date")}
+	if bdc < min(Finance_BusinessDayConvention) || bdc > max(Finance_BusinessDayConvention) {return _fail(.Invalid_Argument, "wotan_finance_calendar_adjust: bdc is not a valid finance_businessdayconvention")}
+	res_result := w_finance.calendar_adjust(cal = _set_of(cal, w_finance.Calendar), d = _date_in(d), bdc = w_finance.BusinessDayConvention(bdc))
+	out_result^ = _date_out(res_result)
+	return .Ok
+}
+
+// Last business day of d's month
+//
+// Wraps finance.calendar_end_of_month. cal: bits 1 << wotan_finance_calendarmarket.
+@(export, link_name = "wotan_finance_calendar_end_of_month")
+wotan_finance_calendar_end_of_month :: proc "c" (
+	cal: u32,
+	d: Core_Date,
+	out_result: ^Core_Date,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_calendar_end_of_month: out_result is NULL")}
+	if _set_bad(cal, w_finance.Calendar) {return _fail(.Invalid_Argument, "wotan_finance_calendar_end_of_month: cal has bits of no wotan_finance_calendarmarket")}
+	if _date_bad(d) || d == {} {return _fail(.Invalid_Argument, "wotan_finance_calendar_end_of_month: d is not a valid date")}
+	res_result := w_finance.calendar_end_of_month(cal = _set_of(cal, w_finance.Calendar), d = _date_in(d))
+	out_result^ = _date_out(res_result)
+	return .Ok
+}
+
+// True when d is the last business day of its month
+//
+// Wraps finance.calendar_is_end_of_month. cal: bits 1 << wotan_finance_calendarmarket.
+@(export, link_name = "wotan_finance_calendar_is_end_of_month")
+wotan_finance_calendar_is_end_of_month :: proc "c" (
+	cal: u32,
+	d: Core_Date,
+	out_result: ^i32,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_calendar_is_end_of_month: out_result is NULL")}
+	if _set_bad(cal, w_finance.Calendar) {return _fail(.Invalid_Argument, "wotan_finance_calendar_is_end_of_month: cal has bits of no wotan_finance_calendarmarket")}
+	if _date_bad(d) || d == {} {return _fail(.Invalid_Argument, "wotan_finance_calendar_is_end_of_month: d is not a valid date")}
+	res_result := w_finance.calendar_is_end_of_month(cal = _set_of(cal, w_finance.Calendar), d = _date_in(d))
+	out_result^ = 1 if res_result else 0
+	return .Ok
+}
+
+// Moves d by n units (QuantLib Calendar::advance): days count business days;
+// weeks, months and years are calendar arithmetic followed by the adjustment.
+// With end_of_month, a d at the end of its month (the last business day, or the
+// last calendar day when unadjusted) maps to the end of the target month.
+//
+// Wraps finance.calendar_advance. Defaults in Odin: bdc = WOTAN_FINANCE_BUSINESSDAYCONVENTION_FOLLOWING, end_of_month = 0. cal: bits 1 << wotan_finance_calendarmarket.
+@(export, link_name = "wotan_finance_calendar_advance")
+wotan_finance_calendar_advance :: proc "c" (
+	cal: u32,
+	d: Core_Date,
+	n: i64,
+	unit: Finance_TimeUnit,
+	bdc: Finance_BusinessDayConvention,
+	end_of_month: i32,
+	out_result: ^Core_Date,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_calendar_advance: out_result is NULL")}
+	if _set_bad(cal, w_finance.Calendar) {return _fail(.Invalid_Argument, "wotan_finance_calendar_advance: cal has bits of no wotan_finance_calendarmarket")}
+	if _date_bad(d) || d == {} {return _fail(.Invalid_Argument, "wotan_finance_calendar_advance: d is not a valid date")}
+	if unit < min(Finance_TimeUnit) || unit > max(Finance_TimeUnit) {return _fail(.Invalid_Argument, "wotan_finance_calendar_advance: unit is not a valid finance_timeunit")}
+	if bdc < min(Finance_BusinessDayConvention) || bdc > max(Finance_BusinessDayConvention) {return _fail(.Invalid_Argument, "wotan_finance_calendar_advance: bdc is not a valid finance_businessdayconvention")}
+	res_result := w_finance.calendar_advance(cal = _set_of(cal, w_finance.Calendar), d = _date_in(d), n = int(n), unit = w_finance.TimeUnit(unit), bdc = w_finance.BusinessDayConvention(bdc), end_of_month = end_of_month != 0)
+	out_result^ = _date_out(res_result)
+	return .Ok
+}
+
+// Wraps finance.calendar_advance_period. Defaults in Odin: bdc = WOTAN_FINANCE_BUSINESSDAYCONVENTION_FOLLOWING, end_of_month = 0. cal: bits 1 << wotan_finance_calendarmarket.
+@(export, link_name = "wotan_finance_calendar_advance_period")
+wotan_finance_calendar_advance_period :: proc "c" (
+	cal: u32,
+	d: Core_Date,
+	p_n: i64,
+	p_unit: Finance_TimeUnit,
+	bdc: Finance_BusinessDayConvention,
+	end_of_month: i32,
+	out_result: ^Core_Date,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_calendar_advance_period: out_result is NULL")}
+	if _set_bad(cal, w_finance.Calendar) {return _fail(.Invalid_Argument, "wotan_finance_calendar_advance_period: cal has bits of no wotan_finance_calendarmarket")}
+	if _date_bad(d) || d == {} {return _fail(.Invalid_Argument, "wotan_finance_calendar_advance_period: d is not a valid date")}
+	if p_unit < min(Finance_TimeUnit) || p_unit > max(Finance_TimeUnit) {return _fail(.Invalid_Argument, "wotan_finance_calendar_advance_period: p_unit is not a valid finance_timeunit")}
+	if bdc < min(Finance_BusinessDayConvention) || bdc > max(Finance_BusinessDayConvention) {return _fail(.Invalid_Argument, "wotan_finance_calendar_advance_period: bdc is not a valid finance_businessdayconvention")}
+	res_result := w_finance.calendar_advance_period(cal = _set_of(cal, w_finance.Calendar), d = _date_in(d), p = w_finance.Period{n = int(p_n), unit = w_finance.TimeUnit(p_unit)}, bdc = w_finance.BusinessDayConvention(bdc), end_of_month = end_of_month != 0)
+	out_result^ = _date_out(res_result)
+	return .Ok
+}
+
+// Business days between the dates, counting `from` when include_first and `to`
+// when include_last; negative when to < from
+//
+// Wraps finance.business_days_between. Defaults in Odin: include_first = 1, include_last = 0. cal: bits 1 << wotan_finance_calendarmarket.
+@(export, link_name = "wotan_finance_business_days_between")
+wotan_finance_business_days_between :: proc "c" (
+	cal: u32,
+	from: Core_Date,
+	to: Core_Date,
+	include_first: i32,
+	include_last: i32,
+	out_result: ^i64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_business_days_between: out_result is NULL")}
+	if _set_bad(cal, w_finance.Calendar) {return _fail(.Invalid_Argument, "wotan_finance_business_days_between: cal has bits of no wotan_finance_calendarmarket")}
+	if _date_bad(from) || from == {} {return _fail(.Invalid_Argument, "wotan_finance_business_days_between: from is not a valid date")}
+	if _date_bad(to) || to == {} {return _fail(.Invalid_Argument, "wotan_finance_business_days_between: to is not a valid date")}
+	res_result := w_finance.business_days_between(cal = _set_of(cal, w_finance.Calendar), from = _date_in(from), to = _date_in(to), include_first = include_first != 0, include_last = include_last != 0)
+	out_result^ = i64(res_result)
+	return .Ok
+}
+
+// Day count under the convention; `termination` is the maturity for
+// THIRTY_E_360_ISDA (whose last day of February is not moved to the 30th)
+//
+// Wraps finance.day_count_days. Defaults in Odin: termination = {0, 0, 0} (no date).
+@(export, link_name = "wotan_finance_day_count_days")
+wotan_finance_day_count_days :: proc "c" (
+	dc: Finance_DayCountConvention,
+	d1: Core_Date,
+	d2: Core_Date,
+	termination: Core_Date,
+	out_result: ^i64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_day_count_days: out_result is NULL")}
+	if dc < min(Finance_DayCountConvention) || dc > max(Finance_DayCountConvention) {return _fail(.Invalid_Argument, "wotan_finance_day_count_days: dc is not a valid finance_daycountconvention")}
+	if _date_bad(d1) || d1 == {} {return _fail(.Invalid_Argument, "wotan_finance_day_count_days: d1 is not a valid date")}
+	if _date_bad(d2) || d2 == {} {return _fail(.Invalid_Argument, "wotan_finance_day_count_days: d2 is not a valid date")}
+	if _date_bad(termination) {return _fail(.Invalid_Argument, "wotan_finance_day_count_days: termination is not a valid date")}
+	res_result := w_finance.day_count_days(dc = w_finance.DayCountConvention(dc), d1 = _date_in(d1), d2 = _date_in(d2), termination = _date_in(termination))
+	out_result^ = i64(res_result)
+	return .Ok
+}
+
+// Year fraction between dates (QuantLib DayCounter::yearFraction). ACT_ACT is
+// ISDA; ACT_ACT_ICMA uses the coupon's reference period [ref_start, ref_end]
+// (defaulting to [d1, d2]) and handles long stubs by extending it by whole
+// periods. ACT_365 is Actual/365 Fixed.
+//
+// Wraps finance.year_fraction. Defaults in Odin: ref_start = {0, 0, 0} (no date), ref_end = {0, 0, 0} (no date), termination = {0, 0, 0} (no date).
+@(export, link_name = "wotan_finance_year_fraction")
+wotan_finance_year_fraction :: proc "c" (
+	dc: Finance_DayCountConvention,
+	d1: Core_Date,
+	d2: Core_Date,
+	ref_start: Core_Date,
+	ref_end: Core_Date,
+	termination: Core_Date,
+	out_result: ^f64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_year_fraction: out_result is NULL")}
+	if dc < min(Finance_DayCountConvention) || dc > max(Finance_DayCountConvention) {return _fail(.Invalid_Argument, "wotan_finance_year_fraction: dc is not a valid finance_daycountconvention")}
+	if _date_bad(d1) || d1 == {} {return _fail(.Invalid_Argument, "wotan_finance_year_fraction: d1 is not a valid date")}
+	if _date_bad(d2) || d2 == {} {return _fail(.Invalid_Argument, "wotan_finance_year_fraction: d2 is not a valid date")}
+	if _date_bad(ref_start) {return _fail(.Invalid_Argument, "wotan_finance_year_fraction: ref_start is not a valid date")}
+	if _date_bad(ref_end) {return _fail(.Invalid_Argument, "wotan_finance_year_fraction: ref_end is not a valid date")}
+	if _date_bad(termination) {return _fail(.Invalid_Argument, "wotan_finance_year_fraction: termination is not a valid date")}
+	res_result := w_finance.year_fraction(dc = w_finance.DayCountConvention(dc), d1 = _date_in(d1), d2 = _date_in(d2), ref_start = _date_in(ref_start), ref_end = _date_in(ref_end), termination = _date_in(termination))
+	out_result^ = res_result
+	return .Ok
+}
+
+// IMM dates: third Wednesdays of March, June, September and December (of any
+// month when main_cycle is false)
+//
+// Wraps finance.is_imm_date. Defaults in Odin: main_cycle = 1.
+@(export, link_name = "wotan_finance_is_imm_date")
+wotan_finance_is_imm_date :: proc "c" (
+	d: Core_Date,
+	main_cycle: i32,
+	out_result: ^i32,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_is_imm_date: out_result is NULL")}
+	if _date_bad(d) || d == {} {return _fail(.Invalid_Argument, "wotan_finance_is_imm_date: d is not a valid date")}
+	res_result := w_finance.is_imm_date(d = _date_in(d), main_cycle = main_cycle != 0)
+	out_result^ = 1 if res_result else 0
+	return .Ok
+}
+
+// First IMM date strictly after d
+//
+// Wraps finance.imm_next_date. Defaults in Odin: main_cycle = 1.
+@(export, link_name = "wotan_finance_imm_next_date")
+wotan_finance_imm_next_date :: proc "c" (
+	d: Core_Date,
+	main_cycle: i32,
+	out_result: ^Core_Date,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_imm_next_date: out_result is NULL")}
+	if _date_bad(d) || d == {} {return _fail(.Invalid_Argument, "wotan_finance_imm_next_date: d is not a valid date")}
+	res_result := w_finance.imm_next_date(d = _date_in(d), main_cycle = main_cycle != 0)
+	out_result^ = _date_out(res_result)
+	return .Ok
+}
+
+// Scheduled termination of a standard CDS traded on trade_date for `tenor`
+// (whole years or multiples of 3 months; QuantLib cdsMaturity): the IMM 20th
+// on or before the trade date + tenor + 3 months. Under CDS2015 maturities
+// are Jun 20 and Dec 20 only and roll on Mar 20 and Sep 20: a trade from Mar 20
+// to Sep 19 matures on a Jun 20, one from Sep 20 to Mar 19 on a Dec 20 (5Y
+// traded 1 Jul 2026: 20 Jun 2031). A zero tenor is only defined before the
+// June / December 20th (else returns the zero date).
+//
+// Wraps finance.cds_maturity_date. Defaults in Odin: rule = WOTAN_FINANCE_DATEGENERATIONRULE_CDS2015.
+@(export, link_name = "wotan_finance_cds_maturity_date")
+wotan_finance_cds_maturity_date :: proc "c" (
+	trade_date: Core_Date,
+	tenor_n: i64,
+	tenor_unit: Finance_TimeUnit,
+	rule: Finance_DateGenerationRule,
+	out_result: ^Core_Date,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_cds_maturity_date: out_result is NULL")}
+	if _date_bad(trade_date) || trade_date == {} {return _fail(.Invalid_Argument, "wotan_finance_cds_maturity_date: trade_date is not a valid date")}
+	if tenor_unit < min(Finance_TimeUnit) || tenor_unit > max(Finance_TimeUnit) {return _fail(.Invalid_Argument, "wotan_finance_cds_maturity_date: tenor_unit is not a valid finance_timeunit")}
+	if rule < min(Finance_DateGenerationRule) || rule > max(Finance_DateGenerationRule) {return _fail(.Invalid_Argument, "wotan_finance_cds_maturity_date: rule is not a valid finance_dategenerationrule")}
+	res_result := w_finance.cds_maturity_date(trade_date = _date_in(trade_date), tenor = w_finance.Period{n = int(tenor_n), unit = w_finance.TimeUnit(tenor_unit)}, rule = w_finance.DateGenerationRule(rule))
+	out_result^ = _date_out(res_result)
+	return .Ok
+}
+
+// Generates a schedule as QuantLib's Schedule: unadjusted dates stepped by
+// whole multiples of the tenor from the seed (termination for Backward,
+// effective for Forward), optional explicit first / next-to-last dates (stubs),
+// then adjustment; with end_of_month and a seed on the month's last business
+// day the intermediate dates roll to their month end first. The termination
+// date is adjusted with termination_convention.
+//
+// Wraps finance.make_schedule. Defaults in Odin: convention = WOTAN_FINANCE_BUSINESSDAYCONVENTION_MODIFIEDFOLLOWING, termination_convention = WOTAN_FINANCE_BUSINESSDAYCONVENTION_MODIFIEDFOLLOWING, rule = WOTAN_FINANCE_DATEGENERATIONRULE_BACKWARD, end_of_month = 0, first_date = {0, 0, 0} (no date), next_to_last_date = {0, 0, 0} (no date). calendar: bits 1 << wotan_finance_calendarmarket.
+@(export, link_name = "wotan_finance_make_schedule")
+wotan_finance_make_schedule :: proc "c" (
+	effective: Core_Date,
+	termination: Core_Date,
+	tenor_n: i64,
+	tenor_unit: Finance_TimeUnit,
+	calendar: u32,
+	convention: Finance_BusinessDayConvention,
+	termination_convention: Finance_BusinessDayConvention,
+	rule: Finance_DateGenerationRule,
+	end_of_month: i32,
+	first_date: Core_Date,
+	next_to_last_date: Core_Date,
+	out_result: ^^Finance_Schedule,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_make_schedule: out_result is NULL")}
+	out_result^ = nil
+	if _date_bad(effective) || effective == {} {return _fail(.Invalid_Argument, "wotan_finance_make_schedule: effective is not a valid date")}
+	if _date_bad(termination) || termination == {} {return _fail(.Invalid_Argument, "wotan_finance_make_schedule: termination is not a valid date")}
+	if tenor_unit < min(Finance_TimeUnit) || tenor_unit > max(Finance_TimeUnit) {return _fail(.Invalid_Argument, "wotan_finance_make_schedule: tenor_unit is not a valid finance_timeunit")}
+	if _set_bad(calendar, w_finance.Calendar) {return _fail(.Invalid_Argument, "wotan_finance_make_schedule: calendar has bits of no wotan_finance_calendarmarket")}
+	if convention < min(Finance_BusinessDayConvention) || convention > max(Finance_BusinessDayConvention) {return _fail(.Invalid_Argument, "wotan_finance_make_schedule: convention is not a valid finance_businessdayconvention")}
+	if termination_convention < min(Finance_BusinessDayConvention) || termination_convention > max(Finance_BusinessDayConvention) {return _fail(.Invalid_Argument, "wotan_finance_make_schedule: termination_convention is not a valid finance_businessdayconvention")}
+	if rule < min(Finance_DateGenerationRule) || rule > max(Finance_DateGenerationRule) {return _fail(.Invalid_Argument, "wotan_finance_make_schedule: rule is not a valid finance_dategenerationrule")}
+	if _date_bad(first_date) {return _fail(.Invalid_Argument, "wotan_finance_make_schedule: first_date is not a valid date")}
+	if _date_bad(next_to_last_date) {return _fail(.Invalid_Argument, "wotan_finance_make_schedule: next_to_last_date is not a valid date")}
+	if _schedule_bad(effective, termination, tenor_n, w_finance.TimeUnit(tenor_unit), first_date, next_to_last_date) {return _fail(.Invalid_Argument, "wotan_finance_make_schedule: needs effective < termination, stub dates between them, a tenor >= 0 and at most 10000 periods")}
+	res_result := w_finance.make_schedule(effective = _date_in(effective), termination = _date_in(termination), tenor = w_finance.Period{n = int(tenor_n), unit = w_finance.TimeUnit(tenor_unit)}, calendar = _set_of(calendar, w_finance.Calendar), convention = w_finance.BusinessDayConvention(convention), termination_convention = w_finance.BusinessDayConvention(termination_convention), rule = w_finance.DateGenerationRule(rule), end_of_month = end_of_month != 0, first_date = _date_in(first_date), next_to_last_date = _date_in(next_to_last_date))
+	out_result^ = new_clone(Finance_Schedule{res_result})
+	return .Ok
+}
+
+// Reference period of accrual period k for coupon day counting (QuantLib
+// FixedRateLeg): an irregular first period is measured against the regular
+// period ending at its end, an irregular last one against the regular period
+// starting at its start
+//
+// Wraps finance.schedule_reference_period.
+@(export, link_name = "wotan_finance_schedule_reference_period")
+wotan_finance_schedule_reference_period :: proc "c" (
+	s: ^Finance_Schedule,
+	k: i64,
+	out_ref_start: ^Core_Date,
+	out_ref_end: ^Core_Date,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_ref_start == nil {return _fail(.Invalid_Argument, "wotan_finance_schedule_reference_period: out_ref_start is NULL")}
+	if out_ref_end == nil {return _fail(.Invalid_Argument, "wotan_finance_schedule_reference_period: out_ref_end is NULL")}
+	if s == nil {return _fail(.Invalid_Argument, "wotan_finance_schedule_reference_period: s is NULL")}
+	if k < 0 || k + 1 >= i64(len(s.value.dates)) {return _fail(.Invalid_Argument, "wotan_finance_schedule_reference_period: needs k in 0 ..< the schedule's periods")}
+	res_ref_start, res_ref_end := w_finance.schedule_reference_period(s = s.value, k = int(k))
+	out_ref_start^ = _date_out(res_ref_start)
+	out_ref_end^ = _date_out(res_ref_end)
+	return .Ok
+}
+
 // Coupons per year of a tenor (0 when it does not divide a year)
 //
 // Wraps finance.period_frequency.
@@ -5113,6 +6331,26 @@ wotan_finance_period_frequency :: proc "c" (
 	if p_unit < min(Finance_TimeUnit) || p_unit > max(Finance_TimeUnit) {return _fail(.Invalid_Argument, "wotan_finance_period_frequency: p_unit is not a valid finance_timeunit")}
 	res_result := w_finance.period_frequency(p = w_finance.Period{n = int(p_n), unit = w_finance.TimeUnit(p_unit)})
 	out_result^ = i64(res_result)
+	return .Ok
+}
+
+// ACT/365 Fixed time from the reference date, the time axis of dated curves
+//
+// Wraps finance.date_to_time.
+@(export, link_name = "wotan_finance_date_to_time")
+wotan_finance_date_to_time :: proc "c" (
+	reference: Core_Date,
+	d: Core_Date,
+	out_result: ^f64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_date_to_time: out_result is NULL")}
+	if _date_bad(reference) || reference == {} {return _fail(.Invalid_Argument, "wotan_finance_date_to_time: reference is not a valid date")}
+	if _date_bad(d) || d == {} {return _fail(.Invalid_Argument, "wotan_finance_date_to_time: d is not a valid date")}
+	res_result := w_finance.date_to_time(reference = _date_in(reference), d = _date_in(d))
+	out_result^ = res_result
 	return .Ok
 }
 
@@ -5829,6 +7067,43 @@ wotan_finance_merton_prices_cos :: proc "c" (
 	return .Ok
 }
 
+// Wraps finance.bates_prices_cos. Defaults in Odin: q = 0.0.
+@(export, link_name = "wotan_finance_bates_prices_cos")
+wotan_finance_bates_prices_cos :: proc "c" (
+	S: f64,
+	strikes: [^]f64,
+	strikes_len: i64,
+	T: f64,
+	r: f64,
+	params: ^Finance_Bates_Params,
+	opt: Finance_OptionType,
+	out: [^]f64,
+	out_len: i64,
+	q: f64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	a_strikes, a_strikes_ok := _slice(strikes, strikes_len)
+	if !a_strikes_ok {return _fail(.Invalid_Argument, "wotan_finance_bates_prices_cos: strikes is NULL or its length is negative")}
+	if params == nil {return _fail(.Invalid_Argument, "wotan_finance_bates_prices_cos: params is NULL")}
+	a_params: w_finance.Bates_Params
+	a_params.heston.v0 = params.heston.v0
+	a_params.heston.kappa = params.heston.kappa
+	a_params.heston.theta = params.heston.theta
+	a_params.heston.sigma = params.heston.sigma
+	a_params.heston.rho = params.heston.rho
+	a_params.lambda = params.lambda
+	a_params.mu_j = params.mu_j
+	a_params.sigma_j = params.sigma_j
+	if opt < min(Finance_OptionType) || opt > max(Finance_OptionType) {return _fail(.Invalid_Argument, "wotan_finance_bates_prices_cos: opt is not a valid finance_optiontype")}
+	a_out, a_out_ok := _slice(out, out_len)
+	if !a_out_ok {return _fail(.Invalid_Argument, "wotan_finance_bates_prices_cos: out is NULL or its length is negative")}
+	if len(a_out) != len(a_strikes) {return _fail(.Invalid_Argument, "wotan_finance_bates_prices_cos: needs one out value per strike")}
+	w_finance.bates_prices_cos(S = S, strikes = a_strikes, T = T, r = r, params = a_params, opt = w_finance.OptionType(opt), out = a_out, q = q)
+	return .Ok
+}
+
 // Garman-Kohlhagen price; σ = 0 gives the discounted forward intrinsic value
 //
 // Wraps finance.fx_gk_price.
@@ -6227,6 +7502,26 @@ wotan_finance_implied_default_probability :: proc "c" (
 	return .Ok
 }
 
+// Zero inflation rate at the month of d
+//
+// Wraps finance.zero_inflation_rate.
+@(export, link_name = "wotan_finance_zero_inflation_rate")
+wotan_finance_zero_inflation_rate :: proc "c" (
+	c: ^Finance_ZeroInflationCurve,
+	d: Core_Date,
+	out_result: ^f64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_zero_inflation_rate: out_result is NULL")}
+	if c == nil {return _fail(.Invalid_Argument, "wotan_finance_zero_inflation_rate: c is NULL")}
+	if _date_bad(d) || d == {} {return _fail(.Invalid_Argument, "wotan_finance_zero_inflation_rate: d is not a valid date")}
+	res_result := w_finance.zero_inflation_rate(c = &c.value, d = _date_in(d))
+	out_result^ = res_result
+	return .Ok
+}
+
 // load_market_data, with ok = false (and the reason on stderr) instead of a
 // panic
 //
@@ -6245,6 +7540,30 @@ wotan_finance_try_load_market_data :: proc "c" (
 	if out_result1 == nil {return _fail(.Invalid_Argument, "wotan_finance_try_load_market_data: out_result1 is NULL")}
 	res_result0, res_result1 := w_finance.try_load_market_data(path = string(path))
 	out_result0^ = new_clone(Finance_MarketData{res_result0})
+	out_result1^ = 1 if res_result1 else 0
+	return .Ok
+}
+
+// load_option_chain, with ok = false (and the reason on stderr) instead of a
+// panic
+//
+// Wraps finance.try_load_option_chain.
+@(export, link_name = "wotan_finance_try_load_option_chain")
+wotan_finance_try_load_option_chain :: proc "c" (
+	path: cstring,
+	current_date: Core_Date,
+	out_result0: ^^Finance_OptionChain,
+	out_result1: ^i32,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result0 == nil {return _fail(.Invalid_Argument, "wotan_finance_try_load_option_chain: out_result0 is NULL")}
+	out_result0^ = nil
+	if out_result1 == nil {return _fail(.Invalid_Argument, "wotan_finance_try_load_option_chain: out_result1 is NULL")}
+	if _date_bad(current_date) || current_date == {} {return _fail(.Invalid_Argument, "wotan_finance_try_load_option_chain: current_date is not a valid date")}
+	res_result0, res_result1 := w_finance.try_load_option_chain(path = string(path), current_date = _date_in(current_date))
+	out_result0^ = new_clone(Finance_OptionChain{res_result0})
 	out_result1^ = 1 if res_result1 else 0
 	return .Ok
 }
@@ -7613,6 +8932,46 @@ wotan_finance_puttable_bond_lsm_hw1f :: proc "c" (
 	return .Ok
 }
 
+// Sequence of `dims` dimensions (at most 2048) starting at point `skip`;
+// shift_seed ≠ 0 applies a digital shift drawn from that seed. Point 0 of the
+// unshifted sequence is the origin (as in scipy); pass skip = 1 (QuantLib's
+// SobolRsg) before mapping the points through an inverse CDF.
+//
+// Wraps finance.make_sobol. Defaults in Odin: skip = 0, shift_seed = 0.
+@(export, link_name = "wotan_finance_make_sobol")
+wotan_finance_make_sobol :: proc "c" (
+	dims: i64,
+	skip: u64,
+	shift_seed: u64,
+	out_result: ^^Finance_SobolSequence,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_make_sobol: out_result is NULL")}
+	out_result^ = nil
+	if dims < 1 || dims > 2048 {return _fail(.Invalid_Argument, "wotan_finance_make_sobol: needs 1 to 2048 dimensions")}
+	res_result := w_finance.make_sobol(dims = int(dims), skip = skip, shift_seed = shift_seed)
+	out_result^ = new_clone(Finance_SobolSequence{res_result})
+	return .Ok
+}
+
+// Positions the sequence so that the next point is point n
+//
+// Wraps finance.sobol_skip_to.
+@(export, link_name = "wotan_finance_sobol_skip_to")
+wotan_finance_sobol_skip_to :: proc "c" (
+	s: ^Finance_SobolSequence,
+	n: u64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if s == nil {return _fail(.Invalid_Argument, "wotan_finance_sobol_skip_to: s is NULL")}
+	w_finance.sobol_skip_to(s = &s.value, n = n)
+	return .Ok
+}
+
 // Next point in [0, 1)^dims
 //
 // Wraps finance.sobol_next.
@@ -7628,6 +8987,7 @@ wotan_finance_sobol_next :: proc "c" (
 	if s == nil {return _fail(.Invalid_Argument, "wotan_finance_sobol_next: s is NULL")}
 	a_out, a_out_ok := _slice(out, out_len)
 	if !a_out_ok {return _fail(.Invalid_Argument, "wotan_finance_sobol_next: out is NULL or its length is negative")}
+	if i64(len(a_out)) < i64(s.value.dims) || s.value.index >= (1 << 32) - 1 {return _fail(.Invalid_Argument, "wotan_finance_sobol_next: needs room for dims values, and the sequence ends at point 2^32 - 1")}
 	w_finance.sobol_next(s = &s.value, out = a_out)
 	return .Ok
 }
@@ -7691,6 +9051,39 @@ wotan_finance_brownian_bridge_transform :: proc "c" (
 	a_out, a_out_ok := _slice(out, out_len)
 	if !a_out_ok {return _fail(.Invalid_Argument, "wotan_finance_brownian_bridge_transform: out is NULL or its length is negative")}
 	w_finance.brownian_bridge_transform(b = &b.value, z = a_z, out = a_out)
+	return .Ok
+}
+
+// n_paths × n_steps × n_factors standard normals from a Sobol' sequence, in the
+// layout of the mc_generate_* path generators (path-major, then step, then
+// factor: e.g. Heston's (Z_v, Z_⊥) per step). Without a shift (shift_seed = 0)
+// the points start at index 1, skipping the origin as QuantLib's SobolRsg does:
+// the origin would map to z ≈ −6.4 in every dimension. shift_seed ≠ 0
+// randomizes by a digital shift (average independent shifts for an error
+// estimate) and starts at index 0, so 2^k paths form a complete shifted net.
+// Each coordinate is mapped by Φ⁻¹((x + ½)/2^32). With brownian_bridge, factor f's
+// normals come from a bridge whose variate j uses dimension j·n_factors + f, so
+// the terminal values of all factors take the first dimensions. n_steps ·
+// n_factors ≤ 2048.
+//
+// Wraps finance.mc_generate_sobol_normals. Defaults in Odin: n_factors = 1, brownian_bridge = 1, shift_seed = 0.
+@(export, link_name = "wotan_finance_mc_generate_sobol_normals")
+wotan_finance_mc_generate_sobol_normals :: proc "c" (
+	n_paths: i64,
+	n_steps: i64,
+	n_factors: i64,
+	brownian_bridge: i32,
+	shift_seed: u64,
+	out_result: ^^Array_F64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_mc_generate_sobol_normals: out_result is NULL")}
+	out_result^ = nil
+	if n_paths < 0 || n_steps < 1 || n_factors < 1 || n_steps > 2048 || n_factors > 2048 || n_steps * n_factors > 2048 || !_fits(n_paths, n_steps * n_factors) {return _fail(.Invalid_Argument, "wotan_finance_mc_generate_sobol_normals: needs n_paths >= 0 and 1 <= n_steps * n_factors <= 2048 (the values at most 2^28)")}
+	res_result := w_finance.mc_generate_sobol_normals(n_paths = int(n_paths), n_steps = int(n_steps), n_factors = int(n_factors), brownian_bridge = brownian_bridge != 0, shift_seed = shift_seed)
+	out_result^ = new_clone(Array_F64{res_result})
 	return .Ok
 }
 
@@ -8045,6 +9438,52 @@ wotan_finance_backtest_var :: proc "c" (
 	return .Ok
 }
 
+// Wraps finance.historical_volatility_rolling. Defaults in Odin: window = 252, min_periods = 20, periods_per_year = 252.0.
+@(export, link_name = "wotan_finance_historical_volatility_rolling")
+wotan_finance_historical_volatility_rolling :: proc "c" (
+	df: ^Core_Dataframe,
+	returns_col: cstring,
+	window: i64,
+	min_periods: i64,
+	periods_per_year: f64,
+	out_result: ^^Array_F64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_historical_volatility_rolling: out_result is NULL")}
+	out_result^ = nil
+	if df == nil {return _fail(.Invalid_Argument, "wotan_finance_historical_volatility_rolling: df is NULL")}
+	res_result := w_finance.historical_volatility_rolling(df = &df.df, returns_col = string(returns_col), window = int(window), min_periods = int(min_periods), periods_per_year = periods_per_year)
+	out_result^ = new_clone(Array_F64{_column_f64(&res_result)})
+	return .Ok
+}
+
+// Annualized EWM volatility of a column: pandas ewm(alpha, adjust=False).var(bias),
+// i.e. demeaned and recursively weighted (ewma_volatility is the zero-mean RiskMetrics form)
+//
+// Wraps finance.ewma_volatility_df. Defaults in Odin: alpha = 0.06, min_periods = 20, bias = 0, periods_per_year = 252.0.
+@(export, link_name = "wotan_finance_ewma_volatility_df")
+wotan_finance_ewma_volatility_df :: proc "c" (
+	df: ^Core_Dataframe,
+	returns_col: cstring,
+	alpha: f64,
+	min_periods: i64,
+	bias: i32,
+	periods_per_year: f64,
+	out_result: ^^Array_F64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_ewma_volatility_df: out_result is NULL")}
+	out_result^ = nil
+	if df == nil {return _fail(.Invalid_Argument, "wotan_finance_ewma_volatility_df: df is NULL")}
+	res_result := w_finance.ewma_volatility_df(df = &df.df, returns_col = string(returns_col), alpha = alpha, min_periods = int(min_periods), bias = bias != 0, periods_per_year = periods_per_year)
+	out_result^ = new_clone(Array_F64{_column_f64(&res_result)})
+	return .Ok
+}
+
 // Annualized sample standard deviation (n - 1)
 //
 // Wraps finance.historical_volatility. Defaults in Odin: periods_per_year = 252.0.
@@ -8214,6 +9653,48 @@ wotan_finance_calmar_ratio :: proc "c" (
 	if !a_returns_ok {return _fail(.Invalid_Argument, "wotan_finance_calmar_ratio: returns is NULL or its length is negative")}
 	res_result := w_finance.calmar_ratio(returns = a_returns, periods_per_year = periods_per_year)
 	out_result^ = res_result
+	return .Ok
+}
+
+// Wraps finance.rolling_correlation_df. Defaults in Odin: window = 252, min_periods = 20.
+@(export, link_name = "wotan_finance_rolling_correlation_df")
+wotan_finance_rolling_correlation_df :: proc "c" (
+	df: ^Core_Dataframe,
+	returns_col: cstring,
+	benchmark_col: cstring,
+	window: i64,
+	min_periods: i64,
+	out_result: ^^Array_F64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_rolling_correlation_df: out_result is NULL")}
+	out_result^ = nil
+	if df == nil {return _fail(.Invalid_Argument, "wotan_finance_rolling_correlation_df: df is NULL")}
+	res_result := w_finance.rolling_correlation_df(df = &df.df, returns_col = string(returns_col), benchmark_col = string(benchmark_col), window = int(window), min_periods = int(min_periods))
+	out_result^ = new_clone(Array_F64{_column_f64(&res_result)})
+	return .Ok
+}
+
+// Wraps finance.rolling_beta_df. Defaults in Odin: window = 252, min_periods = 20.
+@(export, link_name = "wotan_finance_rolling_beta_df")
+wotan_finance_rolling_beta_df :: proc "c" (
+	df: ^Core_Dataframe,
+	returns_col: cstring,
+	benchmark_col: cstring,
+	window: i64,
+	min_periods: i64,
+	out_result: ^^Array_F64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_rolling_beta_df: out_result is NULL")}
+	out_result^ = nil
+	if df == nil {return _fail(.Invalid_Argument, "wotan_finance_rolling_beta_df: df is NULL")}
+	res_result := w_finance.rolling_beta_df(df = &df.df, returns_col = string(returns_col), benchmark_col = string(benchmark_col), window = int(window), min_periods = int(min_periods))
+	out_result^ = new_clone(Array_F64{_column_f64(&res_result)})
 	return .Ok
 }
 
@@ -8984,6 +10465,176 @@ wotan_finance_price_swap :: proc "c" (
 	return .Ok
 }
 
+// Spot date: settlement_days business days after the trade date (moved to a
+// business day first)
+//
+// Wraps finance.swap_spot_date.
+@(export, link_name = "wotan_finance_swap_spot_date")
+wotan_finance_swap_spot_date :: proc "c" (
+	conv: ^Finance_SwapConventions,
+	trade_date: Core_Date,
+	out_result: ^Core_Date,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_swap_spot_date: out_result is NULL")}
+	if conv == nil {return _fail(.Invalid_Argument, "wotan_finance_swap_spot_date: conv is NULL")}
+	a_conv: w_finance.SwapConventions
+	if _set_bad(conv.calendar, w_finance.Calendar) {return _fail(.Invalid_Argument, "wotan_finance_swap_spot_date: conv.calendar has bits of no CalendarMarket")}
+	a_conv.calendar = _set_of(conv.calendar, w_finance.Calendar)
+	a_conv.settlement_days = int(conv.settlement_days)
+	a_conv.fixed_tenor.n = int(conv.fixed_tenor.n)
+	if conv.fixed_tenor.unit < min(Finance_TimeUnit) || conv.fixed_tenor.unit > max(Finance_TimeUnit) {return _fail(.Invalid_Argument, "wotan_finance_swap_spot_date: conv.fixed_tenor.unit is out of range")}
+	a_conv.fixed_tenor.unit = w_finance.TimeUnit(conv.fixed_tenor.unit)
+	if conv.fixed_convention < min(Finance_BusinessDayConvention) || conv.fixed_convention > max(Finance_BusinessDayConvention) {return _fail(.Invalid_Argument, "wotan_finance_swap_spot_date: conv.fixed_convention is out of range")}
+	a_conv.fixed_convention = w_finance.BusinessDayConvention(conv.fixed_convention)
+	if conv.fixed_day_count < min(Finance_DayCountConvention) || conv.fixed_day_count > max(Finance_DayCountConvention) {return _fail(.Invalid_Argument, "wotan_finance_swap_spot_date: conv.fixed_day_count is out of range")}
+	a_conv.fixed_day_count = w_finance.DayCountConvention(conv.fixed_day_count)
+	a_conv.float_tenor.n = int(conv.float_tenor.n)
+	if conv.float_tenor.unit < min(Finance_TimeUnit) || conv.float_tenor.unit > max(Finance_TimeUnit) {return _fail(.Invalid_Argument, "wotan_finance_swap_spot_date: conv.float_tenor.unit is out of range")}
+	a_conv.float_tenor.unit = w_finance.TimeUnit(conv.float_tenor.unit)
+	if conv.float_convention < min(Finance_BusinessDayConvention) || conv.float_convention > max(Finance_BusinessDayConvention) {return _fail(.Invalid_Argument, "wotan_finance_swap_spot_date: conv.float_convention is out of range")}
+	a_conv.float_convention = w_finance.BusinessDayConvention(conv.float_convention)
+	if conv.float_day_count < min(Finance_DayCountConvention) || conv.float_day_count > max(Finance_DayCountConvention) {return _fail(.Invalid_Argument, "wotan_finance_swap_spot_date: conv.float_day_count is out of range")}
+	a_conv.float_day_count = w_finance.DayCountConvention(conv.float_day_count)
+	a_conv.end_of_month = conv.end_of_month != 0
+	a_conv.payment_lag = int(conv.payment_lag)
+	a_conv.fixing_days = int(conv.fixing_days)
+	a_conv.indexed_coupons = conv.indexed_coupons != 0
+	a_conv.lookback_days = int(conv.lookback_days)
+	a_conv.lockout_days = int(conv.lockout_days)
+	a_conv.observation_shift = conv.observation_shift != 0
+	if _date_bad(trade_date) || trade_date == {} {return _fail(.Invalid_Argument, "wotan_finance_swap_spot_date: trade_date is not a valid date")}
+	res_result := w_finance.swap_spot_date(conv = a_conv, trade_date = _date_in(trade_date))
+	out_result^ = _date_out(res_result)
+	return .Ok
+}
+
+// Maturity of a swap starting on `start`: start + tenor, unadjusted (the
+// schedules adjust it), or the end-of-month advance under the end-of-month rule
+//
+// Wraps finance.swap_maturity_date.
+@(export, link_name = "wotan_finance_swap_maturity_date")
+wotan_finance_swap_maturity_date :: proc "c" (
+	conv: ^Finance_SwapConventions,
+	start: Core_Date,
+	tenor_n: i64,
+	tenor_unit: Finance_TimeUnit,
+	out_result: ^Core_Date,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_swap_maturity_date: out_result is NULL")}
+	if conv == nil {return _fail(.Invalid_Argument, "wotan_finance_swap_maturity_date: conv is NULL")}
+	a_conv: w_finance.SwapConventions
+	if _set_bad(conv.calendar, w_finance.Calendar) {return _fail(.Invalid_Argument, "wotan_finance_swap_maturity_date: conv.calendar has bits of no CalendarMarket")}
+	a_conv.calendar = _set_of(conv.calendar, w_finance.Calendar)
+	a_conv.settlement_days = int(conv.settlement_days)
+	a_conv.fixed_tenor.n = int(conv.fixed_tenor.n)
+	if conv.fixed_tenor.unit < min(Finance_TimeUnit) || conv.fixed_tenor.unit > max(Finance_TimeUnit) {return _fail(.Invalid_Argument, "wotan_finance_swap_maturity_date: conv.fixed_tenor.unit is out of range")}
+	a_conv.fixed_tenor.unit = w_finance.TimeUnit(conv.fixed_tenor.unit)
+	if conv.fixed_convention < min(Finance_BusinessDayConvention) || conv.fixed_convention > max(Finance_BusinessDayConvention) {return _fail(.Invalid_Argument, "wotan_finance_swap_maturity_date: conv.fixed_convention is out of range")}
+	a_conv.fixed_convention = w_finance.BusinessDayConvention(conv.fixed_convention)
+	if conv.fixed_day_count < min(Finance_DayCountConvention) || conv.fixed_day_count > max(Finance_DayCountConvention) {return _fail(.Invalid_Argument, "wotan_finance_swap_maturity_date: conv.fixed_day_count is out of range")}
+	a_conv.fixed_day_count = w_finance.DayCountConvention(conv.fixed_day_count)
+	a_conv.float_tenor.n = int(conv.float_tenor.n)
+	if conv.float_tenor.unit < min(Finance_TimeUnit) || conv.float_tenor.unit > max(Finance_TimeUnit) {return _fail(.Invalid_Argument, "wotan_finance_swap_maturity_date: conv.float_tenor.unit is out of range")}
+	a_conv.float_tenor.unit = w_finance.TimeUnit(conv.float_tenor.unit)
+	if conv.float_convention < min(Finance_BusinessDayConvention) || conv.float_convention > max(Finance_BusinessDayConvention) {return _fail(.Invalid_Argument, "wotan_finance_swap_maturity_date: conv.float_convention is out of range")}
+	a_conv.float_convention = w_finance.BusinessDayConvention(conv.float_convention)
+	if conv.float_day_count < min(Finance_DayCountConvention) || conv.float_day_count > max(Finance_DayCountConvention) {return _fail(.Invalid_Argument, "wotan_finance_swap_maturity_date: conv.float_day_count is out of range")}
+	a_conv.float_day_count = w_finance.DayCountConvention(conv.float_day_count)
+	a_conv.end_of_month = conv.end_of_month != 0
+	a_conv.payment_lag = int(conv.payment_lag)
+	a_conv.fixing_days = int(conv.fixing_days)
+	a_conv.indexed_coupons = conv.indexed_coupons != 0
+	a_conv.lookback_days = int(conv.lookback_days)
+	a_conv.lockout_days = int(conv.lockout_days)
+	a_conv.observation_shift = conv.observation_shift != 0
+	if _date_bad(start) || start == {} {return _fail(.Invalid_Argument, "wotan_finance_swap_maturity_date: start is not a valid date")}
+	if tenor_unit < min(Finance_TimeUnit) || tenor_unit > max(Finance_TimeUnit) {return _fail(.Invalid_Argument, "wotan_finance_swap_maturity_date: tenor_unit is not a valid finance_timeunit")}
+	res_result := w_finance.swap_maturity_date(conv = a_conv, start = _date_in(start), tenor = w_finance.Period{n = int(tenor_n), unit = w_finance.TimeUnit(tenor_unit)})
+	out_result^ = _date_out(res_result)
+	return .Ok
+}
+
+// Swap from `start` (usually swap_spot_date) for `tenor` under the conventions;
+// free with free_dated_swap
+//
+// Wraps finance.make_dated_swap. Defaults in Odin: notional = 1.0, direction = WOTAN_FINANCE_SWAPDIRECTION_PAYER, float_spread = 0.0.
+@(export, link_name = "wotan_finance_make_dated_swap")
+wotan_finance_make_dated_swap :: proc "c" (
+	conv: ^Finance_SwapConventions,
+	start: Core_Date,
+	tenor_n: i64,
+	tenor_unit: Finance_TimeUnit,
+	fixed_rate: f64,
+	notional: f64,
+	direction: Finance_SwapDirection,
+	float_spread: f64,
+	out_result: ^^Finance_DatedSwap,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_make_dated_swap: out_result is NULL")}
+	out_result^ = nil
+	if conv == nil {return _fail(.Invalid_Argument, "wotan_finance_make_dated_swap: conv is NULL")}
+	a_conv: w_finance.SwapConventions
+	if _set_bad(conv.calendar, w_finance.Calendar) {return _fail(.Invalid_Argument, "wotan_finance_make_dated_swap: conv.calendar has bits of no CalendarMarket")}
+	a_conv.calendar = _set_of(conv.calendar, w_finance.Calendar)
+	a_conv.settlement_days = int(conv.settlement_days)
+	a_conv.fixed_tenor.n = int(conv.fixed_tenor.n)
+	if conv.fixed_tenor.unit < min(Finance_TimeUnit) || conv.fixed_tenor.unit > max(Finance_TimeUnit) {return _fail(.Invalid_Argument, "wotan_finance_make_dated_swap: conv.fixed_tenor.unit is out of range")}
+	a_conv.fixed_tenor.unit = w_finance.TimeUnit(conv.fixed_tenor.unit)
+	if conv.fixed_convention < min(Finance_BusinessDayConvention) || conv.fixed_convention > max(Finance_BusinessDayConvention) {return _fail(.Invalid_Argument, "wotan_finance_make_dated_swap: conv.fixed_convention is out of range")}
+	a_conv.fixed_convention = w_finance.BusinessDayConvention(conv.fixed_convention)
+	if conv.fixed_day_count < min(Finance_DayCountConvention) || conv.fixed_day_count > max(Finance_DayCountConvention) {return _fail(.Invalid_Argument, "wotan_finance_make_dated_swap: conv.fixed_day_count is out of range")}
+	a_conv.fixed_day_count = w_finance.DayCountConvention(conv.fixed_day_count)
+	a_conv.float_tenor.n = int(conv.float_tenor.n)
+	if conv.float_tenor.unit < min(Finance_TimeUnit) || conv.float_tenor.unit > max(Finance_TimeUnit) {return _fail(.Invalid_Argument, "wotan_finance_make_dated_swap: conv.float_tenor.unit is out of range")}
+	a_conv.float_tenor.unit = w_finance.TimeUnit(conv.float_tenor.unit)
+	if conv.float_convention < min(Finance_BusinessDayConvention) || conv.float_convention > max(Finance_BusinessDayConvention) {return _fail(.Invalid_Argument, "wotan_finance_make_dated_swap: conv.float_convention is out of range")}
+	a_conv.float_convention = w_finance.BusinessDayConvention(conv.float_convention)
+	if conv.float_day_count < min(Finance_DayCountConvention) || conv.float_day_count > max(Finance_DayCountConvention) {return _fail(.Invalid_Argument, "wotan_finance_make_dated_swap: conv.float_day_count is out of range")}
+	a_conv.float_day_count = w_finance.DayCountConvention(conv.float_day_count)
+	a_conv.end_of_month = conv.end_of_month != 0
+	a_conv.payment_lag = int(conv.payment_lag)
+	a_conv.fixing_days = int(conv.fixing_days)
+	a_conv.indexed_coupons = conv.indexed_coupons != 0
+	a_conv.lookback_days = int(conv.lookback_days)
+	a_conv.lockout_days = int(conv.lockout_days)
+	a_conv.observation_shift = conv.observation_shift != 0
+	if _date_bad(start) || start == {} {return _fail(.Invalid_Argument, "wotan_finance_make_dated_swap: start is not a valid date")}
+	if tenor_unit < min(Finance_TimeUnit) || tenor_unit > max(Finance_TimeUnit) {return _fail(.Invalid_Argument, "wotan_finance_make_dated_swap: tenor_unit is not a valid finance_timeunit")}
+	if direction < min(Finance_SwapDirection) || direction > max(Finance_SwapDirection) {return _fail(.Invalid_Argument, "wotan_finance_make_dated_swap: direction is not a valid finance_swapdirection")}
+	if _swap_conv_bad(a_conv) || _swap_tenor_bad(tenor_n, w_finance.TimeUnit(tenor_unit), a_conv) {return _fail(.Invalid_Argument, "wotan_finance_make_dated_swap: needs tenors of at least 1 (the swap's at most 1200), lags >= 0 and at most 10000 periods per leg")}
+	res_result := w_finance.make_dated_swap(conv = a_conv, start = _date_in(start), tenor = w_finance.Period{n = int(tenor_n), unit = w_finance.TimeUnit(tenor_unit)}, fixed_rate = fixed_rate, notional = notional, direction = w_finance.SwapDirection(direction), float_spread = float_spread)
+	out_result^ = new_clone(Finance_DatedSwap{res_result})
+	return .Ok
+}
+
+// Last date the swap depends on: final payment or end of the last forward period
+//
+// Wraps finance.dated_swap_last_relevant_date.
+@(export, link_name = "wotan_finance_dated_swap_last_relevant_date")
+wotan_finance_dated_swap_last_relevant_date :: proc "c" (
+	swap: ^Finance_DatedSwap,
+	out_result: ^Core_Date,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_dated_swap_last_relevant_date: out_result is NULL")}
+	if swap == nil {return _fail(.Invalid_Argument, "wotan_finance_dated_swap_last_relevant_date: swap is NULL")}
+	if len(swap.value.float_schedule.dates) < 2 || len(swap.value.fixed_schedule.dates) < 1 {return _fail(.Invalid_Argument, "wotan_finance_dated_swap_last_relevant_date: needs a swap with at least one floating period")}
+	res_result := w_finance.dated_swap_last_relevant_date(swap = swap.value)
+	out_result^ = _date_out(res_result)
+	return .Ok
+}
+
 // Leg values, NPV for the direction, par rate, PV01 and fixed-leg duration /
 // convexity as price_swap. Cash flows are discounted on `discount`; floating
 // coupons are projected on `forecast` (the discount curve when nil). Both
@@ -9003,8 +10654,7 @@ wotan_finance_price_dated_swap :: proc "c" (
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_price_dated_swap: out_result is NULL")}
 	if swap == nil {return _fail(.Invalid_Argument, "wotan_finance_price_dated_swap: swap is NULL")}
 	if discount == nil {return _fail(.Invalid_Argument, "wotan_finance_price_dated_swap: discount is NULL")}
-	if forecast == nil {return _fail(.Invalid_Argument, "wotan_finance_price_dated_swap: forecast is NULL")}
-	res_result := w_finance.price_dated_swap(swap = swap.value, discount = &discount.value, forecast = &forecast.value)
+	res_result := w_finance.price_dated_swap(swap = swap.value, discount = &discount.value, forecast = nil if forecast == nil else &forecast.value)
 	out_result^ = _finance_swapvaluationresult(res_result)
 	return .Ok
 }
@@ -9396,6 +11046,118 @@ wotan_finance_black_scholes_call :: proc "c" (
 	return .Ok
 }
 
+// / Complex helpers
+//
+// Wraps finance.cmath_sqrt.
+@(export, link_name = "wotan_finance_cmath_sqrt")
+wotan_finance_cmath_sqrt :: proc "c" (
+	z: Complex,
+	out_result: ^Complex,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_cmath_sqrt: out_result is NULL")}
+	res_result := w_finance.cmath_sqrt(z = complex(z.re, z.im))
+	out_result^ = _complex_out(res_result)
+	return .Ok
+}
+
+// e^(x + iy) = e^x · (cos y + i sin y)
+//
+// Wraps finance.cmath_exp.
+@(export, link_name = "wotan_finance_cmath_exp")
+wotan_finance_cmath_exp :: proc "c" (
+	z: Complex,
+	out_result: ^Complex,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_cmath_exp: out_result is NULL")}
+	res_result := w_finance.cmath_exp(z = complex(z.re, z.im))
+	out_result^ = _complex_out(res_result)
+	return .Ok
+}
+
+// Wraps finance.cmath_log.
+@(export, link_name = "wotan_finance_cmath_log")
+wotan_finance_cmath_log :: proc "c" (
+	z: Complex,
+	out_result: ^Complex,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_cmath_log: out_result is NULL")}
+	res_result := w_finance.cmath_log(z = complex(z.re, z.im))
+	out_result^ = _complex_out(res_result)
+	return .Ok
+}
+
+// Wraps finance.cmath_abs.
+@(export, link_name = "wotan_finance_cmath_abs")
+wotan_finance_cmath_abs :: proc "c" (
+	z: Complex,
+	out_result: ^f64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_cmath_abs: out_result is NULL")}
+	res_result := w_finance.cmath_abs(z = complex(z.re, z.im))
+	out_result^ = res_result
+	return .Ok
+}
+
+// Wraps finance.cmath_arg.
+@(export, link_name = "wotan_finance_cmath_arg")
+wotan_finance_cmath_arg :: proc "c" (
+	z: Complex,
+	out_result: ^f64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_cmath_arg: out_result is NULL")}
+	res_result := w_finance.cmath_arg(z = complex(z.re, z.im))
+	out_result^ = res_result
+	return .Ok
+}
+
+// Wraps finance.cmath_polar.
+@(export, link_name = "wotan_finance_cmath_polar")
+wotan_finance_cmath_polar :: proc "c" (
+	r: f64,
+	theta: f64,
+	out_result: ^Complex,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_cmath_polar: out_result is NULL")}
+	res_result := w_finance.cmath_polar(r = r, theta = theta)
+	out_result^ = _complex_out(res_result)
+	return .Ok
+}
+
+// ln(1 + z), accurate for small |z| (Kahan: the rounding of 1 + z is undone)
+//
+// Wraps finance.cmath_log1p.
+@(export, link_name = "wotan_finance_cmath_log1p")
+wotan_finance_cmath_log1p :: proc "c" (
+	z: Complex,
+	out_result: ^Complex,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_cmath_log1p: out_result is NULL")}
+	res_result := w_finance.cmath_log1p(z = complex(z.re, z.im))
+	out_result^ = _complex_out(res_result)
+	return .Ok
+}
+
 // Calibrate one SABR parameter set to all quotes by Levenberg-Marquardt on the
 // implied-volatility errors. Starts from β = 0.7, ρ = −0.3, ν = 0.4 and the α
 // that reproduces the at-the-money volatility of the shortest expiry. β and ρ
@@ -9462,6 +11224,33 @@ wotan_finance_calibrate_heston :: proc "c" (
 	}
 	res_result := w_finance.calibrate_heston(market_data = a_market_data, S = S, r = r, true_sigma = true_sigma, feller_weight = feller_weight)
 	out_result^ = _finance_heston_calibrationresult(res_result)
+	return .Ok
+}
+
+// Heston log-price characteristic function (Risk-Neutral Measure)
+// To get the stock measure (P1), evaluate at u - i (i.e., u_complex = complex(u, -1.0))
+// To get the risk-neutral measure (P2), evaluate at u (i.e., u_complex = complex(u, 0.0))
+//
+// Wraps finance.heston_char_func.
+@(export, link_name = "wotan_finance_heston_char_func")
+wotan_finance_heston_char_func :: proc "c" (
+	u_complex: Complex,
+	S: f64,
+	r: f64,
+	T: f64,
+	params_v0: f64,
+	params_kappa: f64,
+	params_theta: f64,
+	params_sigma: f64,
+	params_rho: f64,
+	out_result: ^Complex,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_heston_char_func: out_result is NULL")}
+	res_result := w_finance.heston_char_func(u_complex = complex(u_complex.re, u_complex.im), S = S, r = r, T = T, params = w_finance.Heston_Params{v0 = params_v0, kappa = params_kappa, theta = params_theta, sigma = params_sigma, rho = params_rho})
+	out_result^ = _complex_out(res_result)
 	return .Ok
 }
 
@@ -9608,6 +11397,100 @@ wotan_finance_bootstrap_yield_curve_from_swaps :: proc "c" (
 	if day_count < min(Finance_DayCountConvention) || day_count > max(Finance_DayCountConvention) {return _fail(.Invalid_Argument, "wotan_finance_bootstrap_yield_curve_from_swaps: day_count is not a valid finance_daycountconvention")}
 	res_result := w_finance.bootstrap_yield_curve_from_swaps(tenors = a_tenors, par_swap_rates = a_par_swap_rates, payment_frequency = payment_frequency, day_count = w_finance.DayCountConvention(day_count))
 	out_result^ = new_clone(Finance_YieldCurve{res_result})
+	return .Ok
+}
+
+// Bootstraps a curve on real dates from deposits and par swaps (fixed-float or
+// OIS) quoted under `conv`; deposits use the floating-leg calendar, convention
+// and day count. Each instrument starts on the spot date; its pillar is the
+// last date it depends on (maturity, last payment, end of the last forward
+// period). Zero rates are linear in ACT/365F time from reference_date (flat
+// outside the pillars), or flat forwards with `.FlatForward`, and each pillar
+// is solved so that its instrument reprices exactly on the final curve, as
+// QuantLib's PiecewiseLinearZero / PiecewiseFlatForward.
+// With `discount` the result is a projection curve: swaps are discounted on the
+// given curve (e.g. OIS) and project their floating coupons on the curve being
+// built; without it the curve discounts itself. Quotes must be in increasing
+// maturity.
+//
+// Wraps finance.bootstrap_yield_curve_dated. Defaults in Odin: discount = nil, interpolation = WOTAN_FINANCE_CURVEINTERPOLATION_LINEARZERO.
+@(export, link_name = "wotan_finance_bootstrap_yield_curve_dated")
+wotan_finance_bootstrap_yield_curve_dated :: proc "c" (
+	reference_date: Core_Date,
+	quotes: [^]Finance_CurveQuote,
+	quotes_len: i64,
+	conv: ^Finance_SwapConventions,
+	discount: ^Finance_YieldCurve,
+	interpolation: Finance_CurveInterpolation,
+	out_result: ^^Finance_YieldCurve,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_bootstrap_yield_curve_dated: out_result is NULL")}
+	out_result^ = nil
+	if _date_bad(reference_date) || reference_date == {} {return _fail(.Invalid_Argument, "wotan_finance_bootstrap_yield_curve_dated: reference_date is not a valid date")}
+	a_quotes_c, a_quotes_ok := _slice(quotes, quotes_len)
+	if !a_quotes_ok {return _fail(.Invalid_Argument, "wotan_finance_bootstrap_yield_curve_dated: quotes is NULL or its length is negative")}
+	a_quotes := make([]w_finance.CurveQuote, len(a_quotes_c), context.temp_allocator)
+	for &e, i in a_quotes_c {
+		if e.kind < min(Finance_CurveQuoteKind) || e.kind > max(Finance_CurveQuoteKind) {return _fail(.Invalid_Argument, "wotan_finance_bootstrap_yield_curve_dated: quotes[i].kind is out of range")}
+		a_quotes[i].kind = w_finance.CurveQuoteKind(e.kind)
+		a_quotes[i].tenor.n = int(e.tenor.n)
+		if e.tenor.unit < min(Finance_TimeUnit) || e.tenor.unit > max(Finance_TimeUnit) {return _fail(.Invalid_Argument, "wotan_finance_bootstrap_yield_curve_dated: quotes[i].tenor.unit is out of range")}
+		a_quotes[i].tenor.unit = w_finance.TimeUnit(e.tenor.unit)
+		a_quotes[i].rate = e.rate
+	}
+	if conv == nil {return _fail(.Invalid_Argument, "wotan_finance_bootstrap_yield_curve_dated: conv is NULL")}
+	a_conv: w_finance.SwapConventions
+	if _set_bad(conv.calendar, w_finance.Calendar) {return _fail(.Invalid_Argument, "wotan_finance_bootstrap_yield_curve_dated: conv.calendar has bits of no CalendarMarket")}
+	a_conv.calendar = _set_of(conv.calendar, w_finance.Calendar)
+	a_conv.settlement_days = int(conv.settlement_days)
+	a_conv.fixed_tenor.n = int(conv.fixed_tenor.n)
+	if conv.fixed_tenor.unit < min(Finance_TimeUnit) || conv.fixed_tenor.unit > max(Finance_TimeUnit) {return _fail(.Invalid_Argument, "wotan_finance_bootstrap_yield_curve_dated: conv.fixed_tenor.unit is out of range")}
+	a_conv.fixed_tenor.unit = w_finance.TimeUnit(conv.fixed_tenor.unit)
+	if conv.fixed_convention < min(Finance_BusinessDayConvention) || conv.fixed_convention > max(Finance_BusinessDayConvention) {return _fail(.Invalid_Argument, "wotan_finance_bootstrap_yield_curve_dated: conv.fixed_convention is out of range")}
+	a_conv.fixed_convention = w_finance.BusinessDayConvention(conv.fixed_convention)
+	if conv.fixed_day_count < min(Finance_DayCountConvention) || conv.fixed_day_count > max(Finance_DayCountConvention) {return _fail(.Invalid_Argument, "wotan_finance_bootstrap_yield_curve_dated: conv.fixed_day_count is out of range")}
+	a_conv.fixed_day_count = w_finance.DayCountConvention(conv.fixed_day_count)
+	a_conv.float_tenor.n = int(conv.float_tenor.n)
+	if conv.float_tenor.unit < min(Finance_TimeUnit) || conv.float_tenor.unit > max(Finance_TimeUnit) {return _fail(.Invalid_Argument, "wotan_finance_bootstrap_yield_curve_dated: conv.float_tenor.unit is out of range")}
+	a_conv.float_tenor.unit = w_finance.TimeUnit(conv.float_tenor.unit)
+	if conv.float_convention < min(Finance_BusinessDayConvention) || conv.float_convention > max(Finance_BusinessDayConvention) {return _fail(.Invalid_Argument, "wotan_finance_bootstrap_yield_curve_dated: conv.float_convention is out of range")}
+	a_conv.float_convention = w_finance.BusinessDayConvention(conv.float_convention)
+	if conv.float_day_count < min(Finance_DayCountConvention) || conv.float_day_count > max(Finance_DayCountConvention) {return _fail(.Invalid_Argument, "wotan_finance_bootstrap_yield_curve_dated: conv.float_day_count is out of range")}
+	a_conv.float_day_count = w_finance.DayCountConvention(conv.float_day_count)
+	a_conv.end_of_month = conv.end_of_month != 0
+	a_conv.payment_lag = int(conv.payment_lag)
+	a_conv.fixing_days = int(conv.fixing_days)
+	a_conv.indexed_coupons = conv.indexed_coupons != 0
+	a_conv.lookback_days = int(conv.lookback_days)
+	a_conv.lockout_days = int(conv.lockout_days)
+	a_conv.observation_shift = conv.observation_shift != 0
+	if interpolation < min(Finance_CurveInterpolation) || interpolation > max(Finance_CurveInterpolation) {return _fail(.Invalid_Argument, "wotan_finance_bootstrap_yield_curve_dated: interpolation is not a valid finance_curveinterpolation")}
+	if _dated_bootstrap_bad(a_quotes, a_conv) {return _fail(.Invalid_Argument, "wotan_finance_bootstrap_yield_curve_dated: needs quote tenors of 1 to 1200 units (at most 10000 periods per leg), convention tenors of at least 1 and lags >= 0")}
+	res_result := w_finance.bootstrap_yield_curve_dated(reference_date = _date_in(reference_date), quotes = a_quotes, conv = a_conv, discount = nil if discount == nil else &discount.value, interpolation = w_finance.CurveInterpolation(interpolation))
+	out_result^ = new_clone(Finance_YieldCurve{res_result})
+	return .Ok
+}
+
+// Discount factor to a date on a curve with a reference_date
+//
+// Wraps finance.yield_curve_discount_factor_date.
+@(export, link_name = "wotan_finance_yield_curve_discount_factor_date")
+wotan_finance_yield_curve_discount_factor_date :: proc "c" (
+	curve: ^Finance_YieldCurve,
+	d: Core_Date,
+	out_result: ^f64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_yield_curve_discount_factor_date: out_result is NULL")}
+	if curve == nil {return _fail(.Invalid_Argument, "wotan_finance_yield_curve_discount_factor_date: curve is NULL")}
+	if _date_bad(d) || d == {} {return _fail(.Invalid_Argument, "wotan_finance_yield_curve_discount_factor_date: d is not a valid date")}
+	res_result := w_finance.yield_curve_discount_factor_date(curve = &curve.value, d = _date_in(d))
+	out_result^ = res_result
 	return .Ok
 }
 

@@ -52,6 +52,13 @@ Kind :: enum {
 	U64, // options fields: u64 (a seed)
 	U8, // fields of structs of numbers: u8 (a colour channel)
 	Options_Ptr, // parameters: ^ of an options struct with the default nil (NULL in C)
+	Date, // core's Date: a Core_Date by value
+	Bit_Set, // a bit_set of a contiguous enum of the package: u32, bit 1 << value
+	Slice_Date, // []core.Date: a pointer and a length
+	Struct_Ptr, // parameters: a struct of numbers holding other such structs, by const pointer to its mirror
+	Complex, // complex128: a Complex {re, im}
+	Column, // results: core's Column of floats, as an Array_F64 (NaN for nulls)
+	Rate_Curve, // finance.Rate_Curve: a Finance_Rate_Curve by pointer
 }
 
 Ty :: struct {
@@ -92,6 +99,8 @@ _scalar :: proc(info: ^Package_Info, name: string) -> (Ty, bool) {
 		return {kind = .U64}, true
 	case "u8":
 		return {kind = .U8}, true
+	case "complex128":
+		return {kind = .Complex}, true
 	case "string":
 		return {kind = .String}, true
 	}
@@ -143,6 +152,10 @@ _ty :: proc(info: ^Package_Info, t: ^ast.Expr, depth := 0) -> Ty {
 	case ^ast.Ident:
 		if s, ok := _scalar(info, v.name); ok {return s}
 		if v.name == "rawptr" {return {kind = .User_Data}}
+		if v.name == "Rate_Curve" && "Discount_Curve" in info.structs {return {kind = .Rate_Curve}}
+		if en, ok := info.bit_sets[v.name]; ok {
+			if e, eok := info.enums[en]; eok && e.contiguous && len(e.names) <= 32 {return {kind = .Bit_Set, name = v.name, key = en}}
+		}
 		if cb, ok := info.callbacks[v.name]; ok {
 			if _callback_ok(info, cb.pt) {return {kind = .Callback, name = v.name}}
 			return {kind = .Proc_Field, name = v.name}
@@ -150,10 +163,10 @@ _ty :: proc(info: ^Package_Info, t: ^ast.Expr, depth := 0) -> Ty {
 		if _, ok := info.structs[v.name]; ok {
 			if _, has := info.destroy[v.name]; has {return {kind = .Handle, name = v.name}}
 			// a struct named ..._Options is always an options struct, also inside another one
-			if !strings.has_suffix(v.name, "_Options") && _fields_ok(info, v.name, {.F64, .Int, .Bool, .Enum, .Fixed_F64, .Fixed_Int, .Struct, .U8}, depth) {
+			if !strings.has_suffix(v.name, "_Options") && _fields_ok(info, v.name, {.F64, .Int, .Bool, .Enum, .Fixed_F64, .Fixed_Int, .Struct, .U8, .Date, .Bit_Set, .Complex}, depth) {
 				return {kind = .Struct, name = v.name}
 			}
-			if _fields_ok(info, v.name, {.F64, .Int, .Bool, .Enum, .String, .Maybe_F64, .Maybe_Int, .Slice_F64, .Slice_Int, .Slice_Bool, .Slice_String, .Slice_Slice_F64, .Fixed_F64, .Fixed_Int, .U64, .Struct, .Slice_Struct, .Options, .Enum_Array, .Slice_Row, .Callback, .Proc_Field}, depth) &&
+			if _fields_ok(info, v.name, {.F64, .Int, .Bool, .Enum, .String, .Maybe_F64, .Maybe_Int, .Slice_F64, .Slice_Int, .Slice_Bool, .Slice_String, .Slice_Slice_F64, .Fixed_F64, .Fixed_Int, .U64, .Struct, .Slice_Struct, .Options, .Enum_Array, .Slice_Row, .Callback, .Proc_Field, .Date, .Bit_Set}, depth) &&
 			   _nested_flat(info, v.name, depth) {
 				return {kind = .Options, name = v.name}
 			}
@@ -180,6 +193,10 @@ _ty :: proc(info: ^Package_Info, t: ^ast.Expr, depth := 0) -> Ty {
 			return {kind = .Struct, name = fmt.aprintf("%s.%s", fs.pkg, fs.type)}
 		}
 		switch v.field.name {
+		case "Date":
+			return {kind = .Date}
+		case "Column":
+			return {kind = .Column}
 		case "DataFrame":
 			return {kind = .Frame}
 		case "Allocator":
@@ -226,6 +243,8 @@ _ty :: proc(info: ^Package_Info, t: ^ast.Expr, depth := 0) -> Ty {
 			return {kind = .Slice_Struct, name = inner.name}
 		case .Options:
 			return {kind = .Slice_Row, name = inner.name}
+		case .Date:
+			return {kind = .Slice_Date}
 		}
 	case ^ast.Call_Expr:
 		callee := _name_of(v.expr)
@@ -317,9 +336,20 @@ _default_ty :: proc(info: ^Package_Info, e: ^ast.Expr) -> Ty {
 	return {}
 }
 
+// a struct of numbers, enums, dates, fixed arrays and such structs: read
+// from its C mirror field by field (_write_flat_in)
+_nested :: proc(info: ^Package_Info, name: string, depth: int) -> bool {
+	if depth > 4 || !_fields_ok(info, name, {.F64, .Int, .Bool, .Enum, .U8, .Date, .Bit_Set, .Complex, .Fixed_F64, .Fixed_Int, .Struct}, 0) {return false}
+	for f in info.structs[name].fields.list {
+		ty := _ty(info, f.type)
+		if ty.kind == .Struct && !_nested(info, ty.name, depth + 1) {return false}
+	}
+	return true
+}
+
 // a struct of numbers and enums only, passed one argument per field
 _flat :: proc(info: ^Package_Info, name: string) -> bool {
-	return _fields_ok(info, name, {.F64, .Int, .Bool, .Enum, .U8}, 0)
+	return _fields_ok(info, name, {.F64, .Int, .Bool, .Enum, .U8, .Date, .Bit_Set}, 0)
 }
 
 Param :: struct {
@@ -345,9 +375,10 @@ PARAM_KINDS :: bit_set[Kind]{
 	.F64, .Int, .Bool, .Enum, .String, .Slice_F64, .Slice_Int, .Slice_Bool, .Slice_String,
 	.Fixed_F64, .Fixed_Int, .Fixed2_F64, .Fixed2_Int,
 	.Slice_Slice_F64, .Slice_Slice_Int, .Flat_Struct, .Options, .Slice_Row, .Handle, .Handle_Ptr, .Frame_Ptr, .Drop,
-	.Callback, .User_Data, .Matrix, .Matrix_Ptr, .Slice_Struct, .Options_Ptr,
+	.Callback, .User_Data, .Matrix, .Matrix_Ptr, .Slice_Struct, .Options_Ptr, .Date, .Bit_Set, .Slice_Date,
+	.Struct_Ptr, .Complex, .U64, .Rate_Curve,
 }
-RESULT_KINDS :: bit_set[Kind]{.F64, .Int, .Bool, .Enum, .Struct, .Fixed_F64, .Fixed_Int, .Slice_F64, .Slice_Int, .Slice_Bool, .Slice_Slice_F64, .Slice_Struct, .Handle, .Frame, .Matrix}
+RESULT_KINDS :: bit_set[Kind]{.F64, .Int, .Bool, .Enum, .Struct, .Date, .Bit_Set, .Complex, .Column, .Fixed_F64, .Fixed_Int, .Slice_F64, .Slice_Int, .Slice_Bool, .Slice_Slice_F64, .Slice_Struct, .Handle, .Frame, .Matrix}
 
 // the C form of a procedure's signature, or the reason it has none
 _signature :: proc(info: ^Package_Info, pd: Proc_Decl) -> (sig: Signature, reason: string) {
@@ -367,8 +398,13 @@ _signature :: proc(info: ^Package_Info, pd: Proc_Decl) -> (sig: Signature, reaso
 				if strings.has_suffix(ty.name, "_Options") && ty.kind == .Struct {
 					ty.kind = .Options
 				} else if ty.kind == .Struct {
-					if !_flat(info, ty.name) {return {}, "struct parameter with arrays"}
-					ty.kind = .Flat_Struct
+					if _flat(info, ty.name) {
+						ty.kind = .Flat_Struct
+					} else if _nested(info, ty.name, 0) {
+						ty.kind = .Struct_Ptr
+					} else {
+						return {}, "struct parameter with arrays"
+					}
 				}
 				if ty.kind == .Options && def != "" && strings.trim_space(def) != "{}" && strings.trim_space(def) != fmt.tprintf("%s{{}}", ty.name) &&
 				   strings.trim_space(def) not_in info.struct_consts {
@@ -378,7 +414,7 @@ _signature :: proc(info: ^Package_Info, pd: Proc_Decl) -> (sig: Signature, reaso
 			if ty.kind not_in PARAM_KINDS {
 				return {}, _reason(f.type if f.type != nil else f.default_value)
 			}
-			if ty.kind == .Slice_Struct && !_flat(info, ty.name) {return {}, "slice of structs with arrays"}
+			if ty.kind == .Slice_Struct && !_nested(info, ty.name, 0) {return {}, "slice of structs with arrays"}
 			if ty.kind == .Options_Ptr && strings.trim_space(def) != "nil" {return {}, "pointer to an options struct without the default nil"}
 			if ty.kind == .Handle_Ptr || ty.kind == .Frame_Ptr {takes_handle = true}
 			for n in f.names {
@@ -584,6 +620,10 @@ _need :: proc(s: ^Wrap_State, ty: Ty) {
 	#partial switch ty.kind {
 	case .Enum:
 		if _, other := _foreign(s, ty.name); !other {s.enums[ty.name] = true}
+	case .Bit_Set:
+		_need(s, {kind = .Enum, name = ty.key})
+	case .Struct_Ptr:
+		_need(s, {kind = .Struct, name = ty.name})
 	case .Struct, .Slice_Struct, .Flat_Struct:
 		if ty.kind == .Flat_Struct || slice.contains(s.structs[:], ty.name) {
 			if ty.kind == .Flat_Struct {
@@ -627,10 +667,10 @@ _need :: proc(s: ^Wrap_State, ty: Ty) {
 
 ACCESSOR_KINDS :: bit_set[Kind]{
 	.F64, .Int, .Bool, .Enum, .String, .Slice_F64, .Slice_Int, .Slice_Bool, .Slice_String,
-	.Slice_Slice_F64, .Fixed_F64, .Fixed_Int, .Struct, .Slice_Struct, .Slice_Row, .Matrix,
+	.Slice_Slice_F64, .Fixed_F64, .Fixed_Int, .Struct, .Slice_Struct, .Slice_Row, .Matrix, .Date, .Bit_Set, .Slice_Date, .Complex,
 }
 // the fields of the elements of a Slice_Row with accessors
-ROW_KINDS :: bit_set[Kind]{.F64, .Int, .Bool, .Enum, .String, .Slice_F64, .Slice_Int, .Slice_Bool, .Fixed_F64, .Fixed_Int, .Struct}
+ROW_KINDS :: bit_set[Kind]{.F64, .Int, .Bool, .Enum, .String, .Slice_F64, .Slice_Int, .Slice_Bool, .Fixed_F64, .Fixed_Int, .Struct, .Date, .Bit_Set}
 
 _wrap_package :: proc(root: string, p: Wrapped_Package, r: ^Report) -> (code: string, ok: bool) {
 	dir := p.dir if p.dir != "" else p.name
@@ -755,6 +795,12 @@ _mirror_field_type :: proc(s: ^Wrap_State, ty: Ty) -> string {
 		return fmt.aprintf("[%d]i64", ty.n)
 	case .U8:
 		return "u8"
+	case .Date:
+		return "Core_Date"
+	case .Bit_Set:
+		return "u32"
+	case .Complex:
+		return "Complex"
 	}
 	return "?"
 }
@@ -772,6 +818,12 @@ _to_mirror :: proc(s: ^Wrap_State, ty: Ty, v: string) -> string {
 		return fmt.aprintf("%s(%s)", _mirror(s, ty.name), v)
 	case .Struct:
 		return fmt.aprintf("_%s(%s)", strings.to_lower(_mirror(s, ty.name)), v)
+	case .Date:
+		return fmt.aprintf("_date_out(%s)", v)
+	case .Bit_Set:
+		return fmt.aprintf("_set_out(%s)", v)
+	case .Complex:
+		return fmt.aprintf("_complex_out(%s)", v)
 	}
 	return v
 }
@@ -855,6 +907,11 @@ _write_options :: proc(b: ^strings.Builder, s: ^Wrap_State, name: string) {
 				t = fmt.aprintf("[%d]i64", ty.n)
 			case .U64:
 				t = "u64"
+			case .Date:
+				t = "Core_Date"
+			case .Bit_Set:
+				t = "u32"
+				comment = fmt.aprintf("%s%sbits 1 << %s", comment, "; " if comment != "" else "", _c_base(s, ty.key))
 			case .Struct:
 				t = _mirror(s, ty.name)
 			case .Slice_Struct, .Slice_Row:
@@ -925,6 +982,10 @@ _write_options :: proc(b: ^strings.Builder, s: ^Wrap_State, name: string) {
 				fmt.sbprintf(b, "\to.%s = %s_s\n", n, n)
 			case .Fixed_F64, .U64:
 				fmt.sbprintf(b, "\to.%s = m.%s\n", n, n)
+			case .Date:
+				fmt.sbprintf(b, "\tif _date_bad(m.%s) {{return {{}}, \"options.%s is not a valid date\"}}\n\to.%s = _date_in(m.%s)\n", n, n, n, n)
+			case .Bit_Set:
+				fmt.sbprintf(b, "\t%s_set, %s_set_ok := _set_in(m.%s, %s)\n\tif !%s_set_ok {{return {{}}, \"options.%s has bits of no %s\"}}\n\to.%s = %s_set\n", n, n, n, _odin_type(s, ty.name), n, n, ty.key, n, n)
 			case .Fixed_Int:
 				fmt.sbprintf(b, "\tfor v, i in m.%s {{o.%s[i] = int(v)}}\n", n, n)
 			case .Struct:
@@ -992,6 +1053,28 @@ _write_flat_in :: proc(b: ^strings.Builder, s: ^Wrap_State, name, src, dst, labe
 					fmt.sbprintf(b, "%sif %s.%s < min(%s) || %s.%s > max(%s) {{return {{}}, \"%s.%s is out of range\"}}\n", indent, src, n, em, src, n, em, label, n)
 				}
 				fmt.sbprintf(b, "%s%s.%s = %s(%s.%s)\n", indent, dst, n, _odin_type(s, ty.name), src, n)
+			case .Date:
+				if cfn != "" {
+					fmt.sbprintf(b, "%sif _date_bad(%s.%s) {{return _fail(.Invalid_Argument, \"%s: %s.%s is not a valid date\")}}\n", indent, src, n, cfn, label, n)
+				} else {
+					fmt.sbprintf(b, "%sif _date_bad(%s.%s) {{return {{}}, \"%s.%s is not a valid date\"}}\n", indent, src, n, label, n)
+				}
+				fmt.sbprintf(b, "%s%s.%s = _date_in(%s.%s)\n", indent, dst, n, src, n)
+			case .Bit_Set:
+				if cfn != "" {
+					fmt.sbprintf(b, "%sif _set_bad(%s.%s, %s) {{return _fail(.Invalid_Argument, \"%s: %s.%s has bits of no %s\")}}\n", indent, src, n, _odin_type(s, ty.name), cfn, label, n, ty.key)
+				} else {
+					fmt.sbprintf(b, "%sif _set_bad(%s.%s, %s) {{return {{}}, \"%s.%s has bits of no %s\"}}\n", indent, src, n, _odin_type(s, ty.name), label, n, ty.key)
+				}
+				fmt.sbprintf(b, "%s%s.%s = _set_of(%s.%s, %s)\n", indent, dst, n, src, n, _odin_type(s, ty.name))
+			case .Complex:
+				fmt.sbprintf(b, "%s%s.%s = complex(%s.%s.re, %s.%s.im)\n", indent, dst, n, src, n, src, n)
+			case .Fixed_F64:
+				fmt.sbprintf(b, "%s%s.%s = %s.%s\n", indent, dst, n, src, n)
+			case .Fixed_Int:
+				fmt.sbprintf(b, "%sfor v, i in %s.%s {{%s.%s[i] = int(v)}}\n", indent, src, n, dst, n)
+			case .Struct:
+				_write_flat_in(b, s, ty.name, fmt.tprintf("%s.%s", src, n), fmt.tprintf("%s.%s", dst, n), fmt.tprintf("%s.%s", label, n), indent, cfn)
 			}
 		}
 	}
@@ -1079,7 +1162,7 @@ _write_handle :: proc(b: ^strings.Builder, s: ^Wrap_State, name: string, r: ^Rep
 }
 
 // the kinds whose memory a handle must own for an accessor to hand it out
-OWNED_KINDS :: bit_set[Kind]{.String, .Slice_F64, .Slice_Int, .Slice_Bool, .Slice_String, .Slice_Slice_F64, .Slice_Struct, .Slice_Row, .Matrix}
+OWNED_KINDS :: bit_set[Kind]{.String, .Slice_F64, .Slice_Int, .Slice_Bool, .Slice_String, .Slice_Slice_F64, .Slice_Struct, .Slice_Row, .Matrix, .Slice_Date}
 
 // one accessor of a handle: v reads the value from h (and the index i when
 // rows, the slice it indexes, is given)
@@ -1107,6 +1190,15 @@ _write_accessor :: proc(b: ^strings.Builder, s: ^Wrap_State, mirror, fn_name: st
 	case .Enum:
 		em := _mirror(s, ty.name)
 		fmt.sbprintf(b, ") -> %s {{\n\tif %s {{return {{}}}}\n\treturn %s(%s)\n}}\n\n", em, bad, em, v)
+	case .Date:
+		fmt.sbprintf(b, ") -> Core_Date {{\n\tif %s {{return {{}}}}\n\treturn _date_out(%s)\n}}\n\n", bad, v)
+	case .Bit_Set:
+		fmt.sbprintf(b, ") -> u32 {{\n\tif %s {{return 0}}\n\treturn _set_out(%s)\n}}\n\n", bad, v)
+	case .Complex:
+		fmt.sbprintf(b, ") -> Complex {{\n\tif %s {{return {{}}}}\n\treturn _complex_out(%s)\n}}\n\n", bad, v)
+	case .Slice_Date:
+		fmt.sbprintf(b, "out_len: ^i64) -> [^]Core_Date {{\n\tif %s {{\n\t\tif out_len != nil {{out_len^ = 0}}\n\t\treturn nil\n\t}}\n", bad)
+		fmt.sbprintf(b, "\tif out_len != nil {{out_len^ = i64(len(%s))}}\n\treturn ([^]Core_Date)(raw_data(%s))\n}}\n\n", v, v)
 	case .String:
 		fmt.sbprintf(b, "out_buf: [^]byte, buf_len: i64) -> i64 {{\n\tif %s {{return -1}}\n\treturn _copy_string(%s, out_buf, buf_len)\n}}\n\n", bad, v)
 	case .Slice_F64, .Slice_Int, .Slice_Bool, .Fixed_F64, .Fixed_Int:
@@ -1169,6 +1261,20 @@ _param_decl :: proc(b: ^strings.Builder, s: ^Wrap_State, prm: Param) {
 		fmt.sbprintf(b, "\t%s: i32,\n", n)
 	case .U8:
 		fmt.sbprintf(b, "\t%s: u8,\n", n)
+	case .Date:
+		fmt.sbprintf(b, "\t%s: Core_Date,\n", n)
+	case .Bit_Set:
+		fmt.sbprintf(b, "\t%s: u32,\n", n)
+	case .Slice_Date:
+		fmt.sbprintf(b, "\t%s: [^]Core_Date,\n\t%s_len: i64,\n", n, n)
+	case .Struct_Ptr:
+		fmt.sbprintf(b, "\t%s: ^%s,\n", n, _mirror(s, ty.name))
+	case .Complex:
+		fmt.sbprintf(b, "\t%s: Complex,\n", n)
+	case .U64:
+		fmt.sbprintf(b, "\t%s: u64,\n", n)
+	case .Rate_Curve:
+		fmt.sbprintf(b, "\t%s: ^Finance_Rate_Curve,\n", n)
 	case .Enum:
 		fmt.sbprintf(b, "\t%s: %s,\n", n, _mirror(s, ty.name))
 	case .String:
@@ -1232,6 +1338,10 @@ _c_default :: proc(s: ^Wrap_State, prm: Param) -> string {
 		return ""
 	case .String:
 		if prm.default == "\"\"" {return "NULL"}
+	case .Date:
+		if strings.has_suffix(strings.trim_space(prm.default), "{}") {return "{0, 0, 0} (no date)"}
+	case .Bit_Set:
+		if strings.trim_space(prm.default) == "{}" {return "0"}
 	}
 	if c, ok := s.info.consts[prm.default]; ok {return c.text}
 	if strings.has_suffix(prm.default, "QNAN_F64") {return "NAN"}
@@ -1265,6 +1375,14 @@ _write_wrapper :: proc(b: ^strings.Builder, s: ^Wrap_State, pd: Proc_Decl, sig: 
 			append(&notes, fmt.aprintf("%s: %d x %d values, row-major", prm.cname, prm.ty.n, prm.ty.m))
 		case .Matrix, .Matrix_Ptr:
 			append(&notes, fmt.aprintf("%s: %s_rows x %s_cols values, row-major", prm.cname, prm.cname, prm.cname))
+		case .Bit_Set:
+			append(&notes, fmt.aprintf("%s: bits 1 << %s", prm.cname, _c_base(s, prm.ty.key)))
+		case .Flat_Struct:
+			for f in s.info.structs[prm.ty.name].fields.list {
+				fty := _ty(s.info, f.type)
+				if fty.kind != .Bit_Set {continue}
+				for fn in f.names {append(&notes, fmt.aprintf("%s_%s: bits 1 << %s", prm.cname, _name_of(fn), _c_base(s, fty.key)))}
+			}
 		}
 	}
 	for res in sig.results {
@@ -1291,6 +1409,14 @@ _write_wrapper :: proc(b: ^strings.Builder, s: ^Wrap_State, pd: Proc_Decl, sig: 
 			t = "^i32"
 		case .Enum, .Struct:
 			t = fmt.aprintf("^%s", _mirror(s, res.ty.name))
+		case .Date:
+			t = "^Core_Date"
+		case .Bit_Set:
+			t = "^u32"
+		case .Complex:
+			t = "^Complex"
+		case .Column:
+			t = "^^Array_F64"
 		case .Slice_F64:
 			t = "^^Array_F64"
 		case .Slice_Int, .Slice_Bool:
@@ -1317,7 +1443,7 @@ _write_wrapper :: proc(b: ^strings.Builder, s: ^Wrap_State, pd: Proc_Decl, sig: 
 	for res in sig.results {
 		fmt.sbprintf(b, "\tif out_%s == nil {{return _fail(.Invalid_Argument, \"%s: out_%s is NULL\")}}\n", res.name, cfn, res.name)
 		#partial switch res.ty.kind {
-		case .Slice_F64, .Slice_Int, .Slice_Bool, .Slice_Slice_F64, .Slice_Struct, .Handle, .Handle_Ptr, .Frame, .Matrix:
+		case .Slice_F64, .Slice_Int, .Slice_Bool, .Slice_Slice_F64, .Slice_Struct, .Handle, .Handle_Ptr, .Frame, .Matrix, .Column:
 			fmt.sbprintf(b, "\tout_%s^ = nil\n", res.name)
 		}
 	}
@@ -1340,11 +1466,38 @@ _write_wrapper :: proc(b: ^strings.Builder, s: ^Wrap_State, pd: Proc_Decl, sig: 
 			fmt.sbprintf(b, "\tif !a_%s_ok {{return _fail(.Invalid_Argument, \"%s: %s, %s_lens or %s_count is not valid\")}}\n", n, cfn, n, n, n)
 		case .Enum:
 			_enum_check(b, s, cfn, n, prm.ty.name)
+		case .Date:
+			// the zero date only where the Odin default is the zero date ("no date")
+			if strings.has_suffix(strings.trim_space(prm.default), "{}") {
+				fmt.sbprintf(b, "\tif _date_bad(%s) {{return _fail(.Invalid_Argument, \"%s: %s is not a valid date\")}}\n", n, cfn, n)
+			} else {
+				fmt.sbprintf(b, "\tif _date_bad(%s) || %s == {{}} {{return _fail(.Invalid_Argument, \"%s: %s is not a valid date\")}}\n", n, n, cfn, n)
+			}
+		case .Bit_Set:
+			fmt.sbprintf(b, "\tif _set_bad(%s, %s) {{return _fail(.Invalid_Argument, \"%s: %s has bits of no %s\")}}\n", n, _odin_type(s, prm.ty.name), cfn, n, strings.to_lower(_c_base(s, prm.ty.key)))
+		case .Struct_Ptr:
+			fmt.sbprintf(b, "\tif %s == nil {{return _fail(.Invalid_Argument, \"%s: %s is NULL\")}}\n\ta_%s: %s\n", n, cfn, n, n, _odin_type(s, prm.ty.name))
+			_write_flat_in(b, s, prm.ty.name, n, fmt.tprintf("a_%s", n), n, "\t", cfn)
+		case .Rate_Curve:
+			fmt.sbprintf(b, "\ta_%s, a_%s_msg := _rate_curve_in(%s)\n", n, n, n)
+			fmt.sbprintf(b, "\tif a_%s_msg != \"\" {{return _fail_in(.Invalid_Argument, \"%s\", a_%s_msg)}}\n", n, cfn, n)
+		case .Slice_Date:
+			fmt.sbprintf(b, "\ta_%s, a_%s_ok := _dates_in(%s, %s_len)\n", n, n, n, n)
+			fmt.sbprintf(b, "\tif !a_%s_ok {{return _fail(.Invalid_Argument, \"%s: %s is NULL, its length is negative or a date is not valid\")}}\n", n, cfn, n)
 		case .Flat_Struct:
 			for f in s.info.structs[prm.ty.name].fields.list {
 				fty := _ty(s.info, f.type)
-				if fty.kind != .Enum {continue}
-				for fn in f.names {_enum_check(b, s, cfn, fmt.aprintf("%s_%s", n, _name_of(fn)), fty.name)}
+				for fn in f.names {
+					fp := fmt.aprintf("%s_%s", n, _name_of(fn))
+					#partial switch fty.kind {
+					case .Enum:
+						_enum_check(b, s, cfn, fp, fty.name)
+					case .Date:
+						fmt.sbprintf(b, "\tif _date_bad(%s) {{return _fail(.Invalid_Argument, \"%s: %s is not a valid date\")}}\n", fp, cfn, fp)
+					case .Bit_Set:
+						fmt.sbprintf(b, "\tif _set_bad(%s, %s) {{return _fail(.Invalid_Argument, \"%s: %s has bits of no %s\")}}\n", fp, _odin_type(s, fty.name), cfn, fp, strings.to_lower(_c_base(s, fty.key)))
+					}
+				}
 			}
 		case .Slice_Row:
 			fmt.sbprintf(b, "\ta_%s_c, a_%s_ok := _slice(%s, %s_len)\n", n, n, n, n)
@@ -1368,7 +1521,10 @@ _write_wrapper :: proc(b: ^strings.Builder, s: ^Wrap_State, pd: Proc_Decl, sig: 
 				fmt.sbprintf(b, "\tif %s == nil {{a_%s = %s.%s}}\n", n, n, s.alias, d)
 			}
 		case .Handle, .Handle_Ptr, .Frame_Ptr:
-			fmt.sbprintf(b, "\tif %s == nil {{return _fail(.Invalid_Argument, \"%s: %s is NULL\")}}\n", n, cfn, n)
+			// a pointer whose Odin default is nil: NULL keeps that default
+			if !(prm.ty.kind == .Handle_Ptr && strings.trim_space(prm.default) == "nil") {
+				fmt.sbprintf(b, "\tif %s == nil {{return _fail(.Invalid_Argument, \"%s: %s is NULL\")}}\n", n, cfn, n)
+			}
 		case .Matrix, .Matrix_Ptr:
 			view := ", view = true" if strings.has_prefix(n, "out") else ""
 			fmt.sbprintf(b, "\ta_%s, a_%s_ok := _matrix(%s, %s_rows, %s_cols%s)\n", n, n, n, n, n, view)
@@ -1437,6 +1593,16 @@ _write_wrapper :: proc(b: ^strings.Builder, s: ^Wrap_State, pd: Proc_Decl, sig: 
 			fmt.sbprintf(b, "a_%s", n)
 		case .Slice_Int:
 			fmt.sbprintf(b, "transmute([]int)a_%s", n)
+		case .Date:
+			fmt.sbprintf(b, "_date_in(%s)", n)
+		case .Bit_Set:
+			fmt.sbprintf(b, "_set_of(%s, %s)", n, _odin_type(s, prm.ty.name))
+		case .Slice_Date, .Struct_Ptr, .Rate_Curve:
+			fmt.sbprintf(b, "a_%s", n)
+		case .Complex:
+			fmt.sbprintf(b, "complex(%s.re, %s.im)", n, n)
+		case .U64:
+			strings.write_string(b, n)
 		case .Handle:
 			fmt.sbprintf(b, "%s.value", n)
 		case .Matrix:
@@ -1455,7 +1621,11 @@ _write_wrapper :: proc(b: ^strings.Builder, s: ^Wrap_State, pd: Proc_Decl, sig: 
 		case .User_Data:
 			for q in sig.params {if q.ty.kind == .Callback {fmt.sbprintf(b, "&a_%s", q.cname)}}
 		case .Handle_Ptr:
-			fmt.sbprintf(b, "&%s.value", n)
+			if strings.trim_space(prm.default) == "nil" {
+				fmt.sbprintf(b, "nil if %s == nil else &%s.value", n, n)
+			} else {
+				fmt.sbprintf(b, "&%s.value", n)
+			}
 		case .Frame_Ptr:
 			fmt.sbprintf(b, "&%s.df", n)
 		case .Flat_Struct:
@@ -1475,6 +1645,10 @@ _write_wrapper :: proc(b: ^strings.Builder, s: ^Wrap_State, pd: Proc_Decl, sig: 
 						v = fmt.aprintf("%s != 0", v)
 					case .Enum:
 						v = fmt.aprintf("%s(%s)", _odin_type(s, fty.name), v)
+					case .Date:
+						v = fmt.aprintf("_date_in(%s)", v)
+					case .Bit_Set:
+						v = fmt.aprintf("_set_of(%s, %s)", v, _odin_type(s, fty.name))
 					}
 					fmt.sbprintf(b, "%s = %s", fname, v)
 				}
@@ -1490,8 +1664,10 @@ _write_wrapper :: proc(b: ^strings.Builder, s: ^Wrap_State, pd: Proc_Decl, sig: 
 		o := fmt.aprintf("out_%s", res.name)
 		rv := fmt.aprintf("res_%s", res.name)
 		#partial switch res.ty.kind {
-		case .F64, .Int, .Bool, .Enum, .Struct:
+		case .F64, .Int, .Bool, .Enum, .Struct, .Date, .Bit_Set, .Complex:
 			fmt.sbprintf(b, "\t%s^ = %s\n", o, _to_mirror(s, res.ty, rv))
+		case .Column:
+			fmt.sbprintf(b, "\t%s^ = new_clone(Array_F64{{_column_f64(&%s)}})\n", o, rv)
 		case .Slice_F64:
 			fmt.sbprintf(b, "\t%s^ = new_clone(Array_F64{{%s}})\n", o, rv)
 		case .Slice_Int:
