@@ -6,7 +6,9 @@ package capi
 // and training of N-BEATS and PatchTST, the PPO agent with its rollout buffer
 // and the two trading environments, the training of the deep hedger, the
 // neural SDF and the conditional autoencoder, TimeGAN's losses and scaler, the
-// Sharpe loss and the rank IC on tensors. Every procedure checks its shapes
+// Sharpe loss and the rank IC on tensors, and the remaining models: CQL, deep
+// BSDE, deep Heston calibration, the volatility forecasters, the probabilistic
+// forecaster and the sentiment analyzer. Every procedure checks its shapes
 // first and fails with WOTAN_INVALID_ARGUMENT instead of stopping the process.
 
 import "base:runtime"
@@ -1336,5 +1338,725 @@ wotan_ml_finance_cross_sectional_rank_ic :: proc "c" (preds, targets: ^Tensor, o
 	if ps[0] < 1 || ps[1] < 1 || ps[2] != 1 || ps[3] != 1 || ps[0] * ps[1] != _numel(preds) {return _fail_in(.Invalid_Argument, fn, "preds must have the logical shape [periods, assets, 1, 1]")}
 	r := mlf.cross_sectional_rank_ic(_tt(preds), _tt(targets), context.temp_allocator)
 	out^ = {mean_ic = r.mean_ic, std_ic = r.std_ic, icir = r.icir, positive_ic_ratio = r.positive_ic_ratio, num_periods = i64(r.num_periods)}
+	return .Ok
+}
+
+// ---------------------------------------------------------------------------
+// Shared checks of the remaining models
+// ---------------------------------------------------------------------------
+
+// x [rows >= 1, n] as a matrix (the models' linear layers read data rows)
+@(private)
+_rows_bad :: proc(x: ^Tensor, n: int) -> string {
+	r, cols := _rc(x)
+	if r < 1 || cols != i64(n) {return fmt.tprintf("the input must be a [batch, %d] matrix", n)}
+	return ""
+}
+
+// A sequence [batch, seq, n, 1] stored as one row (wotan_tensor_new_4d), as
+// the sequence layers read it; Mamba needs batch * seq >= 2
+@(private)
+_seq_input_bad :: proc(x: ^Tensor, n: int, seq: int, backend: nn.SeqBackend, widest: int) -> string {
+	sh := x.value.shape
+	if sh[0] < 1 || sh[1] < 1 || sh[2] != n || sh[3] != 1 || sh[0] * sh[1] * sh[2] != _numel(x) {
+		return fmt.tprintf("the input must have the logical shape [batch, seq, %d, 1]", n)
+	}
+	if seq > 0 && sh[1] != seq {return fmt.tprintf("the input must have %d steps", seq)}
+	if x.value.data.rows != 1 {return "the input must be stored as one row (wotan_tensor_new_4d)"}
+	if backend == .Mamba && sh[0] * sh[1] == 1 {return "the Mamba sequence layer needs batch * seq >= 2"}
+	if !_fits(i64(sh[0]), i64(sh[1]), i64(max(widest, n)), 16) {return "the input exceeds 2^28 values per tensor"}
+	return ""
+}
+
+// The parameters of linear layers (weights, then bias if any)
+@(private)
+_linear_params :: proc(ps: ^[dynamic]^wt.Tensor, layers: ..^nn.LinearLayer) {
+	for l in layers {
+		append(ps, l.weights)
+		if l.bias != nil {append(ps, l.bias)}
+	}
+}
+
+// ---------------------------------------------------------------------------
+// CQL
+// ---------------------------------------------------------------------------
+
+// The Q-values [batch, num_actions] of states [batch, state_dim], a node of
+// the graph
+@(export, link_name = "wotan_ml_finance_cql_network_forward")
+wotan_ml_finance_cql_network_forward :: proc "c" (net: ^Ml_Finance_CQLNetwork, states: ^Tensor, out: ^^Tensor) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	fn :: "wotan_ml_finance_cql_network_forward"
+	if s := _begin(fn, out, states); s != .Ok {return s}
+	if net == nil {return _fail_in(.Invalid_Argument, fn, "net is NULL")}
+	v := &net.value
+	if msg := _rows_bad(states, v.fc1.weights.data.rows); msg != "" {return _fail_in(.Invalid_Argument, fn, msg)}
+	if !_fits(_rc(states), i64(max(v.fc1.weights.data.cols, v.fc2.weights.data.cols))) {return _fail_in(.Invalid_Argument, fn, "the batch exceeds 2^28 values per tensor")}
+	out^ = _th(mlf.cql_network_forward(v, _tt(states)))
+	return .Ok
+}
+
+// Registers both layers' weights and biases with the optimizer
+@(export, link_name = "wotan_ml_finance_cql_network_add_to_adam")
+wotan_ml_finance_cql_network_add_to_adam :: proc "c" (net: ^Ml_Finance_CQLNetwork, opt: ^Nn_Adam) -> Status {
+	context = _context()
+	_clear_error()
+	if net == nil || opt == nil {return _fail_in(.Invalid_Argument, "wotan_ml_finance_cql_network_add_to_adam", "net or opt is NULL")}
+	mlf.cql_network_add_to_adam(&net.value, &opt.value)
+	return .Ok
+}
+
+// The CQL loss of Q-values q_values [batch, A] of the network for the taken
+// actions (batch values in 0 ..< A), rewards and dones (batch values each,
+// 1 = terminal) and the target network's next_q_values [batch, A]: the TD
+// error MSE(Q(s, a), r + gamma max Q'(s') (1 - done)) plus alpha times the
+// mean of logsumexp Q(s) - Q(s, a). A node of the graph; out_td and out_cql
+// (may be NULL) get the two parts. Call it inside a graph scope.
+@(export, link_name = "wotan_ml_finance_cql_loss")
+wotan_ml_finance_cql_loss :: proc "c" (
+	q_values: ^Tensor,
+	actions: [^]i64,
+	actions_len: i64,
+	rewards, next_q_values, dones: ^Tensor,
+	gamma, alpha: f64,
+	out_loss: ^^Tensor,
+	out_td, out_cql: ^f64,
+) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	fn :: "wotan_ml_finance_cql_loss"
+	if s := _begin(fn, out_loss, q_values, rewards, next_q_values, dones); s != .Ok {return s}
+	acts, ok := _slice(actions, actions_len)
+	if !ok || len(acts) == 0 {return _fail_in(.Invalid_Argument, fn, "actions is NULL or empty")}
+	B, A := _rc(q_values)
+	nb, na := _rc(next_q_values)
+	if B != i64(len(acts)) || A < 1 {return _fail_in(.Invalid_Argument, fn, "q_values must be a [batch, num_actions] matrix, one row per action")}
+	if nb != B || na != A {return _fail_in(.Invalid_Argument, fn, "next_q_values must have the shape of q_values")}
+	if i64(_numel(rewards)) != B || i64(_numel(dones)) != B {return _fail_in(.Invalid_Argument, fn, "rewards and dones need one value per action")}
+	ia := make([]int, len(acts), context.temp_allocator)
+	for a, i in acts {
+		if a < 0 || a >= A {return _fail_in(.Invalid_Argument, fn, fmt.tprintf("an action is outside 0 ..< %d", A))}
+		ia[i] = int(a)
+	}
+	if s := _need_scope(fn); s != .Ok {return s}
+	cfg := mlf.CQLConfig{num_actions = int(A), gamma = gamma, alpha = alpha}
+	loss, td, reg := mlf.cql_loss(_tt(q_values), ia, _tt(rewards), _tt(next_q_values), _tt(dones), cfg, context.allocator)
+	out_loss^ = _th(loss)
+	if out_td != nil {out_td^ = td}
+	if out_cql != nil {out_cql^ = reg}
+	return .Ok
+}
+
+// The state of day i of a close series for the CQL trading example: the last
+// 3 returns in percent and the previous position (-1, 0, 1); out_state gets
+// the 4 values (out_len at least 4). Needs 3 <= i < closes_len.
+@(export, link_name = "wotan_ml_finance_cql_trading_state")
+wotan_ml_finance_cql_trading_state :: proc "c" (closes: [^]f64, closes_len, i: i64, prev_position: f64, out_state: [^]f64, out_len: i64) -> Status {
+	context = _context()
+	_clear_error()
+	fn :: "wotan_ml_finance_cql_trading_state"
+	c, ok := _slice(closes, closes_len)
+	if !ok {return _fail_in(.Invalid_Argument, fn, "closes is NULL or its length is negative")}
+	if out_state == nil || out_len < mlf.CQL_STATE_DIM {return _fail_in(.Invalid_Argument, fn, "out_state needs room for 4 values")}
+	if i < mlf.CQL_LAGS || i >= i64(len(c)) {return _fail_in(.Invalid_Argument, fn, "i must be in 3 ..< closes_len")}
+	s := mlf.cql_trading_state(c, int(i), prev_position)
+	for v, k in s {out_state[k] = v}
+	return .Ok
+}
+
+@(private)
+_cql_dataset_out :: proc(s, r, ns, d: ^wt.Tensor, out_states, out_rewards, out_next_states, out_dones: ^^Tensor) {
+	out_states^, out_rewards^, out_next_states^, out_dones^ = _th(s), _th(r), _th(ns), _th(d)
+}
+
+// An offline dataset of the CQL trading example from closes and the actions
+// taken (0 short, 1 flat, 2 long; closes_len - 4 of them): states and
+// next_states [M, 4], rewards (percent, minus cost per unit traded) and dones
+// [M, 1], the last transition terminal. Four new tensors.
+@(export, link_name = "wotan_ml_finance_cql_trading_dataset")
+wotan_ml_finance_cql_trading_dataset :: proc "c" (
+	closes: [^]f64,
+	closes_len: i64,
+	actions: [^]i64,
+	actions_len: i64,
+	cost: f64,
+	out_states, out_rewards, out_next_states, out_dones: ^^Tensor,
+) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	fn :: "wotan_ml_finance_cql_trading_dataset"
+	if out_states == nil || out_rewards == nil || out_next_states == nil || out_dones == nil {return _fail_in(.Invalid_Argument, fn, "an output is NULL")}
+	out_states^, out_rewards^, out_next_states^, out_dones^ = nil, nil, nil, nil
+	c, ok1 := _slice(closes, closes_len)
+	a, ok2 := _slice(actions, actions_len)
+	if !ok1 || !ok2 {return _fail_in(.Invalid_Argument, fn, "closes or actions is NULL or its length is negative")}
+	if len(a) < 1 || len(a) != len(c) - 1 - mlf.CQL_LAGS {return _fail_in(.Invalid_Argument, fn, "needs closes_len - 4 >= 1 actions")}
+	if !_fits(i64(len(a)), mlf.CQL_STATE_DIM) {return _fail_in(.Invalid_Argument, fn, "too many actions")}
+	ia := make([]int, len(a), context.temp_allocator)
+	for v, i in a {
+		if v < 0 || v > 2 {return _fail_in(.Invalid_Argument, fn, "actions are 0, 1 or 2")}
+		ia[i] = int(v)
+	}
+	s, r, ns, d := mlf.cql_trading_dataset(c, ia, cost)
+	_cql_dataset_out(s, r, ns, d, out_states, out_rewards, out_next_states, out_dones)
+	return .Ok
+}
+
+// A synthetic dataset for the CQL trading example: num_steps + 4 closes of an
+// AR(1) return process with coefficient phi (0.3 in the library), a noisy
+// momentum policy's actions, and the dataset of
+// wotan_ml_finance_cql_trading_dataset with cost 0.001. Draws from the
+// generator of wotan_set_seed.
+@(export, link_name = "wotan_ml_finance_generate_trading_dataset")
+wotan_ml_finance_generate_trading_dataset :: proc "c" (
+	num_steps: i64,
+	phi: f64,
+	out_states: ^^Tensor,
+	out_actions: ^^Array_I64,
+	out_rewards, out_next_states, out_dones: ^^Tensor,
+	out_closes: ^^Array_F64,
+) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	fn :: "wotan_ml_finance_generate_trading_dataset"
+	if out_states == nil || out_actions == nil || out_rewards == nil || out_next_states == nil || out_dones == nil || out_closes == nil {return _fail_in(.Invalid_Argument, fn, "an output is NULL")}
+	out_states^, out_rewards^, out_next_states^, out_dones^ = nil, nil, nil, nil
+	out_actions^, out_closes^ = nil, nil
+	if num_steps < 1 || !_fits(num_steps + mlf.CQL_LAGS + 1, mlf.CQL_STATE_DIM) {return _fail_in(.Invalid_Argument, fn, "num_steps must be at least 1 (and at most 2^26)")}
+	s, acts, r, ns, d, closes := mlf.generate_trading_dataset(int(num_steps), context.allocator, phi)
+	_cql_dataset_out(s, r, ns, d, out_states, out_rewards, out_next_states, out_dones)
+	ia := make([]i64, len(acts))
+	for v, i in acts {ia[i] = i64(v)}
+	delete(acts)
+	out_actions^ = new_clone(Array_I64{ia})
+	out_closes^ = new_clone(Array_F64{closes})
+	return .Ok
+}
+
+// ---------------------------------------------------------------------------
+// Deep BSDE
+// ---------------------------------------------------------------------------
+
+@(private)
+_bsde_bad :: proc(m: ^Ml_Finance_DeepBSDEModel, s0, sigma: []f64, n_paths, n_steps: i64) -> string {
+	d := m.value.d
+	if len(s0) != d || len(sigma) != d {return fmt.tprintf("S_0 and sigma need d = %d values each", d)}
+	if n_paths < 1 || n_steps < 1 {return "n_paths and n_steps must be at least 1"}
+	widest := 1 + d
+	for &layer in m.value.z_net.layers {if v, is := layer.(nn.LinearLayer); is {widest = max(widest, v.weights.data.cols)}}
+	if !_fits(n_paths, n_steps, i64(widest) + i64(d)) {return "n_paths * n_steps * the widest layer exceeds 2^28"}
+	return ""
+}
+
+// Registers y0 and the Z network with the optimizer
+@(export, link_name = "wotan_ml_finance_deep_bsde_add_to_adam")
+wotan_ml_finance_deep_bsde_add_to_adam :: proc "c" (model: ^Ml_Finance_DeepBSDEModel, opt: ^Nn_Adam) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if model == nil || opt == nil {return _fail_in(.Invalid_Argument, "wotan_ml_finance_deep_bsde_add_to_adam", "model or opt is NULL")}
+	mlf.deep_bsde_add_to_adam(&model.value, &opt.value)
+	return .Ok
+}
+
+// y0 (the price estimate) and the Z network's weights and biases, borrowed,
+// in a list
+@(export, link_name = "wotan_ml_finance_deep_bsde_parameters")
+wotan_ml_finance_deep_bsde_parameters :: proc "c" (model: ^Ml_Finance_DeepBSDEModel, out: ^^Tensor_List) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if model == nil || out == nil {return _fail_in(.Invalid_Argument, "wotan_ml_finance_deep_bsde_parameters", "model or out is NULL")}
+	ps := make([dynamic]^wt.Tensor, context.temp_allocator)
+	append(&ps, model.value.y0)
+	q := nn.sequential_parameters(model.value.z_net, context.temp_allocator)
+	append(&ps, ..q[:])
+	out^ = _tensor_list(ps[:])
+	return .Ok
+}
+
+// Simulates n_paths Black-Scholes paths of the d assets (spots S_0, rate r,
+// volatilities sigma; d values each) over n_steps steps to the model's
+// maturity and rolls the BSDE Y forward with the network's Z: out_y the
+// terminal Y [n_paths, 1] (a node of the graph), out_x the terminal prices
+// [n_paths, d]. The Brownian draws come from the generator of wotan_set_seed.
+// Call it inside a graph scope.
+@(export, link_name = "wotan_ml_finance_deep_bsde_bs_forward")
+wotan_ml_finance_deep_bsde_bs_forward :: proc "c" (
+	model: ^Ml_Finance_DeepBSDEModel,
+	S_0: [^]f64,
+	S_0_len: i64,
+	K, r: f64,
+	sigma: [^]f64,
+	sigma_len: i64,
+	n_paths, n_steps: i64,
+	out_y, out_x: ^^Tensor,
+) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	fn :: "wotan_ml_finance_deep_bsde_bs_forward"
+	if s := _begin(fn, out_y); s != .Ok {return s}
+	if out_x == nil {return _fail_in(.Invalid_Argument, fn, "out_x is NULL")}
+	out_x^ = nil
+	if model == nil {return _fail_in(.Invalid_Argument, fn, "model is NULL")}
+	s0, ok1 := _slice(S_0, S_0_len)
+	sg, ok2 := _slice(sigma, sigma_len)
+	if !ok1 || !ok2 {return _fail_in(.Invalid_Argument, fn, "S_0 or sigma is NULL or its length is negative")}
+	if msg := _bsde_bad(model, s0, sg, n_paths, n_steps); msg != "" {return _fail_in(.Invalid_Argument, fn, msg)}
+	if s := _need_scope(fn); s != .Ok {return s}
+	y, x := mlf.deep_bsde_bs_forward(&model.value, s0, K, r, sg, int(n_paths), int(n_steps))
+	out_y^, out_x^ = _th(y), _th(x)
+	return .Ok
+}
+
+// The training loss of the deep BSDE for a call on the maximum of the d
+// assets with strike K: the mean of (Y_T - max(max_j X_T,j - K, 0))^2 over
+// paths simulated as in wotan_ml_finance_deep_bsde_bs_forward. A node of the
+// graph; call it inside a graph scope.
+@(export, link_name = "wotan_ml_finance_deep_bsde_bs_loss")
+wotan_ml_finance_deep_bsde_bs_loss :: proc "c" (
+	model: ^Ml_Finance_DeepBSDEModel,
+	S_0: [^]f64,
+	S_0_len: i64,
+	K, r: f64,
+	sigma: [^]f64,
+	sigma_len: i64,
+	n_paths, n_steps: i64,
+	out: ^^Tensor,
+) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	fn :: "wotan_ml_finance_deep_bsde_bs_loss"
+	if s := _begin(fn, out); s != .Ok {return s}
+	if model == nil {return _fail_in(.Invalid_Argument, fn, "model is NULL")}
+	s0, ok1 := _slice(S_0, S_0_len)
+	sg, ok2 := _slice(sigma, sigma_len)
+	if !ok1 || !ok2 {return _fail_in(.Invalid_Argument, fn, "S_0 or sigma is NULL or its length is negative")}
+	if msg := _bsde_bad(model, s0, sg, n_paths, n_steps); msg != "" {return _fail_in(.Invalid_Argument, fn, msg)}
+	if s := _need_scope(fn); s != .Ok {return s}
+	out^ = _th(mlf.deep_bsde_bs_loss(&model.value, s0, K, r, sg, int(n_paths), int(n_steps)))
+	return .Ok
+}
+
+// ---------------------------------------------------------------------------
+// Deep Heston calibration
+// ---------------------------------------------------------------------------
+
+// The scaled Heston parameters [batch, 5] (v0, kappa, theta, sigma, rho; see
+// wotan_ml_finance_deep_heston_decode) of features [batch, 20] (the implied
+// volatility grid of wotan_ml_finance_deep_heston_features), a node of the
+// graph
+@(export, link_name = "wotan_ml_finance_deep_heston_calibrator_forward")
+wotan_ml_finance_deep_heston_calibrator_forward :: proc "c" (model: ^Ml_Finance_DeepHestonCalibrator, features: ^Tensor, out: ^^Tensor) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	fn :: "wotan_ml_finance_deep_heston_calibrator_forward"
+	if s := _begin(fn, out, features); s != .Ok {return s}
+	if model == nil {return _fail_in(.Invalid_Argument, fn, "model is NULL")}
+	n_in, _, ok := _mlp_io(model.value.mlp)
+	if !ok {return _fail_in(.Invalid_Argument, fn, "the model's network must be linear layers and activations")}
+	if msg := _rows_bad(features, n_in); msg != "" {return _fail_in(.Invalid_Argument, fn, msg)}
+	widest := n_in
+	for &layer in model.value.mlp.layers {if v, is := layer.(nn.LinearLayer); is {widest = max(widest, v.weights.data.cols)}}
+	if !_fits(_rc(features), i64(widest)) {return _fail_in(.Invalid_Argument, fn, "the batch exceeds 2^28 values per tensor")}
+	out^ = _th(mlf.deep_heston_calibrator_forward(&model.value, _tt(features)))
+	return .Ok
+}
+
+// Registers the network's weights and biases with the optimizer
+@(export, link_name = "wotan_ml_finance_deep_heston_calibrator_add_to_adam")
+wotan_ml_finance_deep_heston_calibrator_add_to_adam :: proc "c" (model: ^Ml_Finance_DeepHestonCalibrator, opt: ^Nn_Adam) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if model == nil || opt == nil {return _fail_in(.Invalid_Argument, "wotan_ml_finance_deep_heston_calibrator_add_to_adam", "model or opt is NULL")}
+	mlf.deep_heston_calibrator_add_to_adam(&model.value, &opt.value)
+	return .Ok
+}
+
+// The network's weights and biases, borrowed, in a list
+@(export, link_name = "wotan_ml_finance_deep_heston_calibrator_parameters")
+wotan_ml_finance_deep_heston_calibrator_parameters :: proc "c" (model: ^Ml_Finance_DeepHestonCalibrator, out: ^^Tensor_List) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if model == nil || out == nil {return _fail_in(.Invalid_Argument, "wotan_ml_finance_deep_heston_calibrator_parameters", "model or out is NULL")}
+	out^ = _net_list(model.value.mlp)
+	return .Ok
+}
+
+// num_samples random Heston parameter sets (uniform in the calibrator's box,
+// kept when their surface prices) as features [num_samples, 20] and scaled
+// targets [num_samples, 5]: two new tensors. Draws from the generator of
+// wotan_set_seed.
+@(export, link_name = "wotan_ml_finance_generate_heston_calibration_dataset")
+wotan_ml_finance_generate_heston_calibration_dataset :: proc "c" (num_samples: i64, out_inputs, out_targets: ^^Tensor) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	fn :: "wotan_ml_finance_generate_heston_calibration_dataset"
+	if out_inputs == nil || out_targets == nil {return _fail_in(.Invalid_Argument, fn, "out_inputs or out_targets is NULL")}
+	out_inputs^, out_targets^ = nil, nil
+	if num_samples < 1 || !_fits(num_samples, mlf.DEEP_HESTON_N_GRID) {return _fail_in(.Invalid_Argument, fn, "num_samples must be at least 1 (and the inputs at most 2^28 values)")}
+	x, y := mlf.generate_heston_calibration_dataset(int(num_samples), context.allocator)
+	out_inputs^, out_targets^ = _th(x), _th(y)
+	return .Ok
+}
+
+// ---------------------------------------------------------------------------
+// Volatility forecasters
+// ---------------------------------------------------------------------------
+
+// The volatility forecasts [batch, 1] of the feed-forward forecaster for
+// flattened windows [batch, flat_input], a node of the graph
+@(export, link_name = "wotan_ml_finance_volatility_forecaster_forward")
+wotan_ml_finance_volatility_forecaster_forward :: proc "c" (model: ^Ml_Finance_VolatilityForecaster, input: ^Tensor, out: ^^Tensor) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	fn :: "wotan_ml_finance_volatility_forecaster_forward"
+	if s := _begin(fn, out, input); s != .Ok {return s}
+	if model == nil {return _fail_in(.Invalid_Argument, fn, "model is NULL")}
+	v := &model.value
+	if msg := _rows_bad(input, v.fc1.weights.data.rows); msg != "" {return _fail_in(.Invalid_Argument, fn, msg)}
+	if !_fits(_rc(input), i64(max(v.fc1.weights.data.rows, v.fc1.weights.data.cols))) {return _fail_in(.Invalid_Argument, fn, "the batch exceeds 2^28 values per tensor")}
+	out^ = _th(mlf.volatility_forecaster_forward(v, _tt(input)))
+	return .Ok
+}
+
+// The three layers' weights and biases, borrowed, in a list
+@(export, link_name = "wotan_ml_finance_volatility_forecaster_parameters")
+wotan_ml_finance_volatility_forecaster_parameters :: proc "c" (model: ^Ml_Finance_VolatilityForecaster, out: ^^Tensor_List) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if model == nil || out == nil {return _fail_in(.Invalid_Argument, "wotan_ml_finance_volatility_forecaster_parameters", "model or out is NULL")}
+	ps := make([dynamic]^wt.Tensor, context.temp_allocator)
+	_linear_params(&ps, &model.value.fc1, &model.value.fc2, &model.value.fc3)
+	out^ = _tensor_list(ps[:])
+	return .Ok
+}
+
+@(private)
+_vola_config_bad :: proc(input_size, hidden_size, seq_len: i64, backend: Nn_Seq_Backend) -> string {
+	if input_size < 1 || hidden_size < 1 || seq_len < 1 {return "input_size, hidden_size and seq_len must be at least 1"}
+	if backend < .LSTM || backend > .TCN {return "seq_backend is not a wotan_nn_seq_backend"}
+	if !_fits(seq_len * hidden_size, hidden_size) || !_fits(input_size, 4 * hidden_size) || !_fits(hidden_size, 4 * hidden_size) {return "the model exceeds 2^28 values per tensor"}
+	return ""
+}
+
+@(private)
+_vola_config :: proc(input_size, hidden_size, seq_len: i64, backend: Nn_Seq_Backend) -> mlf.LSTMVolaConfig {
+	return {input_size = int(input_size), hidden_size = int(hidden_size), seq_len = int(seq_len), seq_backend = nn.SeqBackend(backend)}
+}
+
+// A recurrent volatility forecaster: a sequence layer (LSTM, GRU, Mamba or
+// TCN) over windows [batch, seq_len, input_size, 1], then two linear layers
+// on all steps' outputs giving one forecast per window. Free it with
+// wotan_ml_finance_lstmvolatilityforecaster_free.
+@(export, link_name = "wotan_ml_finance_lstm_volatility_forecaster_new")
+wotan_ml_finance_lstm_volatility_forecaster_new :: proc "c" (input_size, hidden_size, seq_len: i64, seq_backend: Nn_Seq_Backend, out: ^^Ml_Finance_LSTMVolatilityForecaster) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	fn :: "wotan_ml_finance_lstm_volatility_forecaster_new"
+	if out == nil {return _fail_in(.Invalid_Argument, fn, "out is NULL")}
+	out^ = nil
+	if msg := _vola_config_bad(input_size, hidden_size, seq_len, seq_backend); msg != "" {return _fail_in(.Invalid_Argument, fn, msg)}
+	out^ = new_clone(Ml_Finance_LSTMVolatilityForecaster{mlf.lstm_volatility_forecaster_new(_vola_config(input_size, hidden_size, seq_len, seq_backend))})
+	return .Ok
+}
+
+// The forecasts [batch, 1] of windows [batch, seq_len, input_size, 1] stored
+// as one row (wotan_tensor_new_4d), a node of the graph
+@(export, link_name = "wotan_ml_finance_lstm_volatility_forecaster_forward")
+wotan_ml_finance_lstm_volatility_forecaster_forward :: proc "c" (model: ^Ml_Finance_LSTMVolatilityForecaster, input: ^Tensor, out: ^^Tensor) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	fn :: "wotan_ml_finance_lstm_volatility_forecaster_forward"
+	if s := _begin(fn, out, input); s != .Ok {return s}
+	if model == nil {return _fail_in(.Invalid_Argument, fn, "model is NULL")}
+	c := model.value.config
+	if msg := _seq_input_bad(input, c.input_size, c.seq_len, c.seq_backend, 4 * c.hidden_size); msg != "" {return _fail_in(.Invalid_Argument, fn, msg)}
+	out^ = _th(mlf.lstm_volatility_forecaster_forward(&model.value, _tt(input)))
+	return .Ok
+}
+
+// Registers the sequence layer and both linear layers with the optimizer
+@(export, link_name = "wotan_ml_finance_lstm_volatility_add_to_optimizer")
+wotan_ml_finance_lstm_volatility_add_to_optimizer :: proc "c" (model: ^Ml_Finance_LSTMVolatilityForecaster, opt: ^Nn_Adam) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if model == nil || opt == nil {return _fail_in(.Invalid_Argument, "wotan_ml_finance_lstm_volatility_add_to_optimizer", "model or opt is NULL")}
+	mlf.lstm_volatility_add_to_optimizer(&model.value, &opt.value)
+	return .Ok
+}
+
+// The trainable tensors (the sequence layer's, then both linear layers'),
+// borrowed, in a list
+@(export, link_name = "wotan_ml_finance_lstm_volatility_parameters")
+wotan_ml_finance_lstm_volatility_parameters :: proc "c" (model: ^Ml_Finance_LSTMVolatilityForecaster, out: ^^Tensor_List) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if model == nil || out == nil {return _fail_in(.Invalid_Argument, "wotan_ml_finance_lstm_volatility_parameters", "model or out is NULL")}
+	ps := nn.sequential_parameters(model.value.seq_layer, context.temp_allocator)
+	_linear_params(&ps, &model.value.fc1, &model.value.fc2)
+	out^ = _tensor_list(ps[:])
+	return .Ok
+}
+
+// An ensemble of a recurrent volatility forecaster (as
+// wotan_ml_finance_lstm_volatility_forecaster_new; its handle:
+// wotan_ml_finance_ensemblevolatilityforecaster_get_lstm) and a GARCH(1,1)
+// forecast, weighted 0.5 / 0.5 until set. Free it with
+// wotan_ml_finance_ensemblevolatilityforecaster_free.
+@(export, link_name = "wotan_ml_finance_ensemble_volatility_new")
+wotan_ml_finance_ensemble_volatility_new :: proc "c" (input_size, hidden_size, seq_len: i64, seq_backend: Nn_Seq_Backend, out: ^^Ml_Finance_EnsembleVolatilityForecaster) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	fn :: "wotan_ml_finance_ensemble_volatility_new"
+	if out == nil {return _fail_in(.Invalid_Argument, fn, "out is NULL")}
+	out^ = nil
+	if msg := _vola_config_bad(input_size, hidden_size, seq_len, seq_backend); msg != "" {return _fail_in(.Invalid_Argument, fn, msg)}
+	out^ = new_clone(Ml_Finance_EnsembleVolatilityForecaster{mlf.ensemble_volatility_new(int(input_size), int(hidden_size), int(seq_len), seq_backend = nn.SeqBackend(seq_backend))})
+	return .Ok
+}
+
+// Registers the ensemble's recurrent forecaster with the optimizer
+@(export, link_name = "wotan_ml_finance_ensemble_add_to_optimizer")
+wotan_ml_finance_ensemble_add_to_optimizer :: proc "c" (e: ^Ml_Finance_EnsembleVolatilityForecaster, opt: ^Nn_Adam) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if e == nil || opt == nil {return _fail_in(.Invalid_Argument, "wotan_ml_finance_ensemble_add_to_optimizer", "e or opt is NULL")}
+	mlf.ensemble_add_to_optimizer(&e.value, &opt.value)
+	return .Ok
+}
+
+// Sets the GARCH(1,1) parameters the ensemble keeps (for
+// wotan_ml_finance_garch_recursive_forecast)
+@(export, link_name = "wotan_ml_finance_ensemblevolatilityforecaster_set_garch")
+wotan_ml_finance_ensemblevolatilityforecaster_set_garch :: proc "c" (e: ^Ml_Finance_EnsembleVolatilityForecaster, omega, alpha, beta: f64) -> Status {
+	context = _context()
+	_clear_error()
+	if e == nil {return _fail_in(.Invalid_Argument, "wotan_ml_finance_ensemblevolatilityforecaster_set_garch", "e is NULL")}
+	e.value.garch_omega, e.value.garch_alpha, e.value.garch_beta = omega, alpha, beta
+	return .Ok
+}
+
+// Sets the GARCH weight of wotan_ml_finance_ensemble_predict (clamped to
+// [0, 1] there), e.g. from wotan_ml_finance_compute_optimal_weight
+@(export, link_name = "wotan_ml_finance_ensemblevolatilityforecaster_set_ensemble_weight")
+wotan_ml_finance_ensemblevolatilityforecaster_set_ensemble_weight :: proc "c" (e: ^Ml_Finance_EnsembleVolatilityForecaster, weight: f64) -> Status {
+	context = _context()
+	_clear_error()
+	if e == nil {return _fail_in(.Invalid_Argument, "wotan_ml_finance_ensemblevolatilityforecaster_set_ensemble_weight", "e is NULL")}
+	e.value.ensemble_weight = weight
+	return .Ok
+}
+
+// ---------------------------------------------------------------------------
+// Probabilistic forecaster
+// ---------------------------------------------------------------------------
+
+// The output of a probabilistic forecaster (ml_finance.Prob_Output)
+Ml_Finance_Prob_Output :: enum i32 {
+	Gaussian = 0, // mean and sigma per step
+	Quantile = 1, // the given quantile levels per step
+	StudentT = 2, // mean, sigma and degrees of freedom per step
+}
+
+// A probabilistic forecaster: a sequence layer over windows [batch, seq,
+// input_size, 1] and a linear head on the last step giving, for horizon steps
+// (0: 1), a Gaussian or Student-t forecast (sigma floored at min_sigma, 0:
+// 1e-4; nu above 2) or the quantiles at levels (ascending in (0, 1), only
+// with Quantile; copied). Free it with wotan_ml_finance_probforecaster_free.
+@(export, link_name = "wotan_ml_finance_prob_forecaster_new")
+wotan_ml_finance_prob_forecaster_new :: proc "c" (
+	input_size, hidden_size: i64,
+	seq_backend: Nn_Seq_Backend,
+	output: Ml_Finance_Prob_Output,
+	quantiles: [^]f64,
+	quantiles_len: i64,
+	min_sigma: f64,
+	horizon: i64,
+	out: ^^Ml_Finance_ProbForecaster,
+) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	fn :: "wotan_ml_finance_prob_forecaster_new"
+	if out == nil {return _fail_in(.Invalid_Argument, fn, "out is NULL")}
+	out^ = nil
+	q, ok := _slice(quantiles, quantiles_len)
+	if !ok {return _fail_in(.Invalid_Argument, fn, "quantiles is NULL with a positive length, or its length is negative")}
+	if input_size < 1 || hidden_size < 1 || horizon < 0 {return _fail_in(.Invalid_Argument, fn, "input_size and hidden_size must be at least 1, horizon not negative")}
+	if seq_backend < .LSTM || seq_backend > .TCN {return _fail_in(.Invalid_Argument, fn, "seq_backend is not a wotan_nn_seq_backend")}
+	if output < .Gaussian || output > .StudentT {return _fail_in(.Invalid_Argument, fn, "output is not a wotan_ml_finance_prob_output")}
+	if !(min_sigma >= 0) {return _fail_in(.Invalid_Argument, fn, "min_sigma must be >= 0")}
+	if output == .Quantile {
+		if len(q) == 0 {return _fail_in(.Invalid_Argument, fn, "Quantile needs quantile levels")}
+		for v, i in q {if !(v > 0 && v < 1) || (i > 0 && !(v > q[i - 1])) {return _fail_in(.Invalid_Argument, fn, "quantile levels must be ascending in (0, 1)")}}
+	}
+	H := max(horizon, 1)
+	n_out := (3 if output == .StudentT else 2) * H
+	if output == .Quantile {n_out = i64(len(q)) * H}
+	if !_fits(hidden_size, n_out) || !_fits(input_size, 4 * hidden_size) || !_fits(hidden_size, 4 * hidden_size) {return _fail_in(.Invalid_Argument, fn, "the model exceeds 2^28 values per tensor")}
+	cfg := mlf.ProbForecasterConfig {
+		input_size  = int(input_size),
+		hidden_size = int(hidden_size),
+		seq_backend = nn.SeqBackend(seq_backend),
+		output      = mlf.Prob_Output(output),
+		quantiles   = q if output == .Quantile else nil,
+		min_sigma   = min_sigma,
+		horizon     = int(horizon),
+	}
+	out^ = (^Ml_Finance_ProbForecaster)(mlf.prob_forecaster_new(cfg))
+	return .Ok
+}
+
+@(private)
+_prob_bad :: proc(m: ^Ml_Finance_ProbForecaster, x: ^Tensor) -> string {
+	c := m.value.config
+	return _seq_input_bad(x, c.input_size, 0, c.seq_backend, max(4 * c.hidden_size, m.value.head.weights.data.cols))
+}
+
+// The forecast of windows x [batch, seq, input_size, 1] stored as one row
+// (wotan_tensor_new_4d), nodes of one graph [batch, horizon] each: out_mu and
+// out_sigma (Gaussian, StudentT), out_nu (StudentT) and out_quantiles
+// [batch, horizon * levels] (Quantile); the others get NULL. Any output may
+// be NULL when it is not wanted.
+@(export, link_name = "wotan_ml_finance_prob_forecaster_forward")
+wotan_ml_finance_prob_forecaster_forward :: proc "c" (model: ^Ml_Finance_ProbForecaster, x: ^Tensor, out_mu, out_sigma, out_nu, out_quantiles: ^^Tensor) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	fn :: "wotan_ml_finance_prob_forecaster_forward"
+	for o in ([]^^Tensor{out_mu, out_sigma, out_nu, out_quantiles}) {if o != nil {o^ = nil}}
+	if model == nil || x == nil {return _fail_in(.Invalid_Argument, fn, "model or x is NULL")}
+	if out_mu == nil && out_sigma == nil && out_nu == nil && out_quantiles == nil {return _fail_in(.Invalid_Argument, fn, "every output is NULL")}
+	if msg := _prob_bad(model, x); msg != "" {return _fail_in(.Invalid_Argument, fn, msg)}
+	f := mlf.prob_forecaster_forward(&model.value, _tt(x))
+	if out_mu != nil {out_mu^ = _th(f.mu)}
+	if out_sigma != nil {out_sigma^ = _th(f.sigma)}
+	if out_nu != nil {out_nu^ = _th(f.nu)}
+	if out_quantiles != nil {out_quantiles^ = _th(f.quantiles)}
+	return .Ok
+}
+
+// The training loss of windows x against targets y (batch * horizon values,
+// row-major): the Gaussian or Student-t negative log-likelihood, or the
+// pinball loss of the quantiles. A node of the graph.
+@(export, link_name = "wotan_ml_finance_prob_forecaster_loss")
+wotan_ml_finance_prob_forecaster_loss :: proc "c" (model: ^Ml_Finance_ProbForecaster, x: ^Tensor, y: [^]f64, y_len: i64, out: ^^Tensor) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	fn :: "wotan_ml_finance_prob_forecaster_loss"
+	if s := _begin(fn, out, x); s != .Ok {return s}
+	if model == nil {return _fail_in(.Invalid_Argument, fn, "model is NULL")}
+	yv, ok := _slice(y, y_len)
+	if !ok {return _fail_in(.Invalid_Argument, fn, "y is NULL or its length is negative")}
+	if msg := _prob_bad(model, x); msg != "" {return _fail_in(.Invalid_Argument, fn, msg)}
+	if len(yv) != x.value.shape[0] * model.value.config.horizon {return _fail_in(.Invalid_Argument, fn, "y needs batch * horizon values")}
+	out^ = _th(mlf.prob_forecaster_loss(&model.value, _tt(x), yv))
+	return .Ok
+}
+
+// The sequence layer's and the head's trainable tensors, borrowed, in a list
+@(export, link_name = "wotan_ml_finance_prob_forecaster_parameters")
+wotan_ml_finance_prob_forecaster_parameters :: proc "c" (model: ^Ml_Finance_ProbForecaster, out: ^^Tensor_List) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if model == nil || out == nil {return _fail_in(.Invalid_Argument, "wotan_ml_finance_prob_forecaster_parameters", "model or out is NULL")}
+	ps := mlf.prob_forecaster_parameters(&model.value, context.temp_allocator)
+	out^ = _tensor_list(ps[:])
+	return .Ok
+}
+
+// Registers the parameters with the optimizer
+@(export, link_name = "wotan_ml_finance_prob_forecaster_add_to_adam")
+wotan_ml_finance_prob_forecaster_add_to_adam :: proc "c" (model: ^Ml_Finance_ProbForecaster, opt: ^Nn_Adam) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if model == nil || opt == nil {return _fail_in(.Invalid_Argument, "wotan_ml_finance_prob_forecaster_add_to_adam", "model or opt is NULL")}
+	mlf.prob_forecaster_add_to_adam(&model.value, &opt.value)
+	return .Ok
+}
+
+// ---------------------------------------------------------------------------
+// Sentiment analysis
+// ---------------------------------------------------------------------------
+
+// A sentiment class (ml_finance.SentimentLabel)
+Ml_Finance_Sentiment_Label :: enum i32 {
+	Negative = 0,
+	Neutral  = 1,
+	Positive = 2,
+}
+
+// The analyzer's BERT model, borrowed: every wotan_nn_bert_ function works on
+// it (forward, parameters, Adam, freezing, saving). Do not free it; it lives
+// until wotan_ml_finance_sentimentanalyzer_free. Keep its classifier at 3
+// classes for the sentiment functions.
+@(export, link_name = "wotan_ml_finance_sentiment_analyzer_get_bert")
+wotan_ml_finance_sentiment_analyzer_get_bert :: proc "c" (analyzer: ^Ml_Finance_SentimentAnalyzer) -> ^Nn_BERT {
+	if analyzer == nil || analyzer.value.bert == nil {return nil}
+	return (^Nn_BERT)(&analyzer.value.bert)
+}
+
+// The classifier logits [batch, 3] of token ids and segment ids (as
+// wotan_nn_bert_forward without the MLM head), a node of the graph
+@(export, link_name = "wotan_ml_finance_analyze_text")
+wotan_ml_finance_analyze_text :: proc "c" (analyzer: ^Ml_Finance_SentimentAnalyzer, input_ids, segment_ids: ^Tensor, training: i32, out: ^^Tensor) -> Status {
+	bert := wotan_ml_finance_sentiment_analyzer_get_bert(analyzer)
+	if bert == nil {
+		context = _context()
+		_clear_error()
+		if out != nil {out^ = nil}
+		return _fail_in(.Invalid_Argument, "wotan_ml_finance_analyze_text", "analyzer is NULL")
+	}
+	return wotan_nn_bert_forward(bert, input_ids, segment_ids, training, nil, out)
+}
+
+@(private)
+_sentiment_row :: proc(fn: string, analyzer: ^Ml_Finance_SentimentAnalyzer, logits: ^Tensor, row: i64) -> Status {
+	if analyzer == nil || logits == nil {return _fail_in(.Invalid_Argument, fn, "analyzer or logits is NULL")}
+	n := i64(_numel(logits))
+	if n % 3 != 0 || row < 0 || row >= n / 3 {return _fail_in(.Invalid_Argument, fn, "logits must hold 3 values per row and row must be one of them")}
+	return .Ok
+}
+
+// The softmax probabilities of one row of logits by class: out_probs[0]
+// negative, [1] neutral, [2] positive (the analyzer maps its classes; a
+// loaded FinBERT orders them positive, negative, neutral)
+@(export, link_name = "wotan_ml_finance_sentiment_probabilities")
+wotan_ml_finance_sentiment_probabilities :: proc "c" (analyzer: ^Ml_Finance_SentimentAnalyzer, logits: ^Tensor, row: i64, out_probs: [^]f64, out_len: i64) -> Status {
+	context = _context()
+	_clear_error()
+	fn :: "wotan_ml_finance_sentiment_probabilities"
+	if out_probs == nil || out_len < 3 {return _fail_in(.Invalid_Argument, fn, "out_probs needs room for 3 values")}
+	if s := _sentiment_row(fn, analyzer, logits, row); s != .Ok {return s}
+	p := mlf.sentiment_probabilities(&analyzer.value, _tt(logits), int(row))
+	for v, c in p {out_probs[int(c)] = v}
+	return .Ok
+}
+
+// The most probable class of one row of logits and its probability
+@(export, link_name = "wotan_ml_finance_sentiment_predict")
+wotan_ml_finance_sentiment_predict :: proc "c" (analyzer: ^Ml_Finance_SentimentAnalyzer, logits: ^Tensor, row: i64, out_label: ^Ml_Finance_Sentiment_Label, out_probability: ^f64) -> Status {
+	context = _context()
+	_clear_error()
+	fn :: "wotan_ml_finance_sentiment_predict"
+	if out_label == nil || out_probability == nil {return _fail_in(.Invalid_Argument, fn, "out_label or out_probability is NULL")}
+	if s := _sentiment_row(fn, analyzer, logits, row); s != .Ok {return s}
+	lab, p := mlf.sentiment_predict(&analyzer.value, _tt(logits), int(row))
+	out_label^, out_probability^ = Ml_Finance_Sentiment_Label(lab), p
 	return .Ok
 }

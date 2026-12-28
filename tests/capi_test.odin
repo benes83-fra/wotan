@@ -4011,6 +4011,382 @@ capi_test :: proc(allocator: mem.Allocator) {
 		ok &&= wt.global_tensors_created - wt.global_tensors_freed == live // every node freed
 		expect(&passed, &total, ok, "ml_finance training from C: a deep hedger (variance and CVaR), a neural SDF, a conditional autoencoder and TimeGAN's losses give the library's bits under the same seeds (training steps, evaluations, graph losses and their gradients inside a scope); the TimeGAN scaler, the Sharpe loss and the rank IC match; bad shapes, settings, a mismatched checkpoint and losses outside a scope are refused; every node is freed")
 	}
+	// 31. the remaining ml_finance models from C: CQL (forward, datasets,
+	// loss), deep BSDE (forward and loss), the deep Heston calibrator (its
+	// dataset and forward), the three volatility forecasters, the
+	// probabilistic forecaster (Gaussian, Student-t, quantiles) and the
+	// sentiment analyzer give the library's bits under the same seeds; bad
+	// shapes and settings are refused; every node is freed
+	{
+		ok := true
+		live := wt.global_tensors_created - wt.global_tensors_freed
+		check :: proc(ok: ^bool, s: c.Status, what: string) {
+			if s != .Ok {
+				fmt.println("  failed:", what, string(c.wotan_last_error()))
+				ok^ = false
+			}
+		}
+		lib_seed :: proc(state: ^rand.Default_Random_State, seed: u64) -> runtime.Random_Generator {
+			state^ = rand.create(seed)
+			return rand.default_random_generator(state)
+		}
+		vals :: proc(x: ^c.Tensor) -> []f64 {return tt_(x).data.data if x != nil else nil}
+		state: rand.Default_Random_State
+		sc := c.wotan_tensor_scope_new()
+		lsc: wt.Graph_Scope
+		// --- CQL: a generated dataset, the network and its loss
+		{
+			c.wotan_set_seed(41)
+			st, rw, ns, dn: ^c.Tensor
+			acts: ^c.Array_I64
+			closes: ^c.Array_F64
+			check(&ok, c.wotan_ml_finance_generate_trading_dataset(30, 0.3, &st, &acts, &rw, &ns, &dn, &closes), "trading dataset")
+			lst, lrw, lns, ldn: ^wt.Tensor
+			lacts: []int
+			lcl: []f64
+			{
+				context.random_generator = lib_seed(&state, 41)
+				lst, lacts, lrw, lns, ldn, lcl = mlf.generate_trading_dataset(30, context.allocator, 0.3)
+			}
+			ok &&= _bits_equal(closes.data, lcl) && _bits_equal(vals(st), lst.data.data) && _bits_equal(vals(rw), lrw.data.data) && _bits_equal(vals(ns), lns.data.data) && _bits_equal(vals(dn), ldn.data.data)
+			for a, i in lacts {ok &&= acts.data[i] == i64(a)}
+			// the dataset again from the closes and actions
+			s2, r2, n2, d2: ^c.Tensor
+			check(&ok, c.wotan_ml_finance_cql_trading_dataset(raw_data(closes.data), i64(len(closes.data)), raw_data(acts.data), i64(len(acts.data)), 0.001, &s2, &r2, &n2, &d2), "cql dataset")
+			ok &&= _bits_equal(vals(s2), vals(st)) && _bits_equal(vals(r2), vals(rw))
+			b1, b2, b3, b4: ^c.Tensor
+			ok &&= c.wotan_ml_finance_cql_trading_dataset(raw_data(closes.data), i64(len(closes.data)) - 1, raw_data(acts.data), i64(len(acts.data)), 0.001, &b1, &b2, &b3, &b4) == .Invalid_Argument && b1 == nil
+			sv: [4]f64
+			check(&ok, c.wotan_ml_finance_cql_trading_state(raw_data(closes.data), i64(len(closes.data)), 5, 1, &sv[0], 4), "cql state")
+			ls := mlf.cql_trading_state(lcl, 5, 1)
+			ok &&= _bits_equal(sv[:], ls[:]) && c.wotan_ml_finance_cql_trading_state(raw_data(closes.data), i64(len(closes.data)), 2, 1, &sv[0], 4) == .Invalid_Argument
+			net, tgt: ^c.Ml_Finance_CQLNetwork
+			c.wotan_set_seed(43)
+			check(&ok, c.wotan_ml_finance_cql_network_new(4, 3, 8, 0.99, 0.5, 0.01, &net), "cql net")
+			check(&ok, c.wotan_ml_finance_cql_network_new(4, 3, 8, 0.99, 0.5, 0.01, &tgt), "cql target")
+			lcfg := mlf.CQLConfig{state_dim = 4, num_actions = 3, hidden_dim = 8, gamma = 0.99, alpha = 0.5, tau = 0.01}
+			lnet, ltgt: mlf.CQLNetwork
+			{
+				context.random_generator = lib_seed(&state, 43)
+				lnet = mlf.cql_network_new(lcfg)
+				ltgt = mlf.cql_network_new(lcfg)
+			}
+			q: ^c.Tensor
+			ok &&= c.wotan_ml_finance_cql_network_forward(net, rw, &q) == .Invalid_Argument // [30, 1] states
+			check(&ok, c.wotan_ml_finance_cql_network_forward(net, st, &q), "cql forward")
+			lq := mlf.cql_network_forward(&lnet, lst)
+			ok &&= q != nil && _bits_equal(vals(q), lq.data.data)
+			c.wotan_tensor_free_graph(&q, 1)
+			wt.tensor_free_graph(lq)
+			loss: ^c.Tensor
+			td, reg: f64
+			ok &&= c.wotan_ml_finance_cql_loss(st, raw_data(acts.data), 30, rw, st, dn, 0.99, 0.5, &loss, &td, &reg) == .Invalid_Argument // 4 columns, no scope
+			c.wotan_tensor_scope_begin(sc, 0)
+			nq: ^c.Tensor
+			check(&ok, c.wotan_ml_finance_cql_network_forward(net, st, &q), "cql forward")
+			check(&ok, c.wotan_ml_finance_cql_network_forward(tgt, ns, &nq), "cql target forward")
+			ok &&= c.wotan_ml_finance_cql_loss(q, raw_data(acts.data), 30, rw, nq, dn, 0.99, 0.5, &loss, &td, &reg) == .Ok
+			c.wotan_tensor_backward(loss)
+			wt.graph_begin(&lsc)
+			lloss, ltd, lreg := mlf.cql_loss(mlf.cql_network_forward(&lnet, lst), lacts, lrw, mlf.cql_network_forward(&ltgt, lns), ldn, lcfg, context.allocator)
+			wt.tensor_backward(lloss)
+			ok &&= loss != nil && vals(loss)[0] == lloss.data.data[0] && td == ltd && reg == lreg
+			ok &&= _bits_equal(lnet.fc1.weights.grad.data, net.value.fc1.weights.grad.data)
+			bad_acts := slice.clone(acts.data, context.temp_allocator)
+			bad_acts[3] = 3
+			ok &&= c.wotan_ml_finance_cql_loss(q, raw_data(bad_acts), 30, rw, nq, dn, 0.99, 0.5, &loss, nil, nil) == .Invalid_Argument
+			wt.graph_end(&lsc)
+			c.wotan_tensor_scope_end(sc)
+			for x in ([]^c.Tensor{st, rw, ns, dn, s2, r2, n2, d2}) {c.wotan_tensor_free(x)}
+			for x in ([]^wt.Tensor{lst, lrw, lns, ldn}) {wt.tensor_free(x)}
+			c.wotan_array_i64_free(acts)
+			c.wotan_array_f64_free(closes)
+			delete(lacts)
+			delete(lcl)
+			c.wotan_ml_finance_cqlnetwork_free(net)
+			c.wotan_ml_finance_cqlnetwork_free(tgt)
+			mlf.cql_network_free(&lnet)
+			mlf.cql_network_free(&ltgt)
+		}
+		// --- deep BSDE: a call on the maximum of two assets
+		{
+			m: ^c.Ml_Finance_DeepBSDEModel
+			c.wotan_set_seed(47)
+			check(&ok, c.wotan_ml_finance_deep_bsde_model_new(10, 2, 0.5, 4, 6, 2, &m), "bsde")
+			lm: mlf.DeepBSDEModel
+			{
+				context.random_generator = lib_seed(&state, 47)
+				lm = mlf.deep_bsde_model_new(10, 2, 0.5, 4, 6, 2)
+			}
+			ps: ^c.Tensor_List
+			check(&ok, c.wotan_ml_finance_deep_bsde_parameters(m, &ps), "bsde parameters")
+			ok &&= c.wotan_tensor_list_count(ps) == 7 && tt_(c.wotan_tensor_list_get(ps, 0)) == m.value.y0
+			c.wotan_tensor_list_free(ps)
+			s0 := []f64{100, 95}
+			sg := []f64{0.2, 0.3}
+			loss, y, x: ^c.Tensor
+			ok &&= c.wotan_ml_finance_deep_bsde_bs_loss(m, raw_data(s0), 2, 100, 0.03, raw_data(sg), 2, 16, 4, &loss) == .Invalid_Argument // no scope
+			c.wotan_tensor_scope_begin(sc, 0)
+			c.wotan_set_seed(53)
+			check(&ok, c.wotan_ml_finance_deep_bsde_bs_loss(m, raw_data(s0), 2, 100, 0.03, raw_data(sg), 2, 16, 4, &loss), "bsde loss")
+			c.wotan_tensor_backward(loss)
+			c.wotan_set_seed(59)
+			check(&ok, c.wotan_ml_finance_deep_bsde_bs_forward(m, raw_data(s0), 2, 100, 0.03, raw_data(sg), 2, 16, 4, &y, &x), "bsde forward")
+			c.wotan_set_seed(0)
+			wt.graph_begin(&lsc)
+			{
+				context.random_generator = lib_seed(&state, 53)
+				ll := mlf.deep_bsde_bs_loss(&lm, s0, 100, 0.03, sg, 16, 4)
+				wt.tensor_backward(ll)
+				ok &&= loss != nil && vals(loss)[0] == ll.data.data[0] && m.value.y0.grad.data[0] == lm.y0.grad.data[0]
+				context.random_generator = lib_seed(&state, 59)
+				ly, lx := mlf.deep_bsde_bs_forward(&lm, s0, 100, 0.03, sg, 16, 4)
+				ok &&= y != nil && _bits_equal(vals(y), ly.data.data) && x != nil && _bits_equal(vals(x), lx.data.data) && tt_(x).data.cols == 2
+			}
+			ok &&= c.wotan_ml_finance_deep_bsde_bs_forward(m, raw_data(s0), 1, 100, 0.03, raw_data(sg), 2, 16, 4, &y, &x) == .Invalid_Argument && y == nil && x == nil
+			ok &&= c.wotan_ml_finance_deep_bsde_bs_loss(m, raw_data(s0), 2, 100, 0.03, raw_data(sg), 2, 0, 4, &loss) == .Invalid_Argument
+			wt.graph_end(&lsc)
+			c.wotan_tensor_scope_end(sc)
+			c.wotan_ml_finance_deepbsdemodel_free(m)
+			mlf.deep_bsde_model_free(&lm)
+		}
+		// --- deep Heston calibration: a dataset and the network on it
+		{
+			xi, yt: ^c.Tensor
+			c.wotan_set_seed(61)
+			check(&ok, c.wotan_ml_finance_generate_heston_calibration_dataset(4, &xi, &yt), "heston dataset")
+			lxi, lyt: ^wt.Tensor
+			{
+				context.random_generator = lib_seed(&state, 61)
+				lxi, lyt = mlf.generate_heston_calibration_dataset(4, context.allocator)
+			}
+			ok &&= _bits_equal(vals(xi), lxi.data.data) && _bits_equal(vals(yt), lyt.data.data) && tt_(xi).data.cols == 20
+			m: ^c.Ml_Finance_DeepHestonCalibrator
+			c.wotan_set_seed(67)
+			check(&ok, c.wotan_ml_finance_deep_heston_calibrator_new(12, &m), "heston calibrator")
+			lm: mlf.DeepHestonCalibrator
+			{
+				context.random_generator = lib_seed(&state, 67)
+				lm = mlf.deep_heston_calibrator_new(12)
+			}
+			f: ^c.Tensor
+			check(&ok, c.wotan_ml_finance_deep_heston_calibrator_forward(m, xi, &f), "heston forward")
+			lf := mlf.deep_heston_calibrator_forward(&lm, lxi)
+			ok &&= f != nil && _bits_equal(vals(f), lf.data.data) && tt_(f).data.cols == 5
+			c.wotan_tensor_free_graph(&f, 1)
+			wt.tensor_free_graph(lf)
+			ok &&= c.wotan_ml_finance_deep_heston_calibrator_forward(m, yt, &f) == .Invalid_Argument
+			ps: ^c.Tensor_List
+			check(&ok, c.wotan_ml_finance_deep_heston_calibrator_parameters(m, &ps), "heston parameters")
+			ok &&= c.wotan_tensor_list_count(ps) == 6
+			c.wotan_tensor_list_free(ps)
+			c.wotan_tensor_free(xi)
+			c.wotan_tensor_free(yt)
+			wt.tensor_free(lxi)
+			wt.tensor_free(lyt)
+			c.wotan_ml_finance_deephestoncalibrator_free(m)
+			mlf.deep_heston_calibrator_free(&lm)
+		}
+		// --- volatility forecasters: windows [2, 5, 3, 1]
+		{
+			B, T, F, Hd :: 2, 5, 3, 4
+			xd: [B * T * F]f64
+			for &v, i in xd {v = 0.01 * math.sin(f64(i) * 0.9)}
+			x, x6, xm, f: ^c.Tensor
+			c.wotan_tensor_new_4d(&xd[0], len(xd), B, T, F, 1, 0, &x)
+			c.wotan_tensor_new_4d(&xd[0], B * 4 * F, B, 4, F, 1, 0, &x6)
+			c.wotan_tensor_new(&xd[0], len(xd), B, T * F, 0, &xm)
+			lx := wt.tensor_new_4d(B, T, F, 1)
+			copy(lx.data.data, xd[:])
+			// the feed-forward forecaster on flattened windows
+			vf: ^c.Ml_Finance_VolatilityForecaster
+			c.wotan_set_seed(71)
+			check(&ok, c.wotan_ml_finance_volatility_forecaster_new(T * F, Hd, &vf), "volatility forecaster")
+			lvf: mlf.VolatilityForecaster
+			{
+				context.random_generator = lib_seed(&state, 71)
+				lvf = mlf.volatility_forecaster_new(T * F, Hd)
+			}
+			check(&ok, c.wotan_ml_finance_volatility_forecaster_forward(vf, xm, &f), "volatility forward")
+			lf := mlf.volatility_forecaster_forward(&lvf, tt_(xm))
+			ok &&= f != nil && _bits_equal(vals(f), lf.data.data) && tt_(f).data.rows == B
+			c.wotan_tensor_free_graph(&f, 1)
+			wt.tensor_free_graph(lf)
+			ok &&= c.wotan_ml_finance_volatility_forecaster_forward(vf, x, &f) == .Invalid_Argument // one row of 30
+			ps: ^c.Tensor_List
+			check(&ok, c.wotan_ml_finance_volatility_forecaster_parameters(vf, &ps), "volatility parameters")
+			ok &&= c.wotan_tensor_list_count(ps) == 6
+			c.wotan_tensor_list_free(ps)
+			c.wotan_ml_finance_volatilityforecaster_free(vf)
+			mlf.volatility_forecaster_free(&lvf)
+			// the recurrent forecaster with every sequence layer
+			for be in c.Nn_Seq_Backend {
+				lv: ^c.Ml_Finance_LSTMVolatilityForecaster
+				c.wotan_set_seed(73)
+				check(&ok, c.wotan_ml_finance_lstm_volatility_forecaster_new(F, Hd, T, be, &lv), "lstm volatility")
+				llv: mlf.LSTMVolatilityForecaster
+				{
+					context.random_generator = lib_seed(&state, 73)
+					llv = mlf.lstm_volatility_forecaster_new({input_size = F, hidden_size = Hd, seq_len = T, seq_backend = nn.SeqBackend(be)})
+				}
+				check(&ok, c.wotan_ml_finance_lstm_volatility_forecaster_forward(lv, x, &f), "lstm volatility forward")
+				lf2 := mlf.lstm_volatility_forecaster_forward(&llv, lx)
+				ok &&= f != nil && _bits_equal(vals(f), lf2.data.data) && tt_(f).data.rows == B
+				c.wotan_tensor_free_graph(&f, 1)
+				wt.tensor_free_graph(lf2)
+				ok &&= c.wotan_ml_finance_lstm_volatility_forecaster_forward(lv, x6, &f) == .Invalid_Argument // 4 steps
+				ok &&= c.wotan_ml_finance_lstm_volatility_forecaster_forward(lv, xm, &f) == .Invalid_Argument
+				check(&ok, c.wotan_ml_finance_lstm_volatility_parameters(lv, &ps), "lstm volatility parameters")
+				ladam := nn.adam_new(0.01)
+				mlf.lstm_volatility_add_to_optimizer(&llv, &ladam)
+				ok &&= c.wotan_tensor_list_count(ps) == i64(len(ladam.parameters))
+				for p, i in ladam.parameters {ok &&= _bits_equal(vals(c.wotan_tensor_list_get(ps, i64(i))), p.data.data)}
+				c.wotan_tensor_list_free(ps)
+				nn.adam_free(&ladam)
+				c.wotan_ml_finance_lstmvolatilityforecaster_free(lv)
+				mlf.lstm_volatility_forecaster_free(&llv)
+			}
+			ok &&= c.wotan_ml_finance_lstm_volatility_forecaster_new(F, Hd, T, c.Nn_Seq_Backend(4), nil) == .Invalid_Argument
+			// the ensemble: its recurrent part, the GARCH weight
+			e: ^c.Ml_Finance_EnsembleVolatilityForecaster
+			c.wotan_set_seed(79)
+			check(&ok, c.wotan_ml_finance_ensemble_volatility_new(F, Hd, T, .GRU, &e), "ensemble")
+			le: mlf.EnsembleVolatilityForecaster
+			{
+				context.random_generator = lib_seed(&state, 79)
+				le = mlf.ensemble_volatility_new(F, Hd, T, seq_backend = .GRU)
+			}
+			check(&ok, c.wotan_ml_finance_lstm_volatility_forecaster_forward(c.wotan_ml_finance_ensemblevolatilityforecaster_get_lstm(e), x, &f), "ensemble forward")
+			lf3 := mlf.lstm_volatility_forecaster_forward(&le.lstm, lx)
+			ok &&= f != nil && _bits_equal(vals(f), lf3.data.data)
+			c.wotan_tensor_free_graph(&f, 1)
+			wt.tensor_free_graph(lf3)
+			check(&ok, c.wotan_ml_finance_ensemblevolatilityforecaster_set_ensemble_weight(e, 0.3), "ensemble weight")
+			check(&ok, c.wotan_ml_finance_ensemblevolatilityforecaster_set_garch(e, 1e-6, 0.08, 0.9), "ensemble garch")
+			le.ensemble_weight = 0.3
+			pred: f64
+			check(&ok, c.wotan_ml_finance_ensemble_predict(e, 0.02, 0.03, &pred), "ensemble predict")
+			ok &&= pred == mlf.ensemble_predict(&le, 0.02, 0.03) && c.wotan_ml_finance_ensemblevolatilityforecaster_get_garch_alpha(e) == 0.08
+			adam: ^c.Nn_Adam
+			c.wotan_nn_adam_new(0.01, 0.9, 0.999, 1e-8, 0, &adam)
+			check(&ok, c.wotan_ml_finance_ensemble_add_to_optimizer(e, adam), "ensemble adam")
+			ok &&= len(adam.value.parameters) == 8
+			c.wotan_nn_adam_free(adam)
+			c.wotan_ml_finance_ensemblevolatilityforecaster_free(e)
+			mlf.ensemble_volatility_free(&le)
+			c.wotan_tensor_free(x)
+			c.wotan_tensor_free(x6)
+			c.wotan_tensor_free(xm)
+			wt.tensor_free(lx)
+		}
+		// --- the probabilistic forecaster: Gaussian, quantiles, Student-t over 2 steps
+		{
+			B, T, F, Hd, H :: 3, 4, 2, 5, 2
+			xd: [B * T * F]f64
+			for &v, i in xd {v = math.sin(f64(i) * 0.6)}
+			yd: [B * H]f64
+			for &v, i in yd {v = 0.5 * math.cos(f64(i))}
+			x, mu, sd, nu, qs, loss: ^c.Tensor
+			c.wotan_tensor_new_4d(&xd[0], len(xd), B, T, F, 1, 0, &x)
+			lx := wt.tensor_new_4d(B, T, F, 1)
+			copy(lx.data.data, xd[:])
+			levels := []f64{0.1, 0.5, 0.9}
+			for out in c.Ml_Finance_Prob_Output {
+				pf: ^c.Ml_Finance_ProbForecaster
+				c.wotan_set_seed(83)
+				check(&ok, c.wotan_ml_finance_prob_forecaster_new(F, Hd, .LSTM, out, raw_data(levels), 3, 0, H, &pf), "prob forecaster")
+				lpf: ^mlf.ProbForecaster
+				{
+					context.random_generator = lib_seed(&state, 83)
+					lpf = mlf.prob_forecaster_new({input_size = F, hidden_size = Hd, seq_backend = .LSTM, output = mlf.Prob_Output(out), quantiles = levels, horizon = H})
+				}
+				check(&ok, c.wotan_ml_finance_prob_forecaster_forward(pf, x, &mu, &sd, &nu, &qs), "prob forward")
+				lfc := mlf.prob_forecaster_forward(lpf, lx)
+				ok &&= _bits_equal(vals(mu), vals(_th_(lfc.mu))) && _bits_equal(vals(sd), vals(_th_(lfc.sigma))) && _bits_equal(vals(nu), vals(_th_(lfc.nu))) && _bits_equal(vals(qs), vals(_th_(lfc.quantiles)))
+				ok &&= (mu != nil) == (out != .Quantile) && (nu != nil) == (out == .StudentT) && (qs != nil) == (out == .Quantile)
+				roots := make([dynamic]^c.Tensor, context.temp_allocator)
+				for t in ([]^c.Tensor{mu, sd, nu, qs}) {if t != nil {append(&roots, t)}}
+				c.wotan_tensor_free_graph(raw_data(roots), i64(len(roots)))
+				lroots := make([dynamic]^wt.Tensor, context.temp_allocator)
+				for t in ([]^wt.Tensor{lfc.mu, lfc.sigma, lfc.nu, lfc.quantiles}) {if t != nil {append(&lroots, t)}}
+				wt.tensor_free_graph(..lroots[:])
+				check(&ok, c.wotan_ml_finance_prob_forecaster_loss(pf, x, &yd[0], B * H, &loss), "prob loss")
+				ll := mlf.prob_forecaster_loss(lpf, lx, yd[:])
+				ok &&= loss != nil && vals(loss)[0] == ll.data.data[0]
+				c.wotan_tensor_free_graph(&loss, 1)
+				wt.tensor_free_graph(ll)
+				ok &&= c.wotan_ml_finance_prob_forecaster_loss(pf, x, &yd[0], B * H - 1, &loss) == .Invalid_Argument
+				ps: ^c.Tensor_List
+				check(&ok, c.wotan_ml_finance_prob_forecaster_parameters(pf, &ps), "prob parameters")
+				lps := mlf.prob_forecaster_parameters(lpf)
+				ok &&= c.wotan_tensor_list_count(ps) == i64(len(lps))
+				c.wotan_tensor_list_free(ps)
+				delete(lps)
+				c.wotan_ml_finance_probforecaster_free(pf)
+				mlf.prob_forecaster_free(lpf)
+			}
+			pf: ^c.Ml_Finance_ProbForecaster
+			bad_levels := []f64{0.5, 0.2}
+			ok &&= c.wotan_ml_finance_prob_forecaster_new(F, Hd, .LSTM, .Quantile, raw_data(bad_levels), 2, 0, H, &pf) == .Invalid_Argument && pf == nil
+			ok &&= c.wotan_ml_finance_prob_forecaster_new(F, Hd, .LSTM, .Quantile, nil, 0, 0, H, &pf) == .Invalid_Argument
+			c.wotan_tensor_free(x)
+			wt.tensor_free(lx)
+		}
+		// --- the sentiment analyzer: logits, probabilities, the BERT model inside
+		{
+			an: ^c.Ml_Finance_SentimentAnalyzer
+			c.wotan_set_seed(89)
+			check(&ok, c.wotan_ml_finance_sentiment_analyzer_new(20, 8, 2, 16, 1, 8, &an), "sentiment")
+			lan: mlf.SentimentAnalyzer
+			{
+				context.random_generator = lib_seed(&state, 89)
+				lan = mlf.sentiment_analyzer_new(20, 8, 2, 16, 1, 8)
+			}
+			idd := [10]f64{2, 5, 7, 1, 0, 3, 3, 9, 19, 4}
+			sgd := [10]f64{0, 0, 0, 1, 1, 0, 0, 0, 1, 1}
+			bad := [10]f64{2, 5, 7, 1, 0, 3, 3, 9, 20, 4}
+			ids, segs, badids, lg: ^c.Tensor
+			c.wotan_tensor_new_4d(&idd[0], 10, 2, 5, 1, 1, 0, &ids)
+			c.wotan_tensor_new_4d(&sgd[0], 10, 2, 5, 1, 1, 0, &segs)
+			c.wotan_tensor_new_4d(&bad[0], 10, 2, 5, 1, 1, 0, &badids)
+			check(&ok, c.wotan_ml_finance_analyze_text(an, ids, segs, 0, &lg), "analyze text")
+			llg := mlf.analyze_text(&lan, tt_(ids), tt_(segs), false)
+			ok &&= lg != nil && _bits_equal(vals(lg), llg.data.data) && len(vals(lg)) == 6
+			for row in 0 ..< 2 {
+				pr: [3]f64
+				check(&ok, c.wotan_ml_finance_sentiment_probabilities(an, lg, i64(row), &pr[0], 3), "probabilities")
+				lp := mlf.sentiment_probabilities(&lan, llg, row)
+				ok &&= pr[0] == lp[.Negative] && pr[1] == lp[.Neutral] && pr[2] == lp[.Positive]
+				lab: c.Ml_Finance_Sentiment_Label
+				p: f64
+				check(&ok, c.wotan_ml_finance_sentiment_predict(an, lg, i64(row), &lab, &p), "predict")
+				llab, lpp := mlf.sentiment_predict(&lan, llg, row)
+				ok &&= int(lab) == int(llab) && p == lpp
+			}
+			lab: c.Ml_Finance_Sentiment_Label
+			p: f64
+			ok &&= c.wotan_ml_finance_sentiment_predict(an, lg, 2, &lab, &p) == .Invalid_Argument
+			c.wotan_tensor_free_graph(&lg, 1)
+			wt.tensor_free_graph(llg)
+			ok &&= c.wotan_ml_finance_analyze_text(an, badids, segs, 0, &lg) == .Invalid_Argument && lg == nil // id 20 of 20
+			b := c.wotan_ml_finance_sentiment_analyzer_get_bert(an)
+			ps: ^c.Tensor_List
+			check(&ok, c.wotan_nn_bert_parameters(b, 0, &ps), "sentiment bert parameters")
+			lps := nn.bert_model_parameters(lan.bert)
+			ok &&= b != nil && c.wotan_tensor_list_count(ps) == i64(len(lps))
+			c.wotan_tensor_list_free(ps)
+			delete(lps)
+			c.wotan_tensor_free(ids)
+			c.wotan_tensor_free(segs)
+			c.wotan_tensor_free(badids)
+			c.wotan_ml_finance_sentimentanalyzer_free(an)
+			mlf.sentiment_analyzer_free(&lan)
+		}
+		c.wotan_tensor_scope_free(sc)
+		wt.graph_scope_destroy(&lsc)
+		ok &&= wt.global_tensors_created - wt.global_tensors_freed == live // every node freed
+		expect(&passed, &total, ok, "remaining ml_finance models from C: CQL (generated and rebuilt datasets, trading states, forward, loss and its gradient in a scope), deep BSDE (forward and loss with seeded paths), the deep Heston calibrator (dataset and forward), the feed-forward, recurrent (every sequence layer) and ensemble volatility forecasters, the probabilistic forecaster (Gaussian, quantiles, Student-t: forward, loss) and the sentiment analyzer (logits, probabilities, prediction, its BERT model) give the library's bits under the same seeds; bad shapes, actions, levels, ids and settings are refused; every node is freed")
+	}
 	fmt.printf("capi: %d/%d passed\n", passed, total)
 }
 

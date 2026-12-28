@@ -37082,6 +37082,346 @@ WOTAN_API wotan_status wotan_ml_finance_cross_sectional_rank_ic(
     wotan_tensor *targets,
     wotan_ml_finance_rankicresult *out);
 
+/*
+ * The Q-values [batch, num_actions] of states [batch, state_dim], a node of
+ * the graph
+ */
+WOTAN_API wotan_status wotan_ml_finance_cql_network_forward(
+    wotan_ml_finance_cqlnetwork *net,
+    wotan_tensor *states,
+    wotan_tensor **out);
+
+/* Registers both layers' weights and biases with the optimizer */
+WOTAN_API wotan_status wotan_ml_finance_cql_network_add_to_adam(wotan_ml_finance_cqlnetwork *net, wotan_nn_adam *opt);
+
+/*
+ * The CQL loss of Q-values q_values [batch, A] of the network for the taken
+ * actions (batch values in 0 ..< A), rewards and dones (batch values each,
+ * 1 = terminal) and the target network's next_q_values [batch, A]: the TD
+ * error MSE(Q(s, a), r + gamma max Q'(s') (1 - done)) plus alpha times the
+ * mean of logsumexp Q(s) - Q(s, a). A node of the graph; out_td and out_cql
+ * (may be NULL) get the two parts. Call it inside a graph scope.
+ */
+WOTAN_API wotan_status wotan_ml_finance_cql_loss(
+    wotan_tensor *q_values,
+    const int64_t *actions,
+    int64_t actions_len,
+    wotan_tensor *rewards,
+    wotan_tensor *next_q_values,
+    wotan_tensor *dones,
+    double gamma,
+    double alpha,
+    wotan_tensor **out_loss,
+    double *out_td,
+    double *out_cql);
+
+/*
+ * The state of day i of a close series for the CQL trading example: the last
+ * 3 returns in percent and the previous position (-1, 0, 1); out_state gets
+ * the 4 values (out_len at least 4). Needs 3 <= i < closes_len.
+ */
+WOTAN_API wotan_status wotan_ml_finance_cql_trading_state(
+    const double *closes,
+    int64_t closes_len,
+    int64_t i,
+    double prev_position,
+    double *out_state,
+    int64_t out_len);
+
+/*
+ * An offline dataset of the CQL trading example from closes and the actions
+ * taken (0 short, 1 flat, 2 long; closes_len - 4 of them): states and
+ * next_states [M, 4], rewards (percent, minus cost per unit traded) and dones
+ * [M, 1], the last transition terminal. Four new tensors.
+ */
+WOTAN_API wotan_status wotan_ml_finance_cql_trading_dataset(
+    const double *closes,
+    int64_t closes_len,
+    const int64_t *actions,
+    int64_t actions_len,
+    double cost,
+    wotan_tensor **out_states,
+    wotan_tensor **out_rewards,
+    wotan_tensor **out_next_states,
+    wotan_tensor **out_dones);
+
+/*
+ * A synthetic dataset for the CQL trading example: num_steps + 4 closes of an
+ * AR(1) return process with coefficient phi (0.3 in the library), a noisy
+ * momentum policy's actions, and the dataset of
+ * wotan_ml_finance_cql_trading_dataset with cost 0.001. Draws from the
+ * generator of wotan_set_seed.
+ */
+WOTAN_API wotan_status wotan_ml_finance_generate_trading_dataset(
+    int64_t num_steps,
+    double phi,
+    wotan_tensor **out_states,
+    wotan_array_i64 **out_actions,
+    wotan_tensor **out_rewards,
+    wotan_tensor **out_next_states,
+    wotan_tensor **out_dones,
+    wotan_array_f64 **out_closes);
+
+/* Registers y0 and the Z network with the optimizer */
+WOTAN_API wotan_status wotan_ml_finance_deep_bsde_add_to_adam(wotan_ml_finance_deepbsdemodel *model, wotan_nn_adam *opt);
+
+/*
+ * y0 (the price estimate) and the Z network's weights and biases, borrowed,
+ * in a list
+ */
+WOTAN_API wotan_status wotan_ml_finance_deep_bsde_parameters(wotan_ml_finance_deepbsdemodel *model, wotan_tensor_list **out);
+
+/*
+ * Simulates n_paths Black-Scholes paths of the d assets (spots S_0, rate r,
+ * volatilities sigma; d values each) over n_steps steps to the model's
+ * maturity and rolls the BSDE Y forward with the network's Z: out_y the
+ * terminal Y [n_paths, 1] (a node of the graph), out_x the terminal prices
+ * [n_paths, d]. The Brownian draws come from the generator of wotan_set_seed.
+ * Call it inside a graph scope.
+ */
+WOTAN_API wotan_status wotan_ml_finance_deep_bsde_bs_forward(
+    wotan_ml_finance_deepbsdemodel *model,
+    const double *S_0,
+    int64_t S_0_len,
+    double K,
+    double r,
+    const double *sigma,
+    int64_t sigma_len,
+    int64_t n_paths,
+    int64_t n_steps,
+    wotan_tensor **out_y,
+    wotan_tensor **out_x);
+
+/*
+ * The training loss of the deep BSDE for a call on the maximum of the d
+ * assets with strike K: the mean of (Y_T - max(max_j X_T,j - K, 0))^2 over
+ * paths simulated as in wotan_ml_finance_deep_bsde_bs_forward. A node of the
+ * graph; call it inside a graph scope.
+ */
+WOTAN_API wotan_status wotan_ml_finance_deep_bsde_bs_loss(
+    wotan_ml_finance_deepbsdemodel *model,
+    const double *S_0,
+    int64_t S_0_len,
+    double K,
+    double r,
+    const double *sigma,
+    int64_t sigma_len,
+    int64_t n_paths,
+    int64_t n_steps,
+    wotan_tensor **out);
+
+/*
+ * The scaled Heston parameters [batch, 5] (v0, kappa, theta, sigma, rho; see
+ * wotan_ml_finance_deep_heston_decode) of features [batch, 20] (the implied
+ * volatility grid of wotan_ml_finance_deep_heston_features), a node of the
+ * graph
+ */
+WOTAN_API wotan_status wotan_ml_finance_deep_heston_calibrator_forward(
+    wotan_ml_finance_deephestoncalibrator *model,
+    wotan_tensor *features,
+    wotan_tensor **out);
+
+/* Registers the network's weights and biases with the optimizer */
+WOTAN_API wotan_status wotan_ml_finance_deep_heston_calibrator_add_to_adam(wotan_ml_finance_deephestoncalibrator *model, wotan_nn_adam *opt);
+
+/* The network's weights and biases, borrowed, in a list */
+WOTAN_API wotan_status wotan_ml_finance_deep_heston_calibrator_parameters(wotan_ml_finance_deephestoncalibrator *model, wotan_tensor_list **out);
+
+/*
+ * num_samples random Heston parameter sets (uniform in the calibrator's box,
+ * kept when their surface prices) as features [num_samples, 20] and scaled
+ * targets [num_samples, 5]: two new tensors. Draws from the generator of
+ * wotan_set_seed.
+ */
+WOTAN_API wotan_status wotan_ml_finance_generate_heston_calibration_dataset(
+    int64_t num_samples,
+    wotan_tensor **out_inputs,
+    wotan_tensor **out_targets);
+
+/*
+ * The volatility forecasts [batch, 1] of the feed-forward forecaster for
+ * flattened windows [batch, flat_input], a node of the graph
+ */
+WOTAN_API wotan_status wotan_ml_finance_volatility_forecaster_forward(
+    wotan_ml_finance_volatilityforecaster *model,
+    wotan_tensor *input,
+    wotan_tensor **out);
+
+/* The three layers' weights and biases, borrowed, in a list */
+WOTAN_API wotan_status wotan_ml_finance_volatility_forecaster_parameters(wotan_ml_finance_volatilityforecaster *model, wotan_tensor_list **out);
+
+/*
+ * A recurrent volatility forecaster: a sequence layer (LSTM, GRU, Mamba or
+ * TCN) over windows [batch, seq_len, input_size, 1], then two linear layers
+ * on all steps' outputs giving one forecast per window. Free it with
+ * wotan_ml_finance_lstmvolatilityforecaster_free.
+ */
+WOTAN_API wotan_status wotan_ml_finance_lstm_volatility_forecaster_new(
+    int64_t input_size,
+    int64_t hidden_size,
+    int64_t seq_len,
+    wotan_nn_seq_backend seq_backend,
+    wotan_ml_finance_lstmvolatilityforecaster **out);
+
+/*
+ * The forecasts [batch, 1] of windows [batch, seq_len, input_size, 1] stored
+ * as one row (wotan_tensor_new_4d), a node of the graph
+ */
+WOTAN_API wotan_status wotan_ml_finance_lstm_volatility_forecaster_forward(
+    wotan_ml_finance_lstmvolatilityforecaster *model,
+    wotan_tensor *input,
+    wotan_tensor **out);
+
+/* Registers the sequence layer and both linear layers with the optimizer */
+WOTAN_API wotan_status wotan_ml_finance_lstm_volatility_add_to_optimizer(wotan_ml_finance_lstmvolatilityforecaster *model, wotan_nn_adam *opt);
+
+/*
+ * The trainable tensors (the sequence layer's, then both linear layers'),
+ * borrowed, in a list
+ */
+WOTAN_API wotan_status wotan_ml_finance_lstm_volatility_parameters(
+    wotan_ml_finance_lstmvolatilityforecaster *model,
+    wotan_tensor_list **out);
+
+/*
+ * An ensemble of a recurrent volatility forecaster (as
+ * wotan_ml_finance_lstm_volatility_forecaster_new; its handle:
+ * wotan_ml_finance_ensemblevolatilityforecaster_get_lstm) and a GARCH(1,1)
+ * forecast, weighted 0.5 / 0.5 until set. Free it with
+ * wotan_ml_finance_ensemblevolatilityforecaster_free.
+ */
+WOTAN_API wotan_status wotan_ml_finance_ensemble_volatility_new(
+    int64_t input_size,
+    int64_t hidden_size,
+    int64_t seq_len,
+    wotan_nn_seq_backend seq_backend,
+    wotan_ml_finance_ensemblevolatilityforecaster **out);
+
+/* Registers the ensemble's recurrent forecaster with the optimizer */
+WOTAN_API wotan_status wotan_ml_finance_ensemble_add_to_optimizer(wotan_ml_finance_ensemblevolatilityforecaster *e, wotan_nn_adam *opt);
+
+/*
+ * Sets the GARCH(1,1) parameters the ensemble keeps (for
+ * wotan_ml_finance_garch_recursive_forecast)
+ */
+WOTAN_API wotan_status wotan_ml_finance_ensemblevolatilityforecaster_set_garch(
+    wotan_ml_finance_ensemblevolatilityforecaster *e,
+    double omega,
+    double alpha,
+    double beta);
+
+/*
+ * Sets the GARCH weight of wotan_ml_finance_ensemble_predict (clamped to
+ * [0, 1] there), e.g. from wotan_ml_finance_compute_optimal_weight
+ */
+WOTAN_API wotan_status wotan_ml_finance_ensemblevolatilityforecaster_set_ensemble_weight(wotan_ml_finance_ensemblevolatilityforecaster *e, double weight);
+
+/* The output of a probabilistic forecaster (ml_finance.Prob_Output) */
+typedef int32_t wotan_ml_finance_prob_output;
+enum {
+    WOTAN_ML_FINANCE_PROB_OUTPUT_GAUSSIAN = 0,
+    WOTAN_ML_FINANCE_PROB_OUTPUT_QUANTILE = 1,
+    WOTAN_ML_FINANCE_PROB_OUTPUT_STUDENTT = 2,
+};
+
+/*
+ * A probabilistic forecaster: a sequence layer over windows [batch, seq,
+ * input_size, 1] and a linear head on the last step giving, for horizon steps
+ * (0: 1), a Gaussian or Student-t forecast (sigma floored at min_sigma, 0:
+ * 1e-4; nu above 2) or the quantiles at levels (ascending in (0, 1), only
+ * with Quantile; copied). Free it with wotan_ml_finance_probforecaster_free.
+ */
+WOTAN_API wotan_status wotan_ml_finance_prob_forecaster_new(
+    int64_t input_size,
+    int64_t hidden_size,
+    wotan_nn_seq_backend seq_backend,
+    wotan_ml_finance_prob_output output,
+    const double *quantiles,
+    int64_t quantiles_len,
+    double min_sigma,
+    int64_t horizon,
+    wotan_ml_finance_probforecaster **out);
+
+/*
+ * The forecast of windows x [batch, seq, input_size, 1] stored as one row
+ * (wotan_tensor_new_4d), nodes of one graph [batch, horizon] each: out_mu and
+ * out_sigma (Gaussian, StudentT), out_nu (StudentT) and out_quantiles
+ * [batch, horizon * levels] (Quantile); the others get NULL. Any output may
+ * be NULL when it is not wanted.
+ */
+WOTAN_API wotan_status wotan_ml_finance_prob_forecaster_forward(
+    wotan_ml_finance_probforecaster *model,
+    wotan_tensor *x,
+    wotan_tensor **out_mu,
+    wotan_tensor **out_sigma,
+    wotan_tensor **out_nu,
+    wotan_tensor **out_quantiles);
+
+/*
+ * The training loss of windows x against targets y (batch * horizon values,
+ * row-major): the Gaussian or Student-t negative log-likelihood, or the
+ * pinball loss of the quantiles. A node of the graph.
+ */
+WOTAN_API wotan_status wotan_ml_finance_prob_forecaster_loss(
+    wotan_ml_finance_probforecaster *model,
+    wotan_tensor *x,
+    const double *y,
+    int64_t y_len,
+    wotan_tensor **out);
+
+/* The sequence layer's and the head's trainable tensors, borrowed, in a list */
+WOTAN_API wotan_status wotan_ml_finance_prob_forecaster_parameters(wotan_ml_finance_probforecaster *model, wotan_tensor_list **out);
+
+/* Registers the parameters with the optimizer */
+WOTAN_API wotan_status wotan_ml_finance_prob_forecaster_add_to_adam(wotan_ml_finance_probforecaster *model, wotan_nn_adam *opt);
+
+/* A sentiment class (ml_finance.SentimentLabel) */
+typedef int32_t wotan_ml_finance_sentiment_label;
+enum {
+    WOTAN_ML_FINANCE_SENTIMENT_LABEL_NEGATIVE = 0,
+    WOTAN_ML_FINANCE_SENTIMENT_LABEL_NEUTRAL = 1,
+    WOTAN_ML_FINANCE_SENTIMENT_LABEL_POSITIVE = 2,
+};
+
+/*
+ * The analyzer's BERT model, borrowed: every wotan_nn_bert_ function works on
+ * it (forward, parameters, Adam, freezing, saving). Do not free it; it lives
+ * until wotan_ml_finance_sentimentanalyzer_free. Keep its classifier at 3
+ * classes for the sentiment functions.
+ */
+WOTAN_API struct wotan_nn_bert *wotan_ml_finance_sentiment_analyzer_get_bert(wotan_ml_finance_sentimentanalyzer *analyzer);
+
+/*
+ * The classifier logits [batch, 3] of token ids and segment ids (as
+ * wotan_nn_bert_forward without the MLM head), a node of the graph
+ */
+WOTAN_API wotan_status wotan_ml_finance_analyze_text(
+    wotan_ml_finance_sentimentanalyzer *analyzer,
+    wotan_tensor *input_ids,
+    wotan_tensor *segment_ids,
+    int32_t training,
+    wotan_tensor **out);
+
+/*
+ * The softmax probabilities of one row of logits by class: out_probs[0]
+ * negative, [1] neutral, [2] positive (the analyzer maps its classes; a
+ * loaded FinBERT orders them positive, negative, neutral)
+ */
+WOTAN_API wotan_status wotan_ml_finance_sentiment_probabilities(
+    wotan_ml_finance_sentimentanalyzer *analyzer,
+    wotan_tensor *logits,
+    int64_t row,
+    double *out_probs,
+    int64_t out_len);
+
+/* The most probable class of one row of logits and its probability */
+WOTAN_API wotan_status wotan_ml_finance_sentiment_predict(
+    wotan_ml_finance_sentimentanalyzer *analyzer,
+    wotan_tensor *logits,
+    int64_t row,
+    wotan_ml_finance_sentiment_label *out_label,
+    double *out_probability);
+
 /* ---- stats ---- */
 
 /*
