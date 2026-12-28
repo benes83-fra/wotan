@@ -342,6 +342,10 @@ _default_ty :: proc(info: ^Package_Info, e: ^ast.Expr) -> Ty {
 // value field is the struct): a pointer to one is passed as that handle
 EXTERN_HANDLES := []string{"CPIIndex"}
 
+// result types with a destroy procedure that only hand-written functions
+// return: their handles and accessors are generated all the same
+FORCE_HANDLES := []string{"bayes.Smc_Result", "bayes.Powerscale_Sensitivity", "bayes.Powerscale_Sequence", "bayes.Powerscale_Mm", "bayes.Sbc_Result"}
+
 // a struct holding a handle (by value, not owned): it can go in, by pointer,
 // but not come back
 _holds_handle :: proc(info: ^Package_Info, name: string, depth := 0) -> bool {
@@ -756,6 +760,11 @@ _wrap_package :: proc(root: string, p: Wrapped_Package, r: ^Report) -> (code: st
 			_need(&s, res.ty)
 			if res.ty.kind == .Slice_Struct && !slice.contains(s.struct_arrays[:], res.ty.name) {append(&s.struct_arrays, res.ty.name)}
 		}
+	}
+	// handles that only hand-written functions return
+	for fh in FORCE_HANDLES {
+		dot := strings.index_byte(fh, '.')
+		if fh[:dot] == p.name {_need(&s, {kind = .Handle, name = fh[dot + 1:]})}
 	}
 	body := strings.builder_make()
 	for w in wrapped {_write_wrapper(&body, &s, w.pd, w.sig)}

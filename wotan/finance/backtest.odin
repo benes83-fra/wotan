@@ -6,6 +6,7 @@ import l "../linalg"
 import p "../plot"
 import "core:math"
 import "core:mem"
+import "core:slice"
 
 // ============================================================================
 // Configuration
@@ -139,11 +140,17 @@ portfolio_destroy :: proc(p: ^Portfolio) {
 }
 
 // Cash plus signed position values (positions without a price count as 0)
+// The cash plus the positions at prices, summed in symbol order (a map's
+// iteration order varies, and with it the last bits of the sum)
 portfolio_total_value :: proc(p: ^Portfolio, prices: map[string]f64) -> f64 {
+	symbols := make([dynamic]string, 0, len(p.positions), context.temp_allocator)
+	defer delete(symbols)
+	for symbol in p.positions {append(&symbols, symbol)}
+	slice.sort(symbols[:])
 	total := p.cash
-	for symbol, pos in p.positions {
+	for symbol in symbols {
 		if price, ok := prices[symbol]; ok {
-			total += pos.quantity * price
+			total += p.positions[symbol].quantity * price
 		}
 	}
 	return total

@@ -5,6 +5,7 @@ package capi
 
 import "base:runtime"
 import w_bayes "../wotan/bayes"
+import w_stats "../wotan/stats"
 
 Bayes_Bma_Method :: enum i32 {
 	Auto,
@@ -44,6 +45,13 @@ Bayes_Contingency_Sampling :: enum i32 {
 	Hypergeometric,
 }
 #assert(len(Bayes_Contingency_Sampling) == len(w_bayes.Contingency_Sampling))
+
+Bayes_Cp_Family :: enum i32 {
+	Normal,
+	Poisson,
+	Bernoulli,
+}
+#assert(len(Bayes_Cp_Family) == len(w_bayes.Cp_Family))
 
 Bayes_Dlm_Trend :: enum i32 {
 	Local_Level,
@@ -281,6 +289,172 @@ _bayes_bridge_result :: proc "contextless" (v: w_bayes.Bridge_Result) -> (r: Bay
 	r.log_evidence = v.log_evidence
 	r.rel_error = v.rel_error
 	r.iterations = i64(v.iterations)
+	return
+}
+
+Bayes_Normal_Inverse_Gamma :: struct {
+	mu: f64,
+	kappa: f64,
+	alpha: f64,
+	beta: f64,
+}
+
+@(private)
+_bayes_normal_inverse_gamma :: proc "contextless" (v: w_bayes.Normal_Inverse_Gamma) -> (r: Bayes_Normal_Inverse_Gamma) {
+	r.mu = v.mu
+	r.kappa = v.kappa
+	r.alpha = v.alpha
+	r.beta = v.beta
+	return
+}
+
+Bayes_Stats_Gamma :: struct {
+	shape: f64,
+	scale: f64,
+}
+
+@(private)
+_bayes_stats_gamma :: proc "contextless" (v: w_stats.Gamma) -> (r: Bayes_Stats_Gamma) {
+	r.shape = v.shape
+	r.scale = v.scale
+	return
+}
+
+Bayes_Stats_Beta :: struct {
+	a: f64,
+	b: f64,
+}
+
+@(private)
+_bayes_stats_beta :: proc "contextless" (v: w_stats.Beta) -> (r: Bayes_Stats_Beta) {
+	r.a = v.a
+	r.b = v.b
+	return
+}
+
+Bayes_Cp_Model :: struct {
+	family: Bayes_Cp_Family,
+	normal: Bayes_Normal_Inverse_Gamma, // Normal: kappa, alpha, beta > 0
+	rate: Bayes_Stats_Gamma, // Poisson: shape, scale > 0
+	prob: Bayes_Stats_Beta, // Bernoulli: a, b > 0
+	hazard: f64, // the probability that a new segment starts at a step, in (0, 1)
+}
+
+@(private)
+_bayes_cp_model :: proc "contextless" (v: w_bayes.Cp_Model) -> (r: Bayes_Cp_Model) {
+	r.family = Bayes_Cp_Family(v.family)
+	r.normal = _bayes_normal_inverse_gamma(v.normal)
+	r.rate = _bayes_stats_gamma(v.rate)
+	r.prob = _bayes_stats_beta(v.prob)
+	r.hazard = v.hazard
+	return
+}
+
+Bayes_Stats_Beta_Binomial :: struct {
+	n: i64,
+	a: f64,
+	b: f64,
+}
+
+@(private)
+_bayes_stats_beta_binomial :: proc "contextless" (v: w_stats.Beta_Binomial) -> (r: Bayes_Stats_Beta_Binomial) {
+	r.n = i64(v.n)
+	r.a = v.a
+	r.b = v.b
+	return
+}
+
+Bayes_Stats_Negative_Binomial :: struct {
+	n: f64,
+	p: f64,
+}
+
+@(private)
+_bayes_stats_negative_binomial :: proc "contextless" (v: w_stats.Negative_Binomial) -> (r: Bayes_Stats_Negative_Binomial) {
+	r.n = v.n
+	r.p = v.p
+	return
+}
+
+Bayes_Stats_Gen_Pareto :: struct {
+	shape: f64,
+	loc: f64,
+	scale: f64,
+}
+
+@(private)
+_bayes_stats_gen_pareto :: proc "contextless" (v: w_stats.Gen_Pareto) -> (r: Bayes_Stats_Gen_Pareto) {
+	r.shape = v.shape
+	r.loc = v.loc
+	r.scale = v.scale
+	return
+}
+
+Bayes_Stats_Normal :: struct {
+	mu: f64,
+	sigma: f64,
+}
+
+@(private)
+_bayes_stats_normal :: proc "contextless" (v: w_stats.Normal) -> (r: Bayes_Stats_Normal) {
+	r.mu = v.mu
+	r.sigma = v.sigma
+	return
+}
+
+Bayes_Stats_Scaled_T :: struct {
+	df: f64,
+	loc: f64,
+	scale: f64,
+}
+
+@(private)
+_bayes_stats_scaled_t :: proc "contextless" (v: w_stats.Scaled_T) -> (r: Bayes_Stats_Scaled_T) {
+	r.df = v.df
+	r.loc = v.loc
+	r.scale = v.scale
+	return
+}
+
+Bayes_Stats_Inverse_Gamma :: struct {
+	shape: f64,
+	scale: f64,
+}
+
+@(private)
+_bayes_stats_inverse_gamma :: proc "contextless" (v: w_stats.Inverse_Gamma) -> (r: Bayes_Stats_Inverse_Gamma) {
+	r.shape = v.shape
+	r.scale = v.scale
+	return
+}
+
+Bayes_Normal_Posterior_Result :: struct {
+	params: Bayes_Normal_Inverse_Gamma, // the posterior's parameters
+	mean: Bayes_Stats_Scaled_T, // μ: Scaled_T{2α, μn, sqrt(β / (α κ))}
+	variance: Bayes_Stats_Inverse_Gamma, // σ²: Inverse_Gamma{α, β}
+	predictive: Bayes_Stats_Scaled_T, // a new observation: Scaled_T{2α, μn, sqrt(β (κ + 1) / (α κ))}
+}
+
+@(private)
+_bayes_normal_posterior_result :: proc "contextless" (v: w_bayes.Normal_Posterior) -> (r: Bayes_Normal_Posterior_Result) {
+	r.params = _bayes_normal_inverse_gamma(v.params)
+	r.mean = _bayes_stats_scaled_t(v.mean)
+	r.variance = _bayes_stats_inverse_gamma(v.variance)
+	r.predictive = _bayes_stats_scaled_t(v.predictive)
+	return
+}
+
+Bayes_Posterior_Comparison :: struct {
+	prob_b_greater: f64,
+	loss_a: f64,
+	loss_b: f64,
+}
+
+@(private)
+_bayes_posterior_comparison :: proc "contextless" (v: w_bayes.Posterior_Comparison) -> (r: Bayes_Posterior_Comparison) {
+	r.prob_b_greater = v.prob_b_greater
+	r.loss_a = v.loss_a
+	r.loss_b = v.loss_b
 	return
 }
 
@@ -618,6 +792,52 @@ _bayes_bma_options_in :: proc(p: ^Bayes_Bma_Options) -> (o: w_bayes.Bma_Options,
 	o.method = w_bayes.Bma_Method(m.method)
 	o.iterations = int(m.iterations)
 	o.top = int(m.top)
+	return o, ""
+}
+
+// Options: zero the struct and set struct_size (or call wotan_bayes_bocpd_options_init); a zero field is the default.
+Bayes_Bocpd_Options :: struct {
+	struct_size: i64,
+	max_run: i64, // keep at most this many run lengths, dropping the longest (an approximation); 0 = all (exact)
+	keep_run_lengths: i32, // keep the whole run length distribution at every step (O(n²) memory)
+}
+
+// Sets the options to their defaults (zero) and struct_size.
+@(export, link_name = "wotan_bayes_bocpd_options_init")
+wotan_bayes_bocpd_options_init :: proc "c" (out: ^Bayes_Bocpd_Options) {
+	if out == nil {return}
+	out^ = {}
+	out.struct_size = size_of(Bayes_Bocpd_Options)
+}
+
+@(private)
+_bayes_bocpd_options_in :: proc(p: ^Bayes_Bocpd_Options) -> (o: w_bayes.Bocpd_Options, msg: string) {
+	m, ok := _read_options(p, Bayes_Bocpd_Options)
+	if !ok {return {}, "struct_size of the options is not set"}
+	o.max_run = int(m.max_run)
+	o.keep_run_lengths = m.keep_run_lengths != 0
+	return o, ""
+}
+
+// Options: zero the struct and set struct_size (or call wotan_bayes_changepoint_options_init); a zero field is the default.
+Bayes_Changepoint_Options :: struct {
+	struct_size: i64,
+	max_count: i64, // the distribution of the number of changes for 0 .. max_count; 0 = 10, -1 = skip (saves a pass)
+}
+
+// Sets the options to their defaults (zero) and struct_size.
+@(export, link_name = "wotan_bayes_changepoint_options_init")
+wotan_bayes_changepoint_options_init :: proc "c" (out: ^Bayes_Changepoint_Options) {
+	if out == nil {return}
+	out^ = {}
+	out.struct_size = size_of(Bayes_Changepoint_Options)
+}
+
+@(private)
+_bayes_changepoint_options_in :: proc(p: ^Bayes_Changepoint_Options) -> (o: w_bayes.Changepoint_Options, msg: string) {
+	m, ok := _read_options(p, Bayes_Changepoint_Options)
+	if !ok {return {}, "struct_size of the options is not set"}
+	o.max_count = int(m.max_count)
 	return o, ""
 }
 
@@ -1948,6 +2168,96 @@ wotan_bayes_bocpd_result_get_offsets :: proc "c" (h: ^Bayes_Bocpd_Result, out_le
 	return ([^]i64)(raw_data(h.value.offsets))
 }
 
+// The posterior of the segmentation. Free with bayes_changepoints_destroy.
+// A handle: read it with the wotan_bayes_bayes_changepoints_result_get_... functions, free it with wotan_bayes_bayes_changepoints_result_free.
+Bayes_Bayes_Changepoints_Result :: struct {
+	value: w_bayes.Bayes_Changepoints,
+}
+
+// Frees the handle (NULL is ignored).
+@(export, link_name = "wotan_bayes_bayes_changepoints_result_free")
+wotan_bayes_bayes_changepoints_result_free :: proc "c" (h: ^Bayes_Bayes_Changepoints_Result) {
+	if h == nil {return}
+	context = runtime.default_context()
+	w_bayes.bayes_changepoints_destroy(&h.value)
+	free(h)
+}
+
+@(export, link_name = "wotan_bayes_bayes_changepoints_result_get_n")
+wotan_bayes_bayes_changepoints_result_get_n :: proc "c" (h: ^Bayes_Bayes_Changepoints_Result, ) -> i64 {
+	if h == nil {return 0}
+	return i64(h.value.n)
+}
+
+// log p(y) under the model (equal to bocpd's)
+@(export, link_name = "wotan_bayes_bayes_changepoints_result_get_log_evidence")
+wotan_bayes_bayes_changepoints_result_get_log_evidence :: proc "c" (h: ^Bayes_Bayes_Changepoints_Result, ) -> f64 {
+	if h == nil {return 0}
+	return h.value.log_evidence
+}
+
+// P(a segment starts at t | y); 1 at t = 0
+@(export, link_name = "wotan_bayes_bayes_changepoints_result_get_prob")
+wotan_bayes_bayes_changepoints_result_get_prob :: proc "c" (h: ^Bayes_Bayes_Changepoints_Result, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.prob))}
+	return ([^]f64)(raw_data(h.value.prob))
+}
+
+// E[number of changes | y] = Σ_{t >= 1} prob[t]
+@(export, link_name = "wotan_bayes_bayes_changepoints_result_get_expected_count")
+wotan_bayes_bayes_changepoints_result_get_expected_count :: proc "c" (h: ^Bayes_Bayes_Changepoints_Result, ) -> f64 {
+	if h == nil {return 0}
+	return h.value.expected_count
+}
+
+// P(number of changes = k | y), k = 0 .. max_count (nil when skipped)
+@(export, link_name = "wotan_bayes_bayes_changepoints_result_get_count")
+wotan_bayes_bayes_changepoints_result_get_count :: proc "c" (h: ^Bayes_Bayes_Changepoints_Result, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.count))}
+	return ([^]f64)(raw_data(h.value.count))
+}
+
+// the starts (>= 1) of the segments of the most probable segmentation
+@(export, link_name = "wotan_bayes_bayes_changepoints_result_get_map_changes")
+wotan_bayes_bayes_changepoints_result_get_map_changes :: proc "c" (h: ^Bayes_Bayes_Changepoints_Result, out_len: ^i64) -> [^]i64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.map_changes))}
+	return ([^]i64)(raw_data(h.value.map_changes))
+}
+
+// E[θ_t | y]: the segment's μ (Normal), rate (Poisson) or probability (Bernoulli) at t
+@(export, link_name = "wotan_bayes_bayes_changepoints_result_get_mean")
+wotan_bayes_bayes_changepoints_result_get_mean :: proc "c" (h: ^Bayes_Bayes_Changepoints_Result, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.mean))}
+	return ([^]f64)(raw_data(h.value.mean))
+}
+
+// its posterior sd (+Inf when a Normal segment's μ has no variance)
+@(export, link_name = "wotan_bayes_bayes_changepoints_result_get_sd")
+wotan_bayes_bayes_changepoints_result_get_sd :: proc "c" (h: ^Bayes_Bayes_Changepoints_Result, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.sd))}
+	return ([^]f64)(raw_data(h.value.sd))
+}
+
 // The posterior of the multivariate normal model. params, mean and
 // predictive own their slices; covariance views params.psi. Free with
 // mv_normal_posterior_destroy.
@@ -2794,6 +3104,14 @@ wotan_bayes_bayes_glm_model_get_prior_tau :: proc "c" (h: ^Bayes_Bayes_Glm_Model
 	context = runtime.default_context()
 	if h == nil || out == nil {return _fail(.Invalid_Argument, "wotan_bayes_bayes_glm_model_get_prior_tau: invalid handle, index or output")}
 	out^ = _bayes_scale_prior(h.value.prior_tau)
+	return .Ok
+}
+
+@(export, link_name = "wotan_bayes_bayes_glm_model_get_prior_zi")
+wotan_bayes_bayes_glm_model_get_prior_zi :: proc "c" (h: ^Bayes_Bayes_Glm_Model, out: ^Bayes_Stats_Beta) -> Status {
+	context = runtime.default_context()
+	if h == nil || out == nil {return _fail(.Invalid_Argument, "wotan_bayes_bayes_glm_model_get_prior_zi: invalid handle, index or output")}
+	out^ = _bayes_stats_beta(h.value.prior_zi)
 	return .Ok
 }
 
@@ -3823,6 +4141,15 @@ wotan_bayes_linear_posterior_result_get_alpha :: proc "c" (h: ^Bayes_Linear_Post
 wotan_bayes_linear_posterior_result_get_beta :: proc "c" (h: ^Bayes_Linear_Posterior_Result, ) -> f64 {
 	if h == nil {return 0}
 	return h.value.beta
+}
+
+// σ²: Inverse_Gamma{αn, βn}
+@(export, link_name = "wotan_bayes_linear_posterior_result_get_variance")
+wotan_bayes_linear_posterior_result_get_variance :: proc "c" (h: ^Bayes_Linear_Posterior_Result, out: ^Bayes_Stats_Inverse_Gamma) -> Status {
+	context = runtime.default_context()
+	if h == nil || out == nil {return _fail(.Invalid_Argument, "wotan_bayes_linear_posterior_result_get_variance: invalid handle, index or output")}
+	out^ = _bayes_stats_inverse_gamma(h.value.variance)
+	return .Ok
 }
 
 // A handle: read it with the wotan_bayes_loo_result_get_... functions, free it with wotan_bayes_loo_result_free.
@@ -5355,6 +5682,254 @@ wotan_bayes_lbfgs_normal_result_get_qraux :: proc "c" (h: ^Bayes_Lbfgs_Normal_Re
 	return ([^]f64)(raw_data(h.value.qraux))
 }
 
+// Free with smc_destroy.
+// A handle: read it with the wotan_bayes_smc_result_get_... functions, free it with wotan_bayes_smc_result_free.
+Bayes_Smc_Result :: struct {
+	value: w_bayes.Smc_Result,
+}
+
+// Frees the handle (NULL is ignored).
+@(export, link_name = "wotan_bayes_smc_result_free")
+wotan_bayes_smc_result_free :: proc "c" (h: ^Bayes_Smc_Result) {
+	if h == nil {return}
+	context = runtime.default_context()
+	w_bayes.smc_destroy(&h.value)
+	free(h)
+}
+
+// the final particles: runs as chains, particles as draws; log_density = log prior + log likelihood
+// Borrowed: valid while h lives; do not free it.
+@(export, link_name = "wotan_bayes_smc_result_get_draws")
+wotan_bayes_smc_result_get_draws :: proc "c" (h: ^Bayes_Smc_Result) -> ^Bayes_Sample_Result {
+	if h == nil {return nil}
+	return (^Bayes_Sample_Result)(&h.value.draws)
+}
+
+// log p(y): the log of the mean of the runs' estimates of p(y)
+@(export, link_name = "wotan_bayes_smc_result_get_log_evidence")
+wotan_bayes_smc_result_get_log_evidence :: proc "c" (h: ^Bayes_Smc_Result, ) -> f64 {
+	if h == nil {return 0}
+	return h.value.log_evidence
+}
+
+// its standard error, from the spread of the runs (NaN for one run)
+@(export, link_name = "wotan_bayes_smc_result_get_log_evidence_se")
+wotan_bayes_smc_result_get_log_evidence_se :: proc "c" (h: ^Bayes_Smc_Result, ) -> f64 {
+	if h == nil {return 0}
+	return h.value.log_evidence_se
+}
+
+// per run
+@(export, link_name = "wotan_bayes_smc_result_get_run_log_evidence")
+wotan_bayes_smc_result_get_run_log_evidence :: proc "c" (h: ^Bayes_Smc_Result, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.run_log_evidence))}
+	return ([^]f64)(raw_data(h.value.run_log_evidence))
+}
+
+// The number of elements of betas.
+@(export, link_name = "wotan_bayes_smc_result_count_betas")
+wotan_bayes_smc_result_count_betas :: proc "c" (h: ^Bayes_Smc_Result) -> i64 {
+	if h == nil {return 0}
+	return i64(len(h.value.betas))
+}
+
+// per run: the inverse temperatures β_1 .. β_K = 1
+@(export, link_name = "wotan_bayes_smc_result_get_betas")
+wotan_bayes_smc_result_get_betas :: proc "c" (h: ^Bayes_Smc_Result, i: i64, out_len: ^i64) -> [^]f64 {
+	if h == nil || i < 0 || i >= i64(len(h.value.betas)) {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.betas[i]))}
+	return raw_data(h.value.betas[i])
+}
+
+// The number of elements of acceptance.
+@(export, link_name = "wotan_bayes_smc_result_count_acceptance")
+wotan_bayes_smc_result_count_acceptance :: proc "c" (h: ^Bayes_Smc_Result) -> i64 {
+	if h == nil {return 0}
+	return i64(len(h.value.acceptance))
+}
+
+// per run and stage: the Metropolis acceptance rate
+@(export, link_name = "wotan_bayes_smc_result_get_acceptance")
+wotan_bayes_smc_result_get_acceptance :: proc "c" (h: ^Bayes_Smc_Result, i: i64, out_len: ^i64) -> [^]f64 {
+	if h == nil || i < 0 || i >= i64(len(h.value.acceptance)) {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.acceptance[i]))}
+	return raw_data(h.value.acceptance[i])
+}
+
+// The power-scaled posterior after moment matching: the moved draws (on the
+// unconstrained scale and as reported), their normalized weights, the
+// Pareto k̂ before and after, and the number of maps kept.
+// A handle: read it with the wotan_bayes_powerscale_mm_get_... functions, free it with wotan_bayes_powerscale_mm_free.
+Bayes_Powerscale_Mm :: struct {
+	value: w_bayes.Powerscale_Mm,
+}
+
+// Frees the handle (NULL is ignored).
+@(export, link_name = "wotan_bayes_powerscale_mm_free")
+wotan_bayes_powerscale_mm_free :: proc "c" (h: ^Bayes_Powerscale_Mm) {
+	if h == nil {return}
+	context = runtime.default_context()
+	w_bayes.powerscale_mm_destroy(&h.value)
+	free(h)
+}
+
+@(export, link_name = "wotan_bayes_powerscale_mm_get_dim")
+wotan_bayes_powerscale_mm_get_dim :: proc "c" (h: ^Bayes_Powerscale_Mm, ) -> i64 {
+	if h == nil {return 0}
+	return i64(h.value.dim)
+}
+
+@(export, link_name = "wotan_bayes_powerscale_mm_get_out_dim")
+wotan_bayes_powerscale_mm_get_out_dim :: proc "c" (h: ^Bayes_Powerscale_Mm, ) -> i64 {
+	if h == nil {return 0}
+	return i64(h.value.out_dim)
+}
+
+// S x dim
+@(export, link_name = "wotan_bayes_powerscale_mm_get_upars")
+wotan_bayes_powerscale_mm_get_upars :: proc "c" (h: ^Bayes_Powerscale_Mm, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.upars))}
+	return ([^]f64)(raw_data(h.value.upars))
+}
+
+// S x out_dim
+@(export, link_name = "wotan_bayes_powerscale_mm_get_draws")
+wotan_bayes_powerscale_mm_get_draws :: proc "c" (h: ^Bayes_Powerscale_Mm, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.draws))}
+	return ([^]f64)(raw_data(h.value.draws))
+}
+
+// S, Σ = 1
+@(export, link_name = "wotan_bayes_powerscale_mm_get_weights")
+wotan_bayes_powerscale_mm_get_weights :: proc "c" (h: ^Bayes_Powerscale_Mm, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.weights))}
+	return ([^]f64)(raw_data(h.value.weights))
+}
+
+@(export, link_name = "wotan_bayes_powerscale_mm_get_k_hat")
+wotan_bayes_powerscale_mm_get_k_hat :: proc "c" (h: ^Bayes_Powerscale_Mm, ) -> f64 {
+	if h == nil {return 0}
+	return h.value.k_hat
+}
+
+// of plain importance sampling
+@(export, link_name = "wotan_bayes_powerscale_mm_get_k_hat_start")
+wotan_bayes_powerscale_mm_get_k_hat_start :: proc "c" (h: ^Bayes_Powerscale_Mm, ) -> f64 {
+	if h == nil {return 0}
+	return h.value.k_hat_start
+}
+
+@(export, link_name = "wotan_bayes_powerscale_mm_get_steps")
+wotan_bayes_powerscale_mm_get_steps :: proc "c" (h: ^Bayes_Powerscale_Mm, ) -> i64 {
+	if h == nil {return 0}
+	return i64(h.value.steps)
+}
+
+// The ranks of the true parameters among the (thinned) posterior draws,
+// sims x dim, each in 0 .. max_rank, and per parameter a chi-squared test
+// of their uniformity over `bins` equal groups of ranks. Free with
+// sbc_destroy.
+// A handle: read it with the wotan_bayes_sbc_result_get_... functions, free it with wotan_bayes_sbc_result_free.
+Bayes_Sbc_Result :: struct {
+	value: w_bayes.Sbc_Result,
+}
+
+// Frees the handle (NULL is ignored).
+@(export, link_name = "wotan_bayes_sbc_result_free")
+wotan_bayes_sbc_result_free :: proc "c" (h: ^Bayes_Sbc_Result) {
+	if h == nil {return}
+	context = runtime.default_context()
+	w_bayes.sbc_destroy(&h.value)
+	free(h)
+}
+
+@(export, link_name = "wotan_bayes_sbc_result_get_sims")
+wotan_bayes_sbc_result_get_sims :: proc "c" (h: ^Bayes_Sbc_Result, ) -> i64 {
+	if h == nil {return 0}
+	return i64(h.value.sims)
+}
+
+@(export, link_name = "wotan_bayes_sbc_result_get_dim")
+wotan_bayes_sbc_result_get_dim :: proc "c" (h: ^Bayes_Sbc_Result, ) -> i64 {
+	if h == nil {return 0}
+	return i64(h.value.dim)
+}
+
+// the number of thinned draws per simulation
+@(export, link_name = "wotan_bayes_sbc_result_get_max_rank")
+wotan_bayes_sbc_result_get_max_rank :: proc "c" (h: ^Bayes_Sbc_Result, ) -> i64 {
+	if h == nil {return 0}
+	return i64(h.value.max_rank)
+}
+
+// [k * dim + j]
+@(export, link_name = "wotan_bayes_sbc_result_get_ranks")
+wotan_bayes_sbc_result_get_ranks :: proc "c" (h: ^Bayes_Sbc_Result, out_len: ^i64) -> [^]i64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.ranks))}
+	return ([^]i64)(raw_data(h.value.ranks))
+}
+
+@(export, link_name = "wotan_bayes_sbc_result_get_bins")
+wotan_bayes_sbc_result_get_bins :: proc "c" (h: ^Bayes_Sbc_Result, ) -> i64 {
+	if h == nil {return 0}
+	return i64(h.value.bins)
+}
+
+// per parameter
+@(export, link_name = "wotan_bayes_sbc_result_get_chi_square")
+wotan_bayes_sbc_result_get_chi_square :: proc "c" (h: ^Bayes_Sbc_Result, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.chi_square))}
+	return ([^]f64)(raw_data(h.value.chi_square))
+}
+
+// per parameter: chi-squared with bins - 1 degrees of freedom
+@(export, link_name = "wotan_bayes_sbc_result_get_p_value")
+wotan_bayes_sbc_result_get_p_value :: proc "c" (h: ^Bayes_Sbc_Result, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.p_value))}
+	return ([^]f64)(raw_data(h.value.p_value))
+}
+
+// simulations whose posterior failed (skipped)
+@(export, link_name = "wotan_bayes_sbc_result_get_failed")
+wotan_bayes_sbc_result_get_failed :: proc "c" (h: ^Bayes_Sbc_Result, ) -> i64 {
+	if h == nil {return 0}
+	return i64(h.value.failed)
+}
+
 // The C form of bayes.Log_Density. It may be called from several threads at once when the procedure runs in parallel.
 Bayes_Log_Density :: #type proc "c" (x: [^]f64, x_len: i64, grad: [^]f64, grad_len: i64, data: rawptr) -> f64
 
@@ -5877,6 +6452,409 @@ wotan_bayes_bocpd_run_lengths :: proc "c" (
 	return .Ok
 }
 
+// The run length distribution after every observation of y under model.
+// ok = false for invalid input: an improper prior, a hazard outside (0, 1),
+// counts that are not nonnegative integers (Poisson), values other than 0
+// and 1 (Bernoulli), non-finite values, or max_run < 0.
+//
+// Wraps bayes.bocpd. options NULL = defaults.
+@(export, link_name = "wotan_bayes_bocpd")
+wotan_bayes_bocpd :: proc "c" (
+	y: [^]f64,
+	y_len: i64,
+	model: ^Bayes_Cp_Model,
+	options: ^Bayes_Bocpd_Options,
+	out_res: ^^Bayes_Bocpd_Result,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_res == nil {return _fail(.Invalid_Argument, "wotan_bayes_bocpd: out_res is NULL")}
+	out_res^ = nil
+	a_y, a_y_ok := _slice(y, y_len)
+	if !a_y_ok {return _fail(.Invalid_Argument, "wotan_bayes_bocpd: y is NULL or its length is negative")}
+	if model == nil {return _fail(.Invalid_Argument, "wotan_bayes_bocpd: model is NULL")}
+	a_model: w_bayes.Cp_Model
+	if model.family < min(Bayes_Cp_Family) || model.family > max(Bayes_Cp_Family) {return _fail(.Invalid_Argument, "wotan_bayes_bocpd: model.family is out of range")}
+	a_model.family = w_bayes.Cp_Family(model.family)
+	a_model.normal.mu = model.normal.mu
+	a_model.normal.kappa = model.normal.kappa
+	a_model.normal.alpha = model.normal.alpha
+	a_model.normal.beta = model.normal.beta
+	a_model.rate.shape = model.rate.shape
+	a_model.rate.scale = model.rate.scale
+	a_model.prob.a = model.prob.a
+	a_model.prob.b = model.prob.b
+	a_model.hazard = model.hazard
+	a_options, a_options_msg := _bayes_bocpd_options_in(options)
+	if a_options_msg != "" {return _fail_in(.Invalid_Argument, "wotan_bayes_bocpd", a_options_msg)}
+	res_res, res_ok := w_bayes.bocpd(y = a_y, model = a_model, options = a_options)
+	if !res_ok {return _fail(.Failed, "wotan_bayes_bocpd: the input is not valid for bayes.bocpd")}
+	out_res^ = new_clone(Bayes_Bocpd_Result{res_res})
+	return .Ok
+}
+
+// The exact posterior of the change points of y under model (Fearnhead 2006).
+// ok = false for invalid input (as bocpd) or max_count < -1.
+//
+// Wraps bayes.bayes_changepoints. options NULL = defaults.
+@(export, link_name = "wotan_bayes_bayes_changepoints")
+wotan_bayes_bayes_changepoints :: proc "c" (
+	y: [^]f64,
+	y_len: i64,
+	model: ^Bayes_Cp_Model,
+	options: ^Bayes_Changepoint_Options,
+	out_res: ^^Bayes_Bayes_Changepoints_Result,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_res == nil {return _fail(.Invalid_Argument, "wotan_bayes_bayes_changepoints: out_res is NULL")}
+	out_res^ = nil
+	a_y, a_y_ok := _slice(y, y_len)
+	if !a_y_ok {return _fail(.Invalid_Argument, "wotan_bayes_bayes_changepoints: y is NULL or its length is negative")}
+	if model == nil {return _fail(.Invalid_Argument, "wotan_bayes_bayes_changepoints: model is NULL")}
+	a_model: w_bayes.Cp_Model
+	if model.family < min(Bayes_Cp_Family) || model.family > max(Bayes_Cp_Family) {return _fail(.Invalid_Argument, "wotan_bayes_bayes_changepoints: model.family is out of range")}
+	a_model.family = w_bayes.Cp_Family(model.family)
+	a_model.normal.mu = model.normal.mu
+	a_model.normal.kappa = model.normal.kappa
+	a_model.normal.alpha = model.normal.alpha
+	a_model.normal.beta = model.normal.beta
+	a_model.rate.shape = model.rate.shape
+	a_model.rate.scale = model.rate.scale
+	a_model.prob.a = model.prob.a
+	a_model.prob.b = model.prob.b
+	a_model.hazard = model.hazard
+	a_options, a_options_msg := _bayes_changepoint_options_in(options)
+	if a_options_msg != "" {return _fail_in(.Invalid_Argument, "wotan_bayes_bayes_changepoints", a_options_msg)}
+	res_res, res_ok := w_bayes.bayes_changepoints(y = a_y, model = a_model, options = a_options)
+	if !res_ok {return _fail(.Failed, "wotan_bayes_bayes_changepoints: the input is not valid for bayes.bayes_changepoints")}
+	out_res^ = new_clone(Bayes_Bayes_Changepoints_Result{res_res})
+	return .Ok
+}
+
+// Beta{a + successes, b + failures}. The prior may be improper (a, b >= 0,
+// Haldane's Beta(0, 0)) as long as the posterior has both shapes > 0.
+//
+// Wraps bayes.binomial_posterior.
+@(export, link_name = "wotan_bayes_binomial_posterior")
+wotan_bayes_binomial_posterior :: proc "c" (
+	prior_a: f64,
+	prior_b: f64,
+	successes: i64,
+	trials: i64,
+	out_posterior: ^Bayes_Stats_Beta,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_posterior == nil {return _fail(.Invalid_Argument, "wotan_bayes_binomial_posterior: out_posterior is NULL")}
+	res_posterior, res_ok := w_bayes.binomial_posterior(prior = w_stats.Beta{a = prior_a, b = prior_b}, successes = int(successes), trials = int(trials))
+	if !res_ok {return _fail(.Failed, "wotan_bayes_binomial_posterior: the input is not valid for bayes.binomial_posterior")}
+	out_posterior^ = _bayes_stats_beta(res_posterior)
+	return .Ok
+}
+
+// The number of successes in `trials` new trials
+//
+// Wraps bayes.binomial_predictive.
+@(export, link_name = "wotan_bayes_binomial_predictive")
+wotan_bayes_binomial_predictive :: proc "c" (
+	posterior_a: f64,
+	posterior_b: f64,
+	trials: i64,
+	out_result: ^Bayes_Stats_Beta_Binomial,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_bayes_binomial_predictive: out_result is NULL")}
+	res_result := w_bayes.binomial_predictive(posterior = w_stats.Beta{a = posterior_a, b = posterior_b}, trials = int(trials))
+	out_result^ = _bayes_stats_beta_binomial(res_result)
+	return .Ok
+}
+
+// log P(successes | trials): the beta-binomial probability under the prior
+//
+// Wraps bayes.binomial_log_evidence.
+@(export, link_name = "wotan_bayes_binomial_log_evidence")
+wotan_bayes_binomial_log_evidence :: proc "c" (
+	prior_a: f64,
+	prior_b: f64,
+	successes: i64,
+	trials: i64,
+	out_result: ^f64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_bayes_binomial_log_evidence: out_result is NULL")}
+	res_result := w_bayes.binomial_log_evidence(prior = w_stats.Beta{a = prior_a, b = prior_b}, successes = int(successes), trials = int(trials))
+	out_result^ = res_result
+	return .Ok
+}
+
+// Counts y_i observed over exposures t_i (nil = 1 each: one count per unit
+// of time, area, ...): Gamma{α + Σy, 1 / (β + Σt)} for the prior
+// Gamma{α, 1/β}. The prior may be improper (α >= 0, β >= 0).
+//
+// Wraps bayes.poisson_posterior.
+@(export, link_name = "wotan_bayes_poisson_posterior")
+wotan_bayes_poisson_posterior :: proc "c" (
+	prior_shape: f64,
+	prior_scale: f64,
+	counts: [^]i64,
+	counts_len: i64,
+	exposure: [^]f64,
+	exposure_len: i64,
+	out_posterior: ^Bayes_Stats_Gamma,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_posterior == nil {return _fail(.Invalid_Argument, "wotan_bayes_poisson_posterior: out_posterior is NULL")}
+	a_counts, a_counts_ok := _slice(counts, counts_len)
+	if !a_counts_ok {return _fail(.Invalid_Argument, "wotan_bayes_poisson_posterior: counts is NULL or its length is negative")}
+	a_exposure, a_exposure_ok := _slice(exposure, exposure_len)
+	if !a_exposure_ok {return _fail(.Invalid_Argument, "wotan_bayes_poisson_posterior: exposure is NULL or its length is negative")}
+	res_posterior, res_ok := w_bayes.poisson_posterior(prior = w_stats.Gamma{shape = prior_shape, scale = prior_scale}, counts = transmute([]int)a_counts, exposure = a_exposure)
+	if !res_ok {return _fail(.Failed, "wotan_bayes_poisson_posterior: the input is not valid for bayes.poisson_posterior")}
+	out_posterior^ = _bayes_stats_gamma(res_posterior)
+	return .Ok
+}
+
+// The count over a new exposure t: Negative_Binomial{α, 1 / (1 + t / β)}
+// for the posterior Gamma{α, 1/β}
+//
+// Wraps bayes.poisson_predictive. Defaults in Odin: exposure = 1.0.
+@(export, link_name = "wotan_bayes_poisson_predictive")
+wotan_bayes_poisson_predictive :: proc "c" (
+	posterior_shape: f64,
+	posterior_scale: f64,
+	exposure: f64,
+	out_result: ^Bayes_Stats_Negative_Binomial,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_bayes_poisson_predictive: out_result is NULL")}
+	res_result := w_bayes.poisson_predictive(posterior = w_stats.Gamma{shape = posterior_shape, scale = posterior_scale}, exposure = exposure)
+	out_result^ = _bayes_stats_negative_binomial(res_result)
+	return .Ok
+}
+
+// Σ (y_i log t_i - log y_i!) + α log β - log Γ(α) + log Γ(α + Σy)
+// - (α + Σy) log(β + Σt)
+//
+// Wraps bayes.poisson_log_evidence.
+@(export, link_name = "wotan_bayes_poisson_log_evidence")
+wotan_bayes_poisson_log_evidence :: proc "c" (
+	prior_shape: f64,
+	prior_scale: f64,
+	counts: [^]i64,
+	counts_len: i64,
+	exposure: [^]f64,
+	exposure_len: i64,
+	out_result: ^f64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_bayes_poisson_log_evidence: out_result is NULL")}
+	a_counts, a_counts_ok := _slice(counts, counts_len)
+	if !a_counts_ok {return _fail(.Invalid_Argument, "wotan_bayes_poisson_log_evidence: counts is NULL or its length is negative")}
+	a_exposure, a_exposure_ok := _slice(exposure, exposure_len)
+	if !a_exposure_ok {return _fail(.Invalid_Argument, "wotan_bayes_poisson_log_evidence: exposure is NULL or its length is negative")}
+	res_result := w_bayes.poisson_log_evidence(prior = w_stats.Gamma{shape = prior_shape, scale = prior_scale}, counts = transmute([]int)a_counts, exposure = a_exposure)
+	out_result^ = res_result
+	return .Ok
+}
+
+// Waiting times x_i > 0: Gamma{α + n, 1 / (β + Σx)} for the prior
+// Gamma{α, 1/β}; the prior may be improper (α >= 0, β >= 0).
+//
+// Wraps bayes.exponential_posterior.
+@(export, link_name = "wotan_bayes_exponential_posterior")
+wotan_bayes_exponential_posterior :: proc "c" (
+	prior_shape: f64,
+	prior_scale: f64,
+	x: [^]f64,
+	x_len: i64,
+	out_posterior: ^Bayes_Stats_Gamma,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_posterior == nil {return _fail(.Invalid_Argument, "wotan_bayes_exponential_posterior: out_posterior is NULL")}
+	a_x, a_x_ok := _slice(x, x_len)
+	if !a_x_ok {return _fail(.Invalid_Argument, "wotan_bayes_exponential_posterior: x is NULL or its length is negative")}
+	res_posterior, res_ok := w_bayes.exponential_posterior(prior = w_stats.Gamma{shape = prior_shape, scale = prior_scale}, x = a_x)
+	if !res_ok {return _fail(.Failed, "wotan_bayes_exponential_posterior: the input is not valid for bayes.exponential_posterior")}
+	out_posterior^ = _bayes_stats_gamma(res_posterior)
+	return .Ok
+}
+
+// A new waiting time: the Lomax distribution α β^α / (β + x)^(α+1) for the
+// posterior Gamma{α, 1/β}, which is Gen_Pareto{shape = 1/α, loc = 0,
+// scale = β/α}
+//
+// Wraps bayes.exponential_predictive.
+@(export, link_name = "wotan_bayes_exponential_predictive")
+wotan_bayes_exponential_predictive :: proc "c" (
+	posterior_shape: f64,
+	posterior_scale: f64,
+	out_result: ^Bayes_Stats_Gen_Pareto,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_bayes_exponential_predictive: out_result is NULL")}
+	res_result := w_bayes.exponential_predictive(posterior = w_stats.Gamma{shape = posterior_shape, scale = posterior_scale})
+	out_result^ = _bayes_stats_gen_pareto(res_result)
+	return .Ok
+}
+
+// α log β - log Γ(α) + log Γ(α + n) - (α + n) log(β + Σx)
+//
+// Wraps bayes.exponential_log_evidence.
+@(export, link_name = "wotan_bayes_exponential_log_evidence")
+wotan_bayes_exponential_log_evidence :: proc "c" (
+	prior_shape: f64,
+	prior_scale: f64,
+	x: [^]f64,
+	x_len: i64,
+	out_result: ^f64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_bayes_exponential_log_evidence: out_result is NULL")}
+	a_x, a_x_ok := _slice(x, x_len)
+	if !a_x_ok {return _fail(.Invalid_Argument, "wotan_bayes_exponential_log_evidence: x is NULL or its length is negative")}
+	res_result := w_bayes.exponential_log_evidence(prior = w_stats.Gamma{shape = prior_shape, scale = prior_scale}, x = a_x)
+	out_result^ = res_result
+	return .Ok
+}
+
+// The mean μ of normal data with known standard deviation sigma and the
+// prior μ ~ prior: precisions add, Normal{(μ0/τ0² + n x̄/σ²) / P, 1/√P} with
+// P = 1/τ0² + n/σ². prior.sigma = +Inf is the flat prior (posterior
+// Normal{x̄, σ/√n}).
+//
+// Wraps bayes.normal_mean_posterior.
+@(export, link_name = "wotan_bayes_normal_mean_posterior")
+wotan_bayes_normal_mean_posterior :: proc "c" (
+	prior_mu: f64,
+	prior_sigma: f64,
+	x: [^]f64,
+	x_len: i64,
+	sigma: f64,
+	out_posterior: ^Bayes_Stats_Normal,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_posterior == nil {return _fail(.Invalid_Argument, "wotan_bayes_normal_mean_posterior: out_posterior is NULL")}
+	a_x, a_x_ok := _slice(x, x_len)
+	if !a_x_ok {return _fail(.Invalid_Argument, "wotan_bayes_normal_mean_posterior: x is NULL or its length is negative")}
+	res_posterior, res_ok := w_bayes.normal_mean_posterior(prior = w_stats.Normal{mu = prior_mu, sigma = prior_sigma}, x = a_x, sigma = sigma)
+	if !res_ok {return _fail(.Failed, "wotan_bayes_normal_mean_posterior: the input is not valid for bayes.normal_mean_posterior")}
+	out_posterior^ = _bayes_stats_normal(res_posterior)
+	return .Ok
+}
+
+// A new observation: Normal{μn, sqrt(τn² + σ²)}
+//
+// Wraps bayes.normal_mean_predictive.
+@(export, link_name = "wotan_bayes_normal_mean_predictive")
+wotan_bayes_normal_mean_predictive :: proc "c" (
+	posterior_mu: f64,
+	posterior_sigma: f64,
+	sigma: f64,
+	out_result: ^Bayes_Stats_Normal,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_bayes_normal_mean_predictive: out_result is NULL")}
+	res_result := w_bayes.normal_mean_predictive(posterior = w_stats.Normal{mu = posterior_mu, sigma = posterior_sigma}, sigma = sigma)
+	out_result^ = _bayes_stats_normal(res_result)
+	return .Ok
+}
+
+// x ~ N(μ0 1, σ² I + τ0² 1 1ᵀ): -n/2 log(2πσ²) - 1/2 log(1 + nτ0²/σ²)
+// - SS / (2σ²) - n (x̄ - μ0)² / (2(σ² + nτ0²)), SS = Σ(x_i - x̄)²
+//
+// Wraps bayes.normal_mean_log_evidence.
+@(export, link_name = "wotan_bayes_normal_mean_log_evidence")
+wotan_bayes_normal_mean_log_evidence :: proc "c" (
+	prior_mu: f64,
+	prior_sigma: f64,
+	x: [^]f64,
+	x_len: i64,
+	sigma: f64,
+	out_result: ^f64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_bayes_normal_mean_log_evidence: out_result is NULL")}
+	a_x, a_x_ok := _slice(x, x_len)
+	if !a_x_ok {return _fail(.Invalid_Argument, "wotan_bayes_normal_mean_log_evidence: x is NULL or its length is negative")}
+	res_result := w_bayes.normal_mean_log_evidence(prior = w_stats.Normal{mu = prior_mu, sigma = prior_sigma}, x = a_x, sigma = sigma)
+	out_result^ = res_result
+	return .Ok
+}
+
+// κn = κ0 + n, μn = (κ0 μ0 + n x̄) / κn, αn = α0 + n/2,
+// βn = β0 + SS/2 + κ0 n (x̄ - μ0)² / (2 κn). The prior may be improper
+// (κ0 >= 0, β0 >= 0, any α0) as long as the posterior has κ, α, β > 0.
+//
+// Wraps bayes.normal_posterior.
+@(export, link_name = "wotan_bayes_normal_posterior")
+wotan_bayes_normal_posterior :: proc "c" (
+	prior_mu: f64,
+	prior_kappa: f64,
+	prior_alpha: f64,
+	prior_beta: f64,
+	x: [^]f64,
+	x_len: i64,
+	out_post: ^Bayes_Normal_Posterior_Result,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_post == nil {return _fail(.Invalid_Argument, "wotan_bayes_normal_posterior: out_post is NULL")}
+	a_x, a_x_ok := _slice(x, x_len)
+	if !a_x_ok {return _fail(.Invalid_Argument, "wotan_bayes_normal_posterior: x is NULL or its length is negative")}
+	res_post, res_ok := w_bayes.normal_posterior(prior = w_bayes.Normal_Inverse_Gamma{mu = prior_mu, kappa = prior_kappa, alpha = prior_alpha, beta = prior_beta}, x = a_x)
+	if !res_ok {return _fail(.Failed, "wotan_bayes_normal_posterior: the input is not valid for bayes.normal_posterior")}
+	out_post^ = _bayes_normal_posterior_result(res_post)
+	return .Ok
+}
+
+// The marginal and predictive distributions of a normal-inverse-gamma
+// distribution (kappa, alpha, beta > 0)
+//
+// Wraps bayes.normal_inverse_gamma_marginals.
+@(export, link_name = "wotan_bayes_normal_inverse_gamma_marginals")
+wotan_bayes_normal_inverse_gamma_marginals :: proc "c" (
+	p_mu: f64,
+	p_kappa: f64,
+	p_alpha: f64,
+	p_beta: f64,
+	out_result: ^Bayes_Normal_Posterior_Result,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_bayes_normal_inverse_gamma_marginals: out_result is NULL")}
+	res_result := w_bayes.normal_inverse_gamma_marginals(p = w_bayes.Normal_Inverse_Gamma{mu = p_mu, kappa = p_kappa, alpha = p_alpha, beta = p_beta})
+	out_result^ = _bayes_normal_posterior_result(res_result)
+	return .Ok
+}
+
 // log Γ(αn) - log Γ(α0) + α0 log β0 - αn log βn + 1/2 log(κ0 / κn)
 // - n/2 log(2π)
 //
@@ -6056,6 +7034,54 @@ wotan_bayes_rope_decision :: proc "c" (
 	if !res_ok {return _fail(.Failed, "wotan_bayes_rope_decision: the input is not valid for bayes.rope_decision")}
 	out_decision^ = Bayes_Rope_Decision_Kind(res_decision)
 	out_share^ = res_share
+	return .Ok
+}
+
+// Two independent beta posteriors (of proportions), exactly: P(B > A) by
+// one integral on the logit scale, and the losses from the identity
+// E[B 1(B > A)] = E[B] P(B' > A), where B' is B's size-biased beta(a + 1,
+// b). ok = false for parameters not positive and finite.
+//
+// Wraps bayes.beta_compare.
+@(export, link_name = "wotan_bayes_beta_compare")
+wotan_bayes_beta_compare :: proc "c" (
+	a_a: f64,
+	a_b: f64,
+	b_a: f64,
+	b_b: f64,
+	out_res: ^Bayes_Posterior_Comparison,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_res == nil {return _fail(.Invalid_Argument, "wotan_bayes_beta_compare: out_res is NULL")}
+	res_res, res_ok := w_bayes.beta_compare(a = w_stats.Beta{a = a_a, b = a_b}, b = w_stats.Beta{a = b_a, b = b_b})
+	if !res_ok {return _fail(.Failed, "wotan_bayes_beta_compare: the input is not valid for bayes.beta_compare")}
+	out_res^ = _bayes_posterior_comparison(res_res)
+	return .Ok
+}
+
+// Two independent gamma posteriors (of rates), in closed form: with
+// G_A, G_B standard gammas, B > A exactly when G_A / (G_A + G_B), a
+// beta(a_A, a_B) variable, is below s_B / (s_A + s_B) (scales s). ok = false
+// for parameters not positive and finite.
+//
+// Wraps bayes.gamma_compare.
+@(export, link_name = "wotan_bayes_gamma_compare")
+wotan_bayes_gamma_compare :: proc "c" (
+	a_shape: f64,
+	a_scale: f64,
+	b_shape: f64,
+	b_scale: f64,
+	out_res: ^Bayes_Posterior_Comparison,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_res == nil {return _fail(.Invalid_Argument, "wotan_bayes_gamma_compare: out_res is NULL")}
+	res_res, res_ok := w_bayes.gamma_compare(a = w_stats.Gamma{shape = a_shape, scale = a_scale}, b = w_stats.Gamma{shape = b_shape, scale = b_scale})
+	if !res_ok {return _fail(.Failed, "wotan_bayes_gamma_compare: the input is not valid for bayes.gamma_compare")}
+	out_res^ = _bayes_posterior_comparison(res_res)
 	return .Ok
 }
 
@@ -7554,6 +8580,76 @@ wotan_bayes_linear_posterior :: proc "c" (
 	return .Ok
 }
 
+// The marginal posterior of coefficient j: Scaled_T{2αn, mn_j,
+// sqrt(βn/αn (Λn⁻¹)_jj)}. Its equal-tailed interval under the reference
+// prior is the classical t confidence interval.
+//
+// Wraps bayes.linear_coefficient.
+@(export, link_name = "wotan_bayes_linear_coefficient")
+wotan_bayes_linear_coefficient :: proc "c" (
+	post: ^Bayes_Linear_Posterior_Result,
+	j: i64,
+	out_result: ^Bayes_Stats_Scaled_T,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_bayes_linear_coefficient: out_result is NULL")}
+	if post == nil {return _fail(.Invalid_Argument, "wotan_bayes_linear_coefficient: post is NULL")}
+	res_result := w_bayes.linear_coefficient(post = post.value, j = int(j))
+	out_result^ = _bayes_stats_scaled_t(res_result)
+	return .Ok
+}
+
+// The posterior predictive distribution of a new observation with
+// predictors x_new (k values, the same columns as x): Scaled_T{2αn,
+// x_newᵀ mn, sqrt(βn/αn (1 + x_newᵀ Λn⁻¹ x_new))}. Under the reference prior
+// its equal-tailed interval is the classical prediction interval. Without
+// the 1 (the mean response x_newᵀ β), use linear_mean_response.
+//
+// Wraps bayes.linear_predictive.
+@(export, link_name = "wotan_bayes_linear_predictive")
+wotan_bayes_linear_predictive :: proc "c" (
+	post: ^Bayes_Linear_Posterior_Result,
+	x_new: [^]f64,
+	x_new_len: i64,
+	out_result: ^Bayes_Stats_Scaled_T,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_bayes_linear_predictive: out_result is NULL")}
+	if post == nil {return _fail(.Invalid_Argument, "wotan_bayes_linear_predictive: post is NULL")}
+	a_x_new, a_x_new_ok := _slice(x_new, x_new_len)
+	if !a_x_new_ok {return _fail(.Invalid_Argument, "wotan_bayes_linear_predictive: x_new is NULL or its length is negative")}
+	res_result := w_bayes.linear_predictive(post = post.value, x_new = a_x_new)
+	out_result^ = _bayes_stats_scaled_t(res_result)
+	return .Ok
+}
+
+// The posterior of the mean response x_newᵀ β: Scaled_T{2αn, x_newᵀ mn,
+// sqrt(βn/αn x_newᵀ Λn⁻¹ x_new)}
+//
+// Wraps bayes.linear_mean_response.
+@(export, link_name = "wotan_bayes_linear_mean_response")
+wotan_bayes_linear_mean_response :: proc "c" (
+	post: ^Bayes_Linear_Posterior_Result,
+	x_new: [^]f64,
+	x_new_len: i64,
+	out_result: ^Bayes_Stats_Scaled_T,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_bayes_linear_mean_response: out_result is NULL")}
+	if post == nil {return _fail(.Invalid_Argument, "wotan_bayes_linear_mean_response: post is NULL")}
+	a_x_new, a_x_new_ok := _slice(x_new, x_new_len)
+	if !a_x_new_ok {return _fail(.Invalid_Argument, "wotan_bayes_linear_mean_response: x_new is NULL or its length is negative")}
+	res_result := w_bayes.linear_mean_response(post = post.value, x_new = a_x_new)
+	out_result^ = _bayes_stats_scaled_t(res_result)
+	return .Ok
+}
+
 // The log marginal likelihood log p(y) = -n/2 log 2π + 1/2 log |Λ0| - 1/2
 // log |Λn| + α0 log β0 - αn log βn + log Γ(αn) - log Γ(α0). NaN unless the
 // prior is proper: precision positive definite, alpha > 0 and beta > 0 (the
@@ -8765,6 +9861,173 @@ wotan_bayes_hdi_draws :: proc "c" (
 	if !a_draws_ok {return _fail(.Invalid_Argument, "wotan_bayes_hdi_draws: draws is NULL or its length is negative")}
 	res_lower, res_upper, res_ok := w_bayes.hdi_draws(draws = a_draws, prob = prob)
 	if !res_ok {return _fail(.Failed, "wotan_bayes_hdi_draws: the input is not valid for bayes.hdi_draws")}
+	out_lower^ = res_lower
+	out_upper^ = res_upper
+	return .Ok
+}
+
+// Wraps bayes.hdi_beta. Defaults in Odin: prob = 0.95.
+@(export, link_name = "wotan_bayes_hdi_beta")
+wotan_bayes_hdi_beta :: proc "c" (
+	d_a: f64,
+	d_b: f64,
+	prob: f64,
+	out_lower: ^f64,
+	out_upper: ^f64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_lower == nil {return _fail(.Invalid_Argument, "wotan_bayes_hdi_beta: out_lower is NULL")}
+	if out_upper == nil {return _fail(.Invalid_Argument, "wotan_bayes_hdi_beta: out_upper is NULL")}
+	res_lower, res_upper, res_ok := w_bayes.hdi_beta(d = w_stats.Beta{a = d_a, b = d_b}, prob = prob)
+	if !res_ok {return _fail(.Failed, "wotan_bayes_hdi_beta: the input is not valid for bayes.hdi_beta")}
+	out_lower^ = res_lower
+	out_upper^ = res_upper
+	return .Ok
+}
+
+// Wraps bayes.hdi_gamma. Defaults in Odin: prob = 0.95.
+@(export, link_name = "wotan_bayes_hdi_gamma")
+wotan_bayes_hdi_gamma :: proc "c" (
+	d_shape: f64,
+	d_scale: f64,
+	prob: f64,
+	out_lower: ^f64,
+	out_upper: ^f64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_lower == nil {return _fail(.Invalid_Argument, "wotan_bayes_hdi_gamma: out_lower is NULL")}
+	if out_upper == nil {return _fail(.Invalid_Argument, "wotan_bayes_hdi_gamma: out_upper is NULL")}
+	res_lower, res_upper, res_ok := w_bayes.hdi_gamma(d = w_stats.Gamma{shape = d_shape, scale = d_scale}, prob = prob)
+	if !res_ok {return _fail(.Failed, "wotan_bayes_hdi_gamma: the input is not valid for bayes.hdi_gamma")}
+	out_lower^ = res_lower
+	out_upper^ = res_upper
+	return .Ok
+}
+
+// Wraps bayes.hdi_inverse_gamma. Defaults in Odin: prob = 0.95.
+@(export, link_name = "wotan_bayes_hdi_inverse_gamma")
+wotan_bayes_hdi_inverse_gamma :: proc "c" (
+	d_shape: f64,
+	d_scale: f64,
+	prob: f64,
+	out_lower: ^f64,
+	out_upper: ^f64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_lower == nil {return _fail(.Invalid_Argument, "wotan_bayes_hdi_inverse_gamma: out_lower is NULL")}
+	if out_upper == nil {return _fail(.Invalid_Argument, "wotan_bayes_hdi_inverse_gamma: out_upper is NULL")}
+	res_lower, res_upper, res_ok := w_bayes.hdi_inverse_gamma(d = w_stats.Inverse_Gamma{shape = d_shape, scale = d_scale}, prob = prob)
+	if !res_ok {return _fail(.Failed, "wotan_bayes_hdi_inverse_gamma: the input is not valid for bayes.hdi_inverse_gamma")}
+	out_lower^ = res_lower
+	out_upper^ = res_upper
+	return .Ok
+}
+
+// Wraps bayes.hdi_chi_squared. Defaults in Odin: prob = 0.95.
+@(export, link_name = "wotan_bayes_hdi_chi_squared")
+wotan_bayes_hdi_chi_squared :: proc "c" (
+	d_df: f64,
+	prob: f64,
+	out_lower: ^f64,
+	out_upper: ^f64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_lower == nil {return _fail(.Invalid_Argument, "wotan_bayes_hdi_chi_squared: out_lower is NULL")}
+	if out_upper == nil {return _fail(.Invalid_Argument, "wotan_bayes_hdi_chi_squared: out_upper is NULL")}
+	res_lower, res_upper, res_ok := w_bayes.hdi_chi_squared(d = w_stats.Chi_Squared{df = d_df}, prob = prob)
+	if !res_ok {return _fail(.Failed, "wotan_bayes_hdi_chi_squared: the input is not valid for bayes.hdi_chi_squared")}
+	out_lower^ = res_lower
+	out_upper^ = res_upper
+	return .Ok
+}
+
+// Wraps bayes.hdi_log_normal. Defaults in Odin: prob = 0.95.
+@(export, link_name = "wotan_bayes_hdi_log_normal")
+wotan_bayes_hdi_log_normal :: proc "c" (
+	d_mu: f64,
+	d_sigma: f64,
+	prob: f64,
+	out_lower: ^f64,
+	out_upper: ^f64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_lower == nil {return _fail(.Invalid_Argument, "wotan_bayes_hdi_log_normal: out_lower is NULL")}
+	if out_upper == nil {return _fail(.Invalid_Argument, "wotan_bayes_hdi_log_normal: out_upper is NULL")}
+	res_lower, res_upper, res_ok := w_bayes.hdi_log_normal(d = w_stats.Log_Normal{mu = d_mu, sigma = d_sigma}, prob = prob)
+	if !res_ok {return _fail(.Failed, "wotan_bayes_hdi_log_normal: the input is not valid for bayes.hdi_log_normal")}
+	out_lower^ = res_lower
+	out_upper^ = res_upper
+	return .Ok
+}
+
+// Wraps bayes.hdi_normal. Defaults in Odin: prob = 0.95.
+@(export, link_name = "wotan_bayes_hdi_normal")
+wotan_bayes_hdi_normal :: proc "c" (
+	d_mu: f64,
+	d_sigma: f64,
+	prob: f64,
+	out_lower: ^f64,
+	out_upper: ^f64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_lower == nil {return _fail(.Invalid_Argument, "wotan_bayes_hdi_normal: out_lower is NULL")}
+	if out_upper == nil {return _fail(.Invalid_Argument, "wotan_bayes_hdi_normal: out_upper is NULL")}
+	res_lower, res_upper, res_ok := w_bayes.hdi_normal(d = w_stats.Normal{mu = d_mu, sigma = d_sigma}, prob = prob)
+	if !res_ok {return _fail(.Failed, "wotan_bayes_hdi_normal: the input is not valid for bayes.hdi_normal")}
+	out_lower^ = res_lower
+	out_upper^ = res_upper
+	return .Ok
+}
+
+// Wraps bayes.hdi_student_t. Defaults in Odin: prob = 0.95.
+@(export, link_name = "wotan_bayes_hdi_student_t")
+wotan_bayes_hdi_student_t :: proc "c" (
+	d_df: f64,
+	prob: f64,
+	out_lower: ^f64,
+	out_upper: ^f64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_lower == nil {return _fail(.Invalid_Argument, "wotan_bayes_hdi_student_t: out_lower is NULL")}
+	if out_upper == nil {return _fail(.Invalid_Argument, "wotan_bayes_hdi_student_t: out_upper is NULL")}
+	res_lower, res_upper, res_ok := w_bayes.hdi_student_t(d = w_stats.Student_T{df = d_df}, prob = prob)
+	if !res_ok {return _fail(.Failed, "wotan_bayes_hdi_student_t: the input is not valid for bayes.hdi_student_t")}
+	out_lower^ = res_lower
+	out_upper^ = res_upper
+	return .Ok
+}
+
+// Wraps bayes.hdi_scaled_t. Defaults in Odin: prob = 0.95.
+@(export, link_name = "wotan_bayes_hdi_scaled_t")
+wotan_bayes_hdi_scaled_t :: proc "c" (
+	d_df: f64,
+	d_loc: f64,
+	d_scale: f64,
+	prob: f64,
+	out_lower: ^f64,
+	out_upper: ^f64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_lower == nil {return _fail(.Invalid_Argument, "wotan_bayes_hdi_scaled_t: out_lower is NULL")}
+	if out_upper == nil {return _fail(.Invalid_Argument, "wotan_bayes_hdi_scaled_t: out_upper is NULL")}
+	res_lower, res_upper, res_ok := w_bayes.hdi_scaled_t(d = w_stats.Scaled_T{df = d_df, loc = d_loc, scale = d_scale}, prob = prob)
+	if !res_ok {return _fail(.Failed, "wotan_bayes_hdi_scaled_t: the input is not valid for bayes.hdi_scaled_t")}
 	out_lower^ = res_lower
 	out_upper^ = res_upper
 	return .Ok

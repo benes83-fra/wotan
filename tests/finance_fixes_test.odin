@@ -1155,6 +1155,26 @@ finance_fixes_test :: proc(allocator: mem.Allocator) {
 		)
 	}
 
+	{ 	// a portfolio's value sums its positions in symbol order, not the
+		// positions map's iteration order (which varies between runs): with
+		// 1e16 + 1 rounding back to 1e16, the order A, B, C gives exactly 0
+		prices := make(map[string]f64, allocator)
+		defer delete(prices)
+		prices["A"], prices["B"], prices["C"] = 1, 1, 1
+		ok := true
+		for k in 0 ..< 50 { 	// fresh maps, filled in rotating orders
+			pf := fin.portfolio_init(0, allocator)
+			names := [3]string{"A", "B", "C"}
+			qty := [3]f64{1e16, 1, -1e16}
+			for j in 0 ..< 3 {
+				i := (j + k) % 3
+				pf.positions[names[i]] = {symbol = names[i], quantity = qty[i]}
+			}
+			ok &&= fin.portfolio_total_value(&pf, prices) == 0
+			fin.portfolio_destroy(&pf)
+		}
+		report("portfolio_total_value sums the positions in symbol order (bit-reproducible equity curves)", ok, &passed, &total)
+	}
 	fmt.printf("finance regression tests: %d/%d passed\n", passed, total)
 	record_failures(total - passed)
 }

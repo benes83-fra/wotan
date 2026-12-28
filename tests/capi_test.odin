@@ -5059,6 +5059,254 @@ capi_test :: proc(allocator: mem.Allocator) {
 		c.wotan_core_dataframe_free(frame)
 		expect(&passed, &total, ok, "dated and inflation-linked bonds and backtests from C: a dated bond holding a schedule handle (clean price, yield, cashflows, a curve price), a CPI index made from C with a bootstrapped zero inflation curve (fixings, a swap's fair rate, a linker's price) and backtests with C strategies (the library's SMA crossover plus a limit order; inverse-volatility weights every 10 bars) give the library's results; a bond without a schedule, months that are not consecutive firsts, stale contexts, unknown symbols, intrabar without OHLC columns, fast > slow, a zero rebalance period and a failing strategy are refused")
 	}
+	// 36. bayes models from C: conjugate updates with stats distributions;
+	// SMC, LOO moment matching, power-scaling sensitivity and sequences,
+	// simulation-based calibration and k-fold cross-validation of models
+	// written as C callbacks give the library's results bit for bit (the same
+	// callbacks reached through Odin procedures); SMC's log evidence matches
+	// the closed form; a GLM's own SMC model runs; bad dimensions, draws,
+	// folds and missing callbacks are refused
+	{
+		ok := true
+		check :: proc(ok: ^bool, s: c.Status, what: string) {
+			if s != .Ok {
+				fmt.println("  failed:", what, string(c.wotan_last_error()))
+				ok^ = false
+			}
+		}
+		lib_seed :: proc(state: ^rand.Default_Random_State, seed: u64) -> runtime.Random_Generator {
+			state^ = rand.create(seed)
+			return rand.default_random_generator(state)
+		}
+		state: rand.Default_Random_State
+		// conjugate updates: a Beta prior on a success rate, a normal mean
+		post: c.Bayes_Stats_Beta
+		check(&ok, c.wotan_bayes_binomial_posterior(2, 3, 7, 20, &post), "binomial posterior")
+		lpost, _ := by.binomial_posterior({2, 3}, 7, 20)
+		ok &&= post.a == lpost.a && post.b == lpost.b && post.a == 9 && post.b == 16
+		lo, hi: f64
+		check(&ok, c.wotan_bayes_hdi_beta(9, 16, 0.9, &lo, &hi), "hdi beta")
+		llo, lhi, _ := by.hdi_beta({9, 16}, 0.9)
+		ok &&= lo == llo && hi == lhi && lo < 0.36 && hi > 0.36
+		// the model: y_i ~ N(mu, 1), mu ~ N(0, 3^2)
+		Y :: [8]f64{0.8, 1.9, 1.2, 0.4, 1.6, 2.2, 0.9, 1.3}
+		Model :: struct {
+			y:   [8]f64,
+			lcg: u64,
+		}
+		unif :: proc "contextless" (m: ^Model) -> f64 {
+			m.lcg = m.lcg * 6364136223846793005 + 1442695040888963407
+			return (f64(m.lcg >> 11) + 0.5) / 9007199254740992.0
+		}
+		gauss :: proc "contextless" (m: ^Model) -> f64 {
+			u, v := unif(m), unif(m)
+			return math.sqrt(-2 * math.ln(u)) * math.cos(2 * math.PI * v)
+		}
+		lprior :: proc "c" (x: [^]f64, n: i64, g: [^]f64, gn: i64, d: rawptr) -> f64 {
+			if gn > 0 {g[0] = -x[0] / 9}
+			return -0.5 * math.ln(2 * math.PI * 9) - x[0] * x[0] / 18
+		}
+		llik :: proc "c" (x: [^]f64, n: i64, g: [^]f64, gn: i64, d: rawptr) -> f64 {
+			m := (^Model)(d)
+			s, gs := 0.0, 0.0
+			for v in m.y {s += -0.5 * math.ln(2 * math.PI) - 0.5 * (v - x[0]) * (v - x[0]); gs += v - x[0]}
+			if gn > 0 {g[0] = gs}
+			return s
+		}
+		lpost_c :: proc "c" (x: [^]f64, n: i64, g: [^]f64, gn: i64, d: rawptr) -> f64 {
+			g1, g2: f64
+			a := lprior(x, n, &g1, gn, d)
+			b := llik(x, n, &g2, gn, d)
+			if gn > 0 {g[0] = g1 + g2}
+			return a + b
+		}
+		draw :: proc "c" (x: [^]f64, n: i64, d: rawptr) {x[0] = 3 * gauss((^Model)(d))}
+		llik_i :: proc "c" (x: [^]f64, n: i64, i: i64, d: rawptr) -> f64 {
+			v := (^Model)(d).y[i]
+			return -0.5 * math.ln(2 * math.PI) - 0.5 * (v - x[0]) * (v - x[0])
+		}
+		lprior_v :: proc "c" (x: [^]f64, n: i64, d: rawptr) -> f64 {return lprior(x, n, nil, 0, d)}
+		llik_v :: proc "c" (x: [^]f64, n: i64, d: rawptr) -> f64 {return llik(x, n, nil, 0, d)}
+		// the same callbacks for the library, through Odin procedures
+		o_prior :: proc(x, g: []f64, d: rawptr) -> f64 {return lprior(raw_data(x), i64(len(x)), raw_data(g), i64(len(g)), d)}
+		o_lik :: proc(x, g: []f64, d: rawptr) -> f64 {return llik(raw_data(x), i64(len(x)), raw_data(g), i64(len(g)), d)}
+		o_post :: proc(x, g: []f64, d: rawptr) -> f64 {return lpost_c(raw_data(x), i64(len(x)), raw_data(g), i64(len(g)), d)}
+		o_draw :: proc(x: []f64, d: rawptr) {draw(raw_data(x), i64(len(x)), d)}
+		o_llik_i :: proc(x: []f64, i: int, d: rawptr) -> f64 {return llik_i(raw_data(x), i64(len(x)), i64(i), d)}
+		o_prior_v :: proc(x: []f64, d: rawptr) -> f64 {return lprior_v(raw_data(x), i64(len(x)), d)}
+		o_lik_v :: proc(x: []f64, d: rawptr) -> f64 {return llik_v(raw_data(x), i64(len(x)), d)}
+		// SMC: C callbacks against the library with the same callbacks; the log evidence in closed form
+		{
+			cm, lm := Model{Y, 99}, Model{Y, 99}
+			cbs := c.Bayes_Smc_Callbacks{lprior, llik, draw, &cm}
+			smodel: ^c.Bayes_Smc_Model
+			check(&ok, c.wotan_bayes_smc_model_new(&cbs, &smodel), "smc model")
+			so: c.Bayes_Smc_Options
+			c.wotan_bayes_smc_options_init(&so)
+			so.particles = 400
+			so.runs = 3
+			so.serial = 1
+			res: ^c.Bayes_Smc_Result
+			c.wotan_set_seed(7)
+			check(&ok, c.wotan_bayes_smc(smodel, 1, &so, &res), "smc")
+			lres: by.Smc_Result
+			lok: bool
+			{
+				context.random_generator = lib_seed(&state, 7)
+				lres, lok = by.smc({o_prior, o_lik, o_draw, &lm}, 1, {particles = 400, runs = 3, serial = true})
+			}
+			ok &&= lok && res != nil && res.value.log_evidence == lres.log_evidence && _bits_equal(res.value.run_log_evidence, lres.run_log_evidence)
+			// log p(y) of y ~ N(0, I + 9 11'): det = 1 + 9n, y'S^-1 y = y'y - 9 (sum y)^2 / (1 + 9n)
+			yy, sy := 0.0, 0.0
+			for v in Y {yy += v * v; sy += v}
+			exact := -4 * math.ln(2 * math.PI) - 0.5 * math.ln(1 + 72.0) - 0.5 * (yy - 9 * sy * sy / 73)
+			ok &&= math.abs(res.value.log_evidence - exact) < 0.1
+			ok &&= c.wotan_bayes_smc(smodel, 2, &so, &res) == .Ok // a C model takes any dim
+			c.wotan_bayes_smc_result_free(res)
+			by.smc_destroy(&lres)
+			bad := c.Bayes_Smc_Callbacks{lprior, nil, draw, nil}
+			bm: ^c.Bayes_Smc_Model
+			ok &&= c.wotan_bayes_smc_model_new(&bad, &bm) == .Invalid_Argument && bm == nil
+			c.wotan_bayes_smc_model_free(smodel)
+		}
+		// posterior draws on the unconstrained scale: 200 quantiles of the exact N(m, s^2)
+		S :: 200
+		prec := 1.0 / 9 + 8
+		pm := 0.0
+		for v in Y {pm += v}
+		pm /= prec
+		ps := math.sqrt(1 / prec)
+		upars: [S]f64
+		for &u, i in upars {u = pm + ps * st.normal_ppf(st.Normal{0, 1}, (f64(i) + 0.5) / S)}
+		// LOO moment matching
+		{
+			cm, lm := Model{Y, 0}, Model{Y, 0}
+			lcb := c.Bayes_Loo_Callbacks{lpost_c, llik_i, &cm}
+			lmod: ^c.Bayes_Loo_Model
+			check(&ok, c.wotan_bayes_loo_model_new(&lcb, &lmod), "loo model")
+			res: ^c.Bayes_Loo_Result
+			check(&ok, c.wotan_bayes_loo_moment_match(lmod, &upars[0], S, 1, 8, nil, 0, nil, 0, nil, &res), "loo mm")
+			lres, lok := by.loo_moment_match({o_post, o_llik_i, &lm}, upars[:], 1, 8)
+			ok &&= lok && res != nil && res.value.elpd == lres.elpd && _bits_equal(res.value.pointwise, lres.pointwise)
+			ok &&= c.wotan_bayes_loo_moment_match(lmod, &upars[0], S - 1, 2, 8, nil, 0, nil, 0, nil, &res) == .Invalid_Argument // 199 values for dim 2
+			ok &&= c.wotan_bayes_loo_moment_match(lmod, &upars[0], S, 1, 8, &upars[0], 7, nil, 0, nil, &res) == .Invalid_Argument // log_lik of another size
+			by.loo_destroy(&lres)
+			c.wotan_bayes_loo_model_free(lmod)
+		}
+		// power-scaling sensitivity and a sequence
+		{
+			cm, lm := Model{Y, 0}, Model{Y, 0}
+			pcb := c.Bayes_Powerscale_Callbacks{lpost_c, lprior_v, llik_v, nil, 0, &cm}
+			pmod: ^c.Bayes_Powerscale_Model
+			check(&ok, c.wotan_bayes_powerscale_model_new(&pcb, &pmod), "powerscale model")
+			lmodel := by.Powerscale_Model{log_density = o_post, log_prior = o_prior_v, log_lik = o_lik_v, data = &lm}
+			sens: ^c.Bayes_Powerscale_Sensitivity_Result
+			check(&ok, c.wotan_bayes_powerscale_sensitivity_model(pmod, &upars[0], S, 1, nil, nil, &sens), "sensitivity")
+			lsens, lok := by.powerscale_sensitivity_model(lmodel, upars[:], 1)
+			ok &&= lok && _bits_equal(sens.value.prior, lsens.prior) && _bits_equal(sens.value.likelihood, lsens.likelihood)
+			ok &&= c.wotan_bayes_powerscale_sensitivity_result_get_k_hat(sens, 0, 1) == lsens.k_hat[0][1] && int(c.wotan_bayes_powerscale_sensitivity_result_get_diagnosis(sens, 0)) == int(lsens.diagnosis[0])
+			ok &&= math.is_nan(c.wotan_bayes_powerscale_sensitivity_result_get_k_hat(sens, 2, 0))
+			seq: ^c.Bayes_Powerscale_Sequence_Result
+			check(&ok, c.wotan_bayes_powerscale_sequence_model(pmod, &upars[0], S, 1, 0, 0, nil, &seq), "sequence")
+			lseq, sok := by.powerscale_sequence_model(lmodel, upars[:], 1)
+			ok &&= sok
+			for comp in 0 ..= 1 {
+				n: i64
+				m := c.wotan_bayes_powerscale_sequence_result_get_stat(seq, .Mean, i64(comp), &n)
+				ok &&= n == i64(len(lseq.mean[comp])) && n > 0 && _bits_equal(m[:n], lseq.mean[comp])
+				k := c.wotan_bayes_powerscale_sequence_result_get_stat(seq, .K_Hat, i64(comp), &n)
+				ok &&= _bits_equal(k[:n], lseq.k_hat[comp])
+			}
+			mm: ^c.Bayes_Powerscale_Mm
+			check(&ok, c.wotan_bayes_powerscale_moment_match(pmod, &upars[0], S, 1, 0, 0.5, nil, &mm), "powerscale mm")
+			lmm, mok := by.powerscale_moment_match(lmodel, upars[:], 1, 0, 0.5)
+			ok &&= mok && _bits_equal(mm.value.weights, lmm.weights) && mm.value.k_hat == lmm.k_hat
+			ok &&= c.wotan_bayes_powerscale_moment_match(pmod, &upars[0], S, 1, 2, 0.5, nil, &mm) == .Invalid_Argument
+			c.wotan_bayes_powerscale_sensitivity_result_free(sens)
+			c.wotan_bayes_powerscale_sequence_result_free(seq)
+			c.wotan_bayes_powerscale_mm_free(mm)
+			by.powerscale_sensitivity_destroy(&lsens)
+			by.powerscale_sequence_destroy(&lseq)
+			by.powerscale_mm_destroy(&lmm)
+			c.wotan_bayes_powerscale_model_free(pmod)
+		}
+		// simulation-based calibration of the conjugate model with exact posterior draws
+		{
+			Sim :: struct {
+				m: Model,
+				y: [5]f64,
+				buf: [100]f64,
+			}
+			s_prior :: proc "c" (th: [^]f64, n: i64, d: rawptr) {th[0] = 3 * gauss(&(^Sim)(d).m)}
+			s_sim :: proc "c" (th: [^]f64, n: i64, y: [^]f64, yn: i64, d: rawptr) {for i in 0 ..< yn {y[i] = th[0] + gauss(&(^Sim)(d).m)}}
+			s_post :: proc "c" (y: [^]f64, yn: i64, d: rawptr, out_n: ^i64) -> [^]f64 {
+				s := (^Sim)(d)
+				p := 1.0 / 9 + f64(yn)
+				mu := 0.0
+				for i in 0 ..< yn {mu += y[i]}
+				mu /= p
+				for &v in s.buf {v = mu + math.sqrt(1 / p) * gauss(&s.m)}
+				out_n^ = 100
+				return &s.buf[0]
+			}
+			o_sprior :: proc(th: []f64, d: rawptr) {s_prior(raw_data(th), i64(len(th)), d)}
+			o_ssim :: proc(th, y: []f64, d: rawptr) {s_sim(raw_data(th), i64(len(th)), raw_data(y), i64(len(y)), d)}
+			o_spost :: proc(y: []f64, d: rawptr, a: runtime.Allocator) -> ([]f64, bool) {
+				n: i64
+				p := s_post(raw_data(y), i64(len(y)), d, &n)
+				out := make([]f64, n, a)
+				copy(out, p[:n])
+				return out, true
+			}
+			cs, ls := Sim{m = {lcg = 5}}, Sim{m = {lcg = 5}}
+			scb := c.Bayes_Sbc_Callbacks{1, 5, s_prior, s_sim, s_post, &cs}
+			res: ^c.Bayes_Sbc_Result
+			check(&ok, c.wotan_bayes_sbc(&scb, 40, 1, 5, &res), "sbc")
+			lres, lok := by.sbc({dim = 1, n = 5, data = &ls, prior = o_sprior, simulate = o_ssim, posterior = o_spost}, 40, 1, 5)
+			ok &&= lok && res != nil && len(res.value.ranks) == 40 && slice.equal(res.value.ranks, lres.ranks) && _bits_equal(res.value.p_value, lres.p_value)
+			ok &&= c.wotan_bayes_sbc(&scb, 0, 1, 5, &res) == .Invalid_Argument
+			by.sbc_destroy(&lres)
+		}
+		// k-fold cross-validation with the exact posterior of the training rows
+		{
+			K_Ctx :: struct {y: [8]f64, buf: [8 * 100]f64}
+			k_fit :: proc "c" (train: [^]i64, ntr: i64, test: [^]i64, nte: i64, d: rawptr, out_n: ^i64) -> [^]f64 {
+				k := (^K_Ctx)(d)
+				p := 1.0 / 9 + f64(ntr)
+				mu := 0.0
+				for i in 0 ..< ntr {mu += k.y[train[i]]}
+				mu /= p
+				for s in 0 ..< 100 {
+					th := mu + math.sqrt(1 / p) * (f64(s) - 49.5) / 30
+					for t in 0 ..< nte {
+						v := k.y[test[t]]
+						k.buf[i64(s) * nte + t] = -0.5 * math.ln(2 * math.PI) - 0.5 * (v - th) * (v - th)
+					}
+				}
+				out_n^ = 100
+				return &k.buf[0]
+			}
+			o_kfit :: proc(train, test: []int, d: rawptr, a: runtime.Allocator) -> ([]f64, bool) {
+				n: i64
+				p := k_fit(raw_data(transmute([]i64)train), i64(len(train)), raw_data(transmute([]i64)test), i64(len(test)), d, &n)
+				out := make([]f64, n * i64(len(test)), a)
+				copy(out, p[:len(out)])
+				return out, true
+			}
+			kc, lk := K_Ctx{y = Y}, K_Ctx{y = Y}
+			folds := [8]i64{0, 1, 2, 3, 0, 1, 2, 3}
+			lfolds := []int{0, 1, 2, 3, 0, 1, 2, 3}
+			res: ^c.Bayes_Loo_Result
+			check(&ok, c.wotan_bayes_kfold(&folds[0], 8, k_fit, &kc, &res), "kfold")
+			lres, lok := by.kfold(lfolds, o_kfit, &lk)
+			ok &&= lok && res != nil && res.value.elpd == lres.elpd && _bits_equal(res.value.pointwise, lres.pointwise)
+			c.wotan_bayes_loo_result_free(res)
+			by.loo_destroy(&lres)
+			bad := [8]i64{0, 1, 2, 3, 0, 1, 2, 9}
+			ok &&= c.wotan_bayes_kfold(&bad[0], 8, k_fit, &kc, &res) == .Invalid_Argument
+		}
+		expect(&passed, &total, ok, "bayes models from C: conjugate updates with stats distributions (Beta posterior and HDI); SMC, LOO moment matching, power-scaling sensitivity, sequences and moment matching, SBC and k-fold cross-validation of models written as C callbacks give the library's results bit for bit, and SMC's log evidence matches the closed form; missing callbacks, draws and log likelihoods of the wrong size, a third power-scaling component, zero simulations and out-of-range folds are refused")
+	}
 	fmt.printf("capi: %d/%d passed\n", passed, total)
 }
 

@@ -36,7 +36,9 @@ Wrapped_Package :: struct {
 }
 // in dependency order: a package may use enums of the packages before it
 // (ml uses optimize's OptimizerType); the header keeps this order
-PACKAGES := []Wrapped_Package{{"finance", "finance", ""}, {"behavioral_finance", "behavioral_finance", ""}, {"analytics", "analytics", ""}, {"bayes", "bayes", ""}, {"optimize", "optimize", ""}, {"linalg", "linalg", ""}, {"stats", "stats", ""}, {"ml", "ml", "analytics/ML"}, {"ml_finance", "ml_finance", ""}, {"plot", "plot", ""}}
+// in dependency order: a package's enums and structs of numbers are visible
+// to the packages after it (and the header declares them first)
+PACKAGES := []Wrapped_Package{{"linalg", "linalg", ""}, {"optimize", "optimize", ""}, {"stats", "stats", ""}, {"analytics", "analytics", ""}, {"ml", "ml", "analytics/ML"}, {"plot", "plot", ""}, {"finance", "finance", ""}, {"behavioral_finance", "behavioral_finance", ""}, {"bayes", "bayes", ""}, {"ml_finance", "ml_finance", ""}}
 
 // Procedures left out although their signature has a C form
 // (package.procedure); hand-written in capi instead
@@ -265,6 +267,8 @@ PRECHECKS := []Precheck {
 	{"finance.make_dated_swap", "_swap_conv_bad(a_conv) || _swap_tenor_bad(tenor_n, w_finance.TimeUnit(tenor_unit), a_conv)", "needs tenors of at least 1 (the swap's at most 1200), lags >= 0 and at most 10000 periods per leg"},
 	{"finance.bootstrap_yield_curve_dated", "_dated_bootstrap_bad(a_quotes, a_conv)", "needs quote tenors of 1 to 1200 units (at most 10000 periods per leg), convention tenors of at least 1 and lags >= 0"},
 	{"finance.dated_swap_last_relevant_date", "len(swap.value.float_schedule.dates) < 2 || len(swap.value.fixed_schedule.dates) < 1", "needs a swap with at least one floating period"},
+	{"finance.garch_out_of_sample", "n_train < 1 || n_train > i64(len(a_returns)) || p < 0 || q < 0 || p + q < 1 || refit_every < 0", "needs 1 <= n_train <= the returns, p, q >= 0 with p + q >= 1 and refit_every >= 0"},
+	{"finance.garch_risk_metrics", "p < 0 || q < 0 || p + q < 1 || refit_every < 0 || !(train_fraction > 0 && train_fraction <= 1)", "needs p, q >= 0 with p + q >= 1, refit_every >= 0 and train_fraction in (0, 1]"},
 	{"ml.cv_folds", "k < 2 || k > n || n > 1 << 28", "needs 2 <= k <= n (n at most 2^28)"},
 	{"ml.ridge_cv", "len(a_lambdas) == 0 || i64(len(a_y)) != X_rows || k < 2 || k > X_rows", "needs lambdas, one y per row of X and 2 <= k <= rows"},
 	{"ml.lasso_cv", "len(a_lambdas) == 0 || i64(len(a_y)) != X_rows || k < 2 || k > X_rows", "needs lambdas, one y per row of X and 2 <= k <= rows"},

@@ -5,6 +5,7 @@ package capi
 
 import "base:runtime"
 import w_finance "../wotan/finance"
+import w_analytics "../wotan/analytics"
 
 Finance_BondType :: enum i32 {
 	Fixed,
@@ -825,6 +826,50 @@ _finance_riskmetrics :: proc "contextless" (v: w_finance.RiskMetrics) -> (r: Fin
 	r.profit_factor = v.profit_factor
 	r.avg_win = v.avg_win
 	r.avg_loss = v.avg_loss
+	return
+}
+
+Finance_GARCH_RiskMetrics :: struct {
+	base: Finance_RiskMetrics,
+	garch_omega: f64,
+	garch_alpha: f64,
+	garch_beta: f64,
+	garch_nu: f64,
+	garch_shape: f64,
+	garch_persistence: f64,
+	long_run_vol: f64,
+	current_vol: f64,
+	current_var_95: f64,
+	current_var_99: f64,
+	current_cvar_95: f64,
+	current_cvar_99: f64,
+	backtest_95: Finance_VaR_BacktestResult,
+	backtest_99: Finance_VaR_BacktestResult,
+	backtest_start: i64,
+	converged: i32,
+	n_iterations: i64,
+}
+
+@(private)
+_finance_garch_riskmetrics :: proc "contextless" (v: w_finance.GARCH_RiskMetrics) -> (r: Finance_GARCH_RiskMetrics) {
+	r.base = _finance_riskmetrics(v.base)
+	r.garch_omega = v.garch_omega
+	r.garch_alpha = v.garch_alpha
+	r.garch_beta = v.garch_beta
+	r.garch_nu = v.garch_nu
+	r.garch_shape = v.garch_shape
+	r.garch_persistence = v.garch_persistence
+	r.long_run_vol = v.long_run_vol
+	r.current_vol = v.current_vol
+	r.current_var_95 = v.current_var_95
+	r.current_var_99 = v.current_var_99
+	r.current_cvar_95 = v.current_cvar_95
+	r.current_cvar_99 = v.current_cvar_99
+	r.backtest_95 = _finance_var_backtestresult(v.backtest_95)
+	r.backtest_99 = _finance_var_backtestresult(v.backtest_99)
+	r.backtest_start = i64(v.backtest_start)
+	r.converged = 1 if v.converged else 0
+	r.n_iterations = i64(v.n_iterations)
 	return
 }
 
@@ -2544,6 +2589,49 @@ wotan_finance_brownianbridge_get_sqrt_dt :: proc "c" (h: ^Finance_BrownianBridge
 	}
 	if out_len != nil {out_len^ = i64(len(h.value.sqrt_dt))}
 	return ([^]f64)(raw_data(h.value.sqrt_dt))
+}
+
+// A handle: read it with the wotan_finance_garch_outofsample_get_... functions, free it with wotan_finance_garch_outofsample_free.
+Finance_GARCH_OutOfSample :: struct {
+	value: w_finance.GARCH_OutOfSample,
+}
+
+// Frees the handle (NULL is ignored).
+@(export, link_name = "wotan_finance_garch_outofsample_free")
+wotan_finance_garch_outofsample_free :: proc "c" (h: ^Finance_GARCH_OutOfSample) {
+	if h == nil {return}
+	context = runtime.default_context()
+	w_finance.free_garch_out_of_sample(&h.value)
+	free(h)
+}
+
+// returns - μ of the covering segment, all n
+@(export, link_name = "wotan_finance_garch_outofsample_get_resid")
+wotan_finance_garch_outofsample_get_resid :: proc "c" (h: ^Finance_GARCH_OutOfSample, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.resid))}
+	return ([^]f64)(raw_data(h.value.resid))
+}
+
+// all n
+@(export, link_name = "wotan_finance_garch_outofsample_get_cond_var")
+wotan_finance_garch_outofsample_get_cond_var :: proc "c" (h: ^Finance_GARCH_OutOfSample, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.cond_var))}
+	return ([^]f64)(raw_data(h.value.cond_var))
+}
+
+// the training mean (= segments[0].mu)
+@(export, link_name = "wotan_finance_garch_outofsample_get_mu")
+wotan_finance_garch_outofsample_get_mu :: proc "c" (h: ^Finance_GARCH_OutOfSample, ) -> f64 {
+	if h == nil {return 0}
+	return h.value.mu
 }
 
 // A handle: read it with the wotan_finance_garch_evt_result_get_... functions, free it with wotan_finance_garch_evt_result_free.
@@ -10079,6 +10167,33 @@ wotan_finance_var_monte_carlo :: proc "c" (
 	return .Ok
 }
 
+// VaR series from GARCH conditional variances: z_c·σ_t, a positive loss
+// magnitude (mean ≈ 0), z_c from the model's unit-variance error distribution
+//
+// Wraps finance.var_garch. Defaults in Odin: confidence = 0.95, model_type = WOTAN_ANALYTICS_GARCH_MODEL_TYPE_GARCH, nu = 0.0, shape = 0.0.
+@(export, link_name = "wotan_finance_var_garch")
+wotan_finance_var_garch :: proc "c" (
+	cond_var: [^]f64,
+	cond_var_len: i64,
+	confidence: f64,
+	model_type: Analytics_GARCH_Model_Type,
+	nu: f64,
+	shape: f64,
+	out_result: ^^Array_F64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_var_garch: out_result is NULL")}
+	out_result^ = nil
+	a_cond_var, a_cond_var_ok := _slice(cond_var, cond_var_len)
+	if !a_cond_var_ok {return _fail(.Invalid_Argument, "wotan_finance_var_garch: cond_var is NULL or its length is negative")}
+	if model_type < min(Analytics_GARCH_Model_Type) || model_type > max(Analytics_GARCH_Model_Type) {return _fail(.Invalid_Argument, "wotan_finance_var_garch: model_type is not a valid analytics_garch_model_type")}
+	res_result := w_finance.var_garch(cond_var = a_cond_var, confidence = confidence, model_type = w_analytics.GARCH_Model_Type(model_type), nu = nu, shape = shape)
+	out_result^ = new_clone(Array_F64{res_result})
+	return .Ok
+}
+
 // Zero-mean normal VaR z_c·σ for one conditional variance σ²
 //
 // Wraps finance.var_garch_single. Defaults in Odin: confidence = 0.95.
@@ -10215,6 +10330,72 @@ wotan_finance_backtest_var :: proc "c" (
 	if !a_var_series_ok {return _fail(.Invalid_Argument, "wotan_finance_backtest_var: var_series is NULL or its length is negative")}
 	res_result := w_finance.backtest_var(returns = a_returns, var_series = a_var_series, confidence = confidence)
 	out_result^ = _finance_var_backtestresult(res_result)
+	return .Ok
+}
+
+// Wraps finance.garch_out_of_sample. Defaults in Odin: model_type = WOTAN_ANALYTICS_GARCH_MODEL_TYPE_GARCH, p = 1, q = 1, refit_every = 0.
+@(export, link_name = "wotan_finance_garch_out_of_sample")
+wotan_finance_garch_out_of_sample :: proc "c" (
+	returns: [^]f64,
+	returns_len: i64,
+	n_train: i64,
+	model_type: Analytics_GARCH_Model_Type,
+	p: i64,
+	q: i64,
+	refit_every: i64,
+	out_o: ^^Finance_GARCH_OutOfSample,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_o == nil {return _fail(.Invalid_Argument, "wotan_finance_garch_out_of_sample: out_o is NULL")}
+	out_o^ = nil
+	a_returns, a_returns_ok := _slice(returns, returns_len)
+	if !a_returns_ok {return _fail(.Invalid_Argument, "wotan_finance_garch_out_of_sample: returns is NULL or its length is negative")}
+	if model_type < min(Analytics_GARCH_Model_Type) || model_type > max(Analytics_GARCH_Model_Type) {return _fail(.Invalid_Argument, "wotan_finance_garch_out_of_sample: model_type is not a valid analytics_garch_model_type")}
+	if n_train < 1 || n_train > i64(len(a_returns)) || p < 0 || q < 0 || p + q < 1 || refit_every < 0 {return _fail(.Invalid_Argument, "wotan_finance_garch_out_of_sample: needs 1 <= n_train <= the returns, p, q >= 0 with p + q >= 1 and refit_every >= 0")}
+	res_o := w_finance.garch_out_of_sample(returns = a_returns, n_train = int(n_train), model_type = w_analytics.GARCH_Model_Type(model_type), p = int(p), q = int(q), refit_every = int(refit_every))
+	out_o^ = new_clone(Finance_GARCH_OutOfSample{res_o})
+	return .Ok
+}
+
+// Fits a GARCH model to the demeaned returns. current_vol is the one-step-ahead
+// forecast σ_{n+1|n}; current VaR / CVaR are positive loss magnitudes from the
+// model's unit-variance error distribution (mean ≈ 0); long_run_vol is the
+// per-period unconditional σ = sqrt(ω / (1 - persistence)). These use all
+// returns.
+// The backtests are out of sample: a second model is fitted on the first
+// round(train_fraction·n) returns only (backtest_start = that count), its
+// variance is filtered forward one step ahead over the remaining returns, and
+// VaR_t = z_c·σ_t is backtested there. refit_every > 0 re-estimates that model
+// every refit_every test returns on all returns before them
+// (garch_out_of_sample), and z_c comes from the fit in force on day t. With
+// fewer than GARCH_MIN_TRAIN training returns or no test returns,
+// backtest_start = n and the backtests are empty.
+//
+// Wraps finance.garch_risk_metrics. Defaults in Odin: model_type = WOTAN_ANALYTICS_GARCH_MODEL_TYPE_GARCH, p = 1, q = 1, risk_free_rate = 0.02, train_fraction = 0.5, refit_every = 0.
+@(export, link_name = "wotan_finance_garch_risk_metrics")
+wotan_finance_garch_risk_metrics :: proc "c" (
+	returns: [^]f64,
+	returns_len: i64,
+	model_type: Analytics_GARCH_Model_Type,
+	p: i64,
+	q: i64,
+	risk_free_rate: f64,
+	train_fraction: f64,
+	refit_every: i64,
+	out_result: ^Finance_GARCH_RiskMetrics,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_garch_risk_metrics: out_result is NULL")}
+	a_returns, a_returns_ok := _slice(returns, returns_len)
+	if !a_returns_ok {return _fail(.Invalid_Argument, "wotan_finance_garch_risk_metrics: returns is NULL or its length is negative")}
+	if model_type < min(Analytics_GARCH_Model_Type) || model_type > max(Analytics_GARCH_Model_Type) {return _fail(.Invalid_Argument, "wotan_finance_garch_risk_metrics: model_type is not a valid analytics_garch_model_type")}
+	if p < 0 || q < 0 || p + q < 1 || refit_every < 0 || !(train_fraction > 0 && train_fraction <= 1) {return _fail(.Invalid_Argument, "wotan_finance_garch_risk_metrics: needs p, q >= 0 with p + q >= 1, refit_every >= 0 and train_fraction in (0, 1]")}
+	res_result := w_finance.garch_risk_metrics(returns = a_returns, model_type = w_analytics.GARCH_Model_Type(model_type), p = int(p), q = int(q), risk_free_rate = risk_free_rate, train_fraction = train_fraction, refit_every = int(refit_every))
+	out_result^ = _finance_garch_riskmetrics(res_result)
 	return .Ok
 }
 
@@ -10945,6 +11126,33 @@ wotan_finance_backtest_es :: proc "c" (
 	if !a_es_series_ok {return _fail(.Invalid_Argument, "wotan_finance_backtest_es: es_series is NULL or its length is negative")}
 	res_result := w_finance.backtest_es(returns = a_returns, var_series = a_var_series, es_series = a_es_series, confidence = confidence)
 	out_result^ = _finance_es_backtestresult(res_result)
+	return .Ok
+}
+
+// ES series σ_t·ES_c(Z) from GARCH conditional variances, a positive loss
+// magnitude, for normal, Student-t (unit variance) or GED errors
+//
+// Wraps finance.cvar_garch_series. Defaults in Odin: confidence = 0.95, model_type = WOTAN_ANALYTICS_GARCH_MODEL_TYPE_GARCH, nu = 0.0, shape = 0.0.
+@(export, link_name = "wotan_finance_cvar_garch_series")
+wotan_finance_cvar_garch_series :: proc "c" (
+	cond_var: [^]f64,
+	cond_var_len: i64,
+	confidence: f64,
+	model_type: Analytics_GARCH_Model_Type,
+	nu: f64,
+	shape: f64,
+	out_result: ^^Array_F64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_cvar_garch_series: out_result is NULL")}
+	out_result^ = nil
+	a_cond_var, a_cond_var_ok := _slice(cond_var, cond_var_len)
+	if !a_cond_var_ok {return _fail(.Invalid_Argument, "wotan_finance_cvar_garch_series: cond_var is NULL or its length is negative")}
+	if model_type < min(Analytics_GARCH_Model_Type) || model_type > max(Analytics_GARCH_Model_Type) {return _fail(.Invalid_Argument, "wotan_finance_cvar_garch_series: model_type is not a valid analytics_garch_model_type")}
+	res_result := w_finance.cvar_garch_series(cond_var = a_cond_var, confidence = confidence, model_type = w_analytics.GARCH_Model_Type(model_type), nu = nu, shape = shape)
+	out_result^ = new_clone(Array_F64{res_result})
 	return .Ok
 }
 
