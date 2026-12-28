@@ -780,9 +780,10 @@ _ca_misfit :: proc(m: ^Ml_Finance_ConditionalAutoencoder, p: ^Ml_Finance_CAPanel
 	return len(lambda) != 0 && len(lambda) != c.n_factors
 }
 
-// n sequences of a TimeGAN exceed 2^28 values in its widest layer
+// n sequences of a TimeGAN (of steps steps, 0: its seq_len) exceed 2^28
+// values in its widest layer
 @(private)
-_timegan_too_large :: proc(tg: ^Ml_Finance_TimeGAN, n: i64) -> bool {
+_timegan_too_large :: proc(tg: ^Ml_Finance_TimeGAN, n: i64, steps: i64 = 0) -> bool {
 	if tg == nil {return false} // refused as NULL by the wrapper
 	v := &tg.value
 	widest := max(v.feature_dim, v.latent_dim)
@@ -792,5 +793,5 @@ _timegan_too_large :: proc(tg: ^Ml_Finance_TimeGAN, n: i64) -> bool {
 		for &layer in net.layers {wnn.layer_parameters(&layer, &ps, all = true)}
 		for q in ps {widest = max(widest, q.data.cols)}
 	}
-	return !_fits(n, i64(v.seq_len), i64(widest))
+	return !_fits(n, steps if steps > 0 else i64(v.seq_len), i64(widest))
 }

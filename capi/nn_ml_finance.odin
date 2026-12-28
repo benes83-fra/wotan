@@ -4,8 +4,10 @@ package capi
 // tensors or an optimizer: DeepLOB (made here, as its configuration holds an
 // nn enum) with its order-book windows and normalisation, the forward passes
 // and training of N-BEATS and PatchTST, the PPO agent with its rollout buffer
-// and the two trading environments. Every procedure checks its shapes first
-// and fails with WOTAN_INVALID_ARGUMENT instead of stopping the process.
+// and the two trading environments, the training of the deep hedger, the
+// neural SDF and the conditional autoencoder, TimeGAN's losses and scaler, the
+// Sharpe loss and the rank IC on tensors. Every procedure checks its shapes
+// first and fails with WOTAN_INVALID_ARGUMENT instead of stopping the process.
 
 import "base:runtime"
 import "core:fmt"
@@ -782,4 +784,557 @@ wotan_ml_finance_multi_asset_env_step :: proc "c" (env: ^Ml_Finance_MultiAssetEn
 	_clear_error()
 	if env == nil {return _fail_in(.Invalid_Argument, "wotan_ml_finance_multi_asset_env_step", "env is NULL")}
 	return _env_step("wotan_ml_finance_multi_asset_env_step", &env.value.env, action, out_obs, obs_len, out_reward, out_done)
+}
+
+// ---------------------------------------------------------------------------
+// Shared checks of the training wrappers below
+// ---------------------------------------------------------------------------
+
+// The input and output widths of a network made only of linear layers and
+// activations whose widths chain (the networks of the deep hedger and the
+// neural SDF; a loaded checkpoint may hold any network)
+@(private)
+_mlp_io :: proc(s: ^nn.Sequential) -> (n_in, n_out: int, ok: bool) {
+	if s == nil {return}
+	prev := -1
+	for &layer in s.layers {
+		#partial switch v in layer {
+		case nn.LinearLayer:
+			if v.weights == nil || v.bias == nil {return}
+			r, c := v.weights.data.rows, v.weights.data.cols
+			if v.bias.data.rows * v.bias.data.cols != c {return}
+			if prev == -1 {n_in = r} else if r != prev {return}
+			prev = c
+		case nn.Activation:
+		case:
+			return
+		}
+	}
+	if prev == -1 {return}
+	return n_in, prev, true
+}
+
+// The parameters of networks as a list (borrowed tensors)
+@(private)
+_net_list :: proc(nets: ..^nn.Sequential) -> ^Tensor_List {
+	ps := make([dynamic]^wt.Tensor, context.temp_allocator)
+	for s in nets {
+		q := nn.sequential_parameters(s, context.temp_allocator)
+		append(&ps, ..q[:])
+	}
+	return _tensor_list(ps[:])
+}
+
+// Wrappers whose losses build constant tensors need a graph scope: outside
+// one, the constants and the intermediates of inputs without gradient would
+// be reachable from no graph
+@(private)
+_need_scope :: proc(fn: string) -> Status {
+	if wt.graph_active_scope() == nil {return _fail_in(.Invalid_Argument, fn, "call it inside a graph scope (wotan_tensor_scope_begin)")}
+	return .Ok
+}
+
+// ---------------------------------------------------------------------------
+// Deep hedging
+// ---------------------------------------------------------------------------
+
+// paths [batch, steps >= 2, features, 1] with the hedging instruments' prices
+// in the first num_assets columns, one payoff per path; the network must take
+// features inputs and give num_assets holdings
+@(private)
+_hedger_bad :: proc(h: ^Ml_Finance_DeepHedger, paths, payoffs: ^Tensor) -> string {
+	c := h.value.config
+	A := max(c.num_assets, 1)
+	n_in, n_out, ok := _mlp_io(h.value.network)
+	if !ok {return "the hedger's network must be linear layers and activations"}
+	if n_out != A {return fmt.tprintf("the network gives %d outputs, num_assets is %d", n_out, A)}
+	sh := paths.value.shape
+	if sh[0] < 1 || sh[1] < 2 || sh[2] != n_in || sh[3] != 1 || sh[0] * sh[1] * sh[2] != _numel(paths) {
+		return fmt.tprintf("paths must have the logical shape [batch, steps >= 2, %d, 1]", n_in)
+	}
+	if sh[2] < A {return "paths need the prices of num_assets instruments"}
+	if _numel(payoffs) != sh[0] {return "payoffs need one value per path"}
+	if c.risk_measure == .CVaR && !(c.cvar_alpha > 0 && c.cvar_alpha <= 1) {return "the hedger's cvar_alpha must be in (0, 1]"}
+	widest := n_in
+	for &layer in h.value.network.layers {if v, is := layer.(nn.LinearLayer); is {widest = max(widest, v.weights.data.cols)}}
+	if !_fits(i64(sh[0]), i64(widest)) || !_fits(i64(sh[0]), i64(sh[2])) {return "the batch exceeds 2^28 values per tensor"}
+	return ""
+}
+
+// Registers the hedging network's weights and biases with the optimizer
+@(export, link_name = "wotan_ml_finance_deep_hedger_add_to_adam")
+wotan_ml_finance_deep_hedger_add_to_adam :: proc "c" (hedger: ^Ml_Finance_DeepHedger, opt: ^Nn_Adam) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if hedger == nil || opt == nil {return _fail_in(.Invalid_Argument, "wotan_ml_finance_deep_hedger_add_to_adam", "hedger or opt is NULL")}
+	nn.sequential_add_to_adam(hedger.value.network, &opt.value)
+	return .Ok
+}
+
+// The hedging network's weights and biases, borrowed, in a list
+@(export, link_name = "wotan_ml_finance_deep_hedger_parameters")
+wotan_ml_finance_deep_hedger_parameters :: proc "c" (hedger: ^Ml_Finance_DeepHedger, out: ^^Tensor_List) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if hedger == nil || out == nil {return _fail_in(.Invalid_Argument, "wotan_ml_finance_deep_hedger_parameters", "hedger or out is NULL")}
+	out^ = _net_list(hedger.value.network)
+	return .Ok
+}
+
+@(private)
+_hedger_step :: proc(fn: string, hedger: ^Ml_Finance_DeepHedger, paths, payoffs: ^Tensor, opt: ^Nn_Adam, out_loss: ^f64) -> Status {
+	if hedger == nil || paths == nil || payoffs == nil || opt == nil || out_loss == nil {return _fail_in(.Invalid_Argument, fn, "hedger, paths, payoffs, opt or out_loss is NULL")}
+	if msg := _hedger_bad(hedger, paths, payoffs); msg != "" {return _fail_in(.Invalid_Argument, fn, msg)}
+	out_loss^ = mlf.deep_hedger_train_step(&hedger.value, _tt(paths), _tt(payoffs), &opt.value)
+	return .Ok
+}
+
+// One training step on paths [batch, steps, features, 1] (the state at each
+// date; the instruments' prices in the first num_assets columns) and payoffs
+// (one per path): the hedging P&L sum_k delta_k (S_{k+1} - S_k) - costs -
+// payoff, its risk (variance or CVaR, from the configuration) as the loss,
+// gradients zeroed, back-propagated and one Adam step (register the network
+// with wotan_ml_finance_deep_hedger_add_to_adam first). out_loss gets the
+// loss before the step.
+@(export, link_name = "wotan_ml_finance_deep_hedger_train_step")
+wotan_ml_finance_deep_hedger_train_step :: proc "c" (hedger: ^Ml_Finance_DeepHedger, paths, payoffs: ^Tensor, opt: ^Nn_Adam, out_loss: ^f64) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	return _hedger_step("wotan_ml_finance_deep_hedger_train_step", hedger, paths, payoffs, opt, out_loss)
+}
+
+// The same step as wotan_ml_finance_deep_hedger_train_step (which already
+// hedges num_assets instruments)
+@(export, link_name = "wotan_ml_finance_deep_hedger_train_step_multi")
+wotan_ml_finance_deep_hedger_train_step_multi :: proc "c" (hedger: ^Ml_Finance_DeepHedger, paths, payoffs: ^Tensor, opt: ^Nn_Adam, out_loss: ^f64) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	return _hedger_step("wotan_ml_finance_deep_hedger_train_step_multi", hedger, paths, payoffs, opt, out_loss)
+}
+
+// The terminal hedging P&L of every path (no graph) and the first column of
+// its last date (the spot), for plots such as
+// wotan_ml_finance_deep_hedging_plot_pnl_vs_spot
+@(export, link_name = "wotan_ml_finance_deep_hedging_evaluate")
+wotan_ml_finance_deep_hedging_evaluate :: proc "c" (hedger: ^Ml_Finance_DeepHedger, paths, payoffs: ^Tensor, out_pnl, out_spot: ^^Array_F64) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	fn :: "wotan_ml_finance_deep_hedging_evaluate"
+	if out_pnl == nil || out_spot == nil {return _fail_in(.Invalid_Argument, fn, "out_pnl or out_spot is NULL")}
+	out_pnl^, out_spot^ = nil, nil
+	if hedger == nil || paths == nil || payoffs == nil {return _fail_in(.Invalid_Argument, fn, "hedger, paths or payoffs is NULL")}
+	if msg := _hedger_bad(hedger, paths, payoffs); msg != "" {return _fail_in(.Invalid_Argument, fn, msg)}
+	pnl, spot := mlf.deep_hedging_evaluate(&hedger.value, _tt(paths), _tt(payoffs), context.allocator)
+	out_pnl^ = new_clone(Array_F64{pnl})
+	out_spot^ = new_clone(Array_F64{spot})
+	return .Ok
+}
+
+// The risk of P&L values pnl (any shape) as a node of the graph: their
+// variance, or with CVaR the mean of the worst cvar_alpha share (cvar_alpha in
+// (0, 1]) as a positive number. Call it inside a graph scope.
+@(export, link_name = "wotan_ml_finance_compute_hedging_loss")
+wotan_ml_finance_compute_hedging_loss :: proc "c" (pnl: ^Tensor, risk_measure: Ml_Finance_RiskMeasure, cvar_alpha: f64, out: ^^Tensor) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	fn :: "wotan_ml_finance_compute_hedging_loss"
+	if s := _begin(fn, out, pnl); s != .Ok {return s}
+	if risk_measure < min(Ml_Finance_RiskMeasure) || risk_measure > max(Ml_Finance_RiskMeasure) {return _fail_in(.Invalid_Argument, fn, "risk_measure is not a valid ml_finance_riskmeasure")}
+	if risk_measure == .CVaR && !(cvar_alpha > 0 && cvar_alpha <= 1) {return _fail_in(.Invalid_Argument, fn, "cvar_alpha must be in (0, 1]")}
+	if s := _need_scope(fn); s != .Ok {return s}
+	out^ = _th(mlf.compute_hedging_loss(_tt(pnl), mlf.RiskMeasure(risk_measure), cvar_alpha, wt._scope_or(context.allocator)))
+	return .Ok
+}
+
+// ---------------------------------------------------------------------------
+// Neural stochastic discount factor
+// ---------------------------------------------------------------------------
+
+// z [T, input] (and r [T, ...] if given); the network takes input values and
+// gives 1
+@(private)
+_sdf_bad :: proc(model: ^Ml_Finance_NeuralSDF, z, r: ^Tensor, assets: bool) -> string {
+	n_in, n_out, ok := _mlp_io(model.value.network)
+	if !ok || n_out != 1 {return "the model's network must be linear layers and activations giving one value"}
+	T, cols := _rc(z)
+	if T < 1 || cols != i64(n_in) {return fmt.tprintf("z must be a [T, %d] matrix", n_in)}
+	widest := n_in
+	for &layer in model.value.network.layers {if v, is := layer.(nn.LinearLayer); is {widest = max(widest, v.weights.data.cols)}}
+	if !_fits(T, i64(widest)) {return "T exceeds 2^28 values per tensor"}
+	if r != nil {
+		rr, rc := _rc(r)
+		if rr != T || rc < 1 {return fmt.tprintf("r must be a [%d, assets] matrix", T)}
+		if assets && rc != i64(model.value.config.num_assets) {return fmt.tprintf("r must have num_assets = %d columns", model.value.config.num_assets)}
+		if !_fits(T, rc) {return "r exceeds 2^28 values"}
+	}
+	return ""
+}
+
+// Registers the network's weights and biases with the optimizer
+@(export, link_name = "wotan_ml_finance_neural_sdf_add_to_adam")
+wotan_ml_finance_neural_sdf_add_to_adam :: proc "c" (model: ^Ml_Finance_NeuralSDF, opt: ^Nn_Adam) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if model == nil || opt == nil {return _fail_in(.Invalid_Argument, "wotan_ml_finance_neural_sdf_add_to_adam", "model or opt is NULL")}
+	nn.sequential_add_to_adam(model.value.network, &opt.value)
+	return .Ok
+}
+
+// The network's weights and biases, borrowed, in a list
+@(export, link_name = "wotan_ml_finance_neural_sdf_parameters")
+wotan_ml_finance_neural_sdf_parameters :: proc "c" (model: ^Ml_Finance_NeuralSDF, out: ^^Tensor_List) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if model == nil || out == nil {return _fail_in(.Invalid_Argument, "wotan_ml_finance_neural_sdf_parameters", "model or out is NULL")}
+	out^ = _net_list(model.value.network)
+	return .Ok
+}
+
+// The SDF values m_t = network(z_t)^2 + epsilon [T, 1] of states z [T,
+// input_size], a node of the graph
+@(export, link_name = "wotan_ml_finance_neural_sdf_values")
+wotan_ml_finance_neural_sdf_values :: proc "c" (model: ^Ml_Finance_NeuralSDF, z: ^Tensor, out: ^^Tensor) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	fn :: "wotan_ml_finance_neural_sdf_values"
+	if s := _begin(fn, out, z); s != .Ok {return s}
+	if model == nil {return _fail_in(.Invalid_Argument, fn, "model is NULL")}
+	if msg := _sdf_bad(model, z, nil, false); msg != "" {return _fail_in(.Invalid_Argument, fn, msg)}
+	rec := nn.forward_record_begin()
+	m := mlf.neural_sdf_values(&model.value, _tt(z), wt._scope_or(context.allocator))
+	nn.forward_record_end(rec, m)
+	out^ = _th(m)
+	return .Ok
+}
+
+// The loss sum_i (mean_t m_t R_{t,i} - 1)^2 + variance_penalty Var(m) of SDF
+// values m [T, 1] and returns r [T, N], a node of the graph. Call it inside a
+// graph scope.
+@(export, link_name = "wotan_ml_finance_neural_sdf_loss")
+wotan_ml_finance_neural_sdf_loss :: proc "c" (m, r: ^Tensor, variance_penalty: f64, out: ^^Tensor) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	fn :: "wotan_ml_finance_neural_sdf_loss"
+	if s := _begin(fn, out, m, r); s != .Ok {return s}
+	T, mc := _rc(m)
+	rr, rc := _rc(r)
+	if T < 1 || mc != 1 {return _fail_in(.Invalid_Argument, fn, "m must be a [T, 1] matrix")}
+	if rr != T || rc < 1 {return _fail_in(.Invalid_Argument, fn, fmt.tprintf("r must be a [%d, assets] matrix", T))}
+	if s := _need_scope(fn); s != .Ok {return s}
+	out^ = _th(mlf.neural_sdf_loss(_tt(m), _tt(r), variance_penalty, wt._scope_or(context.allocator)))
+	return .Ok
+}
+
+// One training step on states z [T, input_size] and returns r [T,
+// num_assets]: the loss of wotan_ml_finance_neural_sdf_loss with the model's
+// variance_penalty, gradients zeroed, back-propagated and one Adam step
+// (register the network with wotan_ml_finance_neural_sdf_add_to_adam first).
+// out_loss gets the loss before the step.
+@(export, link_name = "wotan_ml_finance_neural_sdf_train_step")
+wotan_ml_finance_neural_sdf_train_step :: proc "c" (model: ^Ml_Finance_NeuralSDF, z, r: ^Tensor, opt: ^Nn_Adam, out_loss: ^f64) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	fn :: "wotan_ml_finance_neural_sdf_train_step"
+	if model == nil || z == nil || r == nil || opt == nil || out_loss == nil {return _fail_in(.Invalid_Argument, fn, "model, z, r, opt or out_loss is NULL")}
+	if msg := _sdf_bad(model, z, r, true); msg != "" {return _fail_in(.Invalid_Argument, fn, msg)}
+	out_loss^ = mlf.neural_sdf_train_step(&model.value, _tt(z), _tt(r), &opt.value)
+	return .Ok
+}
+
+// The SDF series m_t of states z [T, input_size] without a graph (T values)
+@(export, link_name = "wotan_ml_finance_neural_sdf_series")
+wotan_ml_finance_neural_sdf_series :: proc "c" (model: ^Ml_Finance_NeuralSDF, z: ^Tensor, out: ^^Array_F64) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	fn :: "wotan_ml_finance_neural_sdf_series"
+	if model == nil || z == nil || out == nil {return _fail_in(.Invalid_Argument, fn, "model, z or out is NULL")}
+	out^ = nil
+	if msg := _sdf_bad(model, z, nil, false); msg != "" {return _fail_in(.Invalid_Argument, fn, msg)}
+	out^ = new_clone(Array_F64{mlf.neural_sdf_series(&model.value, _tt(z), context.allocator)})
+	return .Ok
+}
+
+// The pricing errors |mean_t m_t R_{t,i} - 1| of the model's SDF on states z
+// [T, input_size] for returns r [T, N] (N values)
+@(export, link_name = "wotan_ml_finance_neural_sdf_evaluate")
+wotan_ml_finance_neural_sdf_evaluate :: proc "c" (model: ^Ml_Finance_NeuralSDF, z, r: ^Tensor, out: ^^Array_F64) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	fn :: "wotan_ml_finance_neural_sdf_evaluate"
+	if model == nil || z == nil || r == nil || out == nil {return _fail_in(.Invalid_Argument, fn, "model, z, r or out is NULL")}
+	out^ = nil
+	if msg := _sdf_bad(model, z, r, false); msg != "" {return _fail_in(.Invalid_Argument, fn, msg)}
+	out^ = new_clone(Array_F64{mlf.neural_sdf_evaluate(&model.value, _tt(z), _tt(r), context.allocator)})
+	return .Ok
+}
+
+// ---------------------------------------------------------------------------
+// Conditional autoencoder
+// ---------------------------------------------------------------------------
+
+// The trainable tensors of the beta network, then the factor network
+// (weights and biases), borrowed, in a list
+@(export, link_name = "wotan_ml_finance_ca_parameters")
+wotan_ml_finance_ca_parameters :: proc "c" (m: ^Ml_Finance_ConditionalAutoencoder, out: ^^Tensor_List) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if m == nil || out == nil {return _fail_in(.Invalid_Argument, "wotan_ml_finance_ca_parameters", "m or out is NULL")}
+	out^ = _net_list(m.value.beta_net, m.value.factor_net)
+	return .Ok
+}
+
+// Registers the parameters of both networks with the optimizer
+@(export, link_name = "wotan_ml_finance_ca_add_to_adam")
+wotan_ml_finance_ca_add_to_adam :: proc "c" (m: ^Ml_Finance_ConditionalAutoencoder, opt: ^Nn_Adam) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if m == nil || opt == nil {return _fail_in(.Invalid_Argument, "wotan_ml_finance_ca_add_to_adam", "m or opt is NULL")}
+	nn.sequential_add_to_adam(m.value.beta_net, &opt.value)
+	nn.sequential_add_to_adam(m.value.factor_net, &opt.value)
+	return .Ok
+}
+
+// One training step on a panel: the gradients of MSE + L1 penalty
+// (wotan_ml_finance_ca_gradients) and one Adam step (register the parameters
+// with wotan_ml_finance_ca_add_to_adam first). out_loss gets the loss before
+// the step.
+@(export, link_name = "wotan_ml_finance_ca_train_step")
+wotan_ml_finance_ca_train_step :: proc "c" (m: ^Ml_Finance_ConditionalAutoencoder, p: ^Ml_Finance_CAPanel, opt: ^Nn_Adam, out_loss: ^f64) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	fn :: "wotan_ml_finance_ca_train_step"
+	if m == nil || p == nil || opt == nil || out_loss == nil {return _fail_in(.Invalid_Argument, fn, "m, p, opt or out_loss is NULL")}
+	if _ca_misfit(m, p) {return _fail_in(.Invalid_Argument, fn, "the panel must have n_chars characteristics")}
+	out_loss^ = mlf.ca_train_step(&m.value, &p.value, &opt.value)
+	return .Ok
+}
+
+// The fitted returns beta(Z_i)' f [n, 1] of the panel's observations, a node
+// of the graph: f the factors of the observation's date, or with lambda
+// (n_factors values) that constant premium for every date
+@(export, link_name = "wotan_ml_finance_ca_fitted")
+wotan_ml_finance_ca_fitted :: proc "c" (m: ^Ml_Finance_ConditionalAutoencoder, p: ^Ml_Finance_CAPanel, lambda: [^]f64, lambda_len: i64, out: ^^Tensor) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	fn :: "wotan_ml_finance_ca_fitted"
+	if s := _begin(fn, out); s != .Ok {return s}
+	if m == nil || p == nil {return _fail_in(.Invalid_Argument, fn, "m or p is NULL")}
+	lam, ok := _slice(lambda, lambda_len)
+	if !ok {return _fail_in(.Invalid_Argument, fn, "lambda is NULL with a positive length, or its length is negative")}
+	if _ca_misfit(m, p, lam) {return _fail_in(.Invalid_Argument, fn, "the panel must have n_chars characteristics and lambda none or n_factors values")}
+	rec := nn.forward_record_begin()
+	f := mlf.ca_fitted(&m.value, &p.value, wt._scope_or(context.allocator), lam if len(lam) > 0 else nil)
+	nn.forward_record_end(rec, f)
+	out^ = _th(f)
+	return .Ok
+}
+
+// ---------------------------------------------------------------------------
+// TimeGAN losses and scaling
+// ---------------------------------------------------------------------------
+
+// The five networks of a TimeGAN
+Ml_Finance_TimeGAN_Network :: enum i32 {
+	Embedder      = 0,
+	Recovery      = 1,
+	Generator     = 2,
+	Supervisor    = 3,
+	Discriminator = 4,
+}
+
+// The trainable tensors of one of the networks, borrowed, in a list (the
+// model's own optimizers train them in the wotan_ml_finance_train_* steps)
+@(export, link_name = "wotan_ml_finance_timegan_parameters")
+wotan_ml_finance_timegan_parameters :: proc "c" (tg: ^Ml_Finance_TimeGAN, network: Ml_Finance_TimeGAN_Network, out: ^^Tensor_List) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	fn :: "wotan_ml_finance_timegan_parameters"
+	if tg == nil || out == nil {return _fail_in(.Invalid_Argument, fn, "tg or out is NULL")}
+	out^ = nil
+	v := &tg.value
+	nets := [Ml_Finance_TimeGAN_Network]^nn.Sequential{.Embedder = v.embedder, .Recovery = v.recovery, .Generator = v.generator, .Supervisor = v.supervisor, .Discriminator = v.discriminator}
+	if network < min(Ml_Finance_TimeGAN_Network) || network > max(Ml_Finance_TimeGAN_Network) {return _fail_in(.Invalid_Argument, fn, "network is not a valid ml_finance_timegan_network")}
+	out^ = _net_list(nets[network])
+	return .Ok
+}
+
+// x [batch, T >= 2, feature_dim, 1] and z [batch, T, latent_dim, 1]
+@(private)
+_tg_bad :: proc(tg: ^Ml_Finance_TimeGAN, x, z: ^Tensor) -> string {
+	v := &tg.value
+	xs, zs := x.value.shape, z.value.shape
+	if xs[0] < 1 || xs[1] < 2 || xs[2] != v.feature_dim || xs[3] != 1 || xs[0] * xs[1] * xs[2] != _numel(x) {
+		return fmt.tprintf("x must have the logical shape [batch, T >= 2, %d, 1]", v.feature_dim)
+	}
+	if zs[0] != xs[0] || zs[1] != xs[1] || zs[2] != v.latent_dim || zs[3] != 1 || zs[0] * zs[1] * zs[2] != _numel(z) {
+		return fmt.tprintf("z must have the logical shape [%d, %d, %d, 1]", xs[0], xs[1], v.latent_dim)
+	}
+	if _timegan_too_large(tg, i64(xs[0]), i64(xs[1])) {return "batch * T * the widest layer exceeds 2^28"}
+	return ""
+}
+
+// The joint-phase generator loss on real sequences x and noise z (as
+// wotan_ml_finance_timegan_train_joint_step): BCE(1, D(S(G(z)))) + BCE(1,
+// D(G(z))) + 100 sqrt(L_S) + 100 L_V, and the supervised loss L_S, both nodes
+// of one graph. Call it inside a graph scope.
+@(export, link_name = "wotan_ml_finance_timegan_generator_loss")
+wotan_ml_finance_timegan_generator_loss :: proc "c" (tg: ^Ml_Finance_TimeGAN, x, z: ^Tensor, out_g_loss, out_l_s: ^^Tensor) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	fn :: "wotan_ml_finance_timegan_generator_loss"
+	if s := _begin(fn, out_g_loss, x, z); s != .Ok {return s}
+	if out_l_s == nil {return _fail_in(.Invalid_Argument, fn, "out_l_s is NULL")}
+	out_l_s^ = nil
+	if tg == nil {return _fail_in(.Invalid_Argument, fn, "tg is NULL")}
+	if msg := _tg_bad(tg, x, z); msg != "" {return _fail_in(.Invalid_Argument, fn, msg)}
+	if s := _need_scope(fn); s != .Ok {return s}
+	g, ls := mlf.timegan_generator_loss(&tg.value, _tt(x), _tt(z), wt._scope_or(context.allocator))
+	out_g_loss^, out_l_s^ = _th(g), _th(ls)
+	return .Ok
+}
+
+// The discriminator loss BCE(1, D(E(x))) + BCE(0, D(S(G(z)))) + BCE(0,
+// D(G(z))), a node of the graph. Call it inside a graph scope.
+@(export, link_name = "wotan_ml_finance_timegan_discriminator_loss")
+wotan_ml_finance_timegan_discriminator_loss :: proc "c" (tg: ^Ml_Finance_TimeGAN, x, z: ^Tensor, out: ^^Tensor) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	fn :: "wotan_ml_finance_timegan_discriminator_loss"
+	if s := _begin(fn, out, x, z); s != .Ok {return s}
+	if tg == nil {return _fail_in(.Invalid_Argument, fn, "tg is NULL")}
+	if msg := _tg_bad(tg, x, z); msg != "" {return _fail_in(.Invalid_Argument, fn, msg)}
+	if s := _need_scope(fn); s != .Ok {return s}
+	out^ = _th(mlf.timegan_discriminator_loss(&tg.value, _tt(x), _tt(z), wt._scope_or(context.allocator)))
+	return .Ok
+}
+
+// The supervised loss MSE(h[:, 1:], h_sup[:, :-1]) of latents h and h_sup of
+// equal size, read as [batch, T >= 2, L] with L = h's third dimension: the
+// supervisor's output at step t predicts the embedding at t + 1. A node of the
+// graph; call it inside a graph scope.
+@(export, link_name = "wotan_ml_finance_timegan_supervised_loss")
+wotan_ml_finance_timegan_supervised_loss :: proc "c" (h, h_sup: ^Tensor, batch: i64, out: ^^Tensor) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	fn :: "wotan_ml_finance_timegan_supervised_loss"
+	if s := _begin(fn, out, h, h_sup); s != .Ok {return s}
+	n := i64(_numel(h))
+	L := i64(h.value.shape[2])
+	if batch < 1 || L < 1 || n % (batch * L) != 0 || n / (batch * L) < 2 {return _fail_in(.Invalid_Argument, fn, "h must hold batch * T * L values with T >= 2 (L its third dimension)")}
+	if i64(_numel(h_sup)) != n {return _fail_in(.Invalid_Argument, fn, "h_sup must have as many values as h")}
+	if s := _need_scope(fn); s != .Ok {return s}
+	out^ = _th(mlf.timegan_supervised_loss(_tt(h), _tt(h_sup), int(batch)))
+	return .Ok
+}
+
+// The moment loss L_V of generated and real sequences x_hat and x of equal
+// size (batch sequences each): mean over (step, feature) of |sd(x_hat) -
+// sd(x)| + |mean(x_hat) - mean(x)|, the moments over the batch. A node of the
+// graph; call it inside a graph scope.
+@(export, link_name = "wotan_ml_finance_timegan_moment_loss")
+wotan_ml_finance_timegan_moment_loss :: proc "c" (x_hat, x: ^Tensor, batch: i64, out: ^^Tensor) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	fn :: "wotan_ml_finance_timegan_moment_loss"
+	if s := _begin(fn, out, x_hat, x); s != .Ok {return s}
+	n := i64(_numel(x))
+	if batch < 1 || n % batch != 0 {return _fail_in(.Invalid_Argument, fn, "x must hold batch sequences")}
+	if i64(_numel(x_hat)) != n {return _fail_in(.Invalid_Argument, fn, "x_hat must have as many values as x")}
+	if s := _need_scope(fn); s != .Ok {return s}
+	out^ = _th(mlf.timegan_moment_loss(_tt(x_hat), _tt(x), int(batch), wt._scope_or(context.allocator)))
+	return .Ok
+}
+
+// The per-feature minimum (out_lo) and range + 1e-7 (out_span) of data
+// [rows, feature_dim] row-major, for min-max scaling
+@(export, link_name = "wotan_ml_finance_timegan_scaler_fit")
+wotan_ml_finance_timegan_scaler_fit :: proc "c" (data: [^]f64, data_len, feature_dim: i64, out_lo, out_span: ^^Array_F64) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	fn :: "wotan_ml_finance_timegan_scaler_fit"
+	if out_lo == nil || out_span == nil {return _fail_in(.Invalid_Argument, fn, "out_lo or out_span is NULL")}
+	out_lo^, out_span^ = nil, nil
+	d, ok := _slice(data, data_len)
+	if !ok {return _fail_in(.Invalid_Argument, fn, "data is NULL or its length is negative")}
+	if feature_dim < 1 || i64(len(d)) < feature_dim || i64(len(d)) % feature_dim != 0 {return _fail_in(.Invalid_Argument, fn, "data must hold one or more rows of feature_dim >= 1 values")}
+	s := mlf.timegan_scaler_fit(d, int(feature_dim), context.allocator)
+	out_lo^ = new_clone(Array_F64{s.lo})
+	out_span^ = new_clone(Array_F64{s.span})
+	return .Ok
+}
+
+@(private)
+_tg_scaling :: proc(fn: string, data: [^]f64, data_len: i64, lo: [^]f64, lo_len: i64, span: [^]f64, span_len: i64, inverse: bool) -> Status {
+	d, ok1 := _slice(data, data_len)
+	l, ok2 := _slice(lo, lo_len)
+	s, ok3 := _slice(span, span_len)
+	if !ok1 || !ok2 || !ok3 {return _fail_in(.Invalid_Argument, fn, "data, lo or span is NULL or its length is negative")}
+	if len(l) < 1 || len(s) != len(l) || len(d) % len(l) != 0 {return _fail_in(.Invalid_Argument, fn, "lo and span need feature_dim >= 1 values each and data whole rows of them")}
+	sc := mlf.TimeGANScaler{l, s}
+	if inverse {mlf.timegan_unscale(d, sc)} else {mlf.timegan_scale(d, sc)}
+	return .Ok
+}
+
+// Scales data [rows, feature_dim] in place: (x - lo) / span per feature
+@(export, link_name = "wotan_ml_finance_timegan_scale")
+wotan_ml_finance_timegan_scale :: proc "c" (data: [^]f64, data_len: i64, lo: [^]f64, lo_len: i64, span: [^]f64, span_len: i64) -> Status {
+	context = _context()
+	_clear_error()
+	return _tg_scaling("wotan_ml_finance_timegan_scale", data, data_len, lo, lo_len, span, span_len, false)
+}
+
+// Undoes wotan_ml_finance_timegan_scale in place: x * span + lo per feature
+@(export, link_name = "wotan_ml_finance_timegan_unscale")
+wotan_ml_finance_timegan_unscale :: proc "c" (data: [^]f64, data_len: i64, lo: [^]f64, lo_len: i64, span: [^]f64, span_len: i64) -> Status {
+	context = _context()
+	_clear_error()
+	return _tg_scaling("wotan_ml_finance_timegan_unscale", data, data_len, lo, lo_len, span, span_len, true)
+}
+
+// ---------------------------------------------------------------------------
+// Portfolio losses and metrics on tensors
+// ---------------------------------------------------------------------------
+
+// The negative Sharpe ratio of returns (any shape) in excess of
+// risk_free_rate, a node of the graph (as wotan_tensor_sharpe_loss)
+@(export, link_name = "wotan_ml_finance_sharpe_loss")
+wotan_ml_finance_sharpe_loss :: proc "c" (returns: ^Tensor, risk_free_rate: f64, out: ^^Tensor) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	if s := _begin("wotan_ml_finance_sharpe_loss", out, returns); s != .Ok {return s}
+	out^ = _th(mlf.sharpe_loss(_tt(returns), risk_free_rate))
+	return .Ok
+}
+
+// The Spearman rank IC between predictions and targets of the logical shape
+// [periods, assets, 1, 1] per period, summarised (mean, sample sd, ICIR,
+// share of positive ICs, number of valid periods)
+@(export, link_name = "wotan_ml_finance_cross_sectional_rank_ic")
+wotan_ml_finance_cross_sectional_rank_ic :: proc "c" (preds, targets: ^Tensor, out: ^Ml_Finance_RankICResult) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	fn :: "wotan_ml_finance_cross_sectional_rank_ic"
+	if preds == nil || targets == nil || out == nil {return _fail_in(.Invalid_Argument, fn, "preds, targets or out is NULL")}
+	ps, ts := preds.value.shape, targets.value.shape
+	if ps != ts {return _fail_in(.Invalid_Argument, fn, "preds and targets differ in shape")}
+	if ps[0] < 1 || ps[1] < 1 || ps[2] != 1 || ps[3] != 1 || ps[0] * ps[1] != _numel(preds) {return _fail_in(.Invalid_Argument, fn, "preds must have the logical shape [periods, assets, 1, 1]")}
+	r := mlf.cross_sectional_rank_ic(_tt(preds), _tt(targets), context.temp_allocator)
+	out^ = {mean_ic = r.mean_ic, std_ic = r.std_ic, icir = r.icir, positive_ic_ratio = r.positive_ic_ratio, num_periods = i64(r.num_periods)}
+	return .Ok
 }

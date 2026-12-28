@@ -36829,6 +36829,259 @@ WOTAN_API wotan_status wotan_ml_finance_multi_asset_env_step(
     double *out_reward,
     int32_t *out_done);
 
+/* Registers the hedging network's weights and biases with the optimizer */
+WOTAN_API wotan_status wotan_ml_finance_deep_hedger_add_to_adam(wotan_ml_finance_deephedger *hedger, wotan_nn_adam *opt);
+
+/* The hedging network's weights and biases, borrowed, in a list */
+WOTAN_API wotan_status wotan_ml_finance_deep_hedger_parameters(wotan_ml_finance_deephedger *hedger, wotan_tensor_list **out);
+
+/*
+ * One training step on paths [batch, steps, features, 1] (the state at each
+ * date; the instruments' prices in the first num_assets columns) and payoffs
+ * (one per path): the hedging P&L sum_k delta_k (S_{k+1} - S_k) - costs -
+ * payoff, its risk (variance or CVaR, from the configuration) as the loss,
+ * gradients zeroed, back-propagated and one Adam step (register the network
+ * with wotan_ml_finance_deep_hedger_add_to_adam first). out_loss gets the
+ * loss before the step.
+ */
+WOTAN_API wotan_status wotan_ml_finance_deep_hedger_train_step(
+    wotan_ml_finance_deephedger *hedger,
+    wotan_tensor *paths,
+    wotan_tensor *payoffs,
+    wotan_nn_adam *opt,
+    double *out_loss);
+
+/*
+ * The same step as wotan_ml_finance_deep_hedger_train_step (which already
+ * hedges num_assets instruments)
+ */
+WOTAN_API wotan_status wotan_ml_finance_deep_hedger_train_step_multi(
+    wotan_ml_finance_deephedger *hedger,
+    wotan_tensor *paths,
+    wotan_tensor *payoffs,
+    wotan_nn_adam *opt,
+    double *out_loss);
+
+/*
+ * The terminal hedging P&L of every path (no graph) and the first column of
+ * its last date (the spot), for plots such as
+ * wotan_ml_finance_deep_hedging_plot_pnl_vs_spot
+ */
+WOTAN_API wotan_status wotan_ml_finance_deep_hedging_evaluate(
+    wotan_ml_finance_deephedger *hedger,
+    wotan_tensor *paths,
+    wotan_tensor *payoffs,
+    wotan_array_f64 **out_pnl,
+    wotan_array_f64 **out_spot);
+
+/*
+ * The risk of P&L values pnl (any shape) as a node of the graph: their
+ * variance, or with CVaR the mean of the worst cvar_alpha share (cvar_alpha in
+ * (0, 1]) as a positive number. Call it inside a graph scope.
+ */
+WOTAN_API wotan_status wotan_ml_finance_compute_hedging_loss(
+    wotan_tensor *pnl,
+    wotan_ml_finance_riskmeasure risk_measure,
+    double cvar_alpha,
+    wotan_tensor **out);
+
+/* Registers the network's weights and biases with the optimizer */
+WOTAN_API wotan_status wotan_ml_finance_neural_sdf_add_to_adam(wotan_ml_finance_neuralsdf *model, wotan_nn_adam *opt);
+
+/* The network's weights and biases, borrowed, in a list */
+WOTAN_API wotan_status wotan_ml_finance_neural_sdf_parameters(wotan_ml_finance_neuralsdf *model, wotan_tensor_list **out);
+
+/*
+ * The SDF values m_t = network(z_t)^2 + epsilon [T, 1] of states z [T,
+ * input_size], a node of the graph
+ */
+WOTAN_API wotan_status wotan_ml_finance_neural_sdf_values(wotan_ml_finance_neuralsdf *model, wotan_tensor *z, wotan_tensor **out);
+
+/*
+ * The loss sum_i (mean_t m_t R_{t,i} - 1)^2 + variance_penalty Var(m) of SDF
+ * values m [T, 1] and returns r [T, N], a node of the graph. Call it inside a
+ * graph scope.
+ */
+WOTAN_API wotan_status wotan_ml_finance_neural_sdf_loss(
+    wotan_tensor *m,
+    wotan_tensor *r,
+    double variance_penalty,
+    wotan_tensor **out);
+
+/*
+ * One training step on states z [T, input_size] and returns r [T,
+ * num_assets]: the loss of wotan_ml_finance_neural_sdf_loss with the model's
+ * variance_penalty, gradients zeroed, back-propagated and one Adam step
+ * (register the network with wotan_ml_finance_neural_sdf_add_to_adam first).
+ * out_loss gets the loss before the step.
+ */
+WOTAN_API wotan_status wotan_ml_finance_neural_sdf_train_step(
+    wotan_ml_finance_neuralsdf *model,
+    wotan_tensor *z,
+    wotan_tensor *r,
+    wotan_nn_adam *opt,
+    double *out_loss);
+
+/* The SDF series m_t of states z [T, input_size] without a graph (T values) */
+WOTAN_API wotan_status wotan_ml_finance_neural_sdf_series(
+    wotan_ml_finance_neuralsdf *model,
+    wotan_tensor *z,
+    wotan_array_f64 **out);
+
+/*
+ * The pricing errors |mean_t m_t R_{t,i} - 1| of the model's SDF on states z
+ * [T, input_size] for returns r [T, N] (N values)
+ */
+WOTAN_API wotan_status wotan_ml_finance_neural_sdf_evaluate(
+    wotan_ml_finance_neuralsdf *model,
+    wotan_tensor *z,
+    wotan_tensor *r,
+    wotan_array_f64 **out);
+
+/*
+ * The trainable tensors of the beta network, then the factor network
+ * (weights and biases), borrowed, in a list
+ */
+WOTAN_API wotan_status wotan_ml_finance_ca_parameters(wotan_ml_finance_conditionalautoencoder *m, wotan_tensor_list **out);
+
+/* Registers the parameters of both networks with the optimizer */
+WOTAN_API wotan_status wotan_ml_finance_ca_add_to_adam(wotan_ml_finance_conditionalautoencoder *m, wotan_nn_adam *opt);
+
+/*
+ * One training step on a panel: the gradients of MSE + L1 penalty
+ * (wotan_ml_finance_ca_gradients) and one Adam step (register the parameters
+ * with wotan_ml_finance_ca_add_to_adam first). out_loss gets the loss before
+ * the step.
+ */
+WOTAN_API wotan_status wotan_ml_finance_ca_train_step(
+    wotan_ml_finance_conditionalautoencoder *m,
+    wotan_ml_finance_capanel *p,
+    wotan_nn_adam *opt,
+    double *out_loss);
+
+/*
+ * The fitted returns beta(Z_i)' f [n, 1] of the panel's observations, a node
+ * of the graph: f the factors of the observation's date, or with lambda
+ * (n_factors values) that constant premium for every date
+ */
+WOTAN_API wotan_status wotan_ml_finance_ca_fitted(
+    wotan_ml_finance_conditionalautoencoder *m,
+    wotan_ml_finance_capanel *p,
+    const double *lambda,
+    int64_t lambda_len,
+    wotan_tensor **out);
+
+/* The five networks of a TimeGAN */
+typedef int32_t wotan_ml_finance_timegan_network;
+enum {
+    WOTAN_ML_FINANCE_TIMEGAN_NETWORK_EMBEDDER = 0,
+    WOTAN_ML_FINANCE_TIMEGAN_NETWORK_RECOVERY = 1,
+    WOTAN_ML_FINANCE_TIMEGAN_NETWORK_GENERATOR = 2,
+    WOTAN_ML_FINANCE_TIMEGAN_NETWORK_SUPERVISOR = 3,
+    WOTAN_ML_FINANCE_TIMEGAN_NETWORK_DISCRIMINATOR = 4,
+};
+
+/*
+ * The trainable tensors of one of the networks, borrowed, in a list (the
+ * model's own optimizers train them in the wotan_ml_finance_train_* steps)
+ */
+WOTAN_API wotan_status wotan_ml_finance_timegan_parameters(
+    wotan_ml_finance_timegan *tg,
+    wotan_ml_finance_timegan_network network,
+    wotan_tensor_list **out);
+
+/*
+ * The joint-phase generator loss on real sequences x and noise z (as
+ * wotan_ml_finance_timegan_train_joint_step): BCE(1, D(S(G(z)))) + BCE(1,
+ * D(G(z))) + 100 sqrt(L_S) + 100 L_V, and the supervised loss L_S, both nodes
+ * of one graph. Call it inside a graph scope.
+ */
+WOTAN_API wotan_status wotan_ml_finance_timegan_generator_loss(
+    wotan_ml_finance_timegan *tg,
+    wotan_tensor *x,
+    wotan_tensor *z,
+    wotan_tensor **out_g_loss,
+    wotan_tensor **out_l_s);
+
+/*
+ * The discriminator loss BCE(1, D(E(x))) + BCE(0, D(S(G(z)))) + BCE(0,
+ * D(G(z))), a node of the graph. Call it inside a graph scope.
+ */
+WOTAN_API wotan_status wotan_ml_finance_timegan_discriminator_loss(
+    wotan_ml_finance_timegan *tg,
+    wotan_tensor *x,
+    wotan_tensor *z,
+    wotan_tensor **out);
+
+/*
+ * The supervised loss MSE(h[:, 1:], h_sup[:, :-1]) of latents h and h_sup of
+ * equal size, read as [batch, T >= 2, L] with L = h's third dimension: the
+ * supervisor's output at step t predicts the embedding at t + 1. A node of the
+ * graph; call it inside a graph scope.
+ */
+WOTAN_API wotan_status wotan_ml_finance_timegan_supervised_loss(
+    wotan_tensor *h,
+    wotan_tensor *h_sup,
+    int64_t batch,
+    wotan_tensor **out);
+
+/*
+ * The moment loss L_V of generated and real sequences x_hat and x of equal
+ * size (batch sequences each): mean over (step, feature) of |sd(x_hat) -
+ * sd(x)| + |mean(x_hat) - mean(x)|, the moments over the batch. A node of the
+ * graph; call it inside a graph scope.
+ */
+WOTAN_API wotan_status wotan_ml_finance_timegan_moment_loss(
+    wotan_tensor *x_hat,
+    wotan_tensor *x,
+    int64_t batch,
+    wotan_tensor **out);
+
+/*
+ * The per-feature minimum (out_lo) and range + 1e-7 (out_span) of data
+ * [rows, feature_dim] row-major, for min-max scaling
+ */
+WOTAN_API wotan_status wotan_ml_finance_timegan_scaler_fit(
+    const double *data,
+    int64_t data_len,
+    int64_t feature_dim,
+    wotan_array_f64 **out_lo,
+    wotan_array_f64 **out_span);
+
+/* Scales data [rows, feature_dim] in place: (x - lo) / span per feature */
+WOTAN_API wotan_status wotan_ml_finance_timegan_scale(
+    const double *data,
+    int64_t data_len,
+    const double *lo,
+    int64_t lo_len,
+    const double *span,
+    int64_t span_len);
+
+/* Undoes wotan_ml_finance_timegan_scale in place: x * span + lo per feature */
+WOTAN_API wotan_status wotan_ml_finance_timegan_unscale(
+    const double *data,
+    int64_t data_len,
+    const double *lo,
+    int64_t lo_len,
+    const double *span,
+    int64_t span_len);
+
+/*
+ * The negative Sharpe ratio of returns (any shape) in excess of
+ * risk_free_rate, a node of the graph (as wotan_tensor_sharpe_loss)
+ */
+WOTAN_API wotan_status wotan_ml_finance_sharpe_loss(wotan_tensor *returns, double risk_free_rate, wotan_tensor **out);
+
+/*
+ * The Spearman rank IC between predictions and targets of the logical shape
+ * [periods, assets, 1, 1] per period, summarised (mean, sample sd, ICIR,
+ * share of positive ICs, number of valid periods)
+ */
+WOTAN_API wotan_status wotan_ml_finance_cross_sectional_rank_ic(
+    wotan_tensor *preds,
+    wotan_tensor *targets,
+    wotan_ml_finance_rankicresult *out);
+
 /* ---- stats ---- */
 
 /*

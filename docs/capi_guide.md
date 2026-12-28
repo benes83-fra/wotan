@@ -2,7 +2,7 @@
 
 `capi` turns Wotan into a shared library with a C interface, `wotan.dll` (`wotan.so`, `wotan.dylib`), described by one header, [`capi/wotan.h`](../capi/wotan.h). Every language that can call C can use it: C and C++ directly, Python through `ctypes` (or cffi), Rust through `extern "C"`, Java through the Foreign Function & Memory API, and others such as C#, Go, Julia and R in the same way.
 
-The header declares 4429 functions:
+The header declares 4456 functions:
 
 - **The `stats` package, generated from its source:** 673 procedures, which is all of `stats` except about 80 (section 12 says which). They cover distributions, hypothesis tests, ANOVA, GLMs, survival analysis, mixed models, multivariate methods, smoothing, meta-analysis, power analysis and more. A fitted model is a *handle*, read through generated functions and freed with its `_free`; there are 65 kinds, from `wotan_stats_glm_result` to `wotan_stats_cox_result`.
 - **The `finance` and `analytics` packages, generated the same way:** 275 procedures of `finance` (option pricing and Greeks, implied volatility, Heston and SABR calibration to a volatility surface, Heston and Merton prices of a strike grid by COS, local and rough volatility, Monte Carlo paths, bonds, variance swaps, Value at Risk, factor models, portfolio measures, mean-variance, constrained, minimum-CVaR and Black-Litterman portfolios, yield, CDS and inflation curves, copula fits, dated bonds, swaps and CDS, Sobol sequences) and 107 of `analytics` (returns, stationarity, unit-root and cointegration tests, the HP filter, seasonal and STL decompositions, Holt-Winters, GARCH, Kalman filtering, ARIMA, SARIMA and ARIMAX fits and forecasts, regime-switching GARCH, PCA, VAR fits, regression diagnostics, rolling covariance matrices of a DataFrame). Section 12 says what is left out.
@@ -16,10 +16,10 @@ The header declares 4429 functions:
   - conditional autoencoders: fitting on panels, factors, R²;
   - TimeGAN: its training phases and synthetic data;
   - the token forecaster: creating and sampling (its loss and optimizer registration are hand-written, [Time series as tokens](#time-series-as-tokens-from-c));
-  - deep hedgers and neural SDFs: creating, saving, loading;
+  - deep hedgers and neural SDFs: creating, saving, loading (training is hand-written);
   - the multi-asset trading environment's observations.
 
-  N-BEATS, PatchTST and PPO agents are created and read here. Running and training them, DeepLOB and the trading environments' steps are hand-written ([Neural models of ml_finance](#neural-models-of-ml_finance-from-c)).
+  N-BEATS, PatchTST and PPO agents are created and read here. Running and training them, DeepLOB, the trading environments' steps, the training of deep hedgers, neural SDFs and conditional autoencoders, and TimeGAN's losses are hand-written ([Neural models of ml_finance](#neural-models-of-ml_finance-from-c)).
 - **The `plot` package, generated the same way:** 35 procedures: PNG charts written to a path (line, multi-line, scatter and bar charts, histograms, heatmaps, Q-Q plots, forest and funnel plots of meta-analyses, and the Bayesian plots: traces, rank histograms, autocorrelation, pairs, posterior densities and intervals, energy, posterior predictive densities and statistics, Pareto k, PIT ECDF, power-scaling), each with a `wotan_plot_plotconfig` (NULL: the default chart), and a small raster API (`wotan_plot_image_new`, lines, rectangles, text, `wotan_plot_image_save_png`). Images are at most 16384 pixels a side.
 - **Tensors (`tensor`), hand-written:** 104 functions: tensors as nodes of a computation graph, about 80 differentiable ops and layers (element-wise, reductions, matrix products, Cholesky solves, losses, convolutions, pooling, normalisations, embeddings, RNN, GRU and LSTM cells, a state-space scan, attention, sequence ops, CTC), back-propagation, and graph scopes (section 4, [Tensors](#tensors-gradients-from-c)).
 - **Neural networks (`nn`), hand-written:** 163 functions: Sequential models of 22 kinds of layers (dense, convolutional, recurrent, attention, Transformer encoders, Mamba, mixtures of experts, graph attention, TCN) and their layers on their own, positional encodings, cross-attention and Transformer decoder blocks, GPT models with cached generation and sampling, BERT models, the GPT-2, WordPiece and time-series tokenizers, VAEs, GANs and MLPs, the Adam (also on a learning-rate schedule) and SGD optimizers, parameter and model files, checkpoints of whole training states, image augmentation and probabilistic losses (section 4, [Neural networks](#neural-networks-from-c), [GPT](#gpt-from-c), [the GPT-2 tokenizer](#the-gpt-2-tokenizer-from-c), [BERT and WordPiece](#bert-and-wordpiece-from-c), [VAEs, GANs and MLPs](#vaes-gans-and-mlps-from-c), [time series as tokens](#time-series-as-tokens-from-c), [layers on their own](#layers-on-their-own-from-c), [checkpoints and schedules](#checkpoints-and-learning-rate-schedules-from-c) and [image augmentation](#image-augmentation-from-c)).
@@ -1389,6 +1389,114 @@ episode 3  reward  -0.3085  cash 99845.24  policy loss  -0.0020  entropy 1.0863
 episode 4  reward  -0.2653  cash 99888.12  policy loss   0.0001  entropy 1.0832
 ```
 
+**Deep hedging** learns a hedging strategy from simulated paths.
+- **Paths:** a tensor of logical shape `[paths, dates, features, 1]` holds the state at each date. The hedging instruments' prices come first, one column per instrument (`num_assets`), and the payoffs are one value per path.
+- **Training:** register the network with `wotan_ml_finance_deep_hedger_add_to_adam`. `wotan_ml_finance_deep_hedger_train_step(h, paths, payoffs, adam, &loss)` takes one step on the risk of the hedged P&L: its variance, or its CVaR at the configured `cvar_alpha` in (0, 1].
+- **Results:** `wotan_ml_finance_deep_hedging_evaluate` gives every path's hedged P&L and final spot, ready for `wotan_ml_finance_deep_hedging_plot_pnl_vs_spot`. `wotan_ml_finance_compute_hedging_loss` gives the risk of any P&L tensor as a node of the graph.
+
+**The neural SDF** prices assets with a stochastic discount factor m_t = network(z_t)² + ε of states z.
+- **Training:** register the network with `wotan_ml_finance_neural_sdf_add_to_adam`. `wotan_ml_finance_neural_sdf_train_step(m, z, r, adam, &loss)` takes one step on states `[T, input_size]` and returns `[T, num_assets]`.
+- **Results:** `_series` gives the m_t, `_evaluate` the pricing error of each asset. `_values` and `_loss` give the same as nodes of the graph.
+
+**The conditional autoencoder** trains on a panel of `wotan_ml_finance_ca_panel_new`. Register its parameters with `wotan_ml_finance_ca_add_to_adam` and call `wotan_ml_finance_ca_train_step`, or let `wotan_ml_finance_ca_fit` run the whole loop. `wotan_ml_finance_ca_fitted` gives the fitted returns as a node.
+
+**TimeGAN** trains through its generated steps (`wotan_ml_finance_timegan_train_joint_step` and the phases before it). For a loop of your own:
+- `wotan_ml_finance_timegan_generator_loss` and `_discriminator_loss` take real sequences `[batch, T, feature_dim, 1]` and noise `[batch, T, latent_dim, 1]`.
+- `_supervised_loss` and `_moment_loss` give the two parts on their own.
+- `wotan_ml_finance_timegan_parameters` lists the tensors of one of the five networks.
+- `wotan_ml_finance_timegan_scaler_fit`, `_scale` and `_unscale` map data to [0, 1] per feature and back.
+
+`wotan_ml_finance_sharpe_loss` and `wotan_ml_finance_cross_sectional_rank_ic` score portfolio returns and cross-sectional predictions.
+
+Losses that build constant tensors of their own must be called inside a graph scope (`wotan_tensor_scope_begin`). These are the hedging loss, the SDF loss, the four TimeGAN losses and the PPO minibatch loss. Outside a scope these functions fail with `WOTAN_INVALID_ARGUMENT`, because nothing would free those tensors.
+
+The example hedges an at-the-money call on paths of geometric Brownian motion, rebalanced ten times over three months. The paths come from the C library's `rand()`, so the numbers differ between platforms.
+
+```c
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include "wotan.h"
+
+#define B 512 /* paths */
+#define S 11  /* dates: 10 rebalancing steps over three months */
+#define F 2   /* state: spot (the hedging instrument's price first), time */
+
+static double normal(void) { /* Box-Muller on rand() */
+    double u = (rand() + 1.0) / (RAND_MAX + 2.0), v = (rand() + 1.0) / (RAND_MAX + 2.0);
+    return sqrt(-2 * log(u)) * cos(6.283185307179586 * v);
+}
+
+static double sd(const double *x, int64_t n) {
+    double m = 0, s = 0;
+    for (int64_t i = 0; i < n; i++) m += x[i] / n;
+    for (int64_t i = 0; i < n; i++) s += (x[i] - m) * (x[i] - m) / (n - 1);
+    return sqrt(s);
+}
+
+int main(void) {
+    wotan_set_seed(3);
+    srand(3);
+
+    /* geometric Brownian motion from 1.0, volatility 20%, and an at-the-money call */
+    static double paths[B * S * F], payoffs[B];
+    double dt = 0.25 / (S - 1);
+    for (int b = 0; b < B; b++) {
+        double spot = 1.0;
+        for (int k = 0; k < S; k++) {
+            if (k > 0) spot *= exp(-0.02 * dt + 0.2 * sqrt(dt) * normal());
+            paths[(b * S + k) * F] = spot;
+            paths[(b * S + k) * F + 1] = (double)k / (S - 1);
+        }
+        payoffs[b] = spot > 1.0 ? spot - 1.0 : 0.0;
+    }
+    wotan_tensor *x, *y;
+    wotan_tensor_new_4d(paths, B * S * F, B, S, F, 1, 0, &x);
+    wotan_tensor_new(payoffs, B, B, 1, 0, &y);
+
+    /* a hedger minimising the variance of the hedged P&L, without costs */
+    wotan_ml_finance_deephedger *h;
+    wotan_nn_adam *adam;
+    wotan_ml_finance_deep_hedger_new(F, 16, 2, WOTAN_ML_FINANCE_RISKMEASURE_VARIANCE, 0, 0, 1, &h);
+    wotan_nn_adam_new(0.01, 0.9, 0.999, 1e-8, 0, &adam);
+    wotan_ml_finance_deep_hedger_add_to_adam(h, adam);
+    for (int step = 0; step <= 400; step++) {
+        double loss;
+        if (wotan_ml_finance_deep_hedger_train_step(h, x, y, adam, &loss) != WOTAN_STATUS_OK) {
+            printf("error: %s\n", wotan_last_error());
+            return 1;
+        }
+        if (step % 100 == 0) printf("step %3d  variance of the P&L %.3e\n", step, loss);
+    }
+
+    /* the hedged P&L of every path against the payoff alone */
+    wotan_array_f64 *pnl, *spot;
+    wotan_ml_finance_deep_hedging_evaluate(h, x, y, &pnl, &spot);
+    int64_t n;
+    const double *p = wotan_array_f64_data(pnl, &n);
+    printf("sd of the payoff %.4f, of the hedged P&L %.4f\n", sd(payoffs, B), sd(p, n));
+
+    wotan_array_f64_free(pnl);
+    wotan_array_f64_free(spot);
+    wotan_nn_adam_free(adam);
+    wotan_ml_finance_deephedger_free(h);
+    wotan_tensor_free(x);
+    wotan_tensor_free(y);
+    return 0;
+}
+```
+
+```
+step   0  variance of the P&L 4.227e-03
+step 100  variance of the P&L 6.590e-04
+step 200  variance of the P&L 3.003e-04
+step 300  variance of the P&L 1.765e-04
+step 400  variance of the P&L 1.756e-04
+sd of the payoff 0.0605, of the hedged P&L 0.0133
+```
+
+The hedge removes most of the payoff's risk. What is left comes mostly from rebalancing only ten times.
+
 ## 5. Python
 
 The `ctypes` module of the standard library loads the DLL. Declare each function's argument types once. NumPy arrays pass without copying when they are `float64` and contiguous:
@@ -1812,13 +1920,13 @@ The generator fails with a message when two declarations would get the same C na
 
 - **The interface changes no bit.** Five programs ran the same computations: native Odin calling Wotan directly, and C (gcc), Python (`ctypes`), Rust (`rustc`) and Java 21 through the DLL. They printed the raw bits of every result: the t-test, the draws, summaries and posterior means of a seeded Bayesian GLM, and NUTS draws of a log density written in each language. All five printed the same bits. The callbacks of the other languages ran on Wotan's worker threads.
 - **The values are right.** The t-test matches scipy's `ttest_ind(equal_var = False)` within 7e-16. The Bayesian GLM's posterior means and standard deviations on the Challenger data are within 0.84 Monte Carlo standard errors of the exact posterior (from quadrature), with R-hat below 1.001.
-- **Invalid input does not crash.** A sweep called each of the 4429 functions in its own process, four times. The arguments were:
+- **Invalid input does not crash.** A sweep called each of the 4456 functions in its own process, four times. The arguments were:
   1. empty arrays and zeros;
   2. one element of 1.0;
   3. three NaNs;
   4. varied values in arrays of unequal length (the first 5 long, the others 3), with a DataFrame holding a numeric column `x` wherever a DataFrame is taken, a fitted binomial GLM wherever a `wotan_bayes_bayes_glm` is taken, and a NUTS sample wherever a `wotan_bayes_sample_result` is taken.
 
-  Options were at their defaults and other handles NULL. Callbacks were NULL in the first case; in the others a stub computed Σ (x_i − 0.3)² (negated for log densities) and its gradient. Before the checks of `PRECHECKS` were added, 60 functions of `finance` and `analytics`, 53 of `behavioral_finance` (argument assertions), 39 of `ml_finance`, 46 of `ml`, 29 of `linalg`, 5 of `bayes`, 3 of `optimize` and 1 of `stats` crashed on some of these inputs (one, `min_cvar_portfolio` at a confidence of 1, looped forever). With them, none of the 17716 calls crashes or hangs: each returns a status, NaN or an empty result. The sweep catches crashes: a deliberate write through a NULL pointer showed up as one. Functions that take a handle other than a DataFrame, a GLM fit or a sample were only called with NULL.
+  Options were at their defaults and other handles NULL. Callbacks were NULL in the first case; in the others a stub computed Σ (x_i − 0.3)² (negated for log densities) and its gradient. Before the checks of `PRECHECKS` were added, 60 functions of `finance` and `analytics`, 53 of `behavioral_finance` (argument assertions), 39 of `ml_finance`, 46 of `ml`, 29 of `linalg`, 5 of `bayes`, 3 of `optimize` and 1 of `stats` crashed on some of these inputs (one, `min_cvar_portfolio` at a confidence of 1, looped forever). With them, none of the 17824 calls crashes or hangs: each returns a status, NaN or an empty result. The sweep catches crashes: a deliberate write through a NULL pointer showed up as one. Functions that take a handle other than a DataFrame, a GLM fit or a sample were only called with NULL.
 - **Threads.** Eight host threads fitting the same seeded GLM at once got the same bits as one thread. Each thread got its own error message.
 - **Memory.** 300 fits in a row with create and free left the process memory unchanged. The tests run under a tracking allocator and leak nothing.
 - **The tests.** `capi_test` and `capi_handles_test` (see the [test catalog](test_catalog.md)) run in the test suite. They check that the generated files are current, and compare generated and hand-written functions with the Odin procedures they wrap, bit for bit:
@@ -1856,13 +1964,20 @@ The generator fails with a message when two declarations would get the same C na
     - GAE and categorical draws.
 
     The multi-asset environment made from C keeps its own copies of its inputs. Bad shapes, channels, actions and buffers are refused. A fuzz run outside the suite made random models and environments and called them about 34,000 times with random, often wrong, shapes, NaN inputs and actions out of range, without a crash;
+  - training `ml_finance` models: under the same seeds, the C results equal the library's bit for bit for:
+    - a deep hedger with variance and with CVaR: training steps, the evaluated P&L, and the hedging loss with its gradient;
+    - a neural SDF: training steps, its series, pricing errors, values and loss;
+    - a conditional autoencoder: training steps and fitted returns, with and without a constant premium;
+    - TimeGAN: the generator, discriminator, supervised and moment losses, and the scaler.
+
+    The Sharpe loss and the rank IC match too. Bad shapes and settings are refused, and so are a checkpoint loaded with another number of instruments than its network gives and losses called outside a scope. A fuzz run outside the suite called these functions about 21,000 times with random sizes, wrong shapes, NaN and infinite inputs, invalid risk measures and calls inside and outside scopes, without a crash;
   - C callbacks: L-BFGS and Nelder-Mead on Rosenbrock's function, a root, and least squares of a curve with user data (also checked against scipy), `out_ok = 0`, and a NULL callback;
   - every error path and the versioning of options structs.
 
 ## 12. Limits
 
 - **Platforms.** Built and tested on Windows x64 only. Linux and macOS builds should need only the output name, but have not been tried.
-- **Coverage.** All of `stats` but about 80 procedures, 275 of `finance`'s 435, 107 of `analytics`'s 206, 133 of `bayes`'s 298, 88 of `linalg`'s 112, 39 of `optimize`'s 50, 146 of `ml`'s 274 and all of `behavioral_finance` but its frees and one internal objective (82 generated, 5 hand-written), 188 of `ml_finance`'s 286 (151 generated, 37 hand-written) and 35 of `plot`'s 67; `-- -list` names the rest. In `stats`, those left out are mostly:
+- **Coverage.** All of `stats` but about 80 procedures, 275 of `finance`'s 435, 107 of `analytics`'s 206, 133 of `bayes`'s 298, 88 of `linalg`'s 112, 39 of `optimize`'s 50, 146 of `ml`'s 274 and all of `behavioral_finance` but its frees and one internal objective (82 generated, 5 hand-written), 209 of `ml_finance`'s 286 (151 generated, 58 hand-written) and 35 of `plot`'s 67; `-- -list` names the rest. In `stats`, those left out are mostly:
   - procedures whose callback takes other types (`bootstrap` and `permutation_test`, whose statistic takes `[][]f64`) or that take `rawptr` without a callback;
   - procedures that take a distribution as a type (`fit`, `ks_test_one_sample`, `prob_plot`) or a procedure (`ks_test_one_sample_fn`);
   - procedures whose results hold texts or other structs (the `*_summary` tables, `icc`, the `permutation_test_*` results), or whose parameters are arrays of tables (`cmh_test`, `box_m`, `meta_peto`);
@@ -1877,7 +1992,10 @@ The generator fails with a message when two declarations would get the same C na
   - the conjugate updates and HDIs of `stats` distributions (`binomial_posterior`, `hdi_gamma`), which take a type of another package;
   - the tensor log densities (`lp_normal` and the rest) and procedures that take a log density as `rawptr`, which are for Odin models.
 
-  In `ml_finance`, those left out are the procedures that take tensors or tensor configurations (the training of deep hedging and neural SDFs), `orchestrator_step`, and the feature importances that take a model as a struct of callbacks (`mda_importance`, `sfi_importance`).
+  In `ml_finance`, those left out are:
+  - the remaining models on tensors, with their datasets: the sentiment analyzer, CQL, deep BSDE, the deep Heston calibrator, the volatility forecasters and the probabilistic forecaster;
+  - the feature importances: `mdi_importance`, and `mda_importance` and `sfi_importance`, which take a model as a struct of callbacks;
+  - `gat_cross_val_score`, `compute_correlation_adjacency` and `orchestrator_step`.
 
   In `ml`, those left out are mostly:
   - cross-validation and grid or random searches, which take a model as a `rawptr` with a callback or are generic (`cross_val_score`, `grid_search_*`);
@@ -2027,6 +2145,9 @@ The generator fails with a message when two declarations would get the same C na
 | `wotan_ml_finance_deeplob_new` / `_forward` / `_add_to_adam`, `_deeplob_lobster_windows`, `_deeplob_norm_fit` / `_apply` | DeepLOB |
 | `wotan_ml_finance_nbeats_` / `_patchtst_forward`, `_train_step(m, x, y, [channels, n,] adam, &loss)`, `_predict`, `_parameters` | N-BEATS, PatchTST |
 | `wotan_ml_finance_ppo_agent_select_action` / `_value` / `_update`, `_rollout_buffer_add`, `_trading_env_new` / `_reset` / `_step`, `_multi_asset_env_reset` / `_step` | PPO and environments |
+| `wotan_ml_finance_deep_hedger_add_to_adam` / `_train_step(h, paths, payoffs, adam, &loss)`, `_deep_hedging_evaluate(h, paths, payoffs, &pnl, &spot)`, `_compute_hedging_loss` | deep hedging |
+| `wotan_ml_finance_neural_sdf_add_to_adam` / `_train_step(m, z, r, adam, &loss)` / `_series` / `_evaluate` / `_values` / `_loss` | neural SDF |
+| `wotan_ml_finance_ca_add_to_adam` / `_train_step` / `_fitted`, `wotan_ml_finance_timegan_generator_loss` / `_discriminator_loss` / `_parameters` / `_scaler_fit` | conditional autoencoder, TimeGAN |
 | `wotan_nn_ts_encode` / `_encode_context` / `_decode`, `wotan_nn_ts_encode_batch(t, series, lens, n, &ids, &mask, &scales)` | values to tokens and back |
 | `wotan_ml_finance_token_forecaster_new` / `_loss` / `_add_to_adam` / `_sample`, `wotan_ml_finance_tokenforecaster_free` | a token forecaster |
 

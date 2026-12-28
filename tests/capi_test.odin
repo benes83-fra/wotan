@@ -3644,6 +3644,373 @@ capi_test :: proc(allocator: mem.Allocator) {
 		ok &&= wt.global_tensors_created - wt.global_tensors_freed == live // every node freed
 		expect(&passed, &total, ok, "ml_finance models from C: DeepLOB (LOBSTER windows, normalisation, inception block, forward, a training step with dropout), N-BEATS (generic and interpretable) and PatchTST (forwards, losses, training steps, predictions) and PPO on the trading environment (episode, minibatch loss, update) give the library's bits under the same seeds; GAE and categorical draws match; the multi-asset environment keeps its own copies; bad shapes and settings are refused; every node is freed")
 	}
+	// 30. ml_finance training from C: a deep hedger, a neural SDF, a
+	// conditional autoencoder and TimeGAN's losses give the library's bits
+	// under the same seeds (training steps, evaluations, graph losses inside a
+	// scope); the TimeGAN scaler, the Sharpe loss and the rank IC match; bad
+	// shapes, settings and losses outside a scope are refused; every node is
+	// freed
+	{
+		ok := true
+		live := wt.global_tensors_created - wt.global_tensors_freed
+		check :: proc(ok: ^bool, s: c.Status, what: string) {
+			if s != .Ok {
+				fmt.println("  failed:", what, string(c.wotan_last_error()))
+				ok^ = false
+			}
+		}
+		lib_seed :: proc(state: ^rand.Default_Random_State, seed: u64) -> runtime.Random_Generator {
+			state^ = rand.create(seed)
+			return rand.default_random_generator(state)
+		}
+		state: rand.Default_Random_State
+		sc := c.wotan_tensor_scope_new()
+		lsc: wt.Graph_Scope
+		// --- deep hedging: paths [16, 5, 2] (spot, time), a call payoff
+		{
+			B, S, F :: 16, 5, 2
+			pd: [B * S * F]f64
+			pay: [B]f64
+			for b in 0 ..< B {
+				spot := 100.0
+				for k in 0 ..< S {
+					if k > 0 {spot *= 1 + 0.03 * math.sin(f64(b * 7 + k * 3))}
+					pd[b * S * F + k * F] = spot
+					pd[b * S * F + k * F + 1] = f64(k) / f64(S - 1)
+				}
+				pay[b] = max(spot - 100, 0)
+			}
+			paths, payoffs, bad: ^c.Tensor
+			c.wotan_tensor_new_4d(&pd[0], len(pd), B, S, F, 1, 0, &paths)
+			c.wotan_tensor_new(&pay[0], B, B, 1, 0, &payoffs)
+			c.wotan_tensor_new_4d(&pd[0], len(pd), B, S * F, 1, 1, 0, &bad)
+			for risk in ([]c.Ml_Finance_RiskMeasure{.Variance, .CVaR}) {
+				h: ^c.Ml_Finance_DeepHedger
+				c.wotan_set_seed(17)
+				check(&ok, c.wotan_ml_finance_deep_hedger_new(F, 8, 2, risk, 0.5, 0.001, 1, &h), "hedger")
+				lh: ^mlf.DeepHedger
+				{
+					context.random_generator = lib_seed(&state, 17)
+					lh = mlf.deep_hedger_new({state_size = F, hidden_size = 8, num_layers = 2, risk_measure = mlf.RiskMeasure(risk), cvar_alpha = 0.5, transaction_cost = 0.001, num_assets = 1})
+				}
+				ps: ^c.Tensor_List
+				check(&ok, c.wotan_ml_finance_deep_hedger_parameters(h, &ps), "hedger parameters")
+				ok &&= c.wotan_tensor_list_count(ps) == 6
+				c.wotan_tensor_list_free(ps)
+				adam: ^c.Nn_Adam
+				c.wotan_nn_adam_new(0.01, 0.9, 0.999, 1e-8, 0, &adam)
+				check(&ok, c.wotan_ml_finance_deep_hedger_add_to_adam(h, adam), "hedger adam")
+				ladam := nn.adam_new(0.01, 0.9, 0.999, 1e-8)
+				nn.sequential_add_to_adam(lh.network, &ladam)
+				for i in 0 ..< 3 {
+					cl: f64
+					step := c.wotan_ml_finance_deep_hedger_train_step if i != 1 else c.wotan_ml_finance_deep_hedger_train_step_multi
+					check(&ok, step(h, paths, payoffs, adam, &cl), "hedger step")
+					ok &&= cl == mlf.deep_hedger_train_step(lh, tt_(paths), tt_(payoffs), &ladam)
+				}
+				pnl, spot: ^c.Array_F64
+				check(&ok, c.wotan_ml_finance_deep_hedging_evaluate(h, paths, payoffs, &pnl, &spot), "hedging evaluate")
+				lp, ls := mlf.deep_hedging_evaluate(lh, tt_(paths), tt_(payoffs), context.allocator)
+				ok &&= pnl != nil && _bits_equal(pnl.data, lp) && spot != nil && _bits_equal(spot.data, ls)
+				// the risk of the evaluated P&L as a graph loss, inside a scope
+				pt: ^c.Tensor
+				c.wotan_tensor_new(raw_data(pnl.data), B, B, 1, 1, &pt)
+				loss: ^c.Tensor
+				ok &&= c.wotan_ml_finance_compute_hedging_loss(pt, risk, 0.5, &loss) == .Invalid_Argument // no scope
+				c.wotan_tensor_scope_begin(sc, 0)
+				check(&ok, c.wotan_ml_finance_compute_hedging_loss(pt, risk, 0.5, &loss), "hedging loss")
+				wt.graph_begin(&lsc)
+				lpt := wt.tensor_new(la.matrix_from_flat(lp, B, 1, wt.graph_allocator(&lsc)), true, wt.graph_allocator(&lsc))
+				lloss := mlf.compute_hedging_loss(lpt, mlf.RiskMeasure(risk), 0.5, wt.graph_allocator(&lsc))
+				ok &&= loss != nil && tt_(loss).data.data[0] == lloss.data.data[0]
+				c.wotan_tensor_backward(loss)
+				wt.tensor_backward(lloss)
+				ok &&= _bits_equal(tt_(pt).grad.data, lpt.grad.data)
+				wt.graph_end(&lsc)
+				c.wotan_tensor_scope_end(sc)
+				ok &&= c.wotan_ml_finance_compute_hedging_loss(pt, .CVaR, 0, &loss) == .Invalid_Argument
+				c.wotan_tensor_free(pt)
+				// refusals: a state of another width, payoffs of another count
+				cl: f64
+				ok &&= c.wotan_ml_finance_deep_hedger_train_step(h, bad, payoffs, adam, &cl) == .Invalid_Argument
+				ok &&= c.wotan_ml_finance_deep_hedger_train_step(h, paths, paths, adam, &cl) == .Invalid_Argument
+				ok &&= c.wotan_ml_finance_deep_hedging_evaluate(h, bad, payoffs, &pnl, &spot) == .Invalid_Argument && pnl == nil
+				c.wotan_array_f64_free(pnl)
+				c.wotan_array_f64_free(spot)
+				delete(lp)
+				delete(ls)
+				if risk == .CVaR {
+					// a checkpoint loaded with another num_assets than its network gives
+					saved: i32
+					check(&ok, c.wotan_ml_finance_deep_hedger_save(h, "demo_files/capi_hedger.bin", &saved), "hedger save")
+					h2: ^c.Ml_Finance_DeepHedger
+					loaded: i32
+					check(&ok, c.wotan_ml_finance_deep_hedger_load("demo_files/capi_hedger.bin", F, 8, 2, .CVaR, 0.5, 0.001, 2, &h2, &loaded), "hedger load")
+					ok &&= saved == 1 && loaded == 1 && c.wotan_ml_finance_deep_hedger_train_step(h2, paths, payoffs, adam, &cl) == .Invalid_Argument
+					c.wotan_ml_finance_deephedger_free(h2)
+					// CVaR with cvar_alpha 0 is refused at the step
+					h3: ^c.Ml_Finance_DeepHedger
+					check(&ok, c.wotan_ml_finance_deep_hedger_new(F, 4, 1, .CVaR, 0, 0, 1, &h3), "hedger alpha 0")
+					ok &&= c.wotan_ml_finance_deep_hedger_train_step(h3, paths, payoffs, adam, &cl) == .Invalid_Argument
+					c.wotan_ml_finance_deephedger_free(h3)
+				}
+				c.wotan_nn_adam_free(adam)
+				nn.adam_free(&ladam)
+				c.wotan_ml_finance_deephedger_free(h)
+				mlf.deep_hedger_free(lh)
+			}
+			c.wotan_tensor_free(paths)
+			c.wotan_tensor_free(payoffs)
+			c.wotan_tensor_free(bad)
+		}
+		// --- neural SDF: states z [12, 2], returns r [12, 3]
+		{
+			T, IN, N :: 12, 2, 3
+			zd: [T * IN]f64
+			rd: [T * N]f64
+			for t in 0 ..< T {
+				zd[t * IN] = math.sin(f64(t))
+				zd[t * IN + 1] = math.cos(f64(t) * 0.5)
+				for i in 0 ..< N {rd[t * N + i] = 1.01 + 0.04 * math.sin(f64(t * (i + 2)))}
+			}
+			z, r, r2, m, loss: ^c.Tensor
+			c.wotan_tensor_new(&zd[0], len(zd), T, IN, 0, &z)
+			c.wotan_tensor_new(&rd[0], len(rd), T, N, 0, &r)
+			c.wotan_tensor_new(&rd[0], 2 * T, T, 2, 0, &r2)
+			sdf: ^c.Ml_Finance_NeuralSDF
+			c.wotan_set_seed(19)
+			check(&ok, c.wotan_ml_finance_neural_sdf_new(IN, 6, 1, N, 0.01, 0.1, &sdf), "sdf")
+			lsdf: ^mlf.NeuralSDF
+			{
+				context.random_generator = lib_seed(&state, 19)
+				lsdf = mlf.neural_sdf_new({input_size = IN, hidden_size = 6, num_layers = 1, num_assets = N, epsilon = 0.01, variance_penalty = 0.1})
+			}
+			adam: ^c.Nn_Adam
+			c.wotan_nn_adam_new(0.01, 0.9, 0.999, 1e-8, 0, &adam)
+			check(&ok, c.wotan_ml_finance_neural_sdf_add_to_adam(sdf, adam), "sdf adam")
+			ladam := nn.adam_new(0.01, 0.9, 0.999, 1e-8)
+			nn.sequential_add_to_adam(lsdf.network, &ladam)
+			for _ in 0 ..< 3 {
+				cl: f64
+				check(&ok, c.wotan_ml_finance_neural_sdf_train_step(sdf, z, r, adam, &cl), "sdf step")
+				ok &&= cl == mlf.neural_sdf_train_step(lsdf, tt_(z), tt_(r), &ladam)
+			}
+			ser, ev: ^c.Array_F64
+			check(&ok, c.wotan_ml_finance_neural_sdf_series(sdf, z, &ser), "sdf series")
+			check(&ok, c.wotan_ml_finance_neural_sdf_evaluate(sdf, z, r, &ev), "sdf evaluate")
+			lser := mlf.neural_sdf_series(lsdf, tt_(z), context.allocator)
+			lev := mlf.neural_sdf_evaluate(lsdf, tt_(z), tt_(r), context.allocator)
+			ok &&= ser != nil && _bits_equal(ser.data, lser) && ev != nil && _bits_equal(ev.data, lev)
+			// the values outside a scope, the loss inside one
+			check(&ok, c.wotan_ml_finance_neural_sdf_values(sdf, z, &m), "sdf values")
+			lm := mlf.neural_sdf_values(lsdf, tt_(z), context.allocator)
+			ok &&= m != nil && _bits_equal(tt_(m).data.data, lm.data.data) && _bits_equal(tt_(m).data.data, ser.data)
+			c.wotan_tensor_free_graph(&m, 1)
+			wt.tensor_free_graph(lm)
+			ok &&= c.wotan_ml_finance_neural_sdf_loss(z, r, 0.1, &loss) == .Invalid_Argument
+			c.wotan_tensor_scope_begin(sc, 0)
+			ok &&= c.wotan_ml_finance_neural_sdf_values(sdf, z, &m) == .Ok
+			check(&ok, c.wotan_ml_finance_neural_sdf_loss(m, r, 0.1, &loss), "sdf loss")
+			wt.graph_begin(&lsc)
+			lloss := mlf.neural_sdf_loss(mlf.neural_sdf_values(lsdf, tt_(z), wt.graph_allocator(&lsc)), tt_(r), 0.1, wt.graph_allocator(&lsc))
+			ok &&= loss != nil && tt_(loss).data.data[0] == lloss.data.data[0]
+			rs: ^c.Tensor
+			c.wotan_tensor_new(&rd[0], 6 * N, 6, N, 0, &rs)
+			ok &&= c.wotan_ml_finance_neural_sdf_loss(m, rs, 0.1, &loss) == .Invalid_Argument // r of other rows
+			c.wotan_tensor_free(rs)
+			ok &&= c.wotan_ml_finance_neural_sdf_loss(r, r, 0.1, &loss) == .Invalid_Argument // m of 3 columns
+			wt.graph_end(&lsc)
+			c.wotan_tensor_scope_end(sc)
+			cl: f64
+			ok &&= c.wotan_ml_finance_neural_sdf_train_step(sdf, z, r2, adam, &cl) == .Invalid_Argument // not num_assets
+			ok &&= c.wotan_ml_finance_neural_sdf_series(sdf, r, &ser) == .Invalid_Argument && ser == nil
+			ps: ^c.Tensor_List
+			check(&ok, c.wotan_ml_finance_neural_sdf_parameters(sdf, &ps), "sdf parameters")
+			ok &&= c.wotan_tensor_list_count(ps) == 4
+			c.wotan_tensor_list_free(ps)
+			c.wotan_array_f64_free(ev)
+			delete(lser)
+			delete(lev)
+			c.wotan_nn_adam_free(adam)
+			nn.adam_free(&ladam)
+			c.wotan_ml_finance_neuralsdf_free(sdf)
+			mlf.neural_sdf_free(lsdf)
+			c.wotan_tensor_free(z)
+			c.wotan_tensor_free(r)
+			c.wotan_tensor_free(r2)
+		}
+		// --- conditional autoencoder: 4 dates x 6 stocks, 3 characteristics
+		{
+			n, L :: 24, 3
+			X: [n * L]f64
+			y: [n]f64
+			times: [n]i64
+			ltimes: [n]int
+			for i in 0 ..< n {
+				times[i], ltimes[i] = i64(i / 6), i / 6
+				for k in 0 ..< L {X[i * L + k] = math.sin(f64(i * (k + 1)) * 0.9 + f64(k))}
+				y[i] = 0.02 * X[i * L] - 0.01 * X[i * L + 2] + 0.005 * math.cos(f64(i))
+			}
+			hidden := [1]i64{4}
+			cfg := c.Ml_Finance_CAConfig{size_of(c.Ml_Finance_CAConfig), L, 2, &hidden[0], 1, 0.001}
+			m: ^c.Ml_Finance_ConditionalAutoencoder
+			c.wotan_set_seed(23)
+			check(&ok, c.wotan_ml_finance_ca_new(&cfg, &m), "ca")
+			lm: ^mlf.ConditionalAutoencoder
+			{
+				context.random_generator = lib_seed(&state, 23)
+				lm = mlf.ca_new({n_chars = L, n_factors = 2, hidden = []int{4}, l1 = 0.001})
+			}
+			p: ^c.Ml_Finance_CAPanel
+			check(&ok, c.wotan_ml_finance_ca_panel_new(&X[0], n, L, &y[0], n, &times[0], n, &p), "ca panel")
+			lX := la.matrix_from_flat(X[:], n, L)
+			lp := mlf.ca_panel_new(&lX, y[:], ltimes[:])
+			la.matrix_free(&lX)
+			adam: ^c.Nn_Adam
+			c.wotan_nn_adam_new(0.01, 0.9, 0.999, 1e-8, 0, &adam)
+			check(&ok, c.wotan_ml_finance_ca_add_to_adam(m, adam), "ca adam")
+			ladam := nn.adam_new(0.01, 0.9, 0.999, 1e-8)
+			lps := mlf.ca_parameters(lm)
+			for q in lps {nn.adam_add_param(&ladam, q)}
+			ps: ^c.Tensor_List
+			check(&ok, c.wotan_ml_finance_ca_parameters(m, &ps), "ca parameters")
+			ok &&= c.wotan_tensor_list_count(ps) == i64(len(lps)) && len(lps) == 6
+			for q, i in lps {ok &&= tt_(c.wotan_tensor_list_get(ps, i64(i))).data.rows == q.data.rows}
+			c.wotan_tensor_list_free(ps)
+			delete(lps)
+			for _ in 0 ..< 3 {
+				cl: f64
+				check(&ok, c.wotan_ml_finance_ca_train_step(m, p, adam, &cl), "ca step")
+				ok &&= cl == mlf.ca_train_step(lm, &lp, &ladam)
+			}
+			lam := [2]f64{0.01, -0.02}
+			for with_lambda in 0 ..= 1 {
+				f: ^c.Tensor
+				check(&ok, c.wotan_ml_finance_ca_fitted(m, p, &lam[0] if with_lambda == 1 else nil, i64(2 * with_lambda), &f), "ca fitted")
+				lf := mlf.ca_fitted(lm, &lp, context.allocator, lam[:] if with_lambda == 1 else nil)
+				ok &&= f != nil && _bits_equal(tt_(f).data.data, lf.data.data) && tt_(f).data.rows == n
+				c.wotan_tensor_free_graph(&f, 1)
+				wt.tensor_free_graph(lf)
+			}
+			f: ^c.Tensor
+			ok &&= c.wotan_ml_finance_ca_fitted(m, p, &lam[0], 1, &f) == .Invalid_Argument && f == nil
+			ok &&= c.wotan_ml_finance_ca_fitted(m, p, nil, 2, &f) == .Invalid_Argument
+			c.wotan_nn_adam_free(adam)
+			nn.adam_free(&ladam)
+			c.wotan_ml_finance_capanel_free(p)
+			mlf.ca_panel_free(&lp)
+			c.wotan_ml_finance_conditionalautoencoder_free(m)
+			mlf.ca_free(lm)
+		}
+		// --- TimeGAN: losses of x [3, 4, 2] and noise z [3, 4, 3] inside a scope
+		{
+			B, T, F, LAT :: 3, 4, 2, 3
+			xd: [B * T * F]f64
+			zd: [B * T * LAT]f64
+			for &v, i in xd {v = 0.5 + 0.4 * math.sin(f64(i) * 1.3)}
+			for &v, i in zd {v = 0.5 + 0.5 * math.cos(f64(i) * 0.7)}
+			x, z, zbad, g, ls, d, sl, ml: ^c.Tensor
+			c.wotan_tensor_new_4d(&xd[0], len(xd), B, T, F, 1, 0, &x)
+			c.wotan_tensor_new_4d(&zd[0], len(zd), B, T, LAT, 1, 0, &z)
+			c.wotan_tensor_new_4d(&zd[0], B * T * F, B, T, F, 1, 0, &zbad)
+			tg: ^c.Ml_Finance_TimeGAN
+			c.wotan_set_seed(29)
+			check(&ok, c.wotan_ml_finance_new_timegan(T, F, LAT, 5, 1e-3, &tg), "timegan")
+			ltg: ^mlf.TimeGAN
+			{
+				context.random_generator = lib_seed(&state, 29)
+				ltg = mlf.new_timegan(T, F, LAT, 5, 1e-3)
+			}
+			ok &&= c.wotan_ml_finance_timegan_discriminator_loss(tg, x, z, &d) == .Invalid_Argument // no scope
+			c.wotan_tensor_scope_begin(sc, 0)
+			check(&ok, c.wotan_ml_finance_timegan_generator_loss(tg, x, z, &g, &ls), "generator loss")
+			check(&ok, c.wotan_ml_finance_timegan_discriminator_loss(tg, x, z, &d), "discriminator loss")
+			ok &&= c.wotan_ml_finance_timegan_supervised_loss(z, x, B, &sl) == .Invalid_Argument && sl == nil // x of another size
+			check(&ok, c.wotan_ml_finance_timegan_supervised_loss(z, z, B, &sl), "supervised loss")
+			check(&ok, c.wotan_ml_finance_timegan_moment_loss(zbad, x, B, &ml), "moment loss")
+			wt.graph_begin(&lsc)
+			lal := wt.graph_allocator(&lsc)
+			lg, lls := mlf.timegan_generator_loss(ltg, tt_(x), tt_(z), lal)
+			ld := mlf.timegan_discriminator_loss(ltg, tt_(x), tt_(z), lal)
+			lsl := mlf.timegan_supervised_loss(tt_(z), tt_(z), B)
+			lml := mlf.timegan_moment_loss(tt_(zbad), tt_(x), B, lal)
+			ok &&= g != nil && tt_(g).data.data[0] == lg.data.data[0] && tt_(ls).data.data[0] == lls.data.data[0]
+			ok &&= d != nil && tt_(d).data.data[0] == ld.data.data[0]
+			ok &&= sl != nil && tt_(sl).data.data[0] == lsl.data.data[0] && ml != nil && tt_(ml).data.data[0] == lml.data.data[0]
+			ok &&= c.wotan_ml_finance_timegan_generator_loss(tg, x, zbad, &g, &ls) == .Invalid_Argument && g == nil && ls == nil
+			ok &&= c.wotan_ml_finance_timegan_discriminator_loss(tg, z, z, &d) == .Invalid_Argument
+			ok &&= c.wotan_ml_finance_timegan_supervised_loss(z, z, 5, &sl) == .Invalid_Argument // 36 values are not 5 * T * 3
+			ok &&= c.wotan_ml_finance_timegan_moment_loss(z, x, B, &ml) == .Invalid_Argument
+			wt.graph_end(&lsc)
+			c.wotan_tensor_scope_end(sc)
+			emb: ^c.Tensor_List
+			check(&ok, c.wotan_ml_finance_timegan_parameters(tg, .Discriminator, &emb), "timegan parameters")
+			lps := nn.sequential_parameters(ltg.discriminator)
+			ok &&= c.wotan_tensor_list_count(emb) == i64(len(lps)) && len(lps) > 2
+			for q, i in lps {ok &&= c.wotan_tensor_list_count(emb) == i64(len(lps)) && tt_(c.wotan_tensor_list_get(emb, i64(i))).data.cols == q.data.cols && _bits_equal(tt_(c.wotan_tensor_list_get(emb, i64(i))).data.data, q.data.data)}
+			c.wotan_tensor_list_free(emb)
+			ok &&= c.wotan_ml_finance_timegan_parameters(tg, c.Ml_Finance_TimeGAN_Network(7), &emb) == .Invalid_Argument && emb == nil
+			delete(lps)
+			c.wotan_ml_finance_timegan_free(tg)
+			mlf.timegan_free(ltg)
+			c.wotan_tensor_free(x)
+			c.wotan_tensor_free(z)
+			c.wotan_tensor_free(zbad)
+			// the scaler: fit, scale and back
+			data := []f64{1, 10, 3, 30, 2, 20, 5, 15}
+			ldata := slice.clone(data, context.temp_allocator)
+			lo, span: ^c.Array_F64
+			check(&ok, c.wotan_ml_finance_timegan_scaler_fit(raw_data(data), 8, 2, &lo, &span), "scaler fit")
+			lsc2 := mlf.timegan_scaler_fit(ldata, 2, context.allocator)
+			ok &&= _bits_equal(lo.data, lsc2.lo) && _bits_equal(span.data, lsc2.span)
+			check(&ok, c.wotan_ml_finance_timegan_scale(raw_data(data), 8, raw_data(lo.data), 2, raw_data(span.data), 2), "scale")
+			mlf.timegan_scale(ldata, lsc2)
+			ok &&= _bits_equal(data, ldata)
+			check(&ok, c.wotan_ml_finance_timegan_unscale(raw_data(data), 8, raw_data(lo.data), 2, raw_data(span.data), 2), "unscale")
+			mlf.timegan_unscale(ldata, lsc2)
+			ok &&= _bits_equal(data, ldata) && math.abs(data[3] - 30) < 1e-12
+			ok &&= c.wotan_ml_finance_timegan_scale(raw_data(data), 7, raw_data(lo.data), 2, raw_data(span.data), 2) == .Invalid_Argument
+			ok &&= c.wotan_ml_finance_timegan_scaler_fit(raw_data(data), 7, 2, &lo, &span) == .Invalid_Argument && lo == nil
+			mlf.timegan_scaler_free(&lsc2, context.allocator)
+		}
+		// --- Sharpe loss and the cross-sectional rank IC
+		{
+			rv := []f64{0.01, -0.02, 0.03, 0.015, -0.005, 0.02}
+			rt, sl: ^c.Tensor
+			c.wotan_tensor_new(raw_data(rv), 6, 6, 1, 1, &rt)
+			check(&ok, c.wotan_ml_finance_sharpe_loss(rt, 0.001, &sl), "sharpe loss")
+			lrt := wt.tensor_new(la.matrix_from_flat(rv, 6, 1), true)
+			lsl := wt.tensor_sharpe_loss(lrt, 0.001)
+			ok &&= sl != nil && tt_(sl).data.data[0] == lsl.data.data[0]
+			c.wotan_tensor_free_graph(&sl, 1)
+			wt.tensor_free_graph(lsl)
+			wt.tensor_free(lrt)
+			c.wotan_tensor_free(rt)
+			P, A :: 5, 4
+			pd, td: [P * A]f64
+			for i in 0 ..< P * A {
+				pd[i] = math.sin(f64(i) * 1.7)
+				td[i] = pd[i] + 0.8 * math.cos(f64(i) * 2.3)
+			}
+			pr, tr: ^c.Tensor
+			c.wotan_tensor_new_4d(&pd[0], P * A, P, A, 1, 1, 0, &pr)
+			c.wotan_tensor_new_4d(&td[0], P * A, P, A, 1, 1, 0, &tr)
+			ic: c.Ml_Finance_RankICResult
+			check(&ok, c.wotan_ml_finance_cross_sectional_rank_ic(pr, tr, &ic), "rank ic")
+			lic := mlf.cross_sectional_rank_ic(tt_(pr), tt_(tr), context.allocator)
+			ok &&= ic.mean_ic == lic.mean_ic && ic.std_ic == lic.std_ic && ic.icir == lic.icir && ic.positive_ic_ratio == lic.positive_ic_ratio && ic.num_periods == i64(lic.num_periods) && ic.num_periods == P
+			flat: ^c.Tensor
+			c.wotan_tensor_new(&pd[0], P * A, A, P, 0, &flat)
+			ok &&= c.wotan_ml_finance_cross_sectional_rank_ic(pr, flat, &ic) == .Invalid_Argument
+			c.wotan_tensor_free(pr)
+			c.wotan_tensor_free(tr)
+			c.wotan_tensor_free(flat)
+		}
+		c.wotan_tensor_scope_free(sc)
+		wt.graph_scope_destroy(&lsc)
+		ok &&= wt.global_tensors_created - wt.global_tensors_freed == live // every node freed
+		expect(&passed, &total, ok, "ml_finance training from C: a deep hedger (variance and CVaR), a neural SDF, a conditional autoencoder and TimeGAN's losses give the library's bits under the same seeds (training steps, evaluations, graph losses and their gradients inside a scope); the TimeGAN scaler, the Sharpe loss and the rank IC match; bad shapes, settings, a mismatched checkpoint and losses outside a scope are refused; every node is freed")
+	}
 	fmt.printf("capi: %d/%d passed\n", passed, total)
 }
 
