@@ -2275,6 +2275,38 @@ wotan_bayes_mv_normal_posterior_result_free :: proc "c" (h: ^Bayes_Mv_Normal_Pos
 	free(h)
 }
 
+@(export, link_name = "wotan_bayes_mv_normal_posterior_result_get_params_mu")
+wotan_bayes_mv_normal_posterior_result_get_params_mu :: proc "c" (h: ^Bayes_Mv_Normal_Posterior_Result, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.params.mu))}
+	return ([^]f64)(raw_data(h.value.params.mu))
+}
+
+@(export, link_name = "wotan_bayes_mv_normal_posterior_result_get_params_kappa")
+wotan_bayes_mv_normal_posterior_result_get_params_kappa :: proc "c" (h: ^Bayes_Mv_Normal_Posterior_Result, ) -> f64 {
+	if h == nil {return 0}
+	return h.value.params.kappa
+}
+
+@(export, link_name = "wotan_bayes_mv_normal_posterior_result_get_params_nu")
+wotan_bayes_mv_normal_posterior_result_get_params_nu :: proc "c" (h: ^Bayes_Mv_Normal_Posterior_Result, ) -> f64 {
+	if h == nil {return 0}
+	return h.value.params.nu
+}
+
+@(export, link_name = "wotan_bayes_mv_normal_posterior_result_get_params_psi")
+wotan_bayes_mv_normal_posterior_result_get_params_psi :: proc "c" (h: ^Bayes_Mv_Normal_Posterior_Result, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.params.psi))}
+	return ([^]f64)(raw_data(h.value.params.psi))
+}
+
 // The model of a series: its data, the state space matrices and the priors.
 // Built by dlm_model; free with dlm_model_destroy.
 // A handle: read it with the wotan_bayes_dlm_model_result_get_... functions, free it with wotan_bayes_dlm_model_result_free.
@@ -4569,6 +4601,61 @@ wotan_bayes_mixture_result_get_co_clustering :: proc "c" (h: ^Bayes_Mixture_Resu
 	}
 	if out_len != nil {out_len^ = i64(len(h.value.co_clustering))}
 	return ([^]f64)(raw_data(h.value.co_clustering))
+}
+
+// p; nil = the data mean
+@(export, link_name = "wotan_bayes_mixture_result_get_prior_mean")
+wotan_bayes_mixture_result_get_prior_mean :: proc "c" (h: ^Bayes_Mixture_Result, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.prior.mean))}
+	return ([^]f64)(raw_data(h.value.prior.mean))
+}
+
+// 0 → 0.01
+@(export, link_name = "wotan_bayes_mixture_result_get_prior_kappa")
+wotan_bayes_mixture_result_get_prior_kappa :: proc "c" (h: ^Bayes_Mixture_Result, ) -> f64 {
+	if h == nil {return 0}
+	return h.value.prior.kappa
+}
+
+// 0 → p + 2; must exceed p - 1
+@(export, link_name = "wotan_bayes_mixture_result_get_prior_nu")
+wotan_bayes_mixture_result_get_prior_nu :: proc "c" (h: ^Bayes_Mixture_Result, ) -> f64 {
+	if h == nil {return 0}
+	return h.value.prior.nu
+}
+
+// p x p, positive definite; nil = the default above
+@(export, link_name = "wotan_bayes_mixture_result_get_prior_psi")
+wotan_bayes_mixture_result_get_prior_psi :: proc "c" (h: ^Bayes_Mixture_Result, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.prior.psi))}
+	return ([^]f64)(raw_data(h.value.prior.psi))
+}
+
+// weights' Dirichlet / DP concentration; 0 → 1
+@(export, link_name = "wotan_bayes_mixture_result_get_prior_alpha")
+wotan_bayes_mixture_result_get_prior_alpha :: proc "c" (h: ^Bayes_Mixture_Result, ) -> f64 {
+	if h == nil {return 0}
+	return h.value.prior.alpha
+}
+
+@(export, link_name = "wotan_bayes_mixture_result_get_prior_alpha_shape")
+wotan_bayes_mixture_result_get_prior_alpha_shape :: proc "c" (h: ^Bayes_Mixture_Result, ) -> f64 {
+	if h == nil {return 0}
+	return h.value.prior.alpha_shape
+}
+
+@(export, link_name = "wotan_bayes_mixture_result_get_prior_alpha_rate")
+wotan_bayes_mixture_result_get_prior_alpha_rate :: proc "c" (h: ^Bayes_Mixture_Result, ) -> f64 {
+	if h == nil {return 0}
+	return h.value.prior.alpha_rate
 }
 
 // Density summaries at points: the posterior mean density (the posterior

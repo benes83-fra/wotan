@@ -5307,6 +5307,610 @@ capi_test :: proc(allocator: mem.Allocator) {
 		}
 		expect(&passed, &total, ok, "bayes models from C: conjugate updates with stats distributions (Beta posterior and HDI); SMC, LOO moment matching, power-scaling sensitivity, sequences and moment matching, SBC and k-fold cross-validation of models written as C callbacks give the library's results bit for bit, and SMC's log evidence matches the closed form; missing callbacks, draws and log likelihoods of the wrong size, a third power-scaling component, zero simulations and out-of-range folds are refused")
 	}
+	// 37. analytics windows and fitted parameters from C: rolling and EWM
+	// aggregations over a DataFrame (one, several, every column type), the
+	// EWM column statistics, rolling and EWM PCAs, the covariance and PCA
+	// transforms of nested arrays, VAR impulse responses, GARCH error
+	// quantiles and the fitted parameters of GARCH and Holt-Winters fits,
+	// each against the library on the same data
+	{
+		ok := true
+		check :: proc(ok: ^bool, s: c.Status, what: string) {
+			if s != .Ok {
+				fmt.println("  failed:", what, string(c.wotan_last_error()))
+				ok^ = false
+			}
+		}
+		X := [12]f64{1.5, 2.25, math.nan_f64(), 3.0, 2.0, 4.5, 3.75, 5.0, 4.25, 6.0, 5.5, 7.25}
+		Y := [12]f64{0.5, 1.0, 1.75, 1.25, 2.5, 2.0, 3.25, 2.75, 4.0, 3.5, 4.75, 5.0}
+		N := [12]i64{3, 1, 4, 1, 5, 9, 2, 6, 5, 3, 5, 8}
+		B := [12]i32{1, 0, 1, 1, 0, 0, 1, 0, 1, 1, 1, 0}
+		S := [12]cstring{"b", "a", "d", "c", "f", "e", "h", "g", "j", "i", "l", "k"}
+		df: ^c.Core_Dataframe
+		check(&ok, c.wotan_core_dataframe_new(&df), "frame")
+		check(&ok, c.wotan_core_dataframe_add_f64(df, "x", &X[0], 12), "x")
+		check(&ok, c.wotan_core_dataframe_add_f64(df, "y", &Y[0], 12), "y")
+		check(&ok, c.wotan_core_dataframe_add_i64(df, "n", &N[0], 12), "n")
+		check(&ok, c.wotan_core_dataframe_add_bool(df, "b", &B[0], 12), "b")
+		check(&ok, c.wotan_core_dataframe_add_string(df, "s", &S[0], 12), "s")
+		lw :: proc(df: ^c.Core_Dataframe, col: string, window, minp: int, centered := false) -> an.RollingWindow {
+			return {df = &df.df, column = col, window = window, min_periods = minp, centered = centered}
+		}
+		// one aggregation per column type, against the library's column
+		Case :: struct {col: cstring, kind: c.Core_Aggregation_Kind, other: cstring, q, alpha: f64, centered: i32}
+		cases := []Case {
+			{"x", .Mean, nil, 0, 0, 0}, {"x", .Median, nil, 0, 0, 1}, {"x", .Quantile, nil, 0.25, 0, 0}, {"x", .Var, nil, 0, 0, 0},
+			{"x", .Cov, "y", 0, 0, 0}, {"x", .Corr, "y", 0, 0, 1}, {"x", .EWM_Std, nil, 0, 0.3, 0}, {"x", .EWM_Corr, "y", 0, 0.4, 0},
+			{"n", .Sum, nil, 0, 0, 0}, {"n", .Max, nil, 0, 0, 1}, {"n", .Mean, nil, 0, 0, 0}, {"n", .Cov, "x", 0, 0, 0}, {"x", .EWM_Cov, "n", 0, 0.3, 0},
+			{"b", .Sum, nil, 0, 0, 0}, {"b", .Mean, nil, 0, 0, 0}, {"s", .Min, nil, 0, 0, 0}, {"s", .Count, nil, 0, 0, 0}, {"s", .Mean, nil, 0, 0, 0},
+		}
+		for k in cases {
+			win := c.Analytics_Rolling_Window{df, k.col, 3, 2, k.centered}
+			agg := c.Core_Aggregator{name = "out", kind = k.kind, other = k.other, quantile = k.q, alpha = k.alpha}
+			res: ^c.Core_Dataframe
+			if c.wotan_analytics_rolling_apply(&win, &agg, &res) != .Ok || res == nil || len(res.df.columns) != 1 {
+				ok = false
+				fmt.println("rolling_apply", k)
+				continue
+			}
+			lagg := wc.Aggregator{name = "out", kind = wc.AggregationKind(k.kind), other = string(k.other), quantile = k.q, alpha = k.alpha}
+			lcol := an.rolling_apply(lw(df, string(k.col), 3, 2, k.centered != 0), lagg)
+			ok &&= _same_column(&res.df.columns[0], &lcol) && res.df.columns[0].name == "out" && res.df.rows == 12
+			wc.destroy_column(&lcol)
+			c.wotan_core_dataframe_free(res)
+		}
+		// several at once, and a window longer than the frame (the reservation
+		// is capped at the rows: no 2^62-value allocation)
+		{
+			win := c.Analytics_Rolling_Window{df, "x", 1 << 62, 1, 1}
+			aggs := [3]c.Core_Aggregator{{name = "m", kind = .Mean}, {name = "v", kind = .Var}, {name = "c", kind = .Count}}
+			res: ^c.Core_Dataframe
+			check(&ok, c.wotan_analytics_rolling_apply_many(&win, &aggs[0], 3, &res), "rolling_apply_many")
+			if res != nil {
+				ok &&= len(res.df.columns) == 3 && res.df.columns[1].name == "v"
+				for a, i in aggs {
+					l := an.rolling_apply(lw(df, "x", 30, 1, true), wc.Aggregator{name = string(a.name), kind = wc.AggregationKind(a.kind)})
+					ok &&= _same_column(&res.df.columns[i], &l)
+					wc.destroy_column(&l)
+				}
+				c.wotan_core_dataframe_free(res)
+			}
+			s, e: i64
+			win.window = 4
+			check(&ok, c.wotan_analytics_rolling_bounds(&win, 0, &s, &e), "bounds")
+			ls, le := an.rolling_bounds(lw(df, "x", 4, 1, true), 0)
+			ok &&= s == i64(ls) && e == i64(le) && s == 0 && e == 2
+			ok &&= c.wotan_analytics_rolling_bounds(&win, 12, &s, &e) == .Invalid_Argument
+		}
+		// refusals
+		{
+			res: ^c.Core_Dataframe
+			win := c.Analytics_Rolling_Window{df, "x", 3, 1, 0}
+			dup := [2]c.Core_Aggregator{{name = "m", kind = .Mean}, {name = "m", kind = .Sum}}
+			ok &&= c.wotan_analytics_rolling_apply_many(&win, &dup[0], 2, &res) == .Invalid_Argument
+			bad := []c.Core_Aggregator{{name = "z", kind = .Cov, other = "nope"}, {name = "z", kind = .Cov, other = "s"}, {name = "z", kind = .EWM_Mean, alpha = 0}, {name = "z", kind = c.Core_Aggregation_Kind(99)}}
+			for &a in bad {ok &&= c.wotan_analytics_rolling_apply(&win, &a, &res) == .Invalid_Argument}
+			agg := c.Core_Aggregator{name = "z", kind = .Sum}
+			win.window = -1
+			ok &&= c.wotan_analytics_rolling_apply(&win, &agg, &res) == .Invalid_Argument
+			win.window, win.column = 3, "missing"
+			ok &&= c.wotan_analytics_rolling_apply(&win, &agg, &res) == .Invalid_Argument
+			ok &&= res == nil
+		}
+		// the EWM column statistics with adjust (pandas' default)
+		{
+			win := c.Analytics_Rolling_Window{df, "x", 0, 2, 0}
+			r := lw(df, "x", 0, 2)
+			yc := wc.column(&df.df, "y")
+			outs: [5]^c.Array_F64
+			check(&ok, c.wotan_analytics_ewm_mean_column(&win, 0.3, 1, 0, &outs[0]), "ewm mean")
+			check(&ok, c.wotan_analytics_ewm_var_column(&win, 0.3, 1, 0, 1, &outs[1]), "ewm var")
+			check(&ok, c.wotan_analytics_ewm_std_column(&win, 0.3, 1, 1, 0, &outs[2]), "ewm std")
+			check(&ok, c.wotan_analytics_ewm_cov_column(&win, "y", 0.3, 1, 0, 0, &outs[3]), "ewm cov")
+			check(&ok, c.wotan_analytics_ewm_corr_column(&win, "y", 0.3, 1, 0, &outs[4]), "ewm corr")
+			lc := [5]wc.Column {
+				an.ewm_mean_column(r, 0.3, true, false),
+				an.ewm_var_column(r, 0.3, true, false, true),
+				an.ewm_std_column(r, 0.3, true, true, false),
+				an.ewm_cov_column(r, yc, 0.3, true, false, false),
+				an.ewm_corr_column(r, yc, 0.3, true, false),
+			}
+			for &l, i in lc {
+				ok &&= outs[i] != nil && _same_nan(outs[i].data, _column_vals(&l))
+				wc.destroy_column(&l)
+				c.wotan_array_f64_free(outs[i])
+			}
+			e: ^c.Array_F64
+			ok &&= c.wotan_analytics_ewm_mean_column(&win, 1.5, 1, 0, &e) == .Invalid_Argument
+			ok &&= c.wotan_analytics_ewm_cov_column(&win, "nope", 0.3, 1, 0, 0, &e) == .Invalid_Argument
+		}
+		// rolling and EWM PCAs of x, y and n: one per row, as the library's
+		{
+			cols := [3]cstring{"x", "y", "n"}
+			lcols := []string{"x", "y", "n"}
+			for which in 0 ..< 2 {
+				list: ^c.Analytics_Pca_List
+				lres: []an.PCAResult
+				if which == 0 {
+					check(&ok, c.wotan_analytics_rolling_pca(df, &cols[0], 3, 5, 4, &list), "rolling_pca")
+					lres = an.rolling_pca(&df.df, lcols, 5, 4)
+				} else {
+					check(&ok, c.wotan_analytics_ewm_pca(df, &cols[0], 3, 0.2, 4, 0, 1, &list), "ewm_pca")
+					lres = an.ewm_pca(&df.df, lcols, 0.2, 4, false, true)
+				}
+				ok &&= c.wotan_analytics_pca_list_count(list) == 12 && c.wotan_analytics_pca_list_get(list, 12) == nil
+				filled := 0
+				for l, i in lres {
+					h := c.wotan_analytics_pca_list_get(list, i64(i))
+					n: i64
+					ev := c.wotan_analytics_pcaresult_get_eigenvalues(h, &n)
+					ok &&= h != nil && _bits_equal(ev[:n], l.eigenvalues)
+					if n > 0 {filled += 1}
+					an.destroy_pca_result(l)
+				}
+				delete(lres)
+				ok &&= filled >= 6
+				c.wotan_analytics_pca_list_free(list)
+			}
+			e: ^c.Analytics_Pca_List
+			bad := [1]cstring{"s"}
+			ok &&= c.wotan_analytics_rolling_pca(df, &bad[0], 1, 5, 4, &e) == .Invalid_Argument
+			missing := [2]cstring{"x", "nope"}
+			p1: ^c.Analytics_PCAResult
+			ok &&= c.wotan_analytics_pca_dataframe(df, &missing[0], 2, &p1) == .Invalid_Argument
+			ok &&= c.wotan_analytics_ewm_pca_last(df, &missing[0], 2, 0.3, 1, 0, 1, &p1) == .Invalid_Argument
+			ok &&= c.wotan_analytics_ewm_pca_last(df, &cols[0], 3, 1.5, 1, 0, 1, &p1) == .Invalid_Argument && p1 == nil
+			ok &&= c.wotan_analytics_ewm_pca(df, &cols[0], 3, 0, 4, 0, 1, &e) == .Invalid_Argument
+		}
+		// covariance, PCA transform and its inverse of nested arrays
+		{
+			rows := [5][3]f64{{1, 2, 0.5}, {2, 1, 1.5}, {3, 4, 1}, {4, 3, 2.5}, {5, 6, 2}}
+			ptrs: [5][^]f64
+			lens := [5]i64{3, 3, 3, 3, 3}
+			ldata := make([][]f64, 5, context.temp_allocator)
+			for i in 0 ..< 5 {ptrs[i] = &rows[i][0]; ldata[i] = rows[i][:]}
+			cov: ^c.Array_Array_F64
+			check(&ok, c.wotan_analytics_covariance_matrix(&ptrs[0], &lens[0], 5, &cov), "covariance_matrix")
+			lcov := an.covariance_matrix(ldata, context.temp_allocator)
+			ok &&= cov != nil && len(cov.rows) == 3
+			for r, i in lcov {ok &&= _bits_equal(cov.rows[i], r)}
+			c.wotan_array_array_f64_free(cov)
+			// the PCA of the rows themselves (as a frame), so the inverse recovers them
+			names := [3]cstring{"x", "y", "n"}
+			abc := [3]cstring{"a", "b", "c"}
+			rdf: ^c.Core_Dataframe
+			check(&ok, c.wotan_core_dataframe_new(&rdf), "rows frame")
+			for j in 0 ..< 3 {
+				colv: [5]f64
+				for i in 0 ..< 5 {colv[i] = rows[i][j]}
+				check(&ok, c.wotan_core_dataframe_add_f64(rdf, abc[j], &colv[0], 5), "rows column")
+			}
+			pca: ^c.Analytics_PCAResult
+			check(&ok, c.wotan_analytics_pca_dataframe(rdf, &abc[0], 3, &pca), "pca_dataframe")
+			c.wotan_core_dataframe_free(rdf)
+			sc, back: ^c.Array_Array_F64
+			check(&ok, c.wotan_analytics_pca_transform(&ptrs[0], &lens[0], 5, pca, &sc), "pca_transform")
+			lsc := an.pca_transform(ldata, pca.value)
+			ok &&= sc != nil && len(sc.rows) == 5
+			for r, i in lsc {ok &&= _bits_equal(sc.rows[i], r)}
+			sp: [5][^]f64
+			for i in 0 ..< 5 {sp[i] = raw_data(sc.rows[i])}
+			check(&ok, c.wotan_analytics_pca_inverse_transform(&sp[0], &lens[0], 5, pca, &back), "pca_inverse_transform")
+			for i in 0 ..< 5 {for j in 0 ..< 3 {ok &&= abs(back.rows[i][j] - rows[i][j]) < 1e-12}}
+			for r in lsc {delete(r)}
+			delete(lsc)
+			c.wotan_array_array_f64_free(sc)
+			c.wotan_array_array_f64_free(back)
+			uneven := [5]i64{3, 3, 2, 3, 3}
+			e: ^c.Array_Array_F64
+			ok &&= c.wotan_analytics_covariance_matrix(&ptrs[0], &uneven[0], 5, &e) == .Invalid_Argument
+			ok &&= c.wotan_analytics_pca_transform(&ptrs[0], &uneven[0], 5, pca, &e) == .Invalid_Argument
+			two := [5]i64{2, 2, 2, 2, 2}
+			ok &&= c.wotan_analytics_pca_transform(&ptrs[0], &two[0], 5, pca, &e) == .Invalid_Argument
+			c.wotan_analytics_pcaresult_free(pca)
+			// the numeric matrix of columns, and a row of a long covariance frame
+			nm: ^c.Array_Array_F64
+			mixed := [3]cstring{"x", "n", "b"}
+			check(&ok, c.wotan_analytics_extract_numeric_matrix(df, &mixed[0], 3, &nm), "extract_numeric_matrix")
+			lnm := an.extract_numeric_matrix(&df.df, {"x", "n", "b"}, context.temp_allocator)
+			ok &&= nm != nil && len(nm.rows) == 12
+			for r, i in lnm {ok &&= _same_nan(nm.rows[i], r)}
+			c.wotan_array_array_f64_free(nm)
+			strs := [1]cstring{"s"}
+			ok &&= c.wotan_analytics_extract_numeric_matrix(df, &strs[0], 1, &e) == .Invalid_Argument
+			cdf: ^c.Core_Dataframe
+			check(&ok, c.wotan_analytics_rolling_cov_matrix(df, &names[0], 2, 4, 3, &cdf), "rolling_cov_matrix")
+			row: ^c.Array_Array_F64
+			check(&ok, c.wotan_analytics_extract_cov_matrix_row(cdf, &names[0], 2, 7, &row), "extract_cov_matrix_row")
+			lrow := an.extract_cov_matrix_row(&cdf.df, {"x", "y"}, 7, context.temp_allocator)
+			ok &&= row != nil && len(row.rows) == 2 && _bits_equal(row.rows[0], lrow[0]) && _bits_equal(row.rows[1], lrow[1])
+			c.wotan_array_array_f64_free(row)
+			ok &&= c.wotan_analytics_extract_cov_matrix_row(cdf, &names[0], 1, 7, &e) == .Invalid_Argument // y names no entry of cols
+			ok &&= c.wotan_analytics_extract_cov_matrix_row(df, &names[0], 2, 7, &e) == .Invalid_Argument // not a long covariance frame
+			c.wotan_core_dataframe_free(cdf)
+		}
+		c.wotan_core_dataframe_free(df)
+		// VAR impulse responses, plain and orthogonalised
+		{
+			Yv := make([]f64, 2 * 60, context.temp_allocator)
+			a, b := 0.0, 0.0
+			for t in 0 ..< 60 {
+				e1, e2 := math.sin(f64(t) * 1.7), math.cos(f64(t) * 2.3)
+				a, b = 0.5 * a + 0.2 * b + e1, 0.1 * a + 0.4 * b + e2 + 0.3 * e1
+				Yv[2 * t], Yv[2 * t + 1] = a, b
+			}
+			vr: ^c.Analytics_VARResult
+			check(&ok, c.wotan_analytics_var_fit(raw_data(Yv), 60, 2, 2, &vr), "var_fit")
+			for orth in 0 ..< 2 {
+				irf: ^c.Array_F64
+				check(&ok, c.wotan_analytics_var_irf(vr, 6, i32(orth), &irf), "var_irf")
+				phi := an.var_irf(&vr.value, 6, orth == 1)
+				ok &&= irf != nil && len(irf.data) == 7 * 4
+				for m, h in phi {ok &&= _bits_equal(irf.data[h * 4:h * 4 + 4], m.data)}
+				if orth == 0 {ok &&= irf.data[0] == 1 && irf.data[1] == 0 && irf.data[2] == 0 && irf.data[3] == 1}
+				an.var_irf_free(phi)
+				c.wotan_array_f64_free(irf)
+			}
+			e: ^c.Array_F64
+			ok &&= c.wotan_analytics_var_irf(vr, -1, 0, &e) == .Invalid_Argument && e == nil
+			ok &&= c.wotan_analytics_var_irf(vr, 1 << 62, 0, &e) == .Invalid_Argument && e == nil // (periods + 1) k² would overflow
+			c.wotan_analytics_varresult_free(vr)
+		}
+		// GARCH error quantiles
+		{
+			q: f64
+			check(&ok, c.wotan_analytics_garch_std_quantile(.Normal, 0, 0, 0.975, &q), "quantile")
+			ok &&= abs(q - 1.959963984540054) < 1e-9
+			p := an.GARCH_Params{dist = .StudentT, nu = 5}
+			check(&ok, c.wotan_analytics_garch_std_quantile(.StudentT, 5, 0, 0.01, &q), "quantile t")
+			ok &&= q == an.garch_std_quantile(&p, 0.01) && q < -2.33
+			check(&ok, c.wotan_analytics_garch_std_quantile(.GED, 0, 1.5, 0, &q), "quantile 0")
+			ok &&= math.is_inf(q, -1)
+			ok &&= c.wotan_analytics_garch_std_quantile(.Normal, 0, 0, math.nan_f64(), &q) == .Invalid_Argument
+			ok &&= c.wotan_analytics_garch_std_quantile(c.Analytics_GARCH_Dist(7), 0, 0, 0.5, &q) == .Invalid_Argument
+		}
+		// the fitted parameters of GARCH and Holt-Winters fits
+		{
+			r := make([]f64, 400, context.temp_allocator)
+			v := 1.0
+			for i in 0 ..< 400 {
+				z := math.sin(f64(i) * 12.9898) * 43758.5453
+				z = (z - math.floor(z)) * 2 - 1
+				r[i] = math.sqrt(v) * z * 1.7
+				v = 0.1 + 0.15 * r[i] * r[i] + 0.75 * v
+			}
+			g: ^c.Analytics_GARCH_Result
+			check(&ok, c.wotan_analytics_garch_fit(raw_data(r), 400, .GARCH, 1, 1, 2000, 1e-6, 0, &g), "garch_fit")
+			lg := an.garch_fit(r, .GARCH, 1, 1, 2000, 1e-6)
+			na, nb: i64
+			al := c.wotan_analytics_garch_result_get_params_alpha(g, &na)
+			be := c.wotan_analytics_garch_result_get_params_beta(g, &nb)
+			ok &&= na == 1 && nb == 1 && _bits_equal(al[:1], lg.params.alpha) && _bits_equal(be[:1], lg.params.beta)
+			ok &&= c.wotan_analytics_garch_result_get_params_omega(g) == lg.params.omega && c.wotan_analytics_garch_result_get_params_p(g) == 1 && c.wotan_analytics_garch_result_get_params_q(g) == 1
+			ok &&= c.wotan_analytics_garch_result_get_params_dist(g) == .Normal && c.wotan_analytics_garch_result_get_params_variance(g) == .GARCH
+			ok &&= abs(al[0] + be[0] - c.wotan_analytics_garch_result_get_persistence(g)) < 1e-15
+			an.garch_result_free(&lg)
+			c.wotan_analytics_garch_result_free(g)
+			yv := make([]f64, 48, context.temp_allocator)
+			for i in 0 ..< 48 {yv[i] = 10 + 0.2 * f64(i) + 3 * math.sin(2 * math.PI * f64(i) / 12) + 0.3 * math.cos(f64(i) * 7.1)}
+			hw: ^c.Analytics_HoltWintersResult
+			check(&ok, c.wotan_analytics_holt_winters_fit(raw_data(yv), 48, .Additive, 0, .Additive, 12, &hw), "holt_winters_fit")
+			lhw := an.holt_winters_fit(yv, {trend = .Additive, seasonal = .Additive, period = 12})
+			ns: i64
+			s0 := c.wotan_analytics_holtwintersresult_get_params_season0(hw, &ns)
+			ok &&= ns == 12 && _bits_equal(s0[:12], lhw.params.season0)
+			ok &&= c.wotan_analytics_holtwintersresult_get_params_alpha(hw) == lhw.params.alpha && c.wotan_analytics_holtwintersresult_get_params_beta(hw) == lhw.params.beta
+			ok &&= c.wotan_analytics_holtwintersresult_get_params_gamma(hw) == lhw.params.gamma && c.wotan_analytics_holtwintersresult_get_params_level0(hw) == lhw.params.level0
+			ok &&= c.wotan_analytics_holtwintersresult_get_params_trend0(hw) == lhw.params.trend0 && c.wotan_analytics_holtwintersresult_get_params_phi(hw) == lhw.params.phi
+			an.holt_winters_free(&lhw)
+			c.wotan_analytics_holtwintersresult_free(hw)
+		}
+		expect(&passed, &total, ok, "analytics windows and fitted parameters from C: rolling aggregations of Float, Int, Bool and String columns (with Cov / Corr against another column, quantiles, centred windows and EWM kinds), several at once and over a window longer than the frame, the EWM mean, variance, standard deviation, covariance and correlation columns, rolling and EWM PCAs per row, the covariance matrix, PCA transform and inverse of nested arrays, the numeric matrix of columns and a row of a long covariance frame, VAR impulse responses (plain and orthogonalised) and GARCH error quantiles give the library's results bit for bit; the fitted GARCH and Holt-Winters parameters read back; duplicate names, missing or mistyped columns, alpha outside (0, 1], negative windows, uneven rows and frames of the wrong layout are refused, also by pca_dataframe and ewm_pca_last, and horizons whose size would overflow")
+	}
+	// 38. model selection and the rest of ml from C: splitter folds, the
+	// built-in evaluators of one fold, cross-validation, grid and random search
+	// with C evaluators and samplers, the random searches of the built-in
+	// models, the train/test split, Fama-MacBeth, log loss, the classification
+	// report, tree, forest and k-means statistics and GMM selection, each
+	// against the library on the same data and seeds
+	{
+		ok := true
+		check :: proc(ok: ^bool, s: c.Status, what: string) {
+			if s != .Ok {
+				fmt.println("  failed:", what, string(c.wotan_last_error()))
+				ok^ = false
+			}
+		}
+		seeded :: proc(state: ^rand.Default_Random_State, seed: u64) -> runtime.Random_Generator {
+			state^ = rand.create(seed)
+			return rand.default_random_generator(state)
+		}
+		state: rand.Default_Random_State
+		N :: 40
+		X: [N * 3]f64
+		yr, yc, ym: [N]f64
+		for i in 0 ..< N {
+			a, b, d := math.sin(f64(i) * 0.7), math.cos(f64(i) * 1.3), f64(i % 5) - 2
+			X[i * 3], X[i * 3 + 1], X[i * 3 + 2] = a, b, d
+			yr[i] = 1.5 * a - 0.8 * b + 0.3 * d + 0.2 * math.sin(f64(i) * 5.1)
+			yc[i] = 1 if a + 0.5 * b > 0 else 0
+			ym[i] = f64(i % 3) if (i % 7) != 0 else f64((i + 1) % 3)
+		}
+		lX := la.Matrix(f64){rows = N, cols = 3, data = X[:], allocator = context.temp_allocator}
+		// folds of a stratified splitter
+		{
+			cv := c.Ml_CV_Splitter{kind = .Stratified_KFold, n_splits = 4, shuffle = 1, random_state = 3}
+			fs: ^c.Ml_CV_Fold_Set
+			check(&ok, c.wotan_ml_cv_make_folds(&cv, N, &ym[0], N, &fs), "cv_make_folds")
+			lf := ml.cv_make_folds({kind = .Stratified_KFold, n_splits = 4, shuffle = true, random_state = 3}, N, ym[:], context.temp_allocator)
+			ok &&= c.wotan_ml_cv_fold_set_count(fs) == 4
+			for f, i in lf {
+				nt, ns: i64
+				tr := c.wotan_ml_cv_fold_set_get_train(fs, i64(i), &nt)
+				te := c.wotan_ml_cv_fold_set_get_test(fs, i64(i), &ns)
+				ok &&= slice.equal(tr[:nt], transmute([]i64)f.train) && slice.equal(te[:ns], transmute([]i64)f.test)
+			}
+			ok &&= c.wotan_ml_cv_fold_set_get_train(fs, 4, nil) == nil
+			c.wotan_ml_cv_fold_set_free(fs)
+			cv.kind = .Stratified_KFold
+			ok &&= c.wotan_ml_cv_make_folds(&cv, N, nil, 0, &fs) == .Invalid_Argument && fs == nil
+		}
+		// every built-in evaluator on one fold, as the library's
+		{
+			train := [30]i64{}
+			val := [10]i64{}
+			for i in 0 ..< 30 {train[i] = i64(i)}
+			for i in 0 ..< 10 {val[i] = i64(30 + i)}
+			ltr := transmute([]int)train[:]
+			lva := transmute([]int)val[:]
+			s, l: f64
+			lg := c.Ml_LogisticParams{C = 1, max_iter = 200, tol = 1e-6, learning_rate = 0.1, fit_intercept = 1, optimizer_type = .LBFGS}
+			llg := ml.LogisticParams{C = 1, max_iter = 200, tol = 1e-6, learning_rate = 0.1, fit_intercept = true, optimizer_type = .LBFGS}
+			c.wotan_set_seed(4); check(&ok, c.wotan_ml_logistic_cv_evaluator(&X[0], N, 3, &yc[0], N, &train[0], 30, &val[0], 10, &lg, &s), "logistic")
+			{context.random_generator = seeded(&state, 4); l = ml.logistic_cv_evaluator(&lX, yc[:], ltr, lva, &llg, context.allocator)}
+			ok &&= s == l && s > 0.7
+			sv := c.Ml_SVRParams{C = 1, epsilon = 0.1, kernel_type = .RBF, gamma = 0.5, max_iter = 200, tol = 1e-4, learning_rate = 0.01, optimizer_type = .Adam}
+			lsv := ml.SVRParams{C = 1, epsilon = 0.1, kernel_type = .RBF, gamma = 0.5, max_iter = 200, tol = 1e-4, learning_rate = 0.01, optimizer_type = .Adam}
+			c.wotan_set_seed(4); check(&ok, c.wotan_ml_svr_cv_evaluator(&X[0], N, 3, &yr[0], N, &train[0], 30, &val[0], 10, &sv, &s), "svr")
+			{context.random_generator = seeded(&state, 4); l = ml.svr_cv_evaluator(&lX, yr[:], ltr, lva, &lsv, context.allocator)}
+			ok &&= _bits_equal({s}, {l})
+			kn := c.Ml_KNNParams{k = 3, weights = .Distance}
+			lkn := ml.KNNParams{k = 3, weights = .Distance}
+			check(&ok, c.wotan_ml_knn_cv_evaluator(&X[0], N, 3, &ym[0], N, &train[0], 30, &val[0], 10, &kn, &s), "knn")
+			ok &&= s == ml.knn_cv_evaluator(&lX, ym[:], ltr, lva, &lkn, context.allocator)
+			rf := c.Ml_RFParams{n_trees = 5, min_samples = 2, max_depth = 4, bootstrap = 1, criterion = .Gini}
+			lrf := ml.RFParams{n_trees = 5, min_samples = 2, max_depth = 4, bootstrap = true, criterion = .Gini}
+			c.wotan_set_seed(8); check(&ok, c.wotan_ml_rf_cv_evaluator(&X[0], N, 3, &ym[0], N, &train[0], 30, &val[0], 10, &rf, &s), "rf")
+			{context.random_generator = seeded(&state, 8); l = ml.rf_cv_evaluator(&lX, ym[:], ltr, lva, &lrf, context.allocator)}
+			ok &&= s == l
+			rd := c.Ml_RidgeParams{lambda = 0.3}
+			lrd := ml.RidgeParams{lambda = 0.3}
+			check(&ok, c.wotan_ml_ridge_cv_evaluator(&X[0], N, 3, &yr[0], N, &train[0], 30, &val[0], 10, &rd, &s), "ridge")
+			ok &&= _bits_equal({s}, {ml.ridge_cv_evaluator(&lX, yr[:], ltr, lva, &lrd, context.allocator)}) && s > 0.8
+			ls := c.Ml_LassoParams{lambda = 0.01}
+			lls := ml.LassoParams{lambda = 0.01}
+			check(&ok, c.wotan_ml_lasso_cv_evaluator(&X[0], N, 3, &yr[0], N, &train[0], 30, &val[0], 10, &ls, &s), "lasso")
+			ok &&= _bits_equal({s}, {ml.lasso_cv_evaluator(&lX, yr[:], ltr, lva, &lls, context.allocator)})
+			en := c.Ml_ElasticNetParams{lambda = 0.01, l1_ratio = 0.5}
+			len_ := ml.ElasticNetParams{lambda = 0.01, l1_ratio = 0.5}
+			check(&ok, c.wotan_ml_elastic_net_cv_evaluator(&X[0], N, 3, &yr[0], N, &train[0], 30, &val[0], 10, &en, &s), "elastic net")
+			ok &&= _bits_equal({s}, {ml.elastic_net_cv_evaluator(&lX, yr[:], ltr, lva, &len_, context.allocator)})
+			sm := c.Ml_SVMParams{C = 1, max_iter = 100, tol = 1e-4, learning_rate = 0.01, fit_intercept = 1, optimizer_type = .SGD}
+			lsm := ml.SVMParams{C = 1, max_iter = 100, tol = 1e-4, learning_rate = 0.01, fit_intercept = true, optimizer_type = .SGD}
+			c.wotan_set_seed(2); check(&ok, c.wotan_ml_linear_svm_cv_evaluator(&X[0], N, 3, &ym[0], N, &train[0], 30, &val[0], 10, &sm, &s), "linear svm")
+			{context.random_generator = seeded(&state, 2); l = ml.linear_svm_cv_evaluator(&lX, ym[:], ltr, lva, &lsm, context.allocator)}
+			ok &&= s == l
+			ks := c.Ml_KernelSVMParams{C = 1, kernel_type = .RBF, gamma = 0.5, max_iter = 50, tol = 1e-4, learning_rate = 0.01, optimizer_type = .SGD}
+			lks := ml.KernelSVMParams{C = 1, kernel_type = .RBF, gamma = 0.5, max_iter = 50, tol = 1e-4, learning_rate = 0.01, optimizer_type = .SGD}
+			c.wotan_set_seed(2); check(&ok, c.wotan_ml_kernel_svm_cv_evaluator(&X[0], N, 3, &ym[0], N, &train[0], 30, &val[0], 10, &ks, &s), "kernel svm")
+			{context.random_generator = seeded(&state, 2); l = ml.kernel_svm_cv_evaluator(&lX, ym[:], ltr, lva, &lks, context.allocator)}
+			ok &&= s == l
+			gb := c.Ml_GBParams{n_estimators = 10, learning_rate = 0.1, max_depth = 2, min_samples = 2, subsample = 1, loss = .Log_Loss, n_iter_no_change = 3, random_state = 1}
+			lgb := ml.GBParams{n_estimators = 10, learning_rate = 0.1, max_depth = 2, min_samples = 2, subsample = 1, loss = .Log_Loss, n_iter_no_change = 3, random_state = 1}
+			c.wotan_set_seed(6); check(&ok, c.wotan_ml_gb_cv_evaluator(&X[0], N, 3, &yc[0], N, &train[0], 30, &val[0], 10, &gb, &s), "gb")
+			{context.random_generator = seeded(&state, 6); l = ml.gb_cv_evaluator(&lX, yc[:], ltr, lva, &lgb, context.allocator)}
+			ok &&= s == l
+			dt := c.Ml_TreeParams{max_depth = 3, min_samples = 2, criterion = .MSE}
+			ldt := ml.TreeParams{max_depth = 3, min_samples = 2, criterion = .MSE}
+			c.wotan_set_seed(6); check(&ok, c.wotan_ml_dt_cv_evaluator(&X[0], N, 3, &yr[0], N, &train[0], 30, &val[0], 10, &dt, &s), "dt")
+			{context.random_generator = seeded(&state, 6); l = ml.dt_cv_evaluator(&lX, yr[:], ltr, lva, &ldt, context.allocator)}
+			ok &&= _bits_equal({s}, {l})
+			// refusals: labels other than 0/1, an index past the rows, an enum out of range, lambda < 0
+			ok &&= c.wotan_ml_logistic_cv_evaluator(&X[0], N, 3, &ym[0], N, &train[0], 30, &val[0], 10, &lg, &s) == .Invalid_Argument
+			bad := [1]i64{N}
+			ok &&= c.wotan_ml_ridge_cv_evaluator(&X[0], N, 3, &yr[0], N, &bad[0], 1, &val[0], 10, &rd, &s) == .Invalid_Argument
+			kn.weights = c.Ml_KNNWeights(9)
+			ok &&= c.wotan_ml_knn_cv_evaluator(&X[0], N, 3, &ym[0], N, &train[0], 30, &val[0], 10, &kn, &s) == .Invalid_Argument
+			rd.lambda = -1
+			ok &&= c.wotan_ml_ridge_cv_evaluator(&X[0], N, 3, &yr[0], N, &train[0], 30, &val[0], 10, &rd, &s) == .Invalid_Argument
+			// NaN labels: k-NN would stop the process when it collects its classes
+			yn := ym
+			yn[5] = math.nan_f64()
+			kn.weights = .Uniform
+			ok &&= c.wotan_ml_knn_cv_evaluator(&X[0], N, 3, &yn[0], N, &train[0], 30, &val[0], 10, &kn, &s) == .Invalid_Argument
+			knm: ^c.Ml_KNN
+			ok &&= c.wotan_ml_knn_fit(&X[0], N, 3, &yn[0], N, 3, .Uniform, &knm) == .Invalid_Argument && knm == nil
+			// gradient boosting whose early-stopping holdout would leave a validation
+			// label out of the training rows (the stratified holdout of 0.5 gives
+			// the single 1 a validation row): the library would stop the process
+			y12 := [12]f64{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 2}
+			all12 := [12]i64{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11}
+			_, va12 := ml.holdout_split(12, y12[:], 0.5, true, 1, context.temp_allocator)
+			ok &&= slice.contains(va12, 10)
+			gb.random_state, gb.validation_fraction = 1, 0.5
+			ok &&= c.wotan_ml_gb_cv_evaluator(&X[0], 12, 3, &y12[0], 12, &all12[0], 12, &all12[0], 1, &gb, &s) == .Invalid_Argument
+			gm: ^c.Ml_GradientBoosting
+			ok &&= c.wotan_ml_gb_fit(&X[0], 12, 3, &y12[0], 12, 10, 0.1, 2, 2, 1, .Log_Loss, 3, 0.5, 0, 1, nil, 0, &gm) == .Invalid_Argument && gm == nil
+			// with 0.1 both single labels stay in training: valid
+			gb.validation_fraction = 0.1
+			check(&ok, c.wotan_ml_gb_cv_evaluator(&X[0], 12, 3, &y12[0], 12, &all12[0], 12, &all12[0], 1, &gb, &s), "gb with the labels kept in training")
+		}
+		// cross-validation and searches with a C evaluator (the ridge evaluator through C)
+		ridge_ev :: proc "c" (X: [^]f64, rows, cols: i64, y: [^]f64, tr: [^]i64, ntr: i64, va: [^]i64, nva: i64, d: rawptr) -> f64 {
+			s: f64
+			c.wotan_ml_ridge_cv_evaluator(X, rows, cols, y, rows, tr, ntr, va, nva, (^c.Ml_RidgeParams)(d), &s)
+			return s
+		}
+		{
+			rd := c.Ml_RidgeParams{lambda = 0.5}
+			lrd := ml.RidgeParams{lambda = 0.5}
+			sc: ^c.Array_F64
+			check(&ok, c.wotan_ml_cross_val_score(&X[0], N, 3, &yr[0], N, 5, ridge_ev, &rd, 1, 11, &sc), "cross_val_score")
+			lsc := ml.cross_val_score(&lX, yr[:], 5, ml.ridge_cv_evaluator, &lrd, true, 11)
+			ok &&= sc != nil && _bits_equal(sc.data, lsc)
+			c.wotan_array_f64_free(sc)
+			delete(lsc)
+			cv := c.Ml_CV_Splitter{kind = .Time_Series, n_splits = 3}
+			check(&ok, c.wotan_ml_cross_val_score_cv(&X[0], N, 3, &yr[0], N, &cv, ridge_ev, &rd, &sc), "cross_val_score_cv")
+			lsc = ml.cross_val_score_cv(&lX, yr[:], {kind = .Time_Series, n_splits = 3}, ml.ridge_cv_evaluator, &lrd)
+			ok &&= sc != nil && _bits_equal(sc.data, lsc)
+			c.wotan_array_f64_free(sc)
+			delete(lsc)
+			// a grid of three: the C search, the generated grid_search_ridge and the library agree
+			grid := [3]c.Ml_RidgeParams{{lambda = 30}, {lambda = 0.1}, {lambda = 3}}
+			lgrid := []ml.RidgeParams{{lambda = 30}, {lambda = 0.1}, {lambda = 3}}
+			cands := [3]rawptr{&grid[0], &grid[1], &grid[2]}
+			bi: i64
+			bs, gs: f64
+			check(&ok, c.wotan_ml_grid_search(&X[0], N, 3, &yr[0], N, 4, ridge_ev, &cands[0], 3, &bi, &bs), "grid_search")
+			gp: c.Ml_RidgeParams
+			check(&ok, c.wotan_ml_grid_search_ridge(&X[0], N, 3, &yr[0], N, 4, &grid[0], 3, &gp, &gs), "grid_search_ridge")
+			lbest, lscore := ml.grid_search_ridge(&lX, yr[:], 4, lgrid)
+			ok &&= bi == 1 && bs == lscore && gs == lscore && gp.lambda == lbest.lambda && lbest.lambda == 0.1
+			cv = {kind = .KFold, n_splits = 4}
+			check(&ok, c.wotan_ml_grid_search_cv(&X[0], N, 3, &yr[0], N, &cv, ridge_ev, &cands[0], 3, &bi, &bs), "grid_search_cv")
+			_, lscore = ml.grid_search_cv(&lX, yr[:], {kind = .KFold, n_splits = 4}, ml.ridge_cv_evaluator, lgrid)
+			ok &&= bi == 1 && bs == lscore
+			check(&ok, c.wotan_ml_grid_search(&X[0], N, 3, &yr[0], N, 4, ridge_ev, nil, 0, &bi, &bs), "empty grid")
+			ok &&= bi == -1 && bs == -math.F64_MAX
+			// random search: a C sampler picking from the grid by seed
+			pick :: proc "c" (seed: u64, d: rawptr) -> rawptr {return &([^]c.Ml_RidgeParams)(d)[seed % 3]}
+			best: rawptr
+			check(&ok, c.wotan_ml_random_search(&X[0], N, 3, &yr[0], N, 4, ridge_ev, 5, pick, &grid[0], 20, &best, &bs), "random_search")
+			lpick :: proc(seed: u64) -> ml.RidgeParams {
+				g := [3]ml.RidgeParams{{lambda = 30}, {lambda = 0.1}, {lambda = 3}}
+				return g[seed % 3]
+			}
+			lrb, lrs := ml.random_search_ridge(&lX, yr[:], 4, 5, lpick, 20)
+			ok &&= best == &grid[1] && bs == lrs && lrb.lambda == 0.1
+			check(&ok, c.wotan_ml_random_search_cv(&X[0], N, 3, &yr[0], N, &cv, ridge_ev, 5, pick, &grid[0], 20, &best, &bs), "random_search_cv")
+			ok &&= best == &grid[1]
+			// the random searches of the built-in models with C samplers
+			rsamp :: proc "c" (seed: u64, out: rawptr, d: rawptr) {(^c.Ml_RidgeParams)(out)^ = {lambda = f64(seed % 5) * 0.7}}
+			lrsamp :: proc(seed: u64) -> ml.RidgeParams {return {lambda = f64(seed % 5) * 0.7}}
+			rb: c.Ml_RidgeParams
+			check(&ok, c.wotan_ml_random_search_ridge(&X[0], N, 3, &yr[0], N, 4, 6, rsamp, nil, 9, &rb, &bs), "random_search_ridge")
+			lrb, lrs = ml.random_search_ridge(&lX, yr[:], 4, 6, lrsamp, 9)
+			ok &&= rb.lambda == lrb.lambda && bs == lrs
+			tsamp :: proc "c" (seed: u64, out: rawptr, d: rawptr) {(^c.Ml_TreeParams)(out)^ = {max_depth = i64(1 + seed % 4), min_samples = 2, criterion = .Gini}}
+			ltsamp :: proc(seed: u64) -> ml.TreeParams {return {max_depth = int(1 + seed % 4), min_samples = 2, criterion = .Gini}}
+			tb: c.Ml_TreeParams
+			c.wotan_set_seed(3)
+			check(&ok, c.wotan_ml_random_search_decision_tree(&X[0], N, 3, &ym[0], N, 4, 4, tsamp, nil, 2, &tb, &bs), "random_search_decision_tree")
+			ltb: ml.TreeParams
+			{context.random_generator = seeded(&state, 3); ltb, lrs = ml.random_search_decision_tree(&lX, ym[:], 4, 4, ltsamp, 2)}
+			ok &&= tb.max_depth == i64(ltb.max_depth) && bs == lrs
+			// a sampler drawing C = 0 for logistic regression is refused before the search
+			lsamp :: proc "c" (seed: u64, out: rawptr, d: rawptr) {(^c.Ml_LogisticParams)(out)^ = {C = f64(seed % 2), max_iter = 10}}
+			lb: c.Ml_LogisticParams
+			ok &&= c.wotan_ml_random_search_logistic(&X[0], N, 3, &yc[0], N, 4, 3, lsamp, nil, 0, &lb, &bs) == .Invalid_Argument
+			check(&ok, c.wotan_ml_random_search_ridge(&X[0], N, 3, &yr[0], N, 4, 0, rsamp, nil, 9, &rb, &bs), "no iterations")
+			ok &&= bs == -math.F64_MAX
+			// the generated grid search refuses labels a fold cannot be fitted on
+			lgr := [1]c.Ml_LogisticParams{{C = 1, max_iter = 10}}
+			lgp: c.Ml_LogisticParams
+			ok &&= c.wotan_ml_grid_search_logistic(&X[0], N, 3, &ym[0], N, 4, &lgr[0], 1, &lgp, &bs) == .Invalid_Argument
+		}
+		// train/test split, Fama-MacBeth, log loss, the classification report
+		{
+			xtr, xte: ^c.Matrix_F64
+			ytr, yte: ^c.Array_F64
+			check(&ok, c.wotan_ml_train_test_split(&X[0], N, 3, &yr[0], N, 0.25, 1, 5, &xtr, &xte, &ytr, &yte), "train_test_split")
+			ls := ml.train_test_split(&lX, yr[:], 0.25, true, 5, context.temp_allocator)
+			ok &&= xte.value.rows == 10 && _bits_equal(xtr.value.data, ls.X_train.data) && _bits_equal(xte.value.data, ls.X_test.data) && _bits_equal(ytr.data, ls.y_train) && _bits_equal(yte.data, ls.y_test)
+			c.wotan_matrix_f64_free(xtr); c.wotan_matrix_f64_free(xte); c.wotan_array_f64_free(ytr); c.wotan_array_f64_free(yte)
+			ok &&= c.wotan_ml_train_test_split(&X[0], N, 3, &yr[0], N, 1, 1, 5, &xtr, &xte, &ytr, &yte) == .Invalid_Argument
+			// eight periods of five rows: two columns (a constant and X's first)
+			rows := [8]i64{5, 5, 5, 5, 5, 5, 5, 5}
+			D: [80]f64
+			for i in 0 ..< 40 {D[2 * i], D[2 * i + 1] = 1, X[3 * i]}
+			fm: ^c.Ml_Fama_MacBeth_Result
+			check(&ok, c.wotan_ml_fama_macbeth(&D[0], 80, 2, &rows[0], 8, &yr[0], N, 2, &fm), "fama_macbeth")
+			Xs := make([]la.Matrix(f64), 8, context.temp_allocator)
+			Ys := make([][]f64, 8, context.temp_allocator)
+			for t in 0 ..< 8 {
+				Xs[t] = {rows = 5, cols = 2, data = D[t * 10:t * 10 + 10], allocator = context.temp_allocator}
+				Ys[t] = yr[t * 5:t * 5 + 5]
+			}
+			lfm := ml.fama_macbeth(Xs, Ys, 2)
+			ok &&= fm != nil && _bits_equal(fm.value.coef, lfm.coef) && _bits_equal(fm.value.std_err, lfm.std_err) && fm.value.n_periods == 8
+			ml.fama_macbeth_result_free(&lfm)
+			c.wotan_ml_fama_macbeth_result_free(fm)
+			ok &&= c.wotan_ml_fama_macbeth(&D[0], 80, 0, &rows[0], 8, &yr[0], N, 2, &fm) == .Invalid_Argument
+			rows[0] = 6
+			ok &&= c.wotan_ml_fama_macbeth(&D[0], 80, 2, &rows[0], 8, &yr[0], N, 2, &fm) == .Invalid_Argument
+			// log loss of three-class probabilities, and a report of predictions
+			P: [N * 3]f64
+			for i in 0 ..< N {for k in 0 ..< 3 {P[i * 3 + k] = 0.2 + (0.6 if f64(k) == ym[i] else 0) + 0.01 * f64(k)}}
+			classes := [3]f64{0, 1, 2}
+			lp := la.Matrix(f64){rows = N, cols = 3, data = P[:], allocator = context.temp_allocator}
+			v: f64
+			check(&ok, c.wotan_ml_metrics_log_loss(&ym[0], N, &P[0], N, 3, &classes[0], 3, 1e-15, nil, 0, &v), "log_loss")
+			ok &&= v == ml.metrics_log_loss(ym[:], &lp, classes[:], 1e-15)
+			ok &&= c.wotan_ml_metrics_log_loss(&ym[0], N, &P[0], N, 3, &classes[0], 2, 1e-15, nil, 0, &v) == .Invalid_Argument
+			pred := ym
+			pred[3], pred[8] = 2, 0
+			rep: ^c.Ml_ClassificationReport
+			check(&ok, c.wotan_ml_metrics_classification_report(&ym[0], N, &pred[0], N, &classes[0], 3, &rep), "report")
+			lrep := ml.metrics_classification_report(ym[:], pred[:], classes[:])
+			ok &&= rep.value.macro_f1 == lrep.macro_f1 && _bits_equal(rep.value.recall, lrep.recall)
+			ml.metrics_free_classification_report(&lrep)
+			c.wotan_ml_classificationreport_free(rep)
+		}
+		// tree, forest and k-means statistics; GMM selection by BIC
+		{
+			tree: ^c.Ml_DecisionTree
+			check(&ok, c.wotan_ml_dt_fit(&X[0], N, 3, &yr[0], N, 3, 2, 0, .MSE, .None, nil, 0, &tree), "dt_fit")
+			ts: ^c.Ml_TreeStats
+			check(&ok, c.wotan_ml_dt_compute_stats(tree, &X[0], N, 3, &yr[0], N, &ts), "dt stats")
+			lts := ml.dt_compute_stats(&tree.value, &lX, yr[:])
+			ok &&= ts.value.r2 == lts.r2 && _bits_equal(ts.value.feature_importance, lts.feature_importance) && ts.value.n_leaves == lts.n_leaves
+			ml.tree_stats_free(&lts)
+			c.wotan_ml_treestats_free(ts)
+			ok &&= c.wotan_ml_dt_compute_stats(tree, &X[0], N, 3, &yr[0], N - 1, &ts) == .Invalid_Argument
+			c.wotan_ml_decisiontree_free(tree)
+			kp: c.Ml_KMParams
+			c.wotan_ml_kmparams_init(&kp)
+			kp.n_clusters = 3
+			km: ^c.Ml_KMeans
+			c.wotan_set_seed(5)
+			check(&ok, c.wotan_ml_km_fit(&X[0], N, 3, &kp, &km), "km_fit")
+			kst: ^c.Ml_KMStats
+			check(&ok, c.wotan_ml_km_compute_stats(km, &X[0], N, 3, &kst), "km stats")
+			lks := ml.km_compute_stats(&km.value, &lX)
+			ok &&= kst.value.inertia == lks.inertia && _bits_equal(kst.value.cluster_inertia, lks.cluster_inertia)
+			ml.km_stats_free(&lks)
+			c.wotan_ml_kmstats_free(kst)
+			ok &&= c.wotan_ml_km_compute_stats(km, &X[0], N - 1, 3, &kst) == .Invalid_Argument
+			c.wotan_ml_kmeans_free(km)
+			comps := [2]i64{1, 2}
+			covs := [2]c.Ml_Gmm_Covariance{.Full, .Diag}
+			sel: ^c.Ml_Gmm_Selection
+			c.wotan_set_seed(12)
+			check(&ok, c.wotan_ml_gmm_select(&X[0], N, 3, &comps[0], 2, &covs[0], 2, nil, &sel), "gmm_select")
+			lsel: ml.Gmm_Selection
+			lok: bool
+			{context.random_generator = seeded(&state, 12); lsel, lok = ml.gmm_select(&lX, {1, 2}, {.Full, .Diag})}
+			nb: i64
+			bic := c.wotan_ml_gmm_selection_get_bic(sel, &nb)
+			ok &&= lok && nb == 4 && _bits_equal(bic[:4], lsel.bic) && c.wotan_ml_gmm_selection_get_best(sel) != nil
+			ml.gmm_selection_free(&lsel)
+			c.wotan_ml_gmm_selection_free(sel)
+			badc := [1]c.Ml_Gmm_Covariance{c.Ml_Gmm_Covariance(9)}
+			ok &&= c.wotan_ml_gmm_select(&X[0], N, 3, &comps[0], 2, &badc[0], 1, nil, &sel) == .Invalid_Argument
+		}
+		expect(&passed, &total, ok, "model selection and the rest of ml from C: stratified folds, the eleven built-in evaluators of one fold, cross-validation (KFold and time-series), grid search (C evaluator, generated grid_search_ridge, cv splitter) and random search (C sampler of candidates, the built-in ridge and tree searches with C samplers) give the library's results bit for bit, as do the train/test split, Fama-MacBeth, log loss, the classification report, tree and k-means statistics and GMM selection; labels a fold cannot be fitted on (logistic labels, gradient boosting whose holdout would hide a label, also in gb_fit), NaN labels for k-NN (also in knn_fit), bad indices, enums out of range, samplers drawing invalid parameters, a test_size of 1, periods that do not add up and statistics on data of the wrong size are refused")
+	}
 	fmt.printf("capi: %d/%d passed\n", passed, total)
 }
 
@@ -5321,5 +5925,55 @@ _th_ :: proc(x: ^wt.Tensor) -> ^c.Tensor {return (^c.Tensor)(rawptr(x))}
 _bits_equal :: proc(a, b: []f64) -> bool {
 	if len(a) != len(b) {return false}
 	for v, i in a {if transmute(u64)v != transmute(u64)b[i] {return false}}
+	return true
+}
+
+// the values of a Float or Int column, NaN where null
+@(private = "file")
+_column_vals :: proc(col: ^wc.Column) -> []f64 {
+	out := make([]f64, col.len, context.temp_allocator)
+	for &v, i in out {
+		x, null := wc.column_at_numeric(col, i)
+		v = math.nan_f64() if null else x
+	}
+	return out
+}
+
+// equal values, NaN equal to NaN
+@(private = "file")
+_same_nan :: proc(a, b: []f64) -> bool {
+	if len(a) != len(b) {return false}
+	for v, i in a {if v != b[i] && !(math.is_nan(v) && math.is_nan(b[i])) {return false}}
+	return true
+}
+
+// columns of one type, length, nulls and values (Float values to the bit)
+@(private = "file")
+_same_column :: proc(a, b: ^wc.Column) -> bool {
+	if a.type != b.type || a.len != b.len {return false}
+	for i in 0 ..< a.len {
+		if wc.is_null(a, i) != wc.is_null(b, i) {return false}
+		if wc.is_null(a, i) {continue}
+		#partial switch a.type {
+		case .Float:
+			x, _ := wc.column_at_float(a, i)
+			y, _ := wc.column_at_float(b, i)
+			if transmute(u64)x != transmute(u64)y {return false}
+		case .Int:
+			x, _ := wc.column_at_int(a, i)
+			y, _ := wc.column_at_int(b, i)
+			if x != y {return false}
+		case .Bool:
+			x, _ := wc.column_at_bool(a, i)
+			y, _ := wc.column_at_bool(b, i)
+			if x != y {return false}
+		case .String:
+			x, _ := wc.column_at_string(a, i)
+			y, _ := wc.column_at_string(b, i)
+			if x != y {return false}
+		case:
+			return false
+		}
+	}
 	return true
 }

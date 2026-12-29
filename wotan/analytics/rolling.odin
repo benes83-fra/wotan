@@ -155,7 +155,7 @@ rolling_apply_int :: proc(
 	}
 	out := w.column_new(agg.name, out_type, 0)
 
-	values := make([dynamic]int, 0, r.window, allocator)
+	values := make([dynamic]int, 0, clamp(r.window, 0, r.df.rows), allocator)
 	defer delete(values)
 
 	for i in 0 ..< r.df.rows {
@@ -205,7 +205,7 @@ rolling_apply_float :: proc(
 	out := w.column_new(agg.name, src.type, 0)
 	out.tz = src.tz
 
-	values := make([dynamic]f64, 0, r.window, allocator)
+	values := make([dynamic]f64, 0, clamp(r.window, 0, r.df.rows), allocator)
 	defer delete(values)
 
 	for i in 0 ..< r.df.rows {
@@ -237,7 +237,7 @@ rolling_apply_bool :: proc(
 	if agg.kind == .Mean do out_type = .Float // ratio of true
 	out := w.column_new(agg.name, out_type, 0)
 
-	values := make([dynamic]bool, 0, r.window, allocator)
+	values := make([dynamic]bool, 0, clamp(r.window, 0, r.df.rows), allocator)
 	defer delete(values)
 
 	for i in 0 ..< r.df.rows {
@@ -264,7 +264,7 @@ rolling_apply_date :: proc(
 	src := w.column(r.df, r.column)
 	out := w.column_new(agg.name, .Int if agg.kind == .Count else src.type, 0)
 
-	values := make([dynamic]w.Date, 0, r.window, allocator)
+	values := make([dynamic]w.Date, 0, clamp(r.window, 0, r.df.rows), allocator)
 	defer delete(values)
 
 	for i in 0 ..< r.df.rows {
@@ -291,7 +291,7 @@ rolling_apply_time :: proc(
 	src := w.column(r.df, r.column)
 	out := w.column_new(agg.name, .Int if agg.kind == .Count else src.type, 0)
 
-	values := make([dynamic]w.Time, 0, r.window, allocator)
+	values := make([dynamic]w.Time, 0, clamp(r.window, 0, r.df.rows), allocator)
 	defer delete(values)
 
 	for i in 0 ..< r.df.rows {
@@ -317,7 +317,7 @@ rolling_apply_datetime :: proc(
 	src := w.column(r.df, r.column)
 	out := w.column_new(agg.name, .Int if agg.kind == .Count else src.type, 0)
 
-	values := make([dynamic]w.Datetime, 0, r.window, allocator)
+	values := make([dynamic]w.Datetime, 0, clamp(r.window, 0, r.df.rows), allocator)
 	defer delete(values)
 
 	for i in 0 ..< r.df.rows {
@@ -344,7 +344,7 @@ rolling_apply_duration :: proc(
 ) -> w.Column {
 	src := w.column(r.df, r.column)
 	out := w.column_new(agg.name, w.groupby2_output_type(.Duration, agg.kind), 0)
-	rows := make([dynamic]int, 0, r.window, allocator)
+	rows := make([dynamic]int, 0, clamp(r.window, 0, r.df.rows), allocator)
 	defer delete(rows)
 	for i in 0 ..< r.df.rows {
 		clear(&rows)
@@ -371,7 +371,7 @@ rolling_apply_string :: proc(
 	src := w.column(r.df, r.column)
 	out := w.column_new(agg.name, .Int if agg.kind == .Count else src.type, 0)
 
-	values := make([dynamic]string, 0, r.window, allocator)
+	values := make([dynamic]string, 0, clamp(r.window, 0, r.df.rows), allocator)
 	defer delete(values)
 
 	for i in 0 ..< r.df.rows {
@@ -914,8 +914,7 @@ _sqrt_column :: proc(c: ^w.Column, name: string) -> w.Column {
 
 @(private = "file")
 _ewm_other :: proc(r: RollingWindow, other: ^w.Column) -> ^w.Column {
-	src := w.column(r.df, r.column)
-	if other.type != src.type do panic("rolling ewm cov: `other` column must have the same type as the source column")
+	if other.type != .Int && other.type != .Float do panic("rolling ewm cov: `other` must be an Int or Float column")
 	return other
 }
 
@@ -1067,8 +1066,8 @@ _rolling_moment :: proc(
 ) -> w.Column {
 	out := w.column_new(name, .Float, 0)
 
-	xs := make([dynamic]f64, 0, max(r.window, 0), allocator)
-	ys := make([dynamic]f64, 0, max(r.window, 0), allocator)
+	xs := make([dynamic]f64, 0, clamp(r.window, 0, r.df.rows), allocator)
+	ys := make([dynamic]f64, 0, clamp(r.window, 0, r.df.rows), allocator)
 	defer delete(xs)
 	defer delete(ys)
 
@@ -1184,7 +1183,7 @@ rolling_apply_float_cov :: proc(
 	allocator: mem.Allocator,
 ) -> w.Column {
 	src := w.column(r.df, r.column)
-	if other.type != src.type do panic("rolling cov: `other` column must have the same type as the source column")
+	if other.type != .Int && other.type != .Float do panic("rolling cov: `other` must be an Int or Float column") // read as numbers, like pandas
 	return _rolling_moment(r, src, other, agg.name, .Cov, allocator)
 }
 rolling_apply_int_cov :: proc(
@@ -1194,6 +1193,6 @@ rolling_apply_int_cov :: proc(
 	allocator: mem.Allocator,
 ) -> w.Column {
 	src := w.column(r.df, r.column)
-	if other.type != src.type do panic("rolling cov: `other` column must have the same type as the source column")
+	if other.type != .Int && other.type != .Float do panic("rolling cov: `other` must be an Int or Float column") // read as numbers, like pandas
 	return _rolling_moment(r, src, other, agg.name, .Cov, allocator)
 }

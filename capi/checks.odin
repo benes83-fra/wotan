@@ -6,6 +6,7 @@ package capi
 
 import "core:slice"
 import ana "../wotan/analytics"
+import w "../wotan/core"
 import bay "../wotan/bayes"
 import bf "../wotan/behavioral_finance"
 import fin "../wotan/finance"
@@ -17,15 +18,17 @@ import wmlf "../wotan/ml_finance"
 import wnn "../wotan/nn"
 import wt "../wotan/tensor"
 
-// does every name in cols name an Int or Float column of h?
+// does every name in cols name an Int or Float (with bools, also Bool) column of h?
 @(private)
-_numeric_columns :: proc(h: ^Core_Dataframe, cols: []string) -> bool {
+_numeric_columns :: proc(h: ^Core_Dataframe, cols: []string, bools := false) -> bool {
 	if h == nil {return false}
 	for c in cols {
 		i, ok := h.df.name_to_index[c]
 		if !ok {return false}
 		#partial switch h.df.columns[i].type {
 		case .Int, .Float:
+		case .Bool:
+			if !bools {return false}
 		case:
 			return false
 		}
@@ -396,13 +399,23 @@ _ml_tree_fit_bad :: proc "contextless" (rows: i64, y, w: []f64, regression: bool
 }
 
 // gb_fit: as the trees, and early stopping needs a holdout split; log loss
-// needs two classes
+// needs two classes, and with early stopping two classes in the training rows
+// of the (stratified) holdout and every validation label among them: the
+// split of gb_fit is made here the same way
 @(private)
-_ml_gb_fit_bad :: proc "contextless" (rows: i64, y, w: []f64, log_loss: bool, n_iter_no_change: i64, validation_fraction: f64) -> bool {
+_ml_gb_fit_bad :: proc(rows: i64, y, w: []f64, log_loss: bool, n_iter_no_change: i64, validation_fraction: f64, random_state: i64) -> bool {
 	if rows != i64(len(y)) || rows == 0 || _ml_weights_bad(w, len(y)) {return true}
 	if log_loss && (_any_nan(y) || _one_class(y)) {return true}
+	if n_iter_no_change <= 0 {return false}
 	frac := validation_fraction if validation_fraction > 0 else 0.1
-	return n_iter_no_change > 0 && _holdout_bad(rows, frac)
+	if _holdout_bad(rows, frac) {return true}
+	if !log_loss {return false}
+	tr, va := wml.holdout_split(len(y), y, frac, true, int(random_state), context.temp_allocator)
+	ytr := make([]f64, len(tr), context.temp_allocator)
+	for i, j in tr {ytr[j] = y[i]}
+	if _one_class(ytr) {return true}
+	for i in va {if !slice.contains(ytr, y[i]) {return true}}
+	return false
 }
 
 // ols_fit_robust / ols_set_robust_cov: a robust type, one group per row for
@@ -435,7 +448,7 @@ _cpcv_path_bad :: proc "contextless" (splits: [][]f64, paths: []int, n_groups, p
 
 // would pipeline_fit panic? (the model fits' own checks, by model type)
 @(private)
-_ml_pipeline_fit_bad :: proc "contextless" (p: ^wml.Pipeline, rows: i64, y, w: []f64) -> bool {
+_ml_pipeline_fit_bad :: proc(p: ^wml.Pipeline, rows: i64, y, w: []f64) -> bool {
 	m := &p.model
 	if m.type == .None || rows != i64(len(y)) || rows == 0 {return true}
 	#partial switch m.type {
@@ -453,7 +466,7 @@ _ml_pipeline_fit_bad :: proc "contextless" (p: ^wml.Pipeline, rows: i64, y, w: [
 	case .LinearSVM, .KernelSVM:
 		for v in y {if v != 1 && v != -1 {return true}}
 	case .KNN:
-		return m.knn_params.k < 1
+		return m.knn_params.k < 1 || _any_nan(y)
 	case .Ridge:
 		return !(m.ridge_params.lambda >= 0)
 	case .Lasso:
@@ -466,7 +479,7 @@ _ml_pipeline_fit_bad :: proc "contextless" (p: ^wml.Pipeline, rows: i64, y, w: [
 		return _ml_tree_fit_bad(rows, y, w, m.rf_params.criterion == .MSE, m.rf_params.class_weight != .None)
 	case .GradientBoosting:
 		gp := m.gb_params
-		return _ml_gb_fit_bad(rows, y, w, gp.loss == .Log_Loss, i64(gp.n_iter_no_change), gp.validation_fraction)
+		return _ml_gb_fit_bad(rows, y, w, gp.loss == .Log_Loss, i64(gp.n_iter_no_change), gp.validation_fraction, i64(gp.random_state))
 	case .MLP:
 		return _ml_mlp_fit_bad(rows, y, m.mlp_params)
 	}
@@ -881,5 +894,46 @@ _swap_tenor_bad :: proc "contextless" (n: i64, unit: fin.TimeUnit, c: fin.SwapCo
 _dated_bootstrap_bad :: proc "contextless" (quotes: []fin.CurveQuote, conv: fin.SwapConventions) -> bool {
 	if _swap_conv_bad(conv) {return true}
 	for q in quotes {if _swap_tenor_bad(i64(q.tenor.n), q.tenor.unit, conv) {return true}}
+	return false
+}
+
+// rows of different lengths (no rows: none)
+@(private)
+_uneven :: proc(rows: [][]f64) -> bool {
+	for r in rows {if len(r) != len(rows[0]) {return true}}
+	return false
+}
+
+// a long-format covariance frame (rolling_cov_matrix's layout) that
+// extract_cov_matrix_row cannot read: missing or mistyped columns, or
+// col_i / col_j naming no entry of cols
+@(private)
+_cov_long_bad :: proc(h: ^Core_Dataframe, cols: []string) -> bool {
+	if h == nil {return true}
+	want := [4]struct {
+		name: string,
+		type: w.ColumnType,
+	}{{"row", .Int}, {"col_i", .String}, {"col_j", .String}, {"cov", .Float}}
+	for c in want {
+		i, ok := h.df.name_to_index[c.name]
+		if !ok || h.df.columns[i].type != c.type {return true}
+	}
+	ci := w.column(&h.df, "col_i")
+	cj := w.column(&h.df, "col_j")
+	for r in 0 ..< h.df.rows {
+		a, _ := w.column_at_string(ci, r)
+		b, _ := w.column_at_string(cj, r)
+		if !slice.contains(cols, a) || !slice.contains(cols, b) {return true}
+	}
+	return false
+}
+
+// a label of y that is not among classes
+@(private)
+_labels_missing :: proc "contextless" (y, classes: []f64) -> bool {
+	outer: for v in y {
+		for c in classes {if c == v {continue outer}}
+		return true
+	}
 	return false
 }

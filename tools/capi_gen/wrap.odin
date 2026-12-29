@@ -55,6 +55,7 @@ Kind :: enum {
 	Date, // core's Date: a Core_Date by value
 	Bit_Set, // a bit_set of a contiguous enum of the package: u32, bit 1 << value
 	Slice_Date, // []core.Date: a pointer and a length
+	Slice_Enum, // []Enum: the C enum values (int32_t) and a length
 	Struct_Ptr, // parameters: a struct of numbers holding other such structs, by const pointer to its mirror
 	Complex, // complex128: a Complex {re, im}
 	Column, // results: core's Column of floats, as an Array_F64 (NaN for nulls)
@@ -247,6 +248,8 @@ _ty :: proc(info: ^Package_Info, t: ^ast.Expr, depth := 0) -> Ty {
 			return {kind = .Slice_Row, name = inner.name}
 		case .Date:
 			return {kind = .Slice_Date}
+		case .Enum:
+			return {kind = .Slice_Enum, name = inner.name}
 		}
 	case ^ast.Call_Expr:
 		callee := _name_of(v.expr)
@@ -324,7 +327,7 @@ _default_ty :: proc(info: ^Package_Info, e: ^ast.Expr) -> Ty {
 		if t, ok := info.struct_consts[v.name]; ok {return _ty(info, t)}
 	case ^ast.Selector_Expr:
 		// math.QNAN_F64, math.INF_F64: constants of Odin's core
-		if strings.has_suffix(v.field.name, "_F64") {return {kind = .F64}}
+		if strings.has_suffix(v.field.name, "_F64") || strings.has_prefix(v.field.name, "F64_") {return {kind = .F64}}
 		base := _name_of(v.expr)
 		if imp, iok := v.expr.derived_expr.(^ast.Implicit); iok && imp.tok.text == "context" {
 			return {kind = .Drop} // context.allocator: context is a keyword, not an identifier
@@ -344,7 +347,7 @@ EXTERN_HANDLES := []string{"CPIIndex"}
 
 // result types with a destroy procedure that only hand-written functions
 // return: their handles and accessors are generated all the same
-FORCE_HANDLES := []string{"bayes.Smc_Result", "bayes.Powerscale_Sensitivity", "bayes.Powerscale_Sequence", "bayes.Powerscale_Mm", "bayes.Sbc_Result"}
+FORCE_HANDLES := []string{"bayes.Smc_Result", "bayes.Powerscale_Sensitivity", "bayes.Powerscale_Sequence", "bayes.Powerscale_Mm", "bayes.Sbc_Result", "ml.Fama_MacBeth_Result"}
 
 // a struct holding a handle (by value, not owned): it can go in, by pointer,
 // but not come back
@@ -398,7 +401,7 @@ PARAM_KINDS :: bit_set[Kind]{
 	.F64, .Int, .Bool, .Enum, .String, .Slice_F64, .Slice_Int, .Slice_Bool, .Slice_String,
 	.Fixed_F64, .Fixed_Int, .Fixed2_F64, .Fixed2_Int,
 	.Slice_Slice_F64, .Slice_Slice_Int, .Flat_Struct, .Options, .Slice_Row, .Handle, .Handle_Ptr, .Frame_Ptr, .Drop,
-	.Callback, .User_Data, .Matrix, .Matrix_Ptr, .Slice_Struct, .Options_Ptr, .Date, .Bit_Set, .Slice_Date,
+	.Callback, .User_Data, .Matrix, .Matrix_Ptr, .Slice_Struct, .Options_Ptr, .Date, .Bit_Set, .Slice_Date, .Slice_Enum,
 	.Struct_Ptr, .Complex, .U64, .Rate_Curve, .Extern_Ptr,
 }
 RESULT_KINDS :: bit_set[Kind]{.F64, .Int, .Bool, .Enum, .Struct, .Date, .Bit_Set, .Complex, .Column, .Fixed_F64, .Fixed_Int, .Slice_F64, .Slice_Int, .Slice_Bool, .Slice_Slice_F64, .Slice_Struct, .Handle, .Frame, .Matrix}
@@ -646,6 +649,8 @@ _need :: proc(s: ^Wrap_State, ty: Ty) {
 		if _, other := _foreign(s, ty.name); !other {s.enums[ty.name] = true}
 	case .Bit_Set:
 		_need(s, {kind = .Enum, name = ty.key})
+	case .Slice_Enum:
+		_need(s, {kind = .Enum, name = ty.name})
 	case .Struct_Ptr:
 		_need(s, {kind = .Struct, name = ty.name})
 	case .Struct, .Slice_Struct, .Flat_Struct:
@@ -685,6 +690,13 @@ _need :: proc(s: ^Wrap_State, ty: Ty) {
 		for f in s.info.structs[ty.name].fields.list {
 			fty := _ty(s.info, f.type)
 			if fty.kind in ACCESSOR_KINDS || fty.kind == .Handle {_need(s, fty)}
+			// a nested struct with arrays (the fitted parameters): its fields' accessors
+			if fty.kind == .Options {
+				for sf in s.info.structs[fty.name].fields.list {
+					sty := _ty(s.info, sf.type)
+					if sty.kind in NESTED_KINDS {_need(s, sty)}
+				}
+			}
 		}
 	}
 }
@@ -693,6 +705,8 @@ ACCESSOR_KINDS :: bit_set[Kind]{
 	.F64, .Int, .Bool, .Enum, .String, .Slice_F64, .Slice_Int, .Slice_Bool, .Slice_String,
 	.Slice_Slice_F64, .Fixed_F64, .Fixed_Int, .Struct, .Slice_Struct, .Slice_Row, .Matrix, .Date, .Bit_Set, .Slice_Date, .Complex,
 }
+// the fields of a nested struct with arrays that get accessors
+NESTED_KINDS :: bit_set[Kind]{.F64, .Int, .Bool, .Enum, .Slice_F64, .Slice_Int, .Slice_Bool, .Fixed_F64, .Fixed_Int, .Date}
 // the fields of the elements of a Slice_Row with accessors
 ROW_KINDS :: bit_set[Kind]{.F64, .Int, .Bool, .Enum, .String, .Slice_F64, .Slice_Int, .Slice_Bool, .Fixed_F64, .Fixed_Int, .Struct, .Date, .Bit_Set}
 
@@ -1170,6 +1184,23 @@ _write_handle :: proc(b: ^strings.Builder, s: ^Wrap_State, name: string, r: ^Rep
 				s.accessors += 1
 				continue
 			}
+			if ty.kind == .Options && !_holds_handle(s.info, ty.name) {
+				// a nested struct with arrays (the fitted parameters of a model):
+				// one accessor per field, named ..._get_<field>_<subfield>
+				for sf in s.info.structs[ty.name].fields.list {
+					sty := _ty(s.info, sf.type)
+					for sn in sf.names {
+						sub := _name_of(sn)
+						if strings.has_prefix(sub, "_") {continue}
+						if sty.kind not_in NESTED_KINDS || (sty.kind in OWNED_KINDS && !_owned(body, sub)) {
+							append(&s.no_accessor, fmt.aprintf("%s.%s.%s", name, fname, sub))
+							continue
+						}
+						_write_accessor(b, s, mirror, fmt.aprintf("%s_get_%s_%s", cbase, fname, sub), _comment_lines(sf.comment), sty, fmt.aprintf("h.value.%s.%s", fname, sub), "")
+					}
+				}
+				continue
+			}
 			if ty.kind not_in ACCESSOR_KINDS || ((ty.kind == .Struct || ty.kind == .Slice_Struct) && _holds_handle(s.info, ty.name)) {
 				append(&s.no_accessor, fmt.aprintf("%s.%s", name, fname))
 				continue
@@ -1307,6 +1338,8 @@ _param_decl :: proc(b: ^strings.Builder, s: ^Wrap_State, prm: Param) {
 		fmt.sbprintf(b, "\t%s: u32,\n", n)
 	case .Slice_Date:
 		fmt.sbprintf(b, "\t%s: [^]Core_Date,\n\t%s_len: i64,\n", n, n)
+	case .Slice_Enum:
+		fmt.sbprintf(b, "\t%s: [^]%s,\n\t%s_len: i64,\n", n, _mirror(s, ty.name), n)
 	case .Struct_Ptr:
 		fmt.sbprintf(b, "\t%s: ^%s,\n", n, _mirror(s, ty.name))
 	case .Complex:
@@ -1525,6 +1558,13 @@ _write_wrapper :: proc(b: ^strings.Builder, s: ^Wrap_State, pd: Proc_Decl, sig: 
 		case .Rate_Curve:
 			fmt.sbprintf(b, "\ta_%s, a_%s_msg := _rate_curve_in(%s)\n", n, n, n)
 			fmt.sbprintf(b, "\tif a_%s_msg != \"\" {{return _fail_in(.Invalid_Argument, \"%s\", a_%s_msg)}}\n", n, cfn, n)
+		case .Slice_Enum:
+			// each value checked, then converted to the library's enum
+			m := _mirror(s, prm.ty.name)
+			fmt.sbprintf(b, "\ta_%s_c, a_%s_ok := _slice(%s, %s_len)\n", n, n, n, n)
+			fmt.sbprintf(b, "\tif !a_%s_ok {{return _fail(.Invalid_Argument, \"%s: %s is NULL or its length is negative\")}}\n", n, cfn, n)
+			fmt.sbprintf(b, "\ta_%s := make([]%s, len(a_%s_c), context.temp_allocator)\n", n, _odin_type(s, prm.ty.name), n)
+			fmt.sbprintf(b, "\tfor v, i in a_%s_c {{\n\t\tif v < min(%s) || v > max(%s) {{return _fail(.Invalid_Argument, \"%s: %s holds a value that is not a valid %s\")}}\n\t\ta_%s[i] = %s(v)\n\t}}\n", n, m, m, cfn, n, strings.to_lower(m), n, _odin_type(s, prm.ty.name))
 		case .Slice_Date:
 			fmt.sbprintf(b, "\ta_%s, a_%s_ok := _dates_in(%s, %s_len)\n", n, n, n, n)
 			fmt.sbprintf(b, "\tif !a_%s_ok {{return _fail(.Invalid_Argument, \"%s: %s is NULL, its length is negative or a date is not valid\")}}\n", n, cfn, n)
@@ -1641,7 +1681,7 @@ _write_wrapper :: proc(b: ^strings.Builder, s: ^Wrap_State, pd: Proc_Decl, sig: 
 			fmt.sbprintf(b, "_date_in(%s)", n)
 		case .Bit_Set:
 			fmt.sbprintf(b, "_set_of(%s, %s)", n, _odin_type(s, prm.ty.name))
-		case .Slice_Date, .Struct_Ptr, .Rate_Curve:
+		case .Slice_Date, .Slice_Enum, .Struct_Ptr, .Rate_Curve:
 			fmt.sbprintf(b, "a_%s", n)
 		case .Complex:
 			fmt.sbprintf(b, "complex(%s.re, %s.im)", n, n)

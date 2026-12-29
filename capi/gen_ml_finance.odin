@@ -523,6 +523,36 @@ wotan_ml_finance_conditionalautoencoder_free :: proc "c" (h: ^Ml_Finance_Conditi
 	w_ml_finance.ca_free(&h.value)
 }
 
+@(export, link_name = "wotan_ml_finance_conditionalautoencoder_get_config_n_chars")
+wotan_ml_finance_conditionalautoencoder_get_config_n_chars :: proc "c" (h: ^Ml_Finance_ConditionalAutoencoder, ) -> i64 {
+	if h == nil {return 0}
+	return i64(h.value.config.n_chars)
+}
+
+@(export, link_name = "wotan_ml_finance_conditionalautoencoder_get_config_n_factors")
+wotan_ml_finance_conditionalautoencoder_get_config_n_factors :: proc "c" (h: ^Ml_Finance_ConditionalAutoencoder, ) -> i64 {
+	if h == nil {return 0}
+	return i64(h.value.config.n_factors)
+}
+
+// widths of the beta network's hidden layers (copied)
+@(export, link_name = "wotan_ml_finance_conditionalautoencoder_get_config_hidden")
+wotan_ml_finance_conditionalautoencoder_get_config_hidden :: proc "c" (h: ^Ml_Finance_ConditionalAutoencoder, out_len: ^i64) -> [^]i64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.config.hidden))}
+	return ([^]i64)(raw_data(h.value.config.hidden))
+}
+
+// L1 penalty on the weights (not the biases)
+@(export, link_name = "wotan_ml_finance_conditionalautoencoder_get_config_l1")
+wotan_ml_finance_conditionalautoencoder_get_config_l1 :: proc "c" (h: ^Ml_Finance_ConditionalAutoencoder, ) -> f64 {
+	if h == nil {return 0}
+	return h.value.config.l1
+}
+
 // The panel as constant tensors: Z [n, L], r [n, 1], the date selector S [n, T]
 // (one-hot), the managed portfolios P [T, L]
 // A handle: read it with the wotan_ml_finance_capanel_get_... functions, free it with wotan_ml_finance_capanel_free.
@@ -1300,6 +1330,37 @@ wotan_ml_finance_multiassetenv_free :: proc "c" (h: ^Ml_Finance_MultiAssetEnv) {
 	if h == nil {return}
 	context = runtime.default_context()
 	w_ml_finance.multi_asset_env_free(&h.value)
+}
+
+@(export, link_name = "wotan_ml_finance_multiassetenv_get_env_action_space")
+wotan_ml_finance_multiassetenv_get_env_action_space :: proc "c" (h: ^Ml_Finance_MultiAssetEnv, ) -> i64 {
+	if h == nil {return 0}
+	return i64(h.value.env.action_space)
+}
+
+@(export, link_name = "wotan_ml_finance_multiassetenv_get_env_obs_dim")
+wotan_ml_finance_multiassetenv_get_env_obs_dim :: proc "c" (h: ^Ml_Finance_MultiAssetEnv, ) -> i64 {
+	if h == nil {return 0}
+	return i64(h.value.env.obs_dim)
+}
+
+// the episode ends when current_step reaches it
+@(export, link_name = "wotan_ml_finance_multiassetenv_get_env_max_steps")
+wotan_ml_finance_multiassetenv_get_env_max_steps :: proc "c" (h: ^Ml_Finance_MultiAssetEnv, ) -> i64 {
+	if h == nil {return 0}
+	return i64(h.value.env.max_steps)
+}
+
+@(export, link_name = "wotan_ml_finance_multiassetenv_get_env_current_step")
+wotan_ml_finance_multiassetenv_get_env_current_step :: proc "c" (h: ^Ml_Finance_MultiAssetEnv, ) -> i64 {
+	if h == nil {return 0}
+	return i64(h.value.env.current_step)
+}
+
+@(export, link_name = "wotan_ml_finance_multiassetenv_get_env_done")
+wotan_ml_finance_multiassetenv_get_env_done :: proc "c" (h: ^Ml_Finance_MultiAssetEnv, ) -> i32 {
+	if h == nil {return 0}
+	return 1 if h.value.env.done else 0
 }
 
 // Flattened: [day0_asset0, day0_asset1, day1_asset0...]

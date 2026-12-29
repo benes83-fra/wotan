@@ -39,6 +39,16 @@ TreeStats :: struct {
 	total_memory_bytes: int,
 }
 
+// Frees the arrays of dt_compute_stats or rf_compute_stats (allocator: the one
+// given to them)
+tree_stats_free :: proc(stats: ^TreeStats, allocator := context.allocator) {
+	delete(stats.residuals, allocator)
+	delete(stats.fitted, allocator)
+	delete(stats.feature_importance, allocator)
+	delete(stats.splits_per_feature, allocator)
+	stats^ = {}
+}
+
 // Compute regression metrics for any model
 tree_compute_metrics :: proc(
 	y_true: []f64,

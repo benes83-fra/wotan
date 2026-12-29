@@ -634,6 +634,93 @@ wotan_analytics_garch_result_free :: proc "c" (h: ^Analytics_GARCH_Result) {
 	free(h)
 }
 
+@(export, link_name = "wotan_analytics_garch_result_get_params_omega")
+wotan_analytics_garch_result_get_params_omega :: proc "c" (h: ^Analytics_GARCH_Result, ) -> f64 {
+	if h == nil {return 0}
+	return h.value.params.omega
+}
+
+@(export, link_name = "wotan_analytics_garch_result_get_params_alpha")
+wotan_analytics_garch_result_get_params_alpha :: proc "c" (h: ^Analytics_GARCH_Result, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.params.alpha))}
+	return ([^]f64)(raw_data(h.value.params.alpha))
+}
+
+@(export, link_name = "wotan_analytics_garch_result_get_params_beta")
+wotan_analytics_garch_result_get_params_beta :: proc "c" (h: ^Analytics_GARCH_Result, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.params.beta))}
+	return ([^]f64)(raw_data(h.value.params.beta))
+}
+
+// GJR leverage coefficient (all ARCH lags)
+@(export, link_name = "wotan_analytics_garch_result_get_params_gamma")
+wotan_analytics_garch_result_get_params_gamma :: proc "c" (h: ^Analytics_GARCH_Result, ) -> f64 {
+	if h == nil {return 0}
+	return h.value.params.gamma
+}
+
+// EGARCH asymmetry coefficient per ARCH lag
+@(export, link_name = "wotan_analytics_garch_result_get_params_egarch_gamma")
+wotan_analytics_garch_result_get_params_egarch_gamma :: proc "c" (h: ^Analytics_GARCH_Result, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.params.egarch_gamma))}
+	return ([^]f64)(raw_data(h.value.params.egarch_gamma))
+}
+
+@(export, link_name = "wotan_analytics_garch_result_get_params_nu")
+wotan_analytics_garch_result_get_params_nu :: proc "c" (h: ^Analytics_GARCH_Result, ) -> f64 {
+	if h == nil {return 0}
+	return h.value.params.nu
+}
+
+@(export, link_name = "wotan_analytics_garch_result_get_params_shape")
+wotan_analytics_garch_result_get_params_shape :: proc "c" (h: ^Analytics_GARCH_Result, ) -> f64 {
+	if h == nil {return 0}
+	return h.value.params.shape
+}
+
+// legacy; variance / dist take precedence when set
+@(export, link_name = "wotan_analytics_garch_result_get_params_model_type")
+wotan_analytics_garch_result_get_params_model_type :: proc "c" (h: ^Analytics_GARCH_Result, ) -> Analytics_GARCH_Model_Type {
+	if h == nil {return {}}
+	return Analytics_GARCH_Model_Type(h.value.params.model_type)
+}
+
+@(export, link_name = "wotan_analytics_garch_result_get_params_variance")
+wotan_analytics_garch_result_get_params_variance :: proc "c" (h: ^Analytics_GARCH_Result, ) -> Analytics_GARCH_Variance {
+	if h == nil {return {}}
+	return Analytics_GARCH_Variance(h.value.params.variance)
+}
+
+@(export, link_name = "wotan_analytics_garch_result_get_params_dist")
+wotan_analytics_garch_result_get_params_dist :: proc "c" (h: ^Analytics_GARCH_Result, ) -> Analytics_GARCH_Dist {
+	if h == nil {return {}}
+	return Analytics_GARCH_Dist(h.value.params.dist)
+}
+
+@(export, link_name = "wotan_analytics_garch_result_get_params_p")
+wotan_analytics_garch_result_get_params_p :: proc "c" (h: ^Analytics_GARCH_Result, ) -> i64 {
+	if h == nil {return 0}
+	return i64(h.value.params.p)
+}
+
+@(export, link_name = "wotan_analytics_garch_result_get_params_q")
+wotan_analytics_garch_result_get_params_q :: proc "c" (h: ^Analytics_GARCH_Result, ) -> i64 {
+	if h == nil {return 0}
+	return i64(h.value.params.q)
+}
+
 @(export, link_name = "wotan_analytics_garch_result_get_log_likelihood")
 wotan_analytics_garch_result_get_log_likelihood :: proc "c" (h: ^Analytics_GARCH_Result, ) -> f64 {
 	if h == nil {return 0}
@@ -711,6 +798,59 @@ wotan_analytics_holtwintersresult_get_spec :: proc "c" (h: ^Analytics_HoltWinter
 	if h == nil || out == nil {return _fail(.Invalid_Argument, "wotan_analytics_holtwintersresult_get_spec: invalid handle, index or output")}
 	out^ = _analytics_holtwintersspec(h.value.spec)
 	return .Ok
+}
+
+// smoothing level / trend / seasonal, damping
+@(export, link_name = "wotan_analytics_holtwintersresult_get_params_alpha")
+wotan_analytics_holtwintersresult_get_params_alpha :: proc "c" (h: ^Analytics_HoltWintersResult, ) -> f64 {
+	if h == nil {return 0}
+	return h.value.params.alpha
+}
+
+// smoothing level / trend / seasonal, damping
+@(export, link_name = "wotan_analytics_holtwintersresult_get_params_beta")
+wotan_analytics_holtwintersresult_get_params_beta :: proc "c" (h: ^Analytics_HoltWintersResult, ) -> f64 {
+	if h == nil {return 0}
+	return h.value.params.beta
+}
+
+// smoothing level / trend / seasonal, damping
+@(export, link_name = "wotan_analytics_holtwintersresult_get_params_gamma")
+wotan_analytics_holtwintersresult_get_params_gamma :: proc "c" (h: ^Analytics_HoltWintersResult, ) -> f64 {
+	if h == nil {return 0}
+	return h.value.params.gamma
+}
+
+// smoothing level / trend / seasonal, damping
+@(export, link_name = "wotan_analytics_holtwintersresult_get_params_phi")
+wotan_analytics_holtwintersresult_get_params_phi :: proc "c" (h: ^Analytics_HoltWintersResult, ) -> f64 {
+	if h == nil {return 0}
+	return h.value.params.phi
+}
+
+// initial level / trend
+@(export, link_name = "wotan_analytics_holtwintersresult_get_params_level0")
+wotan_analytics_holtwintersresult_get_params_level0 :: proc "c" (h: ^Analytics_HoltWintersResult, ) -> f64 {
+	if h == nil {return 0}
+	return h.value.params.level0
+}
+
+// initial level / trend
+@(export, link_name = "wotan_analytics_holtwintersresult_get_params_trend0")
+wotan_analytics_holtwintersresult_get_params_trend0 :: proc "c" (h: ^Analytics_HoltWintersResult, ) -> f64 {
+	if h == nil {return 0}
+	return h.value.params.trend0
+}
+
+// initial seasonal states s_{1-m} … s_0 (m values)
+@(export, link_name = "wotan_analytics_holtwintersresult_get_params_season0")
+wotan_analytics_holtwintersresult_get_params_season0 :: proc "c" (h: ^Analytics_HoltWintersResult, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.params.season0))}
+	return ([^]f64)(raw_data(h.value.params.season0))
 }
 
 // one-step-ahead predictions ŷ_t
@@ -3430,6 +3570,7 @@ wotan_analytics_pca_dataframe :: proc "c" (
 	if df == nil {return _fail(.Invalid_Argument, "wotan_analytics_pca_dataframe: df is NULL")}
 	a_cols, a_cols_ok := _strings(cols, cols_len)
 	if !a_cols_ok {return _fail(.Invalid_Argument, "wotan_analytics_pca_dataframe: cols is NULL or its length is negative")}
+	if !_numeric_columns(df, a_cols, bools = true) {return _fail(.Invalid_Argument, "wotan_analytics_pca_dataframe: cols must name Int, Float or Bool columns of df")}
 	res_result := w_analytics.pca_dataframe(df = &df.df, cols = a_cols, allocator = context.allocator)
 	out_result^ = new_clone(Analytics_PCAResult{res_result})
 	return .Ok
@@ -3454,6 +3595,75 @@ wotan_analytics_argsort_descending :: proc "c" (
 	return .Ok
 }
 
+// Wraps analytics.extract_numeric_matrix.
+@(export, link_name = "wotan_analytics_extract_numeric_matrix")
+wotan_analytics_extract_numeric_matrix :: proc "c" (
+	df: ^Core_Dataframe,
+	cols: [^]cstring,
+	cols_len: i64,
+	out_result: ^^Array_Array_F64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_analytics_extract_numeric_matrix: out_result is NULL")}
+	out_result^ = nil
+	if df == nil {return _fail(.Invalid_Argument, "wotan_analytics_extract_numeric_matrix: df is NULL")}
+	a_cols, a_cols_ok := _strings(cols, cols_len)
+	if !a_cols_ok {return _fail(.Invalid_Argument, "wotan_analytics_extract_numeric_matrix: cols is NULL or its length is negative")}
+	if !_numeric_columns(df, a_cols, bools = true) {return _fail(.Invalid_Argument, "wotan_analytics_extract_numeric_matrix: cols must name Int, Float or Bool columns of df")}
+	res_result := w_analytics.extract_numeric_matrix(df = &df.df, cols = a_cols)
+	out_result^ = new_clone(Array_Array_F64{res_result})
+	return .Ok
+}
+
+// Sample covariance with ddof = 1 (numpy.cov(data, rowvar=False)): linalg.covariance
+// on the rows; NaN for a single row, empty for no rows or columns
+//
+// Wraps analytics.covariance_matrix.
+@(export, link_name = "wotan_analytics_covariance_matrix")
+wotan_analytics_covariance_matrix :: proc "c" (
+	data: [^][^]f64,
+	data_lens: [^]i64,
+	data_count: i64,
+	out_result: ^^Array_Array_F64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_analytics_covariance_matrix: out_result is NULL")}
+	out_result^ = nil
+	a_data, a_data_ok := _slices(data, data_lens, data_count)
+	if !a_data_ok {return _fail(.Invalid_Argument, "wotan_analytics_covariance_matrix: data, data_lens or data_count is not valid")}
+	if _uneven(a_data) {return _fail(.Invalid_Argument, "wotan_analytics_covariance_matrix: all rows of data must have the same length")}
+	res_result := w_analytics.covariance_matrix(data = a_data)
+	out_result^ = new_clone(Array_Array_F64{res_result})
+	return .Ok
+}
+
+// Wraps analytics.extract_cov_matrix_row.
+@(export, link_name = "wotan_analytics_extract_cov_matrix_row")
+wotan_analytics_extract_cov_matrix_row :: proc "c" (
+	cov_df: ^Core_Dataframe,
+	cols: [^]cstring,
+	cols_len: i64,
+	r: i64,
+	out_result: ^^Array_Array_F64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_analytics_extract_cov_matrix_row: out_result is NULL")}
+	out_result^ = nil
+	if cov_df == nil {return _fail(.Invalid_Argument, "wotan_analytics_extract_cov_matrix_row: cov_df is NULL")}
+	a_cols, a_cols_ok := _strings(cols, cols_len)
+	if !a_cols_ok {return _fail(.Invalid_Argument, "wotan_analytics_extract_cov_matrix_row: cols is NULL or its length is negative")}
+	if _cov_long_bad(cov_df, a_cols) {return _fail(.Invalid_Argument, "wotan_analytics_extract_cov_matrix_row: cov_df needs the Int column row, the String columns col_i and col_j naming entries of cols, and the Float column cov")}
+	res_result := w_analytics.extract_cov_matrix_row(cov_df = &cov_df.df, cols = a_cols, r = int(r))
+	out_result^ = new_clone(Array_Array_F64{res_result})
+	return .Ok
+}
+
 // Wraps analytics.pca_explained_variance_ratio.
 @(export, link_name = "wotan_analytics_pca_explained_variance_ratio")
 wotan_analytics_pca_explained_variance_ratio :: proc "c" (
@@ -3468,6 +3678,52 @@ wotan_analytics_pca_explained_variance_ratio :: proc "c" (
 	if pca == nil {return _fail(.Invalid_Argument, "wotan_analytics_pca_explained_variance_ratio: pca is NULL")}
 	res_result := w_analytics.pca_explained_variance_ratio(pca = pca.value)
 	out_result^ = new_clone(Array_F64{res_result})
+	return .Ok
+}
+
+// Wraps analytics.pca_transform.
+@(export, link_name = "wotan_analytics_pca_transform")
+wotan_analytics_pca_transform :: proc "c" (
+	data: [^][^]f64,
+	data_lens: [^]i64,
+	data_count: i64,
+	pca: ^Analytics_PCAResult,
+	out_result: ^^Array_Array_F64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_analytics_pca_transform: out_result is NULL")}
+	out_result^ = nil
+	a_data, a_data_ok := _slices(data, data_lens, data_count)
+	if !a_data_ok {return _fail(.Invalid_Argument, "wotan_analytics_pca_transform: data, data_lens or data_count is not valid")}
+	if pca == nil {return _fail(.Invalid_Argument, "wotan_analytics_pca_transform: pca is NULL")}
+	if _uneven(a_data) || (len(a_data) > 0 && len(a_data[0]) > 0 && len(pca.value.eigenvectors) > 0 && len(a_data[0]) != len(pca.value.eigenvectors[0])) {return _fail(.Invalid_Argument, "wotan_analytics_pca_transform: all rows of data must have one value per variable of the PCA")}
+	res_result := w_analytics.pca_transform(data = a_data, pca = pca.value)
+	out_result^ = new_clone(Array_Array_F64{res_result})
+	return .Ok
+}
+
+// Wraps analytics.pca_inverse_transform.
+@(export, link_name = "wotan_analytics_pca_inverse_transform")
+wotan_analytics_pca_inverse_transform :: proc "c" (
+	scores: [^][^]f64,
+	scores_lens: [^]i64,
+	scores_count: i64,
+	pca: ^Analytics_PCAResult,
+	out_result: ^^Array_Array_F64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_analytics_pca_inverse_transform: out_result is NULL")}
+	out_result^ = nil
+	a_scores, a_scores_ok := _slices(scores, scores_lens, scores_count)
+	if !a_scores_ok {return _fail(.Invalid_Argument, "wotan_analytics_pca_inverse_transform: scores, scores_lens or scores_count is not valid")}
+	if pca == nil {return _fail(.Invalid_Argument, "wotan_analytics_pca_inverse_transform: pca is NULL")}
+	if _uneven(a_scores) {return _fail(.Invalid_Argument, "wotan_analytics_pca_inverse_transform: all rows of scores must have the same length")}
+	res_result := w_analytics.pca_inverse_transform(scores = a_scores, pca = pca.value)
+	out_result^ = new_clone(Array_Array_F64{res_result})
 	return .Ok
 }
 
@@ -3837,6 +4093,7 @@ wotan_analytics_ewm_pca_last :: proc "c" (
 	if df == nil {return _fail(.Invalid_Argument, "wotan_analytics_ewm_pca_last: df is NULL")}
 	a_cols, a_cols_ok := _strings(cols, cols_len)
 	if !a_cols_ok {return _fail(.Invalid_Argument, "wotan_analytics_ewm_pca_last: cols is NULL or its length is negative")}
+	if !_numeric_columns(df, a_cols) || !(alpha > 0 && alpha <= 1) {return _fail(.Invalid_Argument, "wotan_analytics_ewm_pca_last: cols must name Int or Float columns of df, 0 < alpha <= 1")}
 	res_result := w_analytics.ewm_pca_last(df = &df.df, cols = a_cols, alpha = alpha, min_periods = int(min_periods), bias = bias != 0, adjust = adjust != 0)
 	out_result^ = new_clone(Analytics_PCAResult{res_result})
 	return .Ok

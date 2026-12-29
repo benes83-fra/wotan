@@ -321,6 +321,51 @@ rolling_matrix_pandas_reference_checks :: proc(allocator: mem.Allocator) {
 		expect(&passed, &total, ok, fmt.tprintf("ewm_pca_last eigenvalues = eigh(ewm cov), adjust=%v", adjust))
 	}
 
+	// a Float and an Int column (pandas reads both as numbers):
+	//   x = [1.5, 2.25, NaN, 3, 2, 4.5, 3.75], n = [3, 1, 4, 1, 5, 9, 2]
+	{
+		mdf := w.dataframe_new()
+		defer w.destroy_dataframe(&mdf)
+		mx := w.column_new("x", .Float, 0)
+		mn := w.column_new("n", .Int, 0)
+		xv := []f64{1.5, 2.25, N, 3, 2, 4.5, 3.75}
+		nv := []int{3, 1, 4, 1, 5, 9, 2}
+		for i in 0 ..< 7 {
+			if math.is_nan(xv[i]) {w.append_null(&mx)} else {w.append_float(&mx, xv[i])}
+			w.append_int(&mn, nv[i])
+		}
+		w.add_column(&mdf, mx)
+		w.add_column(&mdf, mn)
+		mdf.rows = 7
+		want_cov := []f64{N, -0.75, -0.75, 0.0, -2.0, 3.0, 1.666666666666666}
+		want_ewm := []f64{N, -0.7499999999999999, -0.7499999999999999, -0.9733804914370809, -0.778951397973171, 3.42346298439321, 1.6993710472091494}
+		near :: proc(c: ^w.Column, want: []f64) -> bool {
+			if c.len != len(want) do return false
+			for v, i in want {
+				got, null := w.column_at_float(c, i)
+				if math.is_nan(v) != null do return false
+				if !null && abs(got - v) > 1e-12 * max(1, abs(v)) do return false
+			}
+			return true
+		}
+		xn := analytic.rolling_apply(analytic.rolling_window(&mdf, "x", 3, 2), w.Aggregator{name = "c", kind = .Cov, other = "n"}, allocator)
+		nx := analytic.rolling_apply(analytic.rolling_window(&mdf, "n", 3, 2), w.Aggregator{name = "c", kind = .Cov, other = "x"}, allocator)
+		ex := analytic.rolling_apply(analytic.rolling_window(&mdf, "x", 0, 1), w.Aggregator{name = "c", kind = .EWM_Cov, other = "n", alpha = 0.3}, allocator)
+		expect(&passed, &total, near(&xn, want_cov) && near(&nx, want_cov), "rolling Cov of a Float with an Int column (both ways) matches pandas")
+		expect(&passed, &total, near(&ex, want_ewm), "EWM_Cov of a Float with an Int column matches pandas ewm(alpha=0.3, adjust=False).cov")
+		w.destroy_column(&xn)
+		w.destroy_column(&nx)
+		w.destroy_column(&ex)
+		mm := analytic.rolling_cov_matrix(&mdf, {"x", "n"}, 3, 2, allocator)
+		defer w.destroy_dataframe(&mm)
+		got := _matrix_row(&mm, 6, "cov")
+		ok := true
+		for v, i in ([4]f64{1.6458333333333348, 1.666666666666666, 1.666666666666666, 12.333333333333332}) {
+			if math.is_nan(got[i]) || abs(got[i] - v) > 1e-12 * max(1, abs(v)) do ok = false
+		}
+		expect(&passed, &total, ok, "rolling_cov_matrix of a Float and an Int column row 6 matches pandas")
+	}
+
 	fmt.printf("Rolling matrix vs pandas summary: %d/%d passed\n", passed, total)
 	record_failures(total - passed)
 }

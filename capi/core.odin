@@ -67,6 +67,56 @@ _column_f64 :: proc(c: ^w.Column) -> []f64 {
 	return out
 }
 
+// How an aggregator combines the values of a window (or group)
+Core_Aggregation_Kind :: enum i32 {
+	Sum,
+	Mean,
+	Min,
+	Max,
+	Count,
+	Median,
+	Quantile,
+	Corr, // with the column named by other
+	Var,
+	Cov, // with the column named by other
+	EWM_Mean,
+	EWM_Var,
+	EWM_Std,
+	EWM_Cov, // with the column named by other
+	EWM_Corr, // with the column named by other
+}
+
+// An aggregation: the output column's name, the kind, the second column of
+// Corr / Cov / EWM_Cov / EWM_Corr, the quantile (0 to 1) of Quantile, the
+// smoothing alpha (0 < alpha <= 1) of the EWM kinds and bias (nonzero: the
+// biased EWM variance). column is ignored by the rolling functions.
+Core_Aggregator :: struct {
+	name:     cstring,
+	column:   cstring,
+	other:    cstring,
+	kind:     Core_Aggregation_Kind,
+	quantile: f64,
+	alpha:    f64,
+	bias:     i32,
+}
+
+// the library aggregator of a C one (strings borrowed), or why it is not valid
+@(private)
+_aggregator_in :: proc(a: ^Core_Aggregator) -> (out: w.Aggregator, msg: string) {
+	if a == nil {return {}, "the aggregator is NULL"}
+	if a.kind < min(Core_Aggregation_Kind) || a.kind > max(Core_Aggregation_Kind) {return {}, "the aggregator's kind is not a wotan_core_aggregation_kind"}
+	return w.Aggregator {
+			name = string(a.name),
+			column = string(a.column),
+			other = string(a.other),
+			kind = w.AggregationKind(a.kind),
+			quantile = a.quantile,
+			alpha = a.alpha,
+			bias = a.bias != 0,
+		},
+		""
+}
+
 // A DataFrame: named, typed columns of equal length. Build it column by
 // column, or read it from a file (wotan_importer_*); free it with
 // wotan_core_dataframe_free. The *_from_df functions take it.

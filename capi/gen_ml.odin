@@ -855,6 +855,50 @@ wotan_ml_gmm_get_chol :: proc "c" (h: ^Ml_Gmm, out_len: ^i64) -> [^]f64 {
 	return ([^]f64)(raw_data(h.value.chol))
 }
 
+// BIC over numbers of components and covariance types
+// A handle: read it with the wotan_ml_gmm_selection_get_... functions, free it with wotan_ml_gmm_selection_free.
+Ml_Gmm_Selection :: struct {
+	value: w_ml.Gmm_Selection,
+}
+
+// Frees the handle (NULL is ignored).
+@(export, link_name = "wotan_ml_gmm_selection_free")
+wotan_ml_gmm_selection_free :: proc "c" (h: ^Ml_Gmm_Selection) {
+	if h == nil {return}
+	context = runtime.default_context()
+	w_ml.gmm_selection_free(&h.value)
+	free(h)
+}
+
+@(export, link_name = "wotan_ml_gmm_selection_get_n_components")
+wotan_ml_gmm_selection_get_n_components :: proc "c" (h: ^Ml_Gmm_Selection, out_len: ^i64) -> [^]i64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.n_components))}
+	return ([^]i64)(raw_data(h.value.n_components))
+}
+
+// len(covariances) x len(n_components); NaN where the fit failed
+@(export, link_name = "wotan_ml_gmm_selection_get_bic")
+wotan_ml_gmm_selection_get_bic :: proc "c" (h: ^Ml_Gmm_Selection, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.bic))}
+	return ([^]f64)(raw_data(h.value.bic))
+}
+
+// the fit with the lowest BIC
+// Borrowed: valid while h lives; do not free it.
+@(export, link_name = "wotan_ml_gmm_selection_get_best")
+wotan_ml_gmm_selection_get_best :: proc "c" (h: ^Ml_Gmm_Selection) -> ^Ml_Gmm {
+	if h == nil {return nil}
+	return (^Ml_Gmm)(&h.value.best)
+}
+
 // A handle: read it with the wotan_ml_gradientboosting_get_... functions, free it with wotan_ml_gradientboosting_free.
 Ml_GradientBoosting :: struct {
 	value: w_ml.GradientBoosting,
@@ -990,6 +1034,76 @@ wotan_ml_kmeans_get_converged :: proc "c" (h: ^Ml_KMeans, ) -> i32 {
 	return 1 if h.value.converged else 0
 }
 
+// A handle: read it with the wotan_ml_kmstats_get_... functions, free it with wotan_ml_kmstats_free.
+Ml_KMStats :: struct {
+	value: w_ml.KMStats,
+}
+
+// Frees the handle (NULL is ignored).
+@(export, link_name = "wotan_ml_kmstats_free")
+wotan_ml_kmstats_free :: proc "c" (h: ^Ml_KMStats) {
+	if h == nil {return}
+	context = runtime.default_context()
+	w_ml.km_stats_free(&h.value)
+	free(h)
+}
+
+@(export, link_name = "wotan_ml_kmstats_get_n_samples")
+wotan_ml_kmstats_get_n_samples :: proc "c" (h: ^Ml_KMStats, ) -> i64 {
+	if h == nil {return 0}
+	return i64(h.value.n_samples)
+}
+
+@(export, link_name = "wotan_ml_kmstats_get_n_features")
+wotan_ml_kmstats_get_n_features :: proc "c" (h: ^Ml_KMStats, ) -> i64 {
+	if h == nil {return 0}
+	return i64(h.value.n_features)
+}
+
+@(export, link_name = "wotan_ml_kmstats_get_n_clusters")
+wotan_ml_kmstats_get_n_clusters :: proc "c" (h: ^Ml_KMStats, ) -> i64 {
+	if h == nil {return 0}
+	return i64(h.value.n_clusters)
+}
+
+@(export, link_name = "wotan_ml_kmstats_get_inertia")
+wotan_ml_kmstats_get_inertia :: proc "c" (h: ^Ml_KMStats, ) -> f64 {
+	if h == nil {return 0}
+	return h.value.inertia
+}
+
+@(export, link_name = "wotan_ml_kmstats_get_n_iter")
+wotan_ml_kmstats_get_n_iter :: proc "c" (h: ^Ml_KMStats, ) -> i64 {
+	if h == nil {return 0}
+	return i64(h.value.n_iter)
+}
+
+@(export, link_name = "wotan_ml_kmstats_get_converged")
+wotan_ml_kmstats_get_converged :: proc "c" (h: ^Ml_KMStats, ) -> i32 {
+	if h == nil {return 0}
+	return 1 if h.value.converged else 0
+}
+
+@(export, link_name = "wotan_ml_kmstats_get_cluster_sizes")
+wotan_ml_kmstats_get_cluster_sizes :: proc "c" (h: ^Ml_KMStats, out_len: ^i64) -> [^]i64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.cluster_sizes))}
+	return ([^]i64)(raw_data(h.value.cluster_sizes))
+}
+
+@(export, link_name = "wotan_ml_kmstats_get_cluster_inertia")
+wotan_ml_kmstats_get_cluster_inertia :: proc "c" (h: ^Ml_KMStats, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.cluster_inertia))}
+	return ([^]f64)(raw_data(h.value.cluster_inertia))
+}
+
 // A handle: read it with the wotan_ml_knn_get_... functions, free it with wotan_ml_knn_free.
 Ml_KNN :: struct {
 	value: w_ml.KNN,
@@ -1091,6 +1205,75 @@ wotan_ml_logisticregression_get_n_iter :: proc "c" (h: ^Ml_LogisticRegression, )
 wotan_ml_logisticregression_get_converged :: proc "c" (h: ^Ml_LogisticRegression, ) -> i32 {
 	if h == nil {return 0}
 	return 1 if h.value.converged else 0
+}
+
+// Classification Report (Macro-averaged Precision, Recall, F1)
+// A handle: read it with the wotan_ml_classificationreport_get_... functions, free it with wotan_ml_classificationreport_free.
+Ml_ClassificationReport :: struct {
+	value: w_ml.ClassificationReport,
+}
+
+// Frees the handle (NULL is ignored).
+@(export, link_name = "wotan_ml_classificationreport_free")
+wotan_ml_classificationreport_free :: proc "c" (h: ^Ml_ClassificationReport) {
+	if h == nil {return}
+	context = runtime.default_context()
+	w_ml.metrics_free_classification_report(&h.value)
+	free(h)
+}
+
+@(export, link_name = "wotan_ml_classificationreport_get_accuracy")
+wotan_ml_classificationreport_get_accuracy :: proc "c" (h: ^Ml_ClassificationReport, ) -> f64 {
+	if h == nil {return 0}
+	return h.value.accuracy
+}
+
+@(export, link_name = "wotan_ml_classificationreport_get_macro_precision")
+wotan_ml_classificationreport_get_macro_precision :: proc "c" (h: ^Ml_ClassificationReport, ) -> f64 {
+	if h == nil {return 0}
+	return h.value.macro_precision
+}
+
+@(export, link_name = "wotan_ml_classificationreport_get_macro_recall")
+wotan_ml_classificationreport_get_macro_recall :: proc "c" (h: ^Ml_ClassificationReport, ) -> f64 {
+	if h == nil {return 0}
+	return h.value.macro_recall
+}
+
+@(export, link_name = "wotan_ml_classificationreport_get_macro_f1")
+wotan_ml_classificationreport_get_macro_f1 :: proc "c" (h: ^Ml_ClassificationReport, ) -> f64 {
+	if h == nil {return 0}
+	return h.value.macro_f1
+}
+
+@(export, link_name = "wotan_ml_classificationreport_get_precision")
+wotan_ml_classificationreport_get_precision :: proc "c" (h: ^Ml_ClassificationReport, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.precision))}
+	return ([^]f64)(raw_data(h.value.precision))
+}
+
+@(export, link_name = "wotan_ml_classificationreport_get_recall")
+wotan_ml_classificationreport_get_recall :: proc "c" (h: ^Ml_ClassificationReport, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.recall))}
+	return ([^]f64)(raw_data(h.value.recall))
+}
+
+@(export, link_name = "wotan_ml_classificationreport_get_f1")
+wotan_ml_classificationreport_get_f1 :: proc "c" (h: ^Ml_ClassificationReport, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.f1))}
+	return ([^]f64)(raw_data(h.value.f1))
 }
 
 // ROC curve (sklearn roc_curve): false / true positive rates at every distinct
@@ -1880,6 +2063,183 @@ wotan_ml_supportvectorregression_get_n_iter :: proc "c" (h: ^Ml_SupportVectorReg
 	return i64(h.value.n_iter)
 }
 
+// A handle: read it with the wotan_ml_treestats_get_... functions, free it with wotan_ml_treestats_free.
+Ml_TreeStats :: struct {
+	value: w_ml.TreeStats,
+}
+
+// Frees the handle (NULL is ignored).
+@(export, link_name = "wotan_ml_treestats_free")
+wotan_ml_treestats_free :: proc "c" (h: ^Ml_TreeStats) {
+	if h == nil {return}
+	context = runtime.default_context()
+	w_ml.tree_stats_free(&h.value)
+	free(h)
+}
+
+@(export, link_name = "wotan_ml_treestats_get_n_samples")
+wotan_ml_treestats_get_n_samples :: proc "c" (h: ^Ml_TreeStats, ) -> i64 {
+	if h == nil {return 0}
+	return i64(h.value.n_samples)
+}
+
+@(export, link_name = "wotan_ml_treestats_get_n_features")
+wotan_ml_treestats_get_n_features :: proc "c" (h: ^Ml_TreeStats, ) -> i64 {
+	if h == nil {return 0}
+	return i64(h.value.n_features)
+}
+
+@(export, link_name = "wotan_ml_treestats_get_n_nodes")
+wotan_ml_treestats_get_n_nodes :: proc "c" (h: ^Ml_TreeStats, ) -> i64 {
+	if h == nil {return 0}
+	return i64(h.value.n_nodes)
+}
+
+@(export, link_name = "wotan_ml_treestats_get_n_leaves")
+wotan_ml_treestats_get_n_leaves :: proc "c" (h: ^Ml_TreeStats, ) -> i64 {
+	if h == nil {return 0}
+	return i64(h.value.n_leaves)
+}
+
+@(export, link_name = "wotan_ml_treestats_get_mse")
+wotan_ml_treestats_get_mse :: proc "c" (h: ^Ml_TreeStats, ) -> f64 {
+	if h == nil {return 0}
+	return h.value.mse
+}
+
+@(export, link_name = "wotan_ml_treestats_get_rmse")
+wotan_ml_treestats_get_rmse :: proc "c" (h: ^Ml_TreeStats, ) -> f64 {
+	if h == nil {return 0}
+	return h.value.rmse
+}
+
+@(export, link_name = "wotan_ml_treestats_get_mae")
+wotan_ml_treestats_get_mae :: proc "c" (h: ^Ml_TreeStats, ) -> f64 {
+	if h == nil {return 0}
+	return h.value.mae
+}
+
+@(export, link_name = "wotan_ml_treestats_get_r2")
+wotan_ml_treestats_get_r2 :: proc "c" (h: ^Ml_TreeStats, ) -> f64 {
+	if h == nil {return 0}
+	return h.value.r2
+}
+
+@(export, link_name = "wotan_ml_treestats_get_r2_adj")
+wotan_ml_treestats_get_r2_adj :: proc "c" (h: ^Ml_TreeStats, ) -> f64 {
+	if h == nil {return 0}
+	return h.value.r2_adj
+}
+
+@(export, link_name = "wotan_ml_treestats_get_residuals")
+wotan_ml_treestats_get_residuals :: proc "c" (h: ^Ml_TreeStats, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.residuals))}
+	return ([^]f64)(raw_data(h.value.residuals))
+}
+
+@(export, link_name = "wotan_ml_treestats_get_fitted")
+wotan_ml_treestats_get_fitted :: proc "c" (h: ^Ml_TreeStats, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.fitted))}
+	return ([^]f64)(raw_data(h.value.fitted))
+}
+
+@(export, link_name = "wotan_ml_treestats_get_feature_importance")
+wotan_ml_treestats_get_feature_importance :: proc "c" (h: ^Ml_TreeStats, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.feature_importance))}
+	return ([^]f64)(raw_data(h.value.feature_importance))
+}
+
+@(export, link_name = "wotan_ml_treestats_get_avg_depth")
+wotan_ml_treestats_get_avg_depth :: proc "c" (h: ^Ml_TreeStats, ) -> f64 {
+	if h == nil {return 0}
+	return h.value.avg_depth
+}
+
+@(export, link_name = "wotan_ml_treestats_get_max_depth")
+wotan_ml_treestats_get_max_depth :: proc "c" (h: ^Ml_TreeStats, ) -> i64 {
+	if h == nil {return 0}
+	return i64(h.value.max_depth)
+}
+
+@(export, link_name = "wotan_ml_treestats_get_splits_per_feature")
+wotan_ml_treestats_get_splits_per_feature :: proc "c" (h: ^Ml_TreeStats, out_len: ^i64) -> [^]i64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.splits_per_feature))}
+	return ([^]i64)(raw_data(h.value.splits_per_feature))
+}
+
+@(export, link_name = "wotan_ml_treestats_get_total_memory_bytes")
+wotan_ml_treestats_get_total_memory_bytes :: proc "c" (h: ^Ml_TreeStats, ) -> i64 {
+	if h == nil {return 0}
+	return i64(h.value.total_memory_bytes)
+}
+
+// A handle: read it with the wotan_ml_fama_macbeth_result_get_... functions, free it with wotan_ml_fama_macbeth_result_free.
+Ml_Fama_MacBeth_Result :: struct {
+	value: w_ml.Fama_MacBeth_Result,
+}
+
+// Frees the handle (NULL is ignored).
+@(export, link_name = "wotan_ml_fama_macbeth_result_free")
+wotan_ml_fama_macbeth_result_free :: proc "c" (h: ^Ml_Fama_MacBeth_Result) {
+	if h == nil {return}
+	context = runtime.default_context()
+	w_ml.fama_macbeth_result_free(&h.value)
+	free(h)
+}
+
+@(export, link_name = "wotan_ml_fama_macbeth_result_get_coef")
+wotan_ml_fama_macbeth_result_get_coef :: proc "c" (h: ^Ml_Fama_MacBeth_Result, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.coef))}
+	return ([^]f64)(raw_data(h.value.coef))
+}
+
+@(export, link_name = "wotan_ml_fama_macbeth_result_get_std_err")
+wotan_ml_fama_macbeth_result_get_std_err :: proc "c" (h: ^Ml_Fama_MacBeth_Result, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.std_err))}
+	return ([^]f64)(raw_data(h.value.std_err))
+}
+
+@(export, link_name = "wotan_ml_fama_macbeth_result_get_t_stat")
+wotan_ml_fama_macbeth_result_get_t_stat :: proc "c" (h: ^Ml_Fama_MacBeth_Result, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.t_stat))}
+	return ([^]f64)(raw_data(h.value.t_stat))
+}
+
+// periods used
+@(export, link_name = "wotan_ml_fama_macbeth_result_get_n_periods")
+wotan_ml_fama_macbeth_result_get_n_periods :: proc "c" (h: ^Ml_Fama_MacBeth_Result, ) -> i64 {
+	if h == nil {return 0}
+	return i64(h.value.n_periods)
+}
+
 // Wraps ml.prepare_dataset.
 @(export, link_name = "wotan_ml_prepare_dataset")
 wotan_ml_prepare_dataset :: proc "c" (
@@ -2646,6 +3006,47 @@ wotan_ml_gmm_sample :: proc "c" (
 	return .Ok
 }
 
+// Fits every combination of n_components and covariance type with the other
+// settings of params (the same random_state for each) and keeps the fit with
+// the lowest BIC. ok = false when no fit succeeded.
+//
+// Wraps ml.gmm_select. X: X_rows x X_cols values, row-major; params NULL = defaults.
+@(export, link_name = "wotan_ml_gmm_select")
+wotan_ml_gmm_select :: proc "c" (
+	X: [^]f64,
+	X_rows: i64,
+	X_cols: i64,
+	n_components: [^]i64,
+	n_components_len: i64,
+	covariances: [^]Ml_Gmm_Covariance,
+	covariances_len: i64,
+	params: ^Ml_Gmm_Params,
+	out_sel: ^^Ml_Gmm_Selection,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_sel == nil {return _fail(.Invalid_Argument, "wotan_ml_gmm_select: out_sel is NULL")}
+	out_sel^ = nil
+	a_X, a_X_ok := _matrix(X, X_rows, X_cols)
+	if !a_X_ok {return _fail(.Invalid_Argument, "wotan_ml_gmm_select: X is NULL or its dimensions are negative")}
+	a_n_components, a_n_components_ok := _slice(n_components, n_components_len)
+	if !a_n_components_ok {return _fail(.Invalid_Argument, "wotan_ml_gmm_select: n_components is NULL or its length is negative")}
+	a_covariances_c, a_covariances_ok := _slice(covariances, covariances_len)
+	if !a_covariances_ok {return _fail(.Invalid_Argument, "wotan_ml_gmm_select: covariances is NULL or its length is negative")}
+	a_covariances := make([]w_ml.Gmm_Covariance, len(a_covariances_c), context.temp_allocator)
+	for v, i in a_covariances_c {
+		if v < min(Ml_Gmm_Covariance) || v > max(Ml_Gmm_Covariance) {return _fail(.Invalid_Argument, "wotan_ml_gmm_select: covariances holds a value that is not a valid ml_gmm_covariance")}
+		a_covariances[i] = w_ml.Gmm_Covariance(v)
+	}
+	a_params, a_params_msg := _ml_gmm_params_in(params)
+	if a_params_msg != "" {return _fail_in(.Invalid_Argument, "wotan_ml_gmm_select", a_params_msg)}
+	res_sel, res_ok := w_ml.gmm_select(X = &a_X, n_components = transmute([]int)a_n_components, covariances = a_covariances, params = a_params)
+	if !res_ok {return _fail(.Failed, "wotan_ml_gmm_select: the input is not valid for ml.gmm_select")}
+	out_sel^ = new_clone(Ml_Gmm_Selection{res_sel})
+	return .Ok
+}
+
 // Least-squares gradient boosting (sklearn GradientBoostingRegressor,
 // loss="squared_error"): F₀ = mean(y), each tree fits the residuals y - F and
 // F += learning_rate · tree. subsample < 1 fits each tree on
@@ -2688,7 +3089,7 @@ wotan_ml_gb_fit :: proc "c" (
 	if params_loss < min(Ml_GBLoss) || params_loss > max(Ml_GBLoss) {return _fail(.Invalid_Argument, "wotan_ml_gb_fit: params_loss is not a valid ml_gbloss")}
 	a_sample_weight, a_sample_weight_ok := _slice(sample_weight, sample_weight_len)
 	if !a_sample_weight_ok {return _fail(.Invalid_Argument, "wotan_ml_gb_fit: sample_weight is NULL or its length is negative")}
-	if _ml_gb_fit_bad(X_rows, a_y, a_sample_weight, params_loss == .Log_Loss, params_n_iter_no_change, params_validation_fraction) {return _fail(.Invalid_Argument, "wotan_ml_gb_fit: need one y (and sample weight) per row, at least one row, two classes without NaN for Log_Loss, and room for the validation rows")}
+	if _ml_gb_fit_bad(X_rows, a_y, a_sample_weight, params_loss == .Log_Loss, params_n_iter_no_change, params_validation_fraction, params_random_state) {return _fail(.Invalid_Argument, "wotan_ml_gb_fit: need one y (and sample weight) per row, at least one row, two classes without NaN for Log_Loss (also in the training rows of the early-stopping holdout, with every validation label among them), and room for the validation rows")}
 	res_result := w_ml.gb_fit(X = &a_X, y = a_y, params = w_ml.GBParams{n_estimators = int(params_n_estimators), learning_rate = params_learning_rate, max_depth = int(params_max_depth), min_samples = int(params_min_samples), subsample = params_subsample, loss = w_ml.GBLoss(params_loss), n_iter_no_change = int(params_n_iter_no_change), validation_fraction = params_validation_fraction, tol = params_tol, random_state = int(params_random_state)}, sample_weight = a_sample_weight)
 	out_result^ = new_clone(Ml_GradientBoosting{res_result})
 	return .Ok
@@ -2805,7 +3206,7 @@ wotan_ml_grid_search_logistic :: proc "c" (
 		if e.class_weight < min(Ml_ClassWeight) || e.class_weight > max(Ml_ClassWeight) {return _fail(.Invalid_Argument, "wotan_ml_grid_search_logistic: param_grid[i].class_weight is out of range")}
 		a_param_grid[i].class_weight = w_ml.ClassWeight(e.class_weight)
 	}
-	if n_splits < 2 || n_splits > X_rows || i64(len(a_y)) != X_rows {return _fail(.Invalid_Argument, "wotan_ml_grid_search_logistic: needs one y per row of X and 2 <= n_splits <= rows")}
+	if n_splits < 2 || n_splits > X_rows || i64(len(a_y)) != X_rows || _ml_grid_bad("logistic", a_y, n_splits, a_param_grid) {return _fail(.Invalid_Argument, "wotan_ml_grid_search_logistic: needs one y per row of X, 2 <= n_splits <= rows, and every candidate valid on the training rows of every fold (the model's own conditions)")}
 	res_result0, res_result1 := w_ml.grid_search_logistic(X = &a_X, y = a_y, n_splits = int(n_splits), param_grid = a_param_grid)
 	out_result0^ = _ml_logisticparams(res_result0)
 	out_result1^ = res_result1
@@ -2852,7 +3253,7 @@ wotan_ml_grid_search_svr :: proc "c" (
 		if e.optimizer_type < min(Optimize_OptimizerType) || e.optimizer_type > max(Optimize_OptimizerType) {return _fail(.Invalid_Argument, "wotan_ml_grid_search_svr: param_grid[i].optimizer_type is out of range")}
 		a_param_grid[i].optimizer_type = w_optimize.OptimizerType(e.optimizer_type)
 	}
-	if n_splits < 2 || n_splits > X_rows || i64(len(a_y)) != X_rows {return _fail(.Invalid_Argument, "wotan_ml_grid_search_svr: needs one y per row of X and 2 <= n_splits <= rows")}
+	if n_splits < 2 || n_splits > X_rows || i64(len(a_y)) != X_rows || _ml_grid_bad("svr", a_y, n_splits, a_param_grid) {return _fail(.Invalid_Argument, "wotan_ml_grid_search_svr: needs one y per row of X, 2 <= n_splits <= rows, and every candidate valid on the training rows of every fold (the model's own conditions)")}
 	res_result0, res_result1 := w_ml.grid_search_svr(X = &a_X, y = a_y, n_splits = int(n_splits), param_grid = a_param_grid)
 	out_result0^ = _ml_svrparams(res_result0)
 	out_result1^ = res_result1
@@ -2890,7 +3291,7 @@ wotan_ml_grid_search_knn :: proc "c" (
 		if e.weights < min(Ml_KNNWeights) || e.weights > max(Ml_KNNWeights) {return _fail(.Invalid_Argument, "wotan_ml_grid_search_knn: param_grid[i].weights is out of range")}
 		a_param_grid[i].weights = w_ml.KNNWeights(e.weights)
 	}
-	if n_splits < 2 || n_splits > X_rows || i64(len(a_y)) != X_rows {return _fail(.Invalid_Argument, "wotan_ml_grid_search_knn: needs one y per row of X and 2 <= n_splits <= rows")}
+	if n_splits < 2 || n_splits > X_rows || i64(len(a_y)) != X_rows || _ml_grid_bad("knn", a_y, n_splits, a_param_grid) {return _fail(.Invalid_Argument, "wotan_ml_grid_search_knn: needs one y per row of X, 2 <= n_splits <= rows, and every candidate valid on the training rows of every fold (the model's own conditions)")}
 	res_result0, res_result1 := w_ml.grid_search_knn(X = &a_X, y = a_y, n_splits = int(n_splits), param_grid = a_param_grid)
 	out_result0^ = _ml_knnparams(res_result0)
 	out_result1^ = res_result1
@@ -2935,7 +3336,7 @@ wotan_ml_grid_search_random_forest :: proc "c" (
 		if e.class_weight < min(Ml_ClassWeight) || e.class_weight > max(Ml_ClassWeight) {return _fail(.Invalid_Argument, "wotan_ml_grid_search_random_forest: param_grid[i].class_weight is out of range")}
 		a_param_grid[i].class_weight = w_ml.ClassWeight(e.class_weight)
 	}
-	if n_splits < 2 || n_splits > X_rows || i64(len(a_y)) != X_rows {return _fail(.Invalid_Argument, "wotan_ml_grid_search_random_forest: needs one y per row of X and 2 <= n_splits <= rows")}
+	if n_splits < 2 || n_splits > X_rows || i64(len(a_y)) != X_rows || _ml_grid_bad("random_forest", a_y, n_splits, a_param_grid) {return _fail(.Invalid_Argument, "wotan_ml_grid_search_random_forest: needs one y per row of X, 2 <= n_splits <= rows, and every candidate valid on the training rows of every fold (the model's own conditions)")}
 	res_result0, res_result1 := w_ml.grid_search_random_forest(X = &a_X, y = a_y, n_splits = int(n_splits), param_grid = a_param_grid)
 	out_result0^ = _ml_rfparams(res_result0)
 	out_result1^ = res_result1
@@ -2974,7 +3375,7 @@ wotan_ml_grid_search_elastic_net :: proc "c" (
 		a_param_grid[i].max_iter = int(e.max_iter)
 		a_param_grid[i].tol = e.tol
 	}
-	if n_splits < 2 || n_splits > X_rows || i64(len(a_y)) != X_rows {return _fail(.Invalid_Argument, "wotan_ml_grid_search_elastic_net: needs one y per row of X and 2 <= n_splits <= rows")}
+	if n_splits < 2 || n_splits > X_rows || i64(len(a_y)) != X_rows || _ml_grid_bad("elastic_net", a_y, n_splits, a_param_grid) {return _fail(.Invalid_Argument, "wotan_ml_grid_search_elastic_net: needs one y per row of X, 2 <= n_splits <= rows, and every candidate valid on the training rows of every fold (the model's own conditions)")}
 	res_result0, res_result1 := w_ml.grid_search_elastic_net(X = &a_X, y = a_y, n_splits = int(n_splits), param_grid = a_param_grid)
 	out_result0^ = _ml_elasticnetparams(res_result0)
 	out_result1^ = res_result1
@@ -3012,7 +3413,7 @@ wotan_ml_grid_search_ridge :: proc "c" (
 		if e.method < min(Ml_OLSMethod) || e.method > max(Ml_OLSMethod) {return _fail(.Invalid_Argument, "wotan_ml_grid_search_ridge: param_grid[i].method is out of range")}
 		a_param_grid[i].method = w_ml.OLSMethod(e.method)
 	}
-	if n_splits < 2 || n_splits > X_rows || i64(len(a_y)) != X_rows {return _fail(.Invalid_Argument, "wotan_ml_grid_search_ridge: needs one y per row of X and 2 <= n_splits <= rows")}
+	if n_splits < 2 || n_splits > X_rows || i64(len(a_y)) != X_rows || _ml_grid_bad("ridge", a_y, n_splits, a_param_grid) {return _fail(.Invalid_Argument, "wotan_ml_grid_search_ridge: needs one y per row of X, 2 <= n_splits <= rows, and every candidate valid on the training rows of every fold (the model's own conditions)")}
 	res_result0, res_result1 := w_ml.grid_search_ridge(X = &a_X, y = a_y, n_splits = int(n_splits), param_grid = a_param_grid)
 	out_result0^ = _ml_ridgeparams(res_result0)
 	out_result1^ = res_result1
@@ -3050,7 +3451,7 @@ wotan_ml_grid_search_lasso :: proc "c" (
 		a_param_grid[i].max_iter = int(e.max_iter)
 		a_param_grid[i].tol = e.tol
 	}
-	if n_splits < 2 || n_splits > X_rows || i64(len(a_y)) != X_rows {return _fail(.Invalid_Argument, "wotan_ml_grid_search_lasso: needs one y per row of X and 2 <= n_splits <= rows")}
+	if n_splits < 2 || n_splits > X_rows || i64(len(a_y)) != X_rows || _ml_grid_bad("lasso", a_y, n_splits, a_param_grid) {return _fail(.Invalid_Argument, "wotan_ml_grid_search_lasso: needs one y per row of X, 2 <= n_splits <= rows, and every candidate valid on the training rows of every fold (the model's own conditions)")}
 	res_result0, res_result1 := w_ml.grid_search_lasso(X = &a_X, y = a_y, n_splits = int(n_splits), param_grid = a_param_grid)
 	out_result0^ = _ml_lassoparams(res_result0)
 	out_result1^ = res_result1
@@ -3094,7 +3495,7 @@ wotan_ml_grid_search_linear_svm :: proc "c" (
 		if e.class_weight < min(Ml_ClassWeight) || e.class_weight > max(Ml_ClassWeight) {return _fail(.Invalid_Argument, "wotan_ml_grid_search_linear_svm: param_grid[i].class_weight is out of range")}
 		a_param_grid[i].class_weight = w_ml.ClassWeight(e.class_weight)
 	}
-	if n_splits < 2 || n_splits > X_rows || i64(len(a_y)) != X_rows {return _fail(.Invalid_Argument, "wotan_ml_grid_search_linear_svm: needs one y per row of X and 2 <= n_splits <= rows")}
+	if n_splits < 2 || n_splits > X_rows || i64(len(a_y)) != X_rows || _ml_grid_bad("linear_svm", a_y, n_splits, a_param_grid) {return _fail(.Invalid_Argument, "wotan_ml_grid_search_linear_svm: needs one y per row of X, 2 <= n_splits <= rows, and every candidate valid on the training rows of every fold (the model's own conditions)")}
 	res_result0, res_result1 := w_ml.grid_search_linear_svm(X = &a_X, y = a_y, n_splits = int(n_splits), param_grid = a_param_grid)
 	out_result0^ = _ml_svmparams(res_result0)
 	out_result1^ = res_result1
@@ -3142,7 +3543,7 @@ wotan_ml_grid_search_kernel_svm :: proc "c" (
 		if e.class_weight < min(Ml_ClassWeight) || e.class_weight > max(Ml_ClassWeight) {return _fail(.Invalid_Argument, "wotan_ml_grid_search_kernel_svm: param_grid[i].class_weight is out of range")}
 		a_param_grid[i].class_weight = w_ml.ClassWeight(e.class_weight)
 	}
-	if n_splits < 2 || n_splits > X_rows || i64(len(a_y)) != X_rows {return _fail(.Invalid_Argument, "wotan_ml_grid_search_kernel_svm: needs one y per row of X and 2 <= n_splits <= rows")}
+	if n_splits < 2 || n_splits > X_rows || i64(len(a_y)) != X_rows || _ml_grid_bad("kernel_svm", a_y, n_splits, a_param_grid) {return _fail(.Invalid_Argument, "wotan_ml_grid_search_kernel_svm: needs one y per row of X, 2 <= n_splits <= rows, and every candidate valid on the training rows of every fold (the model's own conditions)")}
 	res_result0, res_result1 := w_ml.grid_search_kernel_svm(X = &a_X, y = a_y, n_splits = int(n_splits), param_grid = a_param_grid)
 	out_result0^ = _ml_kernelsvmparams(res_result0)
 	out_result1^ = res_result1
@@ -3184,7 +3585,7 @@ wotan_ml_grid_search_decision_tree :: proc "c" (
 		if e.class_weight < min(Ml_ClassWeight) || e.class_weight > max(Ml_ClassWeight) {return _fail(.Invalid_Argument, "wotan_ml_grid_search_decision_tree: param_grid[i].class_weight is out of range")}
 		a_param_grid[i].class_weight = w_ml.ClassWeight(e.class_weight)
 	}
-	if n_splits < 2 || n_splits > X_rows || i64(len(a_y)) != X_rows {return _fail(.Invalid_Argument, "wotan_ml_grid_search_decision_tree: needs one y per row of X and 2 <= n_splits <= rows")}
+	if n_splits < 2 || n_splits > X_rows || i64(len(a_y)) != X_rows || _ml_grid_bad("decision_tree", a_y, n_splits, a_param_grid) {return _fail(.Invalid_Argument, "wotan_ml_grid_search_decision_tree: needs one y per row of X, 2 <= n_splits <= rows, and every candidate valid on the training rows of every fold (the model's own conditions)")}
 	res_result0, res_result1 := w_ml.grid_search_decision_tree(X = &a_X, y = a_y, n_splits = int(n_splits), param_grid = a_param_grid)
 	out_result0^ = _ml_treeparams(res_result0)
 	out_result1^ = res_result1
@@ -3230,7 +3631,7 @@ wotan_ml_grid_search_gradient_boosting :: proc "c" (
 		a_param_grid[i].tol = e.tol
 		a_param_grid[i].random_state = int(e.random_state)
 	}
-	if n_splits < 2 || n_splits > X_rows || i64(len(a_y)) != X_rows {return _fail(.Invalid_Argument, "wotan_ml_grid_search_gradient_boosting: needs one y per row of X and 2 <= n_splits <= rows")}
+	if n_splits < 2 || n_splits > X_rows || i64(len(a_y)) != X_rows || _ml_grid_bad("gradient_boosting", a_y, n_splits, a_param_grid) {return _fail(.Invalid_Argument, "wotan_ml_grid_search_gradient_boosting: needs one y per row of X, 2 <= n_splits <= rows, and every candidate valid on the training rows of every fold (the model's own conditions)")}
 	res_result0, res_result1 := w_ml.grid_search_gradient_boosting(X = &a_X, y = a_y, n_splits = int(n_splits), param_grid = a_param_grid)
 	out_result0^ = _ml_gbparams(res_result0)
 	out_result1^ = res_result1
@@ -3284,6 +3685,29 @@ wotan_ml_km_predict :: proc "c" (
 	return .Ok
 }
 
+// Wraps ml.km_compute_stats. X: X_rows x X_cols values, row-major.
+@(export, link_name = "wotan_ml_km_compute_stats")
+wotan_ml_km_compute_stats :: proc "c" (
+	model: ^Ml_KMeans,
+	X: [^]f64,
+	X_rows: i64,
+	X_cols: i64,
+	out_result: ^^Ml_KMStats,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_ml_km_compute_stats: out_result is NULL")}
+	out_result^ = nil
+	if model == nil {return _fail(.Invalid_Argument, "wotan_ml_km_compute_stats: model is NULL")}
+	a_X, a_X_ok := _matrix(X, X_rows, X_cols)
+	if !a_X_ok {return _fail(.Invalid_Argument, "wotan_ml_km_compute_stats: X is NULL or its dimensions are negative")}
+	if X_cols != i64(model.value.centroids.cols) || X_rows != i64(len(model.value.labels)) {return _fail(.Invalid_Argument, "wotan_ml_km_compute_stats: X needs the fitted number of columns and one row per fitted label (the training data)")}
+	res_result := w_ml.km_compute_stats(model = &model.value, X = &a_X)
+	out_result^ = new_clone(Ml_KMStats{res_result})
+	return .Ok
+}
+
 // Fit: KNN just stores a copy of the training data
 //
 // Wraps ml.knn_fit. X: X_rows x X_cols values, row-major.
@@ -3308,7 +3732,7 @@ wotan_ml_knn_fit :: proc "c" (
 	a_y, a_y_ok := _slice(y, y_len)
 	if !a_y_ok {return _fail(.Invalid_Argument, "wotan_ml_knn_fit: y is NULL or its length is negative")}
 	if params_weights < min(Ml_KNNWeights) || params_weights > max(Ml_KNNWeights) {return _fail(.Invalid_Argument, "wotan_ml_knn_fit: params_weights is not a valid ml_knnweights")}
-	if i64(len(a_y)) != X_rows || params_k < 1 {return _fail(.Invalid_Argument, "wotan_ml_knn_fit: need one y per row and k >= 1")}
+	if i64(len(a_y)) != X_rows || params_k < 1 || _any_nan(a_y) {return _fail(.Invalid_Argument, "wotan_ml_knn_fit: need one y per row, k >= 1 and labels without NaN")}
 	res_result := w_ml.knn_fit(X = &a_X, y = a_y, params = w_ml.KNNParams{k = int(params_k), weights = w_ml.KNNWeights(params_weights)})
 	out_result^ = new_clone(Ml_KNN{res_result})
 	return .Ok
@@ -3729,6 +4153,34 @@ wotan_ml_metrics_confusion_matrix :: proc "c" (
 	return .Ok
 }
 
+// Wraps ml.metrics_classification_report.
+@(export, link_name = "wotan_ml_metrics_classification_report")
+wotan_ml_metrics_classification_report :: proc "c" (
+	y_true: [^]f64,
+	y_true_len: i64,
+	y_pred: [^]f64,
+	y_pred_len: i64,
+	classes: [^]f64,
+	classes_len: i64,
+	out_result: ^^Ml_ClassificationReport,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_ml_metrics_classification_report: out_result is NULL")}
+	out_result^ = nil
+	a_y_true, a_y_true_ok := _slice(y_true, y_true_len)
+	if !a_y_true_ok {return _fail(.Invalid_Argument, "wotan_ml_metrics_classification_report: y_true is NULL or its length is negative")}
+	a_y_pred, a_y_pred_ok := _slice(y_pred, y_pred_len)
+	if !a_y_pred_ok {return _fail(.Invalid_Argument, "wotan_ml_metrics_classification_report: y_pred is NULL or its length is negative")}
+	a_classes, a_classes_ok := _slice(classes, classes_len)
+	if !a_classes_ok {return _fail(.Invalid_Argument, "wotan_ml_metrics_classification_report: classes is NULL or its length is negative")}
+	if len(a_y_true) != len(a_y_pred) {return _fail(.Invalid_Argument, "wotan_ml_metrics_classification_report: y_true and y_pred need equal lengths")}
+	res_result := w_ml.metrics_classification_report(y_true = a_y_true, y_pred = a_y_pred, classes = a_classes)
+	out_result^ = new_clone(Ml_ClassificationReport{res_result})
+	return .Ok
+}
+
 // Root Mean Squared Error
 //
 // Wraps ml.metrics_rmse.
@@ -3995,6 +4447,71 @@ wotan_ml_metrics_average_precision :: proc "c" (
 	if !a_scores_ok {return _fail(.Invalid_Argument, "wotan_ml_metrics_average_precision: scores is NULL or its length is negative")}
 	if len(a_y_true) != len(a_scores) || _any_nan(a_scores) {return _fail(.Invalid_Argument, "wotan_ml_metrics_average_precision: y_true and scores need equal lengths, scores without NaN")}
 	res_result := w_ml.metrics_average_precision(y_true = a_y_true, scores = a_scores, pos_label = pos_label)
+	out_result^ = res_result
+	return .Ok
+}
+
+// Log loss / cross-entropy (sklearn log_loss): -mean log p(true class), with
+// probabilities clipped to [eps, 1 - eps] and every row renormalised to sum 1
+// (eps = machine epsilon, the sklearn default eps="auto"). Labels must be in `classes`.
+// With sample_weight: the weighted mean Σ w_i l_i / Σ w_i (sklearn sample_weight=).
+//
+// Wraps ml.metrics_log_loss. Defaults in Odin: eps = math.F64_EPSILON. proba: proba_rows x proba_cols values, row-major.
+@(export, link_name = "wotan_ml_metrics_log_loss")
+wotan_ml_metrics_log_loss :: proc "c" (
+	y_true: [^]f64,
+	y_true_len: i64,
+	proba: [^]f64,
+	proba_rows: i64,
+	proba_cols: i64,
+	classes: [^]f64,
+	classes_len: i64,
+	eps: f64,
+	sample_weight: [^]f64,
+	sample_weight_len: i64,
+	out_result: ^f64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_ml_metrics_log_loss: out_result is NULL")}
+	a_y_true, a_y_true_ok := _slice(y_true, y_true_len)
+	if !a_y_true_ok {return _fail(.Invalid_Argument, "wotan_ml_metrics_log_loss: y_true is NULL or its length is negative")}
+	a_proba, a_proba_ok := _matrix(proba, proba_rows, proba_cols)
+	if !a_proba_ok {return _fail(.Invalid_Argument, "wotan_ml_metrics_log_loss: proba is NULL or its dimensions are negative")}
+	a_classes, a_classes_ok := _slice(classes, classes_len)
+	if !a_classes_ok {return _fail(.Invalid_Argument, "wotan_ml_metrics_log_loss: classes is NULL or its length is negative")}
+	a_sample_weight, a_sample_weight_ok := _slice(sample_weight, sample_weight_len)
+	if !a_sample_weight_ok {return _fail(.Invalid_Argument, "wotan_ml_metrics_log_loss: sample_weight is NULL or its length is negative")}
+	if proba_rows != i64(len(a_y_true)) || proba_cols != i64(len(a_classes)) || (len(a_sample_weight) != 0 && len(a_sample_weight) != len(a_y_true)) || _labels_missing(a_y_true, a_classes) {return _fail(.Invalid_Argument, "wotan_ml_metrics_log_loss: proba must be n x n_classes, sample_weight (if any) of length n, and every label of y_true among classes")}
+	res_result := w_ml.metrics_log_loss(y_true = a_y_true, proba = &a_proba, classes = a_classes, eps = eps, sample_weight = a_sample_weight)
+	out_result^ = res_result
+	return .Ok
+}
+
+// Binary log loss from the positive-class probability p
+//
+// Wraps ml.metrics_log_loss_binary. Defaults in Odin: pos_label = 1, eps = math.F64_EPSILON.
+@(export, link_name = "wotan_ml_metrics_log_loss_binary")
+wotan_ml_metrics_log_loss_binary :: proc "c" (
+	y_true: [^]f64,
+	y_true_len: i64,
+	p_pos: [^]f64,
+	p_pos_len: i64,
+	pos_label: f64,
+	eps: f64,
+	out_result: ^f64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_ml_metrics_log_loss_binary: out_result is NULL")}
+	a_y_true, a_y_true_ok := _slice(y_true, y_true_len)
+	if !a_y_true_ok {return _fail(.Invalid_Argument, "wotan_ml_metrics_log_loss_binary: y_true is NULL or its length is negative")}
+	a_p_pos, a_p_pos_ok := _slice(p_pos, p_pos_len)
+	if !a_p_pos_ok {return _fail(.Invalid_Argument, "wotan_ml_metrics_log_loss_binary: p_pos is NULL or its length is negative")}
+	if len(a_y_true) != len(a_p_pos) {return _fail(.Invalid_Argument, "wotan_ml_metrics_log_loss_binary: y_true and p_pos need equal lengths")}
+	res_result := w_ml.metrics_log_loss_binary(y_true = a_y_true, p_pos = a_p_pos, pos_label = pos_label, eps = eps)
 	out_result^ = res_result
 	return .Ok
 }
@@ -5951,6 +6468,62 @@ wotan_ml_tree_feature_importance :: proc "c" (
 	if tree == nil {return _fail(.Invalid_Argument, "wotan_ml_tree_feature_importance: tree is NULL")}
 	res_result := w_ml.tree_feature_importance(tree = &tree.value, n_features = int(n_features))
 	out_result^ = new_clone(Array_F64{res_result})
+	return .Ok
+}
+
+// Wraps ml.rf_compute_stats. X: X_rows x X_cols values, row-major.
+@(export, link_name = "wotan_ml_rf_compute_stats")
+wotan_ml_rf_compute_stats :: proc "c" (
+	forest: ^Ml_RandomForest,
+	X: [^]f64,
+	X_rows: i64,
+	X_cols: i64,
+	y: [^]f64,
+	y_len: i64,
+	out_result: ^^Ml_TreeStats,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_ml_rf_compute_stats: out_result is NULL")}
+	out_result^ = nil
+	if forest == nil {return _fail(.Invalid_Argument, "wotan_ml_rf_compute_stats: forest is NULL")}
+	a_X, a_X_ok := _matrix(X, X_rows, X_cols)
+	if !a_X_ok {return _fail(.Invalid_Argument, "wotan_ml_rf_compute_stats: X is NULL or its dimensions are negative")}
+	a_y, a_y_ok := _slice(y, y_len)
+	if !a_y_ok {return _fail(.Invalid_Argument, "wotan_ml_rf_compute_stats: y is NULL or its length is negative")}
+	if i64(len(a_y)) != X_rows || _ml_forest_cols_bad(&forest.value, X_cols) {return _fail(.Invalid_Argument, "wotan_ml_rf_compute_stats: needs one y per row of X and X with the columns the trees split on")}
+	res_result := w_ml.rf_compute_stats(forest = &forest.value, X = &a_X, y = a_y)
+	out_result^ = new_clone(Ml_TreeStats{res_result})
+	return .Ok
+}
+
+// Compute stats for a single Decision Tree
+//
+// Wraps ml.dt_compute_stats. X: X_rows x X_cols values, row-major.
+@(export, link_name = "wotan_ml_dt_compute_stats")
+wotan_ml_dt_compute_stats :: proc "c" (
+	tree: ^Ml_DecisionTree,
+	X: [^]f64,
+	X_rows: i64,
+	X_cols: i64,
+	y: [^]f64,
+	y_len: i64,
+	out_result: ^^Ml_TreeStats,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_ml_dt_compute_stats: out_result is NULL")}
+	out_result^ = nil
+	if tree == nil {return _fail(.Invalid_Argument, "wotan_ml_dt_compute_stats: tree is NULL")}
+	a_X, a_X_ok := _matrix(X, X_rows, X_cols)
+	if !a_X_ok {return _fail(.Invalid_Argument, "wotan_ml_dt_compute_stats: X is NULL or its dimensions are negative")}
+	a_y, a_y_ok := _slice(y, y_len)
+	if !a_y_ok {return _fail(.Invalid_Argument, "wotan_ml_dt_compute_stats: y is NULL or its length is negative")}
+	if i64(len(a_y)) != X_rows || _ml_tree_cols_bad(&tree.value, X_cols) {return _fail(.Invalid_Argument, "wotan_ml_dt_compute_stats: needs one y per row of X and X with the columns the tree splits on")}
+	res_result := w_ml.dt_compute_stats(tree = &tree.value, X = &a_X, y = a_y)
+	out_result^ = new_clone(Ml_TreeStats{res_result})
 	return .Ok
 }
 

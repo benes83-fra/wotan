@@ -481,7 +481,7 @@ km_stats_print :: proc(stats: ^KMStats) {
 	fmt.println("=== END K-MEANS STATS ===")
 }
 
-km_stats_free :: proc(stats: ^KMStats, allocator: mem.Allocator) {
+km_stats_free :: proc(stats: ^KMStats, allocator := context.allocator) {
 	if len(stats.cluster_sizes) > 0 {
 		delete(stats.cluster_sizes, allocator)
 	}

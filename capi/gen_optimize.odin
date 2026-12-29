@@ -485,6 +485,30 @@ wotan_optimize_optimizerlbfgs_get_line_search_failed :: proc "c" (h: ^Optimize_O
 	return 1 if h.value.line_search_failed else 0
 }
 
+@(export, link_name = "wotan_optimize_optimizerlbfgs_get_hist_n")
+wotan_optimize_optimizerlbfgs_get_hist_n :: proc "c" (h: ^Optimize_OptimizerLBFGS, ) -> i64 {
+	if h == nil {return 0}
+	return i64(h.value.hist.n)
+}
+
+@(export, link_name = "wotan_optimize_optimizerlbfgs_get_hist_m")
+wotan_optimize_optimizerlbfgs_get_hist_m :: proc "c" (h: ^Optimize_OptimizerLBFGS, ) -> i64 {
+	if h == nil {return 0}
+	return i64(h.value.hist.m)
+}
+
+@(export, link_name = "wotan_optimize_optimizerlbfgs_get_hist_filled")
+wotan_optimize_optimizerlbfgs_get_hist_filled :: proc "c" (h: ^Optimize_OptimizerLBFGS, ) -> i64 {
+	if h == nil {return 0}
+	return i64(h.value.hist.filled)
+}
+
+@(export, link_name = "wotan_optimize_optimizerlbfgs_get_hist_newest")
+wotan_optimize_optimizerlbfgs_get_hist_newest :: proc "c" (h: ^Optimize_OptimizerLBFGS, ) -> i64 {
+	if h == nil {return 0}
+	return i64(h.value.hist.newest)
+}
+
 @(export, link_name = "wotan_optimize_optimizerlbfgs_get_d")
 wotan_optimize_optimizerlbfgs_get_d :: proc "c" (h: ^Optimize_OptimizerLBFGS, out_len: ^i64) -> [^]f64 {
 	if h == nil {

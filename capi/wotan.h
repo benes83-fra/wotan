@@ -219,6 +219,42 @@ typedef struct wotan_core_date {
     int32_t day; /* 1 to the month's length */
 } wotan_core_date;
 
+/* How an aggregator combines the values of a window (or group) */
+typedef int32_t wotan_core_aggregation_kind;
+enum {
+    WOTAN_CORE_AGGREGATION_KIND_SUM = 0,
+    WOTAN_CORE_AGGREGATION_KIND_MEAN = 1,
+    WOTAN_CORE_AGGREGATION_KIND_MIN = 2,
+    WOTAN_CORE_AGGREGATION_KIND_MAX = 3,
+    WOTAN_CORE_AGGREGATION_KIND_COUNT = 4,
+    WOTAN_CORE_AGGREGATION_KIND_MEDIAN = 5,
+    WOTAN_CORE_AGGREGATION_KIND_QUANTILE = 6,
+    WOTAN_CORE_AGGREGATION_KIND_CORR = 7,
+    WOTAN_CORE_AGGREGATION_KIND_VAR = 8,
+    WOTAN_CORE_AGGREGATION_KIND_COV = 9,
+    WOTAN_CORE_AGGREGATION_KIND_EWM_MEAN = 10,
+    WOTAN_CORE_AGGREGATION_KIND_EWM_VAR = 11,
+    WOTAN_CORE_AGGREGATION_KIND_EWM_STD = 12,
+    WOTAN_CORE_AGGREGATION_KIND_EWM_COV = 13,
+    WOTAN_CORE_AGGREGATION_KIND_EWM_CORR = 14,
+};
+
+/*
+ * An aggregation: the output column's name, the kind, the second column of
+ * Corr / Cov / EWM_Cov / EWM_Corr, the quantile (0 to 1) of Quantile, the
+ * smoothing alpha (0 < alpha <= 1) of the EWM kinds and bias (nonzero: the
+ * biased EWM variance). column is ignored by the rolling functions.
+ */
+typedef struct wotan_core_aggregator {
+    const char *name;
+    const char *column;
+    const char *other;
+    wotan_core_aggregation_kind kind;
+    double quantile;
+    double alpha;
+    int32_t bias;
+} wotan_core_aggregator;
+
 /*
  * A DataFrame: named, typed columns of equal length. Build it column by
  * column, or read it from a file (wotan_importer_*); free it with
@@ -1600,6 +1636,14 @@ WOTAN_API int64_t wotan_optimize_optimizerlbfgs_get_k(wotan_optimize_optimizerlb
 
 /* the last step found no decrease and left the weights unchanged */
 WOTAN_API int32_t wotan_optimize_optimizerlbfgs_get_line_search_failed(wotan_optimize_optimizerlbfgs *h);
+
+WOTAN_API int64_t wotan_optimize_optimizerlbfgs_get_hist_n(wotan_optimize_optimizerlbfgs *h);
+
+WOTAN_API int64_t wotan_optimize_optimizerlbfgs_get_hist_m(wotan_optimize_optimizerlbfgs *h);
+
+WOTAN_API int64_t wotan_optimize_optimizerlbfgs_get_hist_filled(wotan_optimize_optimizerlbfgs *h);
+
+WOTAN_API int64_t wotan_optimize_optimizerlbfgs_get_hist_newest(wotan_optimize_optimizerlbfgs *h);
 
 WOTAN_API const double *wotan_optimize_optimizerlbfgs_get_d(wotan_optimize_optimizerlbfgs *h, int64_t *out_len);
 
@@ -4831,6 +4875,22 @@ WOTAN_API const int64_t *wotan_stats_cox_result_get_baseline_stratum(wotan_stats
 /* the stratum labels in increasing order ({0} without strata) */
 WOTAN_API const int64_t *wotan_stats_cox_result_get_strata(wotan_stats_cox_result *h, int64_t *out_len);
 
+WOTAN_API const double *wotan_stats_cox_result_get_data_time(wotan_stats_cox_result *h, int64_t *out_len);
+
+/* nil without entry */
+WOTAN_API const double *wotan_stats_cox_result_get_data_entry(wotan_stats_cox_result *h, int64_t *out_len);
+
+/* nil without weights */
+WOTAN_API const double *wotan_stats_cox_result_get_data_weights(wotan_stats_cox_result *h, int64_t *out_len);
+
+WOTAN_API const uint8_t *wotan_stats_cox_result_get_data_event(wotan_stats_cox_result *h, int64_t *out_len);
+
+/* nil without strata */
+WOTAN_API const int64_t *wotan_stats_cox_result_get_data_strata(wotan_stats_cox_result *h, int64_t *out_len);
+
+/* cox_ph_from_df: the data frame row of each fitted row (nil from cox_ph) */
+WOTAN_API const int64_t *wotan_stats_cox_result_get_data_rows(wotan_stats_cox_result *h, int64_t *out_len);
+
 /* A handle: read it with the wotan_stats_cox_residuals_result_get_... functions, free it with wotan_stats_cox_residuals_result_free. */
 typedef struct wotan_stats_cox_residuals_result wotan_stats_cox_residuals_result;
 
@@ -5441,6 +5501,24 @@ WOTAN_API double wotan_stats_glm_result_get_alpha(wotan_stats_glm_result *h);
 WOTAN_API int64_t wotan_stats_glm_result_get_iterations(wotan_stats_glm_result *h);
 
 WOTAN_API int32_t wotan_stats_glm_result_get_converged(wotan_stats_glm_result *h);
+
+/* design, n x p column-major: column j is x[j*n:(j+1)*n], the intercept column first */
+WOTAN_API const double *wotan_stats_glm_result_get_data_x(wotan_stats_glm_result *h, int64_t *out_len);
+
+/* response on the family's scale (proportions for Binomial with trials) */
+WOTAN_API const double *wotan_stats_glm_result_get_data_y(wotan_stats_glm_result *h, int64_t *out_len);
+
+/* 1 - y, from the counts for Binomial with trials */
+WOTAN_API const double *wotan_stats_glm_result_get_data_y_complement(wotan_stats_glm_result *h, int64_t *out_len);
+
+/* prior weights: the trials for Binomial with trials, otherwise 1 */
+WOTAN_API const double *wotan_stats_glm_result_get_data_prior(wotan_stats_glm_result *h, int64_t *out_len);
+
+/* nil without an offset */
+WOTAN_API const double *wotan_stats_glm_result_get_data_offset(wotan_stats_glm_result *h, int64_t *out_len);
+
+/* Binomial with trials (log-likelihood with the binomial coefficients) */
+WOTAN_API int32_t wotan_stats_glm_result_get_data_counts(wotan_stats_glm_result *h);
 
 /* A handle: read it with the wotan_stats_model_prediction_get_... functions, free it with wotan_stats_model_prediction_free. */
 typedef struct wotan_stats_model_prediction wotan_stats_model_prediction;
@@ -15240,6 +15318,33 @@ typedef struct wotan_analytics_garch_result wotan_analytics_garch_result;
 /* Frees the handle (NULL is ignored). */
 WOTAN_API void wotan_analytics_garch_result_free(wotan_analytics_garch_result *h);
 
+WOTAN_API double wotan_analytics_garch_result_get_params_omega(wotan_analytics_garch_result *h);
+
+WOTAN_API const double *wotan_analytics_garch_result_get_params_alpha(wotan_analytics_garch_result *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_analytics_garch_result_get_params_beta(wotan_analytics_garch_result *h, int64_t *out_len);
+
+/* GJR leverage coefficient (all ARCH lags) */
+WOTAN_API double wotan_analytics_garch_result_get_params_gamma(wotan_analytics_garch_result *h);
+
+/* EGARCH asymmetry coefficient per ARCH lag */
+WOTAN_API const double *wotan_analytics_garch_result_get_params_egarch_gamma(wotan_analytics_garch_result *h, int64_t *out_len);
+
+WOTAN_API double wotan_analytics_garch_result_get_params_nu(wotan_analytics_garch_result *h);
+
+WOTAN_API double wotan_analytics_garch_result_get_params_shape(wotan_analytics_garch_result *h);
+
+/* legacy; variance / dist take precedence when set */
+WOTAN_API wotan_analytics_garch_model_type wotan_analytics_garch_result_get_params_model_type(wotan_analytics_garch_result *h);
+
+WOTAN_API wotan_analytics_garch_variance wotan_analytics_garch_result_get_params_variance(wotan_analytics_garch_result *h);
+
+WOTAN_API wotan_analytics_garch_dist wotan_analytics_garch_result_get_params_dist(wotan_analytics_garch_result *h);
+
+WOTAN_API int64_t wotan_analytics_garch_result_get_params_p(wotan_analytics_garch_result *h);
+
+WOTAN_API int64_t wotan_analytics_garch_result_get_params_q(wotan_analytics_garch_result *h);
+
 WOTAN_API double wotan_analytics_garch_result_get_log_likelihood(wotan_analytics_garch_result *h);
 
 WOTAN_API double wotan_analytics_garch_result_get_aic(wotan_analytics_garch_result *h);
@@ -15266,6 +15371,27 @@ WOTAN_API void wotan_analytics_holtwintersresult_free(wotan_analytics_holtwinter
 WOTAN_API wotan_status wotan_analytics_holtwintersresult_get_spec(
     wotan_analytics_holtwintersresult *h,
     wotan_analytics_holtwintersspec *out);
+
+/* smoothing level / trend / seasonal, damping */
+WOTAN_API double wotan_analytics_holtwintersresult_get_params_alpha(wotan_analytics_holtwintersresult *h);
+
+/* smoothing level / trend / seasonal, damping */
+WOTAN_API double wotan_analytics_holtwintersresult_get_params_beta(wotan_analytics_holtwintersresult *h);
+
+/* smoothing level / trend / seasonal, damping */
+WOTAN_API double wotan_analytics_holtwintersresult_get_params_gamma(wotan_analytics_holtwintersresult *h);
+
+/* smoothing level / trend / seasonal, damping */
+WOTAN_API double wotan_analytics_holtwintersresult_get_params_phi(wotan_analytics_holtwintersresult *h);
+
+/* initial level / trend */
+WOTAN_API double wotan_analytics_holtwintersresult_get_params_level0(wotan_analytics_holtwintersresult *h);
+
+/* initial level / trend */
+WOTAN_API double wotan_analytics_holtwintersresult_get_params_trend0(wotan_analytics_holtwintersresult *h);
+
+/* initial seasonal states s_{1-m} … s_0 (m values) */
+WOTAN_API const double *wotan_analytics_holtwintersresult_get_params_season0(wotan_analytics_holtwintersresult *h, int64_t *out_len);
 
 /* one-step-ahead predictions ŷ_t */
 WOTAN_API const double *wotan_analytics_holtwintersresult_get_fitted(wotan_analytics_holtwintersresult *h, int64_t *out_len);
@@ -16447,8 +16573,51 @@ WOTAN_API wotan_status wotan_analytics_pca_dataframe(
 /* Wraps analytics.argsort_descending. */
 WOTAN_API wotan_status wotan_analytics_argsort_descending(const double *values, int64_t values_len, wotan_array_i64 **out_result);
 
+/* Wraps analytics.extract_numeric_matrix. */
+WOTAN_API wotan_status wotan_analytics_extract_numeric_matrix(
+    wotan_core_dataframe *df,
+    const char * const *cols,
+    int64_t cols_len,
+    wotan_array_array_f64 **out_result);
+
+/*
+ * Sample covariance with ddof = 1 (numpy.cov(data, rowvar=False)): linalg.covariance
+ * on the rows; NaN for a single row, empty for no rows or columns
+ *
+ * Wraps analytics.covariance_matrix.
+ */
+WOTAN_API wotan_status wotan_analytics_covariance_matrix(
+    const double * const *data,
+    const int64_t *data_lens,
+    int64_t data_count,
+    wotan_array_array_f64 **out_result);
+
+/* Wraps analytics.extract_cov_matrix_row. */
+WOTAN_API wotan_status wotan_analytics_extract_cov_matrix_row(
+    wotan_core_dataframe *cov_df,
+    const char * const *cols,
+    int64_t cols_len,
+    int64_t r,
+    wotan_array_array_f64 **out_result);
+
 /* Wraps analytics.pca_explained_variance_ratio. */
 WOTAN_API wotan_status wotan_analytics_pca_explained_variance_ratio(wotan_analytics_pcaresult *pca, wotan_array_f64 **out_result);
+
+/* Wraps analytics.pca_transform. */
+WOTAN_API wotan_status wotan_analytics_pca_transform(
+    const double * const *data,
+    const int64_t *data_lens,
+    int64_t data_count,
+    wotan_analytics_pcaresult *pca,
+    wotan_array_array_f64 **out_result);
+
+/* Wraps analytics.pca_inverse_transform. */
+WOTAN_API wotan_status wotan_analytics_pca_inverse_transform(
+    const double * const *scores,
+    const int64_t *scores_lens,
+    int64_t scores_count,
+    wotan_analytics_pcaresult *pca,
+    wotan_array_array_f64 **out_result);
 
 /* Wraps analytics.index_of_string. */
 WOTAN_API wotan_status wotan_analytics_index_of_string(
@@ -17375,6 +17544,26 @@ WOTAN_API const int64_t *wotan_ml_gmm_get_labels(wotan_ml_gmm *h, int64_t *out_l
 /* Cholesky factors (Full, Tied) or standard deviations (Diag, Spherical) */
 WOTAN_API const double *wotan_ml_gmm_get_chol(wotan_ml_gmm *h, int64_t *out_len);
 
+/*
+ * BIC over numbers of components and covariance types
+ * A handle: read it with the wotan_ml_gmm_selection_get_... functions, free it with wotan_ml_gmm_selection_free.
+ */
+typedef struct wotan_ml_gmm_selection wotan_ml_gmm_selection;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_ml_gmm_selection_free(wotan_ml_gmm_selection *h);
+
+WOTAN_API const int64_t *wotan_ml_gmm_selection_get_n_components(wotan_ml_gmm_selection *h, int64_t *out_len);
+
+/* len(covariances) x len(n_components); NaN where the fit failed */
+WOTAN_API const double *wotan_ml_gmm_selection_get_bic(wotan_ml_gmm_selection *h, int64_t *out_len);
+
+/*
+ * the fit with the lowest BIC
+ * Borrowed: valid while h lives; do not free it.
+ */
+WOTAN_API struct wotan_ml_gmm *wotan_ml_gmm_selection_get_best(wotan_ml_gmm_selection *h);
+
 /* A handle: read it with the wotan_ml_gradientboosting_get_... functions, free it with wotan_ml_gradientboosting_free. */
 typedef struct wotan_ml_gradientboosting wotan_ml_gradientboosting;
 
@@ -17420,6 +17609,28 @@ WOTAN_API int64_t wotan_ml_kmeans_get_n_iter(wotan_ml_kmeans *h);
 
 WOTAN_API int32_t wotan_ml_kmeans_get_converged(wotan_ml_kmeans *h);
 
+/* A handle: read it with the wotan_ml_kmstats_get_... functions, free it with wotan_ml_kmstats_free. */
+typedef struct wotan_ml_kmstats wotan_ml_kmstats;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_ml_kmstats_free(wotan_ml_kmstats *h);
+
+WOTAN_API int64_t wotan_ml_kmstats_get_n_samples(wotan_ml_kmstats *h);
+
+WOTAN_API int64_t wotan_ml_kmstats_get_n_features(wotan_ml_kmstats *h);
+
+WOTAN_API int64_t wotan_ml_kmstats_get_n_clusters(wotan_ml_kmstats *h);
+
+WOTAN_API double wotan_ml_kmstats_get_inertia(wotan_ml_kmstats *h);
+
+WOTAN_API int64_t wotan_ml_kmstats_get_n_iter(wotan_ml_kmstats *h);
+
+WOTAN_API int32_t wotan_ml_kmstats_get_converged(wotan_ml_kmstats *h);
+
+WOTAN_API const int64_t *wotan_ml_kmstats_get_cluster_sizes(wotan_ml_kmstats *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_ml_kmstats_get_cluster_inertia(wotan_ml_kmstats *h, int64_t *out_len);
+
 /* A handle: read it with the wotan_ml_knn_get_... functions, free it with wotan_ml_knn_free. */
 typedef struct wotan_ml_knn wotan_ml_knn;
 
@@ -17452,6 +17663,29 @@ WOTAN_API double wotan_ml_logisticregression_get_bias(wotan_ml_logisticregressio
 WOTAN_API int64_t wotan_ml_logisticregression_get_n_iter(wotan_ml_logisticregression *h);
 
 WOTAN_API int32_t wotan_ml_logisticregression_get_converged(wotan_ml_logisticregression *h);
+
+/*
+ * Classification Report (Macro-averaged Precision, Recall, F1)
+ * A handle: read it with the wotan_ml_classificationreport_get_... functions, free it with wotan_ml_classificationreport_free.
+ */
+typedef struct wotan_ml_classificationreport wotan_ml_classificationreport;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_ml_classificationreport_free(wotan_ml_classificationreport *h);
+
+WOTAN_API double wotan_ml_classificationreport_get_accuracy(wotan_ml_classificationreport *h);
+
+WOTAN_API double wotan_ml_classificationreport_get_macro_precision(wotan_ml_classificationreport *h);
+
+WOTAN_API double wotan_ml_classificationreport_get_macro_recall(wotan_ml_classificationreport *h);
+
+WOTAN_API double wotan_ml_classificationreport_get_macro_f1(wotan_ml_classificationreport *h);
+
+WOTAN_API const double *wotan_ml_classificationreport_get_precision(wotan_ml_classificationreport *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_ml_classificationreport_get_recall(wotan_ml_classificationreport *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_ml_classificationreport_get_f1(wotan_ml_classificationreport *h, int64_t *out_len);
 
 /*
  * ROC curve (sklearn roc_curve): false / true positive rates at every distinct
@@ -17710,6 +17944,59 @@ WOTAN_API double wotan_ml_supportvectorregression_get_epsilon(wotan_ml_supportve
 WOTAN_API int32_t wotan_ml_supportvectorregression_get_converged(wotan_ml_supportvectorregression *h);
 
 WOTAN_API int64_t wotan_ml_supportvectorregression_get_n_iter(wotan_ml_supportvectorregression *h);
+
+/* A handle: read it with the wotan_ml_treestats_get_... functions, free it with wotan_ml_treestats_free. */
+typedef struct wotan_ml_treestats wotan_ml_treestats;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_ml_treestats_free(wotan_ml_treestats *h);
+
+WOTAN_API int64_t wotan_ml_treestats_get_n_samples(wotan_ml_treestats *h);
+
+WOTAN_API int64_t wotan_ml_treestats_get_n_features(wotan_ml_treestats *h);
+
+WOTAN_API int64_t wotan_ml_treestats_get_n_nodes(wotan_ml_treestats *h);
+
+WOTAN_API int64_t wotan_ml_treestats_get_n_leaves(wotan_ml_treestats *h);
+
+WOTAN_API double wotan_ml_treestats_get_mse(wotan_ml_treestats *h);
+
+WOTAN_API double wotan_ml_treestats_get_rmse(wotan_ml_treestats *h);
+
+WOTAN_API double wotan_ml_treestats_get_mae(wotan_ml_treestats *h);
+
+WOTAN_API double wotan_ml_treestats_get_r2(wotan_ml_treestats *h);
+
+WOTAN_API double wotan_ml_treestats_get_r2_adj(wotan_ml_treestats *h);
+
+WOTAN_API const double *wotan_ml_treestats_get_residuals(wotan_ml_treestats *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_ml_treestats_get_fitted(wotan_ml_treestats *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_ml_treestats_get_feature_importance(wotan_ml_treestats *h, int64_t *out_len);
+
+WOTAN_API double wotan_ml_treestats_get_avg_depth(wotan_ml_treestats *h);
+
+WOTAN_API int64_t wotan_ml_treestats_get_max_depth(wotan_ml_treestats *h);
+
+WOTAN_API const int64_t *wotan_ml_treestats_get_splits_per_feature(wotan_ml_treestats *h, int64_t *out_len);
+
+WOTAN_API int64_t wotan_ml_treestats_get_total_memory_bytes(wotan_ml_treestats *h);
+
+/* A handle: read it with the wotan_ml_fama_macbeth_result_get_... functions, free it with wotan_ml_fama_macbeth_result_free. */
+typedef struct wotan_ml_fama_macbeth_result wotan_ml_fama_macbeth_result;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_ml_fama_macbeth_result_free(wotan_ml_fama_macbeth_result *h);
+
+WOTAN_API const double *wotan_ml_fama_macbeth_result_get_coef(wotan_ml_fama_macbeth_result *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_ml_fama_macbeth_result_get_std_err(wotan_ml_fama_macbeth_result *h, int64_t *out_len);
+
+WOTAN_API const double *wotan_ml_fama_macbeth_result_get_t_stat(wotan_ml_fama_macbeth_result *h, int64_t *out_len);
+
+/* periods used */
+WOTAN_API int64_t wotan_ml_fama_macbeth_result_get_n_periods(wotan_ml_fama_macbeth_result *h);
 
 /* Wraps ml.prepare_dataset. */
 WOTAN_API wotan_status wotan_ml_prepare_dataset(
@@ -18066,6 +18353,24 @@ WOTAN_API wotan_status wotan_ml_gmm_sample(
     wotan_array_i64 **out_labels);
 
 /*
+ * Fits every combination of n_components and covariance type with the other
+ * settings of params (the same random_state for each) and keeps the fit with
+ * the lowest BIC. ok = false when no fit succeeded.
+ *
+ * Wraps ml.gmm_select. X: X_rows x X_cols values, row-major; params NULL = defaults.
+ */
+WOTAN_API wotan_status wotan_ml_gmm_select(
+    const double *X,
+    int64_t X_rows,
+    int64_t X_cols,
+    const int64_t *n_components,
+    int64_t n_components_len,
+    const wotan_ml_gmm_covariance *covariances,
+    int64_t covariances_len,
+    const wotan_ml_gmm_params *params,
+    wotan_ml_gmm_selection **out_sel);
+
+/*
  * Least-squares gradient boosting (sklearn GradientBoostingRegressor,
  * loss="squared_error"): F₀ = mean(y), each tree fits the residuals y - F and
  * F += learning_rate · tree. subsample < 1 fits each tree on
@@ -18287,6 +18592,14 @@ WOTAN_API wotan_status wotan_ml_km_predict(
     int64_t X_rows,
     int64_t X_cols,
     wotan_array_i64 **out_result);
+
+/* Wraps ml.km_compute_stats. X: X_rows x X_cols values, row-major. */
+WOTAN_API wotan_status wotan_ml_km_compute_stats(
+    wotan_ml_kmeans *model,
+    const double *X,
+    int64_t X_rows,
+    int64_t X_cols,
+    wotan_ml_kmstats **out_result);
 
 /*
  * Fit: KNN just stores a copy of the training data
@@ -18513,6 +18826,16 @@ WOTAN_API wotan_status wotan_ml_metrics_confusion_matrix(
     int64_t classes_len,
     wotan_array_i64 **out_result);
 
+/* Wraps ml.metrics_classification_report. */
+WOTAN_API wotan_status wotan_ml_metrics_classification_report(
+    const double *y_true,
+    int64_t y_true_len,
+    const double *y_pred,
+    int64_t y_pred_len,
+    const double *classes,
+    int64_t classes_len,
+    wotan_ml_classificationreport **out_result);
+
 /*
  * Root Mean Squared Error
  *
@@ -18646,6 +18969,41 @@ WOTAN_API wotan_status wotan_ml_metrics_average_precision(
     const double *scores,
     int64_t scores_len,
     double pos_label,
+    double *out_result);
+
+/*
+ * Log loss / cross-entropy (sklearn log_loss): -mean log p(true class), with
+ * probabilities clipped to [eps, 1 - eps] and every row renormalised to sum 1
+ * (eps = machine epsilon, the sklearn default eps="auto"). Labels must be in `classes`.
+ * With sample_weight: the weighted mean Σ w_i l_i / Σ w_i (sklearn sample_weight=).
+ *
+ * Wraps ml.metrics_log_loss. Defaults in Odin: eps = math.F64_EPSILON. proba: proba_rows x proba_cols values, row-major.
+ */
+WOTAN_API wotan_status wotan_ml_metrics_log_loss(
+    const double *y_true,
+    int64_t y_true_len,
+    const double *proba,
+    int64_t proba_rows,
+    int64_t proba_cols,
+    const double *classes,
+    int64_t classes_len,
+    double eps,
+    const double *sample_weight,
+    int64_t sample_weight_len,
+    double *out_result);
+
+/*
+ * Binary log loss from the positive-class probability p
+ *
+ * Wraps ml.metrics_log_loss_binary. Defaults in Odin: pos_label = 1, eps = math.F64_EPSILON.
+ */
+WOTAN_API wotan_status wotan_ml_metrics_log_loss_binary(
+    const double *y_true,
+    int64_t y_true_len,
+    const double *p_pos,
+    int64_t p_pos_len,
+    double pos_label,
+    double eps,
     double *out_result);
 
 /*
@@ -19544,6 +19902,30 @@ WOTAN_API wotan_status wotan_ml_tree_feature_importance(
     wotan_ml_decisiontree *tree,
     int64_t n_features,
     wotan_array_f64 **out_result);
+
+/* Wraps ml.rf_compute_stats. X: X_rows x X_cols values, row-major. */
+WOTAN_API wotan_status wotan_ml_rf_compute_stats(
+    wotan_ml_randomforest *forest,
+    const double *X,
+    int64_t X_rows,
+    int64_t X_cols,
+    const double *y,
+    int64_t y_len,
+    wotan_ml_treestats **out_result);
+
+/*
+ * Compute stats for a single Decision Tree
+ *
+ * Wraps ml.dt_compute_stats. X: X_rows x X_cols values, row-major.
+ */
+WOTAN_API wotan_status wotan_ml_dt_compute_stats(
+    wotan_ml_decisiontree *tree,
+    const double *X,
+    int64_t X_rows,
+    int64_t X_cols,
+    const double *y,
+    int64_t y_len,
+    wotan_ml_treestats **out_result);
 
 /*
  * ============================================================================
@@ -29302,6 +29684,14 @@ typedef struct wotan_bayes_mv_normal_posterior_result wotan_bayes_mv_normal_post
 /* Frees the handle (NULL is ignored). */
 WOTAN_API void wotan_bayes_mv_normal_posterior_result_free(wotan_bayes_mv_normal_posterior_result *h);
 
+WOTAN_API const double *wotan_bayes_mv_normal_posterior_result_get_params_mu(wotan_bayes_mv_normal_posterior_result *h, int64_t *out_len);
+
+WOTAN_API double wotan_bayes_mv_normal_posterior_result_get_params_kappa(wotan_bayes_mv_normal_posterior_result *h);
+
+WOTAN_API double wotan_bayes_mv_normal_posterior_result_get_params_nu(wotan_bayes_mv_normal_posterior_result *h);
+
+WOTAN_API const double *wotan_bayes_mv_normal_posterior_result_get_params_psi(wotan_bayes_mv_normal_posterior_result *h, int64_t *out_len);
+
 /*
  * The model of a series: its data, the state space matrices and the priors.
  * Built by dlm_model; free with dlm_model_destroy.
@@ -30179,6 +30569,25 @@ WOTAN_API const double *wotan_bayes_mixture_result_get_log_likelihood(wotan_baye
 
 /* n x n: P(z_i = z_j), when requested */
 WOTAN_API const double *wotan_bayes_mixture_result_get_co_clustering(wotan_bayes_mixture_result *h, int64_t *out_len);
+
+/* p; nil = the data mean */
+WOTAN_API const double *wotan_bayes_mixture_result_get_prior_mean(wotan_bayes_mixture_result *h, int64_t *out_len);
+
+/* 0 → 0.01 */
+WOTAN_API double wotan_bayes_mixture_result_get_prior_kappa(wotan_bayes_mixture_result *h);
+
+/* 0 → p + 2; must exceed p - 1 */
+WOTAN_API double wotan_bayes_mixture_result_get_prior_nu(wotan_bayes_mixture_result *h);
+
+/* p x p, positive definite; nil = the default above */
+WOTAN_API const double *wotan_bayes_mixture_result_get_prior_psi(wotan_bayes_mixture_result *h, int64_t *out_len);
+
+/* weights' Dirichlet / DP concentration; 0 → 1 */
+WOTAN_API double wotan_bayes_mixture_result_get_prior_alpha(wotan_bayes_mixture_result *h);
+
+WOTAN_API double wotan_bayes_mixture_result_get_prior_alpha_shape(wotan_bayes_mixture_result *h);
+
+WOTAN_API double wotan_bayes_mixture_result_get_prior_alpha_rate(wotan_bayes_mixture_result *h);
 
 /*
  * Density summaries at points: the posterior mean density (the posterior
@@ -33244,6 +33653,16 @@ typedef struct wotan_ml_finance_conditionalautoencoder wotan_ml_finance_conditio
 /* Frees the handle (NULL is ignored). */
 WOTAN_API void wotan_ml_finance_conditionalautoencoder_free(wotan_ml_finance_conditionalautoencoder *h);
 
+WOTAN_API int64_t wotan_ml_finance_conditionalautoencoder_get_config_n_chars(wotan_ml_finance_conditionalautoencoder *h);
+
+WOTAN_API int64_t wotan_ml_finance_conditionalautoencoder_get_config_n_factors(wotan_ml_finance_conditionalautoencoder *h);
+
+/* widths of the beta network's hidden layers (copied) */
+WOTAN_API const int64_t *wotan_ml_finance_conditionalautoencoder_get_config_hidden(wotan_ml_finance_conditionalautoencoder *h, int64_t *out_len);
+
+/* L1 penalty on the weights (not the biases) */
+WOTAN_API double wotan_ml_finance_conditionalautoencoder_get_config_l1(wotan_ml_finance_conditionalautoencoder *h);
+
 /*
  * The panel as constant tensors: Z [n, L], r [n, 1], the date selector S [n, T]
  * (one-hot), the managed portfolios P [T, L]
@@ -33531,6 +33950,17 @@ typedef struct wotan_ml_finance_multiassetenv wotan_ml_finance_multiassetenv;
 
 /* Frees the handle (NULL is ignored). */
 WOTAN_API void wotan_ml_finance_multiassetenv_free(wotan_ml_finance_multiassetenv *h);
+
+WOTAN_API int64_t wotan_ml_finance_multiassetenv_get_env_action_space(wotan_ml_finance_multiassetenv *h);
+
+WOTAN_API int64_t wotan_ml_finance_multiassetenv_get_env_obs_dim(wotan_ml_finance_multiassetenv *h);
+
+/* the episode ends when current_step reaches it */
+WOTAN_API int64_t wotan_ml_finance_multiassetenv_get_env_max_steps(wotan_ml_finance_multiassetenv *h);
+
+WOTAN_API int64_t wotan_ml_finance_multiassetenv_get_env_current_step(wotan_ml_finance_multiassetenv *h);
+
+WOTAN_API int32_t wotan_ml_finance_multiassetenv_get_env_done(wotan_ml_finance_multiassetenv *h);
 
 /* Flattened: [day0_asset0, day0_asset1, day1_asset0...] */
 WOTAN_API const double *wotan_ml_finance_multiassetenv_get_prices(wotan_ml_finance_multiassetenv *h, int64_t *out_len);
@@ -36404,6 +36834,188 @@ WOTAN_API wotan_status wotan_tensor_prospect_utility(
     double lambda,
     wotan_tensor **out);
 
+/* ---- analytics ---- */
+
+/*
+ * A rolling window over a column of a DataFrame: the window for row i is rows
+ * [i - window + 1, i], or with centered (nonzero) rows
+ * [i - window/2, i + (window - 1)/2]. A row's result is null (NaN in the
+ * arrays) when its window holds fewer than max(min_periods, 1) non-null
+ * values. The EWM functions ignore window and centered.
+ */
+typedef struct wotan_analytics_rolling_window {
+    struct wotan_core_dataframe *df;
+    const char *column;
+    int64_t window;
+    int64_t min_periods;
+    int32_t centered;
+} wotan_analytics_rolling_window;
+
+/*
+ * The aggregation agg over the rolling window: a DataFrame with one column
+ * named agg.name, one row per row of the window's df. Sum, Min, Max and Count
+ * of an Int column stay Int; Mean, Median and Quantile give Float; Var, Cov
+ * and Corr use the sample estimator. Through this function the EWM kinds use
+ * adjust = false (wotan_analytics_ewm_*_column take adjust). Kinds a column
+ * type has no meaning for (Mean of a String column) give nulls.
+ */
+WOTAN_API wotan_status wotan_analytics_rolling_apply(
+    const wotan_analytics_rolling_window *window,
+    const wotan_core_aggregator *agg,
+    wotan_core_dataframe **out_result);
+
+/*
+ * Several aggregations over one rolling window: a DataFrame with one column
+ * per aggregator (named by its name; the names must differ).
+ */
+WOTAN_API wotan_status wotan_analytics_rolling_apply_many(
+    const wotan_analytics_rolling_window *window,
+    const wotan_core_aggregator *aggs,
+    int64_t aggs_len,
+    wotan_core_dataframe **out_result);
+
+/* The rows [out_start, out_end) of the window labelled at row i (0 <= i < rows) */
+WOTAN_API wotan_status wotan_analytics_rolling_bounds(
+    const wotan_analytics_rolling_window *window,
+    int64_t i,
+    int64_t *out_start,
+    int64_t *out_end);
+
+/*
+ * The exponentially weighted mean of the window's column (pandas
+ * ewm(alpha, adjust, ignore_na).mean()), one value per row, NaN where the
+ * row has fewer than max(min_periods, 1) values so far. Int and Bool columns
+ * are read as numbers, other types as nulls.
+ */
+WOTAN_API wotan_status wotan_analytics_ewm_mean_column(
+    const wotan_analytics_rolling_window *window,
+    double alpha,
+    int32_t adjust,
+    int32_t ignore_na,
+    wotan_array_f64 **out_result);
+
+/*
+ * The exponentially weighted variance (pandas ewm(...).var(bias)); bias
+ * nonzero: without the bias correction
+ */
+WOTAN_API wotan_status wotan_analytics_ewm_var_column(
+    const wotan_analytics_rolling_window *window,
+    double alpha,
+    int32_t adjust,
+    int32_t bias,
+    int32_t ignore_na,
+    wotan_array_f64 **out_result);
+
+/*
+ * The exponentially weighted standard deviation (the square root of
+ * wotan_analytics_ewm_var_column)
+ */
+WOTAN_API wotan_status wotan_analytics_ewm_std_column(
+    const wotan_analytics_rolling_window *window,
+    double alpha,
+    int32_t adjust,
+    int32_t bias,
+    int32_t ignore_na,
+    wotan_array_f64 **out_result);
+
+/*
+ * The exponentially weighted covariance of the window's column with the
+ * column named other of the same DataFrame (pandas ewm(...).cov(other, bias))
+ */
+WOTAN_API wotan_status wotan_analytics_ewm_cov_column(
+    const wotan_analytics_rolling_window *window,
+    const char *other,
+    double alpha,
+    int32_t adjust,
+    int32_t bias,
+    int32_t ignore_na,
+    wotan_array_f64 **out_result);
+
+/*
+ * The exponentially weighted correlation of the window's column with the
+ * column named other (pandas ewm(...).corr(other))
+ */
+WOTAN_API wotan_status wotan_analytics_ewm_corr_column(
+    const wotan_analytics_rolling_window *window,
+    const char *other,
+    double alpha,
+    int32_t adjust,
+    int32_t ignore_na,
+    wotan_array_f64 **out_result);
+
+/*
+ * One PCA per row of a DataFrame (wotan_analytics_rolling_pca,
+ * wotan_analytics_ewm_pca); a row whose window has too few points has an empty
+ * PCA (no eigenvalues). Free it with wotan_analytics_pca_list_free.
+ */
+typedef struct wotan_analytics_pca_list wotan_analytics_pca_list;
+
+/*
+ * The PCA of the rolling sample covariance of cols (Int or Float columns of
+ * df) at each row: one PCA per row, the window as in
+ * wotan_analytics_rolling_cov_matrix.
+ */
+WOTAN_API wotan_status wotan_analytics_rolling_pca(
+    wotan_core_dataframe *df,
+    const char * const *cols,
+    int64_t cols_len,
+    int64_t window,
+    int64_t min_periods,
+    wotan_analytics_pca_list **out_result);
+
+/*
+ * The PCA of the exponentially weighted covariance of cols at each row, the
+ * covariance as in wotan_analytics_ewm_cov_matrix (0 < alpha <= 1).
+ */
+WOTAN_API wotan_status wotan_analytics_ewm_pca(
+    wotan_core_dataframe *df,
+    const char * const *cols,
+    int64_t cols_len,
+    double alpha,
+    int64_t min_periods,
+    int32_t bias,
+    int32_t adjust,
+    wotan_analytics_pca_list **out_result);
+
+/* The number of PCAs (0 for NULL). */
+WOTAN_API int64_t wotan_analytics_pca_list_count(wotan_analytics_pca_list *h);
+
+/*
+ * PCA i (NULL for a bad index); read it with the wotan_analytics_pcaresult_get_...
+ * functions. Borrowed: valid while h lives; do not free it.
+ */
+WOTAN_API struct wotan_analytics_pcaresult *wotan_analytics_pca_list_get(wotan_analytics_pca_list *h, int64_t i);
+
+/* Frees the list and its PCAs (NULL is ignored). */
+WOTAN_API void wotan_analytics_pca_list_free(wotan_analytics_pca_list *h);
+
+/*
+ * The impulse responses of a fitted VAR for horizons 0 to periods (statsmodels
+ * irf().irfs; orthogonalized nonzero: irf().orth_irfs, with the lower Cholesky
+ * factor of the residual covariance): (periods + 1) k × k matrices, entry
+ * [(h * k + i) * k + m] the response of variable i at horizon h to a shock in
+ * variable m. Fails when orthogonalized and the residual covariance is not
+ * positive definite.
+ */
+WOTAN_API wotan_status wotan_analytics_var_irf(
+    wotan_analytics_varresult *res,
+    int64_t periods,
+    int32_t orthogonalized,
+    wotan_array_f64 **out_result);
+
+/*
+ * The prob quantile of the unit-variance error distribution of a GARCH model:
+ * N(0, 1); Student-t(nu) scaled by sqrt((nu - 2) / nu) (nu > 2, else normal);
+ * GED(shape) (shape > 0, else normal). -INFINITY for prob <= 0, INFINITY for
+ * prob >= 1.
+ */
+WOTAN_API wotan_status wotan_analytics_garch_std_quantile(
+    wotan_analytics_garch_dist dist,
+    double nu,
+    double shape,
+    double prob,
+    double *out_result);
+
 /* ---- bayes ---- */
 
 /*
@@ -37469,6 +38081,555 @@ WOTAN_API wotan_status wotan_exporter_parquet_save_with(
     int64_t row_group_rows,
     int32_t dictionary);
 
+/* ---- ml ---- */
+
+/* The kind of a cross-validation splitter (ml.CVKind) */
+typedef int32_t wotan_ml_cv_kind;
+enum {
+    WOTAN_ML_CV_KIND_KFOLD = 0,
+    WOTAN_ML_CV_KIND_STRATIFIED_KFOLD = 1,
+    WOTAN_ML_CV_KIND_TIME_SERIES = 2,
+    WOTAN_ML_CV_KIND_PURGED_KFOLD = 3,
+    WOTAN_ML_CV_KIND_COMBINATORIAL_PURGED = 4,
+};
+
+/*
+ * A cross-validation splitter (ml.CVSplitter); the fields a kind does not
+ * use are ignored (set them to 0)
+ */
+typedef struct wotan_ml_cv_splitter {
+    wotan_ml_cv_kind kind;
+    int64_t n_splits; /* train/test splits (>= 2); groups for the purged kinds */
+    int32_t shuffle; /* KFold, Stratified_KFold: shuffle first (not with the purged kinds) */
+    int64_t random_state; /* seed of the shuffle */
+    int64_t test_size; /* Time_Series: samples per test block (0: n / (n_splits + 1)) */
+    int64_t gap; /* Time_Series: samples dropped between train and test */
+    int64_t max_train_size; /* Time_Series: 0 = expanding window, else rolling */
+    int64_t label_horizon; /* purged: sample i's label uses observations i ..= i + label_horizon */
+    const int64_t *label_end; /* purged: per sample the last observation of its label (NULL: label_horizon) */
+    int64_t label_end_len;
+    int64_t embargo; /* purged: samples after each test block also kept out of training */
+    int64_t n_test_groups; /* Combinatorial_Purged: test groups per split (0: 2) */
+} wotan_ml_cv_splitter;
+
+/* The folds of a splitter: free them with wotan_ml_cv_fold_set_free */
+typedef struct wotan_ml_cv_fold_set wotan_ml_cv_fold_set;
+
+/*
+ * The train/test index sets of every split of cv over n samples (y: the
+ * labels, needed by Stratified_KFold; NULL otherwise), as
+ * sklearn's splitter.split(X, y)
+ */
+WOTAN_API wotan_status wotan_ml_cv_make_folds(
+    const wotan_ml_cv_splitter *cv,
+    int64_t n,
+    const double *y,
+    int64_t y_len,
+    wotan_ml_cv_fold_set **out_result);
+
+/* The number of folds (0 for NULL) */
+WOTAN_API int64_t wotan_ml_cv_fold_set_count(wotan_ml_cv_fold_set *h);
+
+/*
+ * The training indices of fold i (NULL for a bad index); borrowed until h
+ * is freed
+ */
+WOTAN_API const int64_t *wotan_ml_cv_fold_set_get_train(wotan_ml_cv_fold_set *h, int64_t i, int64_t *out_len);
+
+/*
+ * The test indices of fold i (NULL for a bad index); borrowed until h is
+ * freed
+ */
+WOTAN_API const int64_t *wotan_ml_cv_fold_set_get_test(wotan_ml_cv_fold_set *h, int64_t i, int64_t *out_len);
+
+/* Frees the folds (NULL is ignored) */
+WOTAN_API void wotan_ml_cv_fold_set_free(wotan_ml_cv_fold_set *h);
+
+/*
+ * The score of a logistic regression fitted on the rows train_idx of X
+ * (rows x cols, row-major) and y, on the rows val_idx: accuracy. Labels 0
+ * or 1, C > 0.
+ */
+WOTAN_API wotan_status wotan_ml_logistic_cv_evaluator(
+    const double *X,
+    int64_t X_rows,
+    int64_t X_cols,
+    const double *y,
+    int64_t y_len,
+    const int64_t *train_idx,
+    int64_t train_idx_len,
+    const int64_t *val_idx,
+    int64_t val_idx_len,
+    const wotan_ml_logisticparams *params,
+    double *out_score);
+
+/* Support vector regression on one fold (as wotan_ml_logistic_cv_evaluator): R². */
+WOTAN_API wotan_status wotan_ml_svr_cv_evaluator(
+    const double *X,
+    int64_t X_rows,
+    int64_t X_cols,
+    const double *y,
+    int64_t y_len,
+    const int64_t *train_idx,
+    int64_t train_idx_len,
+    const int64_t *val_idx,
+    int64_t val_idx_len,
+    const wotan_ml_svrparams *params,
+    double *out_score);
+
+/* k-nearest neighbours on one fold: accuracy (k >= 1). */
+WOTAN_API wotan_status wotan_ml_knn_cv_evaluator(
+    const double *X,
+    int64_t X_rows,
+    int64_t X_cols,
+    const double *y,
+    int64_t y_len,
+    const int64_t *train_idx,
+    int64_t train_idx_len,
+    const int64_t *val_idx,
+    int64_t val_idx_len,
+    const wotan_ml_knnparams *params,
+    double *out_score);
+
+/* A random forest on one fold: R² for criterion MSE, else accuracy. */
+WOTAN_API wotan_status wotan_ml_rf_cv_evaluator(
+    const double *X,
+    int64_t X_rows,
+    int64_t X_cols,
+    const double *y,
+    int64_t y_len,
+    const int64_t *train_idx,
+    int64_t train_idx_len,
+    const int64_t *val_idx,
+    int64_t val_idx_len,
+    const wotan_ml_rfparams *params,
+    double *out_score);
+
+/* Ridge regression (with an unpenalised intercept) on one fold: R² (lambda >= 0). */
+WOTAN_API wotan_status wotan_ml_ridge_cv_evaluator(
+    const double *X,
+    int64_t X_rows,
+    int64_t X_cols,
+    const double *y,
+    int64_t y_len,
+    const int64_t *train_idx,
+    int64_t train_idx_len,
+    const int64_t *val_idx,
+    int64_t val_idx_len,
+    const wotan_ml_ridgeparams *params,
+    double *out_score);
+
+/* The lasso (with an unpenalised intercept) on one fold: R² (lambda >= 0). */
+WOTAN_API wotan_status wotan_ml_lasso_cv_evaluator(
+    const double *X,
+    int64_t X_rows,
+    int64_t X_cols,
+    const double *y,
+    int64_t y_len,
+    const int64_t *train_idx,
+    int64_t train_idx_len,
+    const int64_t *val_idx,
+    int64_t val_idx_len,
+    const wotan_ml_lassoparams *params,
+    double *out_score);
+
+/*
+ * The elastic net (with an unpenalised intercept) on one fold: R² (lambda
+ * >= 0, 0 <= l1_ratio <= 1).
+ */
+WOTAN_API wotan_status wotan_ml_elastic_net_cv_evaluator(
+    const double *X,
+    int64_t X_rows,
+    int64_t X_cols,
+    const double *y,
+    int64_t y_len,
+    const int64_t *train_idx,
+    int64_t train_idx_len,
+    const int64_t *val_idx,
+    int64_t val_idx_len,
+    const wotan_ml_elasticnetparams *params,
+    double *out_score);
+
+/* A linear SVM (one-vs-rest, any labels) on one fold: accuracy. */
+WOTAN_API wotan_status wotan_ml_linear_svm_cv_evaluator(
+    const double *X,
+    int64_t X_rows,
+    int64_t X_cols,
+    const double *y,
+    int64_t y_len,
+    const int64_t *train_idx,
+    int64_t train_idx_len,
+    const int64_t *val_idx,
+    int64_t val_idx_len,
+    const wotan_ml_svmparams *params,
+    double *out_score);
+
+/* A kernel SVM (one-vs-rest, any labels) on one fold: accuracy. */
+WOTAN_API wotan_status wotan_ml_kernel_svm_cv_evaluator(
+    const double *X,
+    int64_t X_rows,
+    int64_t X_cols,
+    const double *y,
+    int64_t y_len,
+    const int64_t *train_idx,
+    int64_t train_idx_len,
+    const int64_t *val_idx,
+    int64_t val_idx_len,
+    const wotan_ml_kernelsvmparams *params,
+    double *out_score);
+
+/* Gradient boosting on one fold: R² for Squared_Error, else accuracy. */
+WOTAN_API wotan_status wotan_ml_gb_cv_evaluator(
+    const double *X,
+    int64_t X_rows,
+    int64_t X_cols,
+    const double *y,
+    int64_t y_len,
+    const int64_t *train_idx,
+    int64_t train_idx_len,
+    const int64_t *val_idx,
+    int64_t val_idx_len,
+    const wotan_ml_gbparams *params,
+    double *out_score);
+
+/* A decision tree on one fold: R² for criterion MSE, else accuracy. */
+WOTAN_API wotan_status wotan_ml_dt_cv_evaluator(
+    const double *X,
+    int64_t X_rows,
+    int64_t X_cols,
+    const double *y,
+    int64_t y_len,
+    const int64_t *train_idx,
+    int64_t train_idx_len,
+    const int64_t *val_idx,
+    int64_t val_idx_len,
+    const wotan_ml_treeparams *params,
+    double *out_score);
+
+/*
+ * A model evaluator: fit on the rows train (n_train indices) of X (rows x
+ * cols, row-major) and y, score on the rows val; higher is better. data is
+ * the user data of cross-validation, or the candidate of a search.
+ */
+typedef double (*wotan_ml_evaluator_fn)(
+    const double *X,
+    int64_t rows,
+    int64_t cols,
+    const double *y,
+    const int64_t *train,
+    int64_t n_train,
+    const int64_t *val,
+    int64_t n_val,
+    void *data);
+
+/*
+ * A sampler of random search: the candidate (the user data the evaluator
+ * gets) for seed
+ */
+typedef void *(*wotan_ml_sampler_fn)(uint64_t seed, void *data);
+
+/*
+ * A sampler of the random searches of a built-in model: fills out_params
+ * (the function's parameter struct, zeroed) for seed
+ */
+typedef void (*wotan_ml_params_sampler_fn)(uint64_t seed, void *out_params, void *data);
+
+/*
+ * The scores of evaluator on every fold of a KFold split into n_splits
+ * (shuffled with random_state when shuffle is nonzero), as sklearn's
+ * cross_val_score; data goes to every call
+ */
+WOTAN_API wotan_status wotan_ml_cross_val_score(
+    const double *X,
+    int64_t X_rows,
+    int64_t X_cols,
+    const double *y,
+    int64_t y_len,
+    int64_t n_splits,
+    wotan_ml_evaluator_fn evaluator,
+    void *data,
+    int32_t shuffle,
+    int64_t random_state,
+    wotan_array_f64 **out_result);
+
+/* The scores of evaluator on every fold of the splitter cv */
+WOTAN_API wotan_status wotan_ml_cross_val_score_cv(
+    const double *X,
+    int64_t X_rows,
+    int64_t X_cols,
+    const double *y,
+    int64_t y_len,
+    const wotan_ml_cv_splitter *cv,
+    wotan_ml_evaluator_fn evaluator,
+    void *data,
+    wotan_array_f64 **out_result);
+
+/*
+ * The candidate with the best mean score over a KFold split into n_splits
+ * (shuffled, seed 42), as ml.grid_search: the evaluator gets candidates[i] as
+ * its data. out_best_index is its position (-1 without candidates, with
+ * out_best_score = -DBL_MAX); the first of equal scores wins.
+ */
+WOTAN_API wotan_status wotan_ml_grid_search(
+    const double *X,
+    int64_t X_rows,
+    int64_t X_cols,
+    const double *y,
+    int64_t y_len,
+    int64_t n_splits,
+    wotan_ml_evaluator_fn evaluator,
+    void * const *candidates,
+    int64_t n,
+    int64_t *out_best_index,
+    double *out_best_score);
+
+/* The grid search over the splitter cv */
+WOTAN_API wotan_status wotan_ml_grid_search_cv(
+    const double *X,
+    int64_t X_rows,
+    int64_t X_cols,
+    const double *y,
+    int64_t y_len,
+    const wotan_ml_cv_splitter *cv,
+    wotan_ml_evaluator_fn evaluator,
+    void * const *candidates,
+    int64_t n,
+    int64_t *out_best_index,
+    double *out_best_score);
+
+/*
+ * Random search as ml.random_search: n_iter candidates sampler(seed + i,
+ * sampler_data), each scored by its mean over a KFold split into n_splits
+ * (shuffled, seed 42); out_best is the best candidate (NULL for n_iter <= 0,
+ * with out_best_score = -DBL_MAX). The evaluator gets the candidate as its
+ * data.
+ */
+WOTAN_API wotan_status wotan_ml_random_search(
+    const double *X,
+    int64_t X_rows,
+    int64_t X_cols,
+    const double *y,
+    int64_t y_len,
+    int64_t n_splits,
+    wotan_ml_evaluator_fn evaluator,
+    int64_t n_iter,
+    wotan_ml_sampler_fn sampler,
+    void *sampler_data,
+    uint64_t seed,
+    void * *out_best,
+    double *out_best_score);
+
+/* Random search over the splitter cv */
+WOTAN_API wotan_status wotan_ml_random_search_cv(
+    const double *X,
+    int64_t X_rows,
+    int64_t X_cols,
+    const double *y,
+    int64_t y_len,
+    const wotan_ml_cv_splitter *cv,
+    wotan_ml_evaluator_fn evaluator,
+    int64_t n_iter,
+    wotan_ml_sampler_fn sampler,
+    void *sampler_data,
+    uint64_t seed,
+    void * *out_best,
+    double *out_best_score);
+
+/*
+ * Random search of a logistic regression (labels 0 or 1, C > 0; accuracy): sampler(seed + i, &params, sampler_data) fills
+ * n_iter candidates (each checked on every training fold first), each
+ * scored by its mean over a KFold split into n_splits (shuffled, seed 42), as
+ * ml.random_search_logistic. out_best gets the best candidate (zero for
+ * n_iter <= 0, with out_best_score = -DBL_MAX).
+ */
+WOTAN_API wotan_status wotan_ml_random_search_logistic(
+    const double *X,
+    int64_t X_rows,
+    int64_t X_cols,
+    const double *y,
+    int64_t y_len,
+    int64_t n_splits,
+    int64_t n_iter,
+    wotan_ml_params_sampler_fn sampler,
+    void *sampler_data,
+    uint64_t seed,
+    wotan_ml_logisticparams *out_best,
+    double *out_best_score);
+
+/* Random search of support vector regression (R²), as wotan_ml_random_search_logistic */
+WOTAN_API wotan_status wotan_ml_random_search_svr(
+    const double *X,
+    int64_t X_rows,
+    int64_t X_cols,
+    const double *y,
+    int64_t y_len,
+    int64_t n_splits,
+    int64_t n_iter,
+    wotan_ml_params_sampler_fn sampler,
+    void *sampler_data,
+    uint64_t seed,
+    wotan_ml_svrparams *out_best,
+    double *out_best_score);
+
+/* Random search of k-nearest neighbours (k >= 1; accuracy), as wotan_ml_random_search_logistic */
+WOTAN_API wotan_status wotan_ml_random_search_knn(
+    const double *X,
+    int64_t X_rows,
+    int64_t X_cols,
+    const double *y,
+    int64_t y_len,
+    int64_t n_splits,
+    int64_t n_iter,
+    wotan_ml_params_sampler_fn sampler,
+    void *sampler_data,
+    uint64_t seed,
+    wotan_ml_knnparams *out_best,
+    double *out_best_score);
+
+/* Random search of a random forest (R² for criterion MSE, else accuracy), as wotan_ml_random_search_logistic */
+WOTAN_API wotan_status wotan_ml_random_search_random_forest(
+    const double *X,
+    int64_t X_rows,
+    int64_t X_cols,
+    const double *y,
+    int64_t y_len,
+    int64_t n_splits,
+    int64_t n_iter,
+    wotan_ml_params_sampler_fn sampler,
+    void *sampler_data,
+    uint64_t seed,
+    wotan_ml_rfparams *out_best,
+    double *out_best_score);
+
+/* Random search of ridge regression (lambda >= 0; R²), as wotan_ml_random_search_logistic */
+WOTAN_API wotan_status wotan_ml_random_search_ridge(
+    const double *X,
+    int64_t X_rows,
+    int64_t X_cols,
+    const double *y,
+    int64_t y_len,
+    int64_t n_splits,
+    int64_t n_iter,
+    wotan_ml_params_sampler_fn sampler,
+    void *sampler_data,
+    uint64_t seed,
+    wotan_ml_ridgeparams *out_best,
+    double *out_best_score);
+
+/* Random search of the lasso (lambda >= 0; R²), as wotan_ml_random_search_logistic */
+WOTAN_API wotan_status wotan_ml_random_search_lasso(
+    const double *X,
+    int64_t X_rows,
+    int64_t X_cols,
+    const double *y,
+    int64_t y_len,
+    int64_t n_splits,
+    int64_t n_iter,
+    wotan_ml_params_sampler_fn sampler,
+    void *sampler_data,
+    uint64_t seed,
+    wotan_ml_lassoparams *out_best,
+    double *out_best_score);
+
+/* Random search of a one-vs-rest linear SVM (accuracy), as wotan_ml_random_search_logistic */
+WOTAN_API wotan_status wotan_ml_random_search_linear_svm(
+    const double *X,
+    int64_t X_rows,
+    int64_t X_cols,
+    const double *y,
+    int64_t y_len,
+    int64_t n_splits,
+    int64_t n_iter,
+    wotan_ml_params_sampler_fn sampler,
+    void *sampler_data,
+    uint64_t seed,
+    wotan_ml_svmparams *out_best,
+    double *out_best_score);
+
+/* Random search of a one-vs-rest kernel SVM (accuracy), as wotan_ml_random_search_logistic */
+WOTAN_API wotan_status wotan_ml_random_search_kernel_svm(
+    const double *X,
+    int64_t X_rows,
+    int64_t X_cols,
+    const double *y,
+    int64_t y_len,
+    int64_t n_splits,
+    int64_t n_iter,
+    wotan_ml_params_sampler_fn sampler,
+    void *sampler_data,
+    uint64_t seed,
+    wotan_ml_kernelsvmparams *out_best,
+    double *out_best_score);
+
+/* Random search of gradient boosting (R² for Squared_Error, else accuracy), as wotan_ml_random_search_logistic */
+WOTAN_API wotan_status wotan_ml_random_search_gradient_boosting(
+    const double *X,
+    int64_t X_rows,
+    int64_t X_cols,
+    const double *y,
+    int64_t y_len,
+    int64_t n_splits,
+    int64_t n_iter,
+    wotan_ml_params_sampler_fn sampler,
+    void *sampler_data,
+    uint64_t seed,
+    wotan_ml_gbparams *out_best,
+    double *out_best_score);
+
+/* Random search of a decision tree (R² for criterion MSE, else accuracy), as wotan_ml_random_search_logistic */
+WOTAN_API wotan_status wotan_ml_random_search_decision_tree(
+    const double *X,
+    int64_t X_rows,
+    int64_t X_cols,
+    const double *y,
+    int64_t y_len,
+    int64_t n_splits,
+    int64_t n_iter,
+    wotan_ml_params_sampler_fn sampler,
+    void *sampler_data,
+    uint64_t seed,
+    wotan_ml_treeparams *out_best,
+    double *out_best_score);
+
+/*
+ * Splits X (rows x cols) and y into training and test rows, as sklearn's
+ * train_test_split: ceil(rows * test_size) test rows (0 < test_size < 1,
+ * leaving rows on both sides), drawn after a shuffle with random_state when
+ * shuffle is nonzero (else the last rows)
+ */
+WOTAN_API wotan_status wotan_ml_train_test_split(
+    const double *X,
+    int64_t X_rows,
+    int64_t X_cols,
+    const double *y,
+    int64_t y_len,
+    double test_size,
+    int32_t shuffle,
+    int64_t random_state,
+    wotan_matrix_f64 **out_X_train,
+    wotan_matrix_f64 **out_X_test,
+    wotan_array_f64 **out_y_train,
+    wotan_array_f64 **out_y_test);
+
+/*
+ * Fama-MacBeth regressions: one OLS per period of y_t on X_t, the estimate
+ * the mean of the per-period coefficients with its standard error (sample
+ * standard deviation over sqrt(T), or Newey-West with nw_lags > 0 lags).
+ * The periods are stacked: period t has rows[t] rows of X (cols columns,
+ * row-major) and of y, one after the other. Periods with fewer rows than
+ * columns, or a rank-deficient design, are skipped.
+ */
+WOTAN_API wotan_status wotan_ml_fama_macbeth(
+    const double *X,
+    int64_t X_len,
+    int64_t cols,
+    const int64_t *rows,
+    int64_t n_periods,
+    const double *y,
+    int64_t y_len,
+    int64_t nw_lags,
+    wotan_ml_fama_macbeth_result **out_result);
+
 /* ---- ml_finance ---- */
 
 /* The numbers of an event study; the CARs and dates are separate results. */
@@ -37562,35 +38723,6 @@ WOTAN_API wotan_status wotan_ml_finance_compute_vrp(
     char *out_recommendation_buf,
     int64_t recommendation_buf_len,
     wotan_ml_finance_vrp_signal *out);
-
-/* The kind of a cross-validation splitter (ml.CVKind) */
-typedef int32_t wotan_ml_cv_kind;
-enum {
-    WOTAN_ML_CV_KIND_KFOLD = 0,
-    WOTAN_ML_CV_KIND_STRATIFIED_KFOLD = 1,
-    WOTAN_ML_CV_KIND_TIME_SERIES = 2,
-    WOTAN_ML_CV_KIND_PURGED_KFOLD = 3,
-    WOTAN_ML_CV_KIND_COMBINATORIAL_PURGED = 4,
-};
-
-/*
- * A cross-validation splitter (ml.CVSplitter); the fields a kind does not
- * use are ignored (set them to 0)
- */
-typedef struct wotan_ml_cv_splitter {
-    wotan_ml_cv_kind kind;
-    int64_t n_splits; /* train/test splits (>= 2); groups for the purged kinds */
-    int32_t shuffle; /* KFold, Stratified_KFold: shuffle first (not with the purged kinds) */
-    int64_t random_state; /* seed of the shuffle */
-    int64_t test_size; /* Time_Series: samples per test block (0: n / (n_splits + 1)) */
-    int64_t gap; /* Time_Series: samples dropped between train and test */
-    int64_t max_train_size; /* Time_Series: 0 = expanding window, else rolling */
-    int64_t label_horizon; /* purged: sample i's label uses observations i ..= i + label_horizon */
-    const int64_t *label_end; /* purged: per sample the last observation of its label (NULL: label_horizon) */
-    int64_t label_end_len;
-    int64_t embargo; /* purged: samples after each test block also kept out of training */
-    int64_t n_test_groups; /* Combinatorial_Purged: test groups per split (0: 2) */
-} wotan_ml_cv_splitter;
 
 /*
  * Fits a classifier to X [rows, cols] row-major, labels y and sample weights

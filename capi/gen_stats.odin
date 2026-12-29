@@ -4957,6 +4957,70 @@ wotan_stats_cox_result_get_strata :: proc "c" (h: ^Stats_Cox_Result, out_len: ^i
 	return ([^]i64)(raw_data(h.value.strata))
 }
 
+@(export, link_name = "wotan_stats_cox_result_get_data_time")
+wotan_stats_cox_result_get_data_time :: proc "c" (h: ^Stats_Cox_Result, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.data.time))}
+	return ([^]f64)(raw_data(h.value.data.time))
+}
+
+// nil without entry
+@(export, link_name = "wotan_stats_cox_result_get_data_entry")
+wotan_stats_cox_result_get_data_entry :: proc "c" (h: ^Stats_Cox_Result, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.data.entry))}
+	return ([^]f64)(raw_data(h.value.data.entry))
+}
+
+// nil without weights
+@(export, link_name = "wotan_stats_cox_result_get_data_weights")
+wotan_stats_cox_result_get_data_weights :: proc "c" (h: ^Stats_Cox_Result, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.data.weights))}
+	return ([^]f64)(raw_data(h.value.data.weights))
+}
+
+@(export, link_name = "wotan_stats_cox_result_get_data_event")
+wotan_stats_cox_result_get_data_event :: proc "c" (h: ^Stats_Cox_Result, out_len: ^i64) -> [^]u8 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.data.event))}
+	return ([^]u8)(raw_data(h.value.data.event))
+}
+
+// nil without strata
+@(export, link_name = "wotan_stats_cox_result_get_data_strata")
+wotan_stats_cox_result_get_data_strata :: proc "c" (h: ^Stats_Cox_Result, out_len: ^i64) -> [^]i64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.data.strata))}
+	return ([^]i64)(raw_data(h.value.data.strata))
+}
+
+// cox_ph_from_df: the data frame row of each fitted row (nil from cox_ph)
+@(export, link_name = "wotan_stats_cox_result_get_data_rows")
+wotan_stats_cox_result_get_data_rows :: proc "c" (h: ^Stats_Cox_Result, out_len: ^i64) -> [^]i64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.data.rows))}
+	return ([^]i64)(raw_data(h.value.data.rows))
+}
+
 // A handle: read it with the wotan_stats_cox_residuals_result_get_... functions, free it with wotan_stats_cox_residuals_result_free.
 Stats_Cox_Residuals_Result :: struct {
 	value: w_stats.Cox_Residuals,
@@ -6692,6 +6756,68 @@ wotan_stats_glm_result_get_iterations :: proc "c" (h: ^Stats_Glm_Result, ) -> i6
 wotan_stats_glm_result_get_converged :: proc "c" (h: ^Stats_Glm_Result, ) -> i32 {
 	if h == nil {return 0}
 	return 1 if h.value.converged else 0
+}
+
+// design, n x p column-major: column j is x[j*n:(j+1)*n], the intercept column first
+@(export, link_name = "wotan_stats_glm_result_get_data_x")
+wotan_stats_glm_result_get_data_x :: proc "c" (h: ^Stats_Glm_Result, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.data.x))}
+	return ([^]f64)(raw_data(h.value.data.x))
+}
+
+// response on the family's scale (proportions for Binomial with trials)
+@(export, link_name = "wotan_stats_glm_result_get_data_y")
+wotan_stats_glm_result_get_data_y :: proc "c" (h: ^Stats_Glm_Result, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.data.y))}
+	return ([^]f64)(raw_data(h.value.data.y))
+}
+
+// 1 - y, from the counts for Binomial with trials
+@(export, link_name = "wotan_stats_glm_result_get_data_y_complement")
+wotan_stats_glm_result_get_data_y_complement :: proc "c" (h: ^Stats_Glm_Result, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.data.y_complement))}
+	return ([^]f64)(raw_data(h.value.data.y_complement))
+}
+
+// prior weights: the trials for Binomial with trials, otherwise 1
+@(export, link_name = "wotan_stats_glm_result_get_data_prior")
+wotan_stats_glm_result_get_data_prior :: proc "c" (h: ^Stats_Glm_Result, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.data.prior))}
+	return ([^]f64)(raw_data(h.value.data.prior))
+}
+
+// nil without an offset
+@(export, link_name = "wotan_stats_glm_result_get_data_offset")
+wotan_stats_glm_result_get_data_offset :: proc "c" (h: ^Stats_Glm_Result, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.data.offset))}
+	return ([^]f64)(raw_data(h.value.data.offset))
+}
+
+// Binomial with trials (log-likelihood with the binomial coefficients)
+@(export, link_name = "wotan_stats_glm_result_get_data_counts")
+wotan_stats_glm_result_get_data_counts :: proc "c" (h: ^Stats_Glm_Result, ) -> i32 {
+	if h == nil {return 0}
+	return 1 if h.value.data.counts else 0
 }
 
 // A handle: read it with the wotan_stats_model_prediction_get_... functions, free it with wotan_stats_model_prediction_free.

@@ -87,11 +87,22 @@ EXCLUDE := []string {
 	"ml_finance.print_backtest_result",
 	"analytics.compare_volatility_models",
 	"analytics.print_matrix",
+	"ml.tree_stats_print",
+	"ml.km_stats_print",
 }
+
+// Destroy procedures whose names the rule (..._destroy, destroy_..., ..._free,
+// free_...) misses.
+EXTRA_DESTROY := []string{"metrics_free_classification_report"}
 
 // Procedures whose [][]f64 result owns each row (allocated row by row with
 // the allocator), so that a wotan_array_array_f64 can free it
 OWNED_ROWS := []string {
+	"analytics.covariance_matrix",
+	"analytics.extract_cov_matrix_row",
+	"analytics.extract_numeric_matrix",
+	"analytics.pca_inverse_transform",
+	"analytics.pca_transform",
 	"behavioral_finance.compute_anchoring_signal",
 	"behavioral_finance.information_discreteness",
 	"behavioral_finance.max_daily_return",
@@ -240,17 +251,17 @@ PRECHECKS := []Precheck {
 	{"finance.make_sobol", "dims < 1 || dims > 2048", "needs 1 to 2048 dimensions"},
 	{"finance.mc_generate_sobol_normals", "n_paths < 0 || n_steps < 1 || n_factors < 1 || n_steps > 2048 || n_factors > 2048 || n_steps * n_factors > 2048 || !_fits(n_paths, n_steps * n_factors)", "needs n_paths >= 0 and 1 <= n_steps * n_factors <= 2048 (the values at most 2^28)"},
 	{"finance.sobol_next", "i64(len(a_out)) < i64(s.value.dims) || s.value.index >= (1 << 32) - 1", "needs room for dims values, and the sequence ends at point 2^32 - 1"},
-	{"ml.grid_search_decision_tree", "n_splits < 2 || n_splits > X_rows || i64(len(a_y)) != X_rows", "needs one y per row of X and 2 <= n_splits <= rows"},
-	{"ml.grid_search_elastic_net", "n_splits < 2 || n_splits > X_rows || i64(len(a_y)) != X_rows", "needs one y per row of X and 2 <= n_splits <= rows"},
-	{"ml.grid_search_gradient_boosting", "n_splits < 2 || n_splits > X_rows || i64(len(a_y)) != X_rows", "needs one y per row of X and 2 <= n_splits <= rows"},
-	{"ml.grid_search_kernel_svm", "n_splits < 2 || n_splits > X_rows || i64(len(a_y)) != X_rows", "needs one y per row of X and 2 <= n_splits <= rows"},
-	{"ml.grid_search_knn", "n_splits < 2 || n_splits > X_rows || i64(len(a_y)) != X_rows", "needs one y per row of X and 2 <= n_splits <= rows"},
-	{"ml.grid_search_lasso", "n_splits < 2 || n_splits > X_rows || i64(len(a_y)) != X_rows", "needs one y per row of X and 2 <= n_splits <= rows"},
-	{"ml.grid_search_linear_svm", "n_splits < 2 || n_splits > X_rows || i64(len(a_y)) != X_rows", "needs one y per row of X and 2 <= n_splits <= rows"},
-	{"ml.grid_search_logistic", "n_splits < 2 || n_splits > X_rows || i64(len(a_y)) != X_rows", "needs one y per row of X and 2 <= n_splits <= rows"},
-	{"ml.grid_search_random_forest", "n_splits < 2 || n_splits > X_rows || i64(len(a_y)) != X_rows", "needs one y per row of X and 2 <= n_splits <= rows"},
-	{"ml.grid_search_ridge", "n_splits < 2 || n_splits > X_rows || i64(len(a_y)) != X_rows", "needs one y per row of X and 2 <= n_splits <= rows"},
-	{"ml.grid_search_svr", "n_splits < 2 || n_splits > X_rows || i64(len(a_y)) != X_rows", "needs one y per row of X and 2 <= n_splits <= rows"},
+	{"ml.grid_search_decision_tree", "n_splits < 2 || n_splits > X_rows || i64(len(a_y)) != X_rows || _ml_grid_bad(\"decision_tree\", a_y, n_splits, a_param_grid)", "needs one y per row of X, 2 <= n_splits <= rows, and every candidate valid on the training rows of every fold (the model's own conditions)"},
+	{"ml.grid_search_elastic_net", "n_splits < 2 || n_splits > X_rows || i64(len(a_y)) != X_rows || _ml_grid_bad(\"elastic_net\", a_y, n_splits, a_param_grid)", "needs one y per row of X, 2 <= n_splits <= rows, and every candidate valid on the training rows of every fold (the model's own conditions)"},
+	{"ml.grid_search_gradient_boosting", "n_splits < 2 || n_splits > X_rows || i64(len(a_y)) != X_rows || _ml_grid_bad(\"gradient_boosting\", a_y, n_splits, a_param_grid)", "needs one y per row of X, 2 <= n_splits <= rows, and every candidate valid on the training rows of every fold (the model's own conditions)"},
+	{"ml.grid_search_kernel_svm", "n_splits < 2 || n_splits > X_rows || i64(len(a_y)) != X_rows || _ml_grid_bad(\"kernel_svm\", a_y, n_splits, a_param_grid)", "needs one y per row of X, 2 <= n_splits <= rows, and every candidate valid on the training rows of every fold (the model's own conditions)"},
+	{"ml.grid_search_knn", "n_splits < 2 || n_splits > X_rows || i64(len(a_y)) != X_rows || _ml_grid_bad(\"knn\", a_y, n_splits, a_param_grid)", "needs one y per row of X, 2 <= n_splits <= rows, and every candidate valid on the training rows of every fold (the model's own conditions)"},
+	{"ml.grid_search_lasso", "n_splits < 2 || n_splits > X_rows || i64(len(a_y)) != X_rows || _ml_grid_bad(\"lasso\", a_y, n_splits, a_param_grid)", "needs one y per row of X, 2 <= n_splits <= rows, and every candidate valid on the training rows of every fold (the model's own conditions)"},
+	{"ml.grid_search_linear_svm", "n_splits < 2 || n_splits > X_rows || i64(len(a_y)) != X_rows || _ml_grid_bad(\"linear_svm\", a_y, n_splits, a_param_grid)", "needs one y per row of X, 2 <= n_splits <= rows, and every candidate valid on the training rows of every fold (the model's own conditions)"},
+	{"ml.grid_search_logistic", "n_splits < 2 || n_splits > X_rows || i64(len(a_y)) != X_rows || _ml_grid_bad(\"logistic\", a_y, n_splits, a_param_grid)", "needs one y per row of X, 2 <= n_splits <= rows, and every candidate valid on the training rows of every fold (the model's own conditions)"},
+	{"ml.grid_search_random_forest", "n_splits < 2 || n_splits > X_rows || i64(len(a_y)) != X_rows || _ml_grid_bad(\"random_forest\", a_y, n_splits, a_param_grid)", "needs one y per row of X, 2 <= n_splits <= rows, and every candidate valid on the training rows of every fold (the model's own conditions)"},
+	{"ml.grid_search_ridge", "n_splits < 2 || n_splits > X_rows || i64(len(a_y)) != X_rows || _ml_grid_bad(\"ridge\", a_y, n_splits, a_param_grid)", "needs one y per row of X, 2 <= n_splits <= rows, and every candidate valid on the training rows of every fold (the model's own conditions)"},
+	{"ml.grid_search_svr", "n_splits < 2 || n_splits > X_rows || i64(len(a_y)) != X_rows || _ml_grid_bad(\"svr\", a_y, n_splits, a_param_grid)", "needs one y per row of X, 2 <= n_splits <= rows, and every candidate valid on the training rows of every fold (the model's own conditions)"},
 	{"ml_finance.label_concurrency", "_labels_bad(a_labels, n_bars)", "needs n_bars in 0 ..= 2^28 and label spans inside 0 ..< n_bars"},
 	{"ml_finance.sequential_bootstrap", "_labels_bad(a_labels, n_bars) || n_draws > 1 << 28 || (len(a_labels) == 0 && n_draws > 0)", "needs labels with spans inside 0 ..< n_bars (n_bars, n_draws at most 2^28)"},
 	{"finance.bates_prices_cos", "len(a_out) != len(a_strikes)", "needs one out value per strike"},
@@ -477,6 +488,13 @@ PRECHECKS := []Precheck {
 	{"finance.risk_aversion_portfolio", "!(gamma > 0) || _tri_bad(cov_matrix_rows, cov_matrix_cols, i64(len(a_expected_returns))) || _spd_bad(a_cov_matrix)", "need gamma > 0 and cov_matrix n x n for the n expected returns, and positive definite"},
 	{"finance.risk_contributions", "_tri_bad(cov_matrix_rows, cov_matrix_cols, i64(len(a_weights)))", "cov_matrix must be n x n for the n weights"},
 	{"finance.risk_decomposition", "_tri_bad(cov_rows, cov_cols, i64(len(a_weights)))", "cov must be n x n for the n weights"},
+	{"analytics.covariance_matrix", "_uneven(a_data)", "all rows of data must have the same length"},
+	{"analytics.pca_dataframe", "!_numeric_columns(df, a_cols, bools = true)", "cols must name Int, Float or Bool columns of df"},
+	{"analytics.ewm_pca_last", "!_numeric_columns(df, a_cols) || !(alpha > 0 && alpha <= 1)", "cols must name Int or Float columns of df, 0 < alpha <= 1"},
+	{"analytics.extract_numeric_matrix", "!_numeric_columns(df, a_cols, bools = true)", "cols must name Int, Float or Bool columns of df"},
+	{"analytics.extract_cov_matrix_row", "_cov_long_bad(cov_df, a_cols)", "cov_df needs the Int column row, the String columns col_i and col_j naming entries of cols, and the Float column cov"},
+	{"analytics.pca_transform", "_uneven(a_data) || (len(a_data) > 0 && len(a_data[0]) > 0 && len(pca.value.eigenvectors) > 0 && len(a_data[0]) != len(pca.value.eigenvectors[0]))", "all rows of data must have one value per variable of the PCA"},
+	{"analytics.pca_inverse_transform", "_uneven(a_scores)", "all rows of scores must have the same length"},
 	{"analytics.ewm_cov_matrix", "!_numeric_columns(df, a_cols) || !(alpha > 0 && alpha <= 1)", "cols must name Int or Float columns of df, 0 < alpha <= 1"},
 	{"ml.logistic_fit", "_ml_logistic_fit_bad(X_rows, a_y, a_sample_weight, params_C)", "need one y (and sample weight) per row, at least one row, labels 0 or 1 and C > 0"},
 	{"ml.svm_fit_linear", "_ml_svm_fit_bad(X_in_rows, a_y_in, a_sample_weight)", "need one y (and sample weight) per row, at least one row and labels -1 or +1"},
@@ -504,13 +522,13 @@ PRECHECKS := []Precheck {
 	{"ml.gmm_bic", "X_cols != i64(g.value.n_features)", "X needs the fitted number of columns"},
 	{"ml.gmm_aic", "X_cols != i64(g.value.n_features)", "X needs the fitted number of columns"},
 	{"ml.gmm_sample", "n < 0", "n must be >= 0"},
-	{"ml.gb_fit", "_ml_gb_fit_bad(X_rows, a_y, a_sample_weight, params_loss == .Log_Loss, params_n_iter_no_change, params_validation_fraction)", "need one y (and sample weight) per row, at least one row, two classes without NaN for Log_Loss, and room for the validation rows"},
+	{"ml.gb_fit", "_ml_gb_fit_bad(X_rows, a_y, a_sample_weight, params_loss == .Log_Loss, params_n_iter_no_change, params_validation_fraction, params_random_state)", "need one y (and sample weight) per row, at least one row, two classes without NaN for Log_Loss (also in the training rows of the early-stopping holdout, with every validation label among them), and room for the validation rows"},
 	{"ml.gb_predict", "_ml_gb_cols_bad(&model.value, X_cols)", "X has fewer columns than the trees split on"},
 	{"ml.gb_decision_function", "model.value.loss != .Log_Loss || _ml_gb_cols_bad(&model.value, X_cols)", "needs a Log_Loss model and X with the columns the trees split on"},
 	{"ml.gb_predict_proba", "model.value.loss != .Log_Loss || _ml_gb_cols_bad(&model.value, X_cols)", "needs a Log_Loss model and X with the columns the trees split on"},
 	{"ml.km_fit", "a_params.n_clusters < 1 || i64(a_params.n_clusters) > X_rows || X_cols == 0 || (len(a_params.init_centers) != 0 && i64(len(a_params.init_centers)) != i64(a_params.n_clusters) * X_cols)", "need 1 <= n_clusters <= rows, at least one column, init_centers n_clusters x cols"},
 	{"ml.km_predict", "X_cols != i64(model.value.centroids.cols)", "X needs the fitted number of columns"},
-	{"ml.knn_fit", "i64(len(a_y)) != X_rows || params_k < 1", "need one y per row and k >= 1"},
+	{"ml.knn_fit", "i64(len(a_y)) != X_rows || params_k < 1 || _any_nan(a_y)", "need one y per row, k >= 1 and labels without NaN"},
 	{"ml.knn_predict", "model.value.X_train.rows > 0 && X_cols != i64(model.value.X_train.cols)", "X needs the fitted number of columns"},
 	{"ml.knn_predict_proba", "model.value.X_train.rows == 0 || X_cols != i64(model.value.X_train.cols)", "needs a fitted model and X with its number of columns"},
 	{"ml.lasso_fit", "i64(len(a_y)) != X_rows || !(lambda >= 0)", "need one y per row and lambda >= 0"},
@@ -566,6 +584,12 @@ PRECHECKS := []Precheck {
 	{"ml.metrics_roc_curve", "len(a_y_true) != len(a_scores) || _any_nan(a_scores)", "y_true and scores need equal lengths, scores without NaN"},
 	{"ml.metrics_average_precision", "len(a_y_true) != len(a_scores) || _any_nan(a_scores)", "y_true and scores need equal lengths, scores without NaN"},
 	{"ml.metrics_roc_auc_ovr", "proba_rows != i64(len(a_y_true)) || proba_cols != i64(len(a_classes)) || _any_nan(a_proba.data)", "proba must be n x n_classes, without NaN"},
+	{"ml.metrics_classification_report", "len(a_y_true) != len(a_y_pred)", "y_true and y_pred need equal lengths"},
+	{"ml.dt_compute_stats", "i64(len(a_y)) != X_rows || _ml_tree_cols_bad(&tree.value, X_cols)", "needs one y per row of X and X with the columns the tree splits on"},
+	{"ml.rf_compute_stats", "i64(len(a_y)) != X_rows || _ml_forest_cols_bad(&forest.value, X_cols)", "needs one y per row of X and X with the columns the trees split on"},
+	{"ml.km_compute_stats", "X_cols != i64(model.value.centroids.cols) || X_rows != i64(len(model.value.labels))", "X needs the fitted number of columns and one row per fitted label (the training data)"},
+	{"ml.metrics_log_loss", "proba_rows != i64(len(a_y_true)) || proba_cols != i64(len(a_classes)) || (len(a_sample_weight) != 0 && len(a_sample_weight) != len(a_y_true)) || _labels_missing(a_y_true, a_classes)", "proba must be n x n_classes, sample_weight (if any) of length n, and every label of y_true among classes"},
+	{"ml.metrics_log_loss_binary", "len(a_y_true) != len(a_p_pos)", "y_true and p_pos need equal lengths"},
 	{"ml.metrics_brier_score", "len(a_y_true) != len(a_p_pos)", "y_true and p_pos need equal lengths"},
 	{"ml.metrics_silhouette", "_silhouette_bad(X_rows, a_labels)", "need one non-negative label per row and 2 <= distinct labels <= rows - 1"},
 	{"ml.metrics_silhouette_samples", "_silhouette_bad(X_rows, a_labels)", "need one non-negative label per row and 2 <= distinct labels <= rows - 1"},
@@ -855,8 +879,10 @@ _collect :: proc(pkg: ^ast.Package) -> Package_Info {
 	// a destroy procedure: named ..._destroy or destroy_... (else ..._free or
 	// free_...), a struct of the package (or a pointer to one) first, every
 	// other parameter with a default
-	for affix in ([]string{"_destroy", "destroy_", "_free", "free_"}) do for pd in info.procs {
-		if affix[0] == '_' ? !strings.has_suffix(pd.name, affix) : !strings.has_prefix(pd.name, affix) {continue}
+	for affix in ([]string{"_destroy", "destroy_", "_free", "free_", "*"}) do for pd in info.procs {
+		if affix == "*" {
+			if !slice.contains(EXTRA_DESTROY, pd.name) {continue}
+		} else if affix[0] == '_' ? !strings.has_suffix(pd.name, affix) : !strings.has_prefix(pd.name, affix) {continue}
 		pt := pd.lit.type
 		if pt.params == nil || len(pt.params.list) == 0 || len(pt.params.list[0].names) != 1 {continue}
 		by_value := false
