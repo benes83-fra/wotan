@@ -363,6 +363,10 @@ bayes_glm_io_test :: proc(allocator: mem.Allocator) {
 				c == fit.sample.chains - 1 &&
 				d == fit.sample.draws - 1
 		}
+		// names that are taken: by another coordinate, or by the draw column
+		twice := by.draws_frame({samples = {1, 2, 3}, dim = 3, chains = 1, draws = 1}, {"a", "a", "draw"})
+		defer w.destroy_dataframe(&twice)
+		frame_ok = frame_ok && twice.columns[2].name == "a" && twice.columns[3].name == "a_2" && twice.columns[4].name == "draw_2"
 		cpath := "demo_files/bayes_io_test.csv"
 		defer os.remove(cpath)
 		csv_ok := exporter.csv_save(&df, cpath)

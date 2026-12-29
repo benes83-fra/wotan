@@ -7,6 +7,7 @@ import "core:fmt"
 import "core:math"
 import "core:math/rand"
 import "core:mem"
+import "core:slice"
 
 // Design matrices from DataFrame columns (stats.model_matrix), on carData's
 // Chile survey (2700 voters, with nulls in education, age, income, status
@@ -235,7 +236,64 @@ stats_model_matrix_test :: proc(allocator: mem.Allocator) {
 		)
 	}
 
-	// 6. invalid input
+	// 6. a String column with one label has no contrasts: patsy's columns
+	{
+		d := w.dataframe_new()
+		defer w.destroy_dataframe(&d)
+		ca, cb := w.column_new("a", .String, 4), w.column_new("b", .String, 4)
+		cx := w.column_new("x", .Float, 4)
+		for i in 0 ..< 4 {
+			w.append_string(&ca, "u")
+			w.append_string(&cb, "p" if i % 2 == 0 else "q")
+			w.append_float(&cx, f64(i + 1))
+		}
+		w.add_column(&d, ca)
+		w.add_column(&d, cb)
+		w.add_column(&d, cx)
+		Case :: struct {
+			terms: []string,
+			no:    bool,
+			names: []string,
+			n:     int, // terms
+		}
+		good := true
+		for c in ([]Case{
+			{{"a"}, false, {"Intercept"}, 2},
+			{{"a", "x"}, false, {"Intercept", "x"}, 3},
+			{{"a"}, true, {"a[u]"}, 1},
+			{{"a:x"}, false, {"Intercept", "a[u]:x"}, 2},
+			{{"a*x"}, false, {"Intercept", "x"}, 4},
+			{{"a:b"}, false, {"Intercept", "b[T.q]"}, 2},
+			{{"b*a"}, false, {"Intercept", "b[T.q]"}, 4},
+			{{"x", "a:x"}, false, {"Intercept", "x"}, 3},
+		}) {
+			mm, ok := st.model_matrix(&d, c.terms, {no_intercept = c.no, intercept_column = true})
+			defer st.model_matrix_destroy(&mm)
+			same := ok && slice.equal(mm.names, c.names) && len(mm.terms) == c.n && mm.p == len(c.names)
+			if !same {fmt.println("    mismatch:", c.terms, mm.names, mm.terms)}
+			good &&= same
+			if same {
+				for i in 0 ..< 4 {
+					last := mm.x[i * mm.p + mm.p - 1]
+					switch mm.names[mm.p - 1] {
+					case "x", "a[u]:x":
+						good &&= last == f64(i + 1)
+					case "b[T.q]":
+						good &&= last == f64(i % 2)
+					case:
+						good &&= last == 1
+					}
+				}
+				x, r, nok := st.model_matrix_new(&mm, &d, {})
+				good &&= nok && slice.equal(x, mm.x)
+				delete(x)
+				delete(r)
+			}
+		}
+		expect(&passed, &total, good, "a column with one label: the names, terms and values of patsy")
+	}
+
+	// 7. invalid input
 	{
 		bad := 0
 		cases := [?][]string{{"nonexistent"}, {""}, {"age::sex"}, {"age*"}}

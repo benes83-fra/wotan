@@ -229,11 +229,10 @@ _glm_simulate :: proc(
 				t := new.trials[i] if new.trials != nil else 1
 				y = f64(st.binomial_random(st.Binomial{int(t), _sigmoid(eta)}))
 			case .Poisson:
-				y = f64(st.poisson_random(st.Poisson{math.exp(eta)}))
+				y = _poisson_f64(math.exp(eta))
 			case .Negative_Binomial:
 				phi := d[fit.aux_index]
-				lam := st.gamma_random(st.Gamma{phi, math.exp(eta) / phi})
-				y = f64(st.poisson_random(st.Poisson{lam}))
+				y = _count_draw(math.exp(eta), phi, true)
 			case .Gamma:
 				a := d[fit.aux_index]
 				y = st.gamma_random(st.Gamma{a, math.exp(eta) / a})
@@ -382,33 +381,51 @@ _glm_prior_draw :: proc(m: ^Bayes_Glm_Model, th: []f64) {
 	for j in 0 ..< m.aux_p {th[m.aux_first + 1 + j] = _coef_prior_random(m.prior_aux_coef, m.aux_scale[j])}
 }
 
+// a Poisson draw as f64: for rates beyond the range of the exact sampler the
+// normal approximation (its quantiles are off by a few counts), an
+// infinite or NaN rate itself
+@(private = "file")
+_poisson_f64 :: proc(lam: f64) -> f64 {
+	if math.is_nan(lam) || math.is_inf(lam) {return lam}
+	if lam > 1e10 {return math.round(lam + math.sqrt(lam) * st.normal_random(st.STANDARD_NORMAL))}
+	return f64(st.poisson_random(st.Poisson{lam}))
+}
+
 // a Poisson (nb = false) or negative binomial (mean mu, dispersion phi) draw
 @(private = "file")
 _count_draw :: proc(mu, phi: f64, nb: bool) -> f64 {
+	if math.is_inf(mu) {return mu}
 	lam := st.gamma_random(st.Gamma{phi, mu / phi}) if nb else mu
-	return f64(st.poisson_random(st.Poisson{lam}))
+	return _poisson_f64(lam)
 }
 
 // a draw of the count conditional on being positive: by rejection when zero
 // is unlikely, else by inversion of the truncated distribution
 @(private = "file")
 _positive_count :: proc(mu, phi: f64, nb: bool) -> f64 {
-	p0 := math.exp(phi * (math.ln(phi) - math.ln(phi + mu))) if nb else math.exp(-mu)
+	p0 := math.exp(-phi * math.log1p(mu / phi)) if nb else math.exp(-mu)
+	if math.is_nan(p0) {return p0}
 	if p0 < 0.5 {
 		for {
 			y := _count_draw(mu, phi, nb)
-			if y > 0 {return y}
+			if !(y <= 0) {return y}
 		}
 	}
 	// P(Y = k), k ≥ 1, relative to P(Y > 0), summed until it passes u
+	LAST :: 1_000_000
 	u := rand.float64() * (1 - p0) // the mass above zero
 	q := mu / (phi + mu) if nb else 0
 	pk := p0
 	cum := 0.0
-	for k := 1; k < 1_000_000; k += 1 {
+	for k := 1; k < LAST; k += 1 {
 		pk = pk * (f64(k - 1) + phi) / f64(k) * q if nb else pk * mu / f64(k)
 		cum += pk
 		if cum >= u {return f64(k)}
+	}
+	// beyond the sum: a heavy tail (a tiny dispersion), or u = 1 - p0 rounded
+	for _ in 0 ..< 10_000 {
+		y := _count_draw(mu, phi, nb)
+		if !(y < LAST) {return y}
 	}
 	return 1
 }

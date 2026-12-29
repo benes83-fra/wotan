@@ -178,6 +178,7 @@ bayes_glm_load :: proc(
 
 // The draws of r in a DataFrame: columns chain and draw (Int, from 0), then
 // one Float column per coordinate, named by names (nil: x[0], x[1], ...).
+// A name that is already a column gets the suffix _2, _3, ...
 // The frame owns its column names; free it with core.destroy_dataframe.
 draws_frame :: proc(
 	r: Sample_Result,
@@ -319,6 +320,7 @@ bayes_glm_param_names :: proc(
 }
 
 // draws S x q (chains x draws rows) as a frame with chain and draw columns
+// (a name that is taken gets _2, _3, ...)
 @(private = "file")
 _fio_frame :: proc(
 	values: []f64,
@@ -340,11 +342,10 @@ _fio_frame :: proc(
 	w.add_column(&df, dc)
 	for j in 0 ..< q {
 		col := w.column_new("", .Float, S, allocator)
-		if names != nil {
-			w.column_own_name(&col, names[j])
-		} else {
-			w.column_own_name(&col, fmt.tprintf("x[%d]", j))
-		}
+		name := names[j] if names != nil else fmt.tprintf("x[%d]", j)
+		unique := name
+		for k := 2; (unique in df.name_to_index); k += 1 {unique = fmt.tprintf("%s_%d", name, k)}
+		w.column_own_name(&col, unique)
 		for s in 0 ..< S {w.append_float(&col, values[s * q + j])}
 		w.add_column(&df, col)
 	}

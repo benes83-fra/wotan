@@ -5911,6 +5911,836 @@ capi_test :: proc(allocator: mem.Allocator) {
 		}
 		expect(&passed, &total, ok, "model selection and the rest of ml from C: stratified folds, the eleven built-in evaluators of one fold, cross-validation (KFold and time-series), grid search (C evaluator, generated grid_search_ridge, cv splitter) and random search (C sampler of candidates, the built-in ridge and tree searches with C samplers) give the library's results bit for bit, as do the train/test split, Fama-MacBeth, log loss, the classification report, tree and k-means statistics and GMM selection; labels a fold cannot be fitted on (logistic labels, gradient boosting whose holdout would hide a label, also in gb_fit), NaN labels for k-NN (also in knn_fit), bad indices, enums out of range, samplers drawing invalid parameters, a test_size of 1, periods that do not add up and statistics on data of the wrong size are refused")
 	}
+	// 39. the rest of bayes from C: GLMs with every kind of option, from
+	// DataFrame columns, their prior, saved fits, predictions and names;
+	// multivariate regression; the models' log densities as callbacks; tensor
+	// models; the lp_ functions; PSIS, model weights and the conjugate and
+	// averaging results without a generated form
+	{
+		ok := true
+		check :: proc(ok: ^bool, s: c.Status, what: string) {
+			if s != .Ok {
+				fmt.println("  failed:", what, string(c.wotan_last_error()))
+				ok^ = false
+			}
+		}
+		step :: proc(ok: ^bool, cond: bool, what: string) {
+			if !cond {
+				fmt.println("  differs:", what)
+				ok^ = false
+			}
+		}
+		seeded :: proc(state: ^rand.Default_Random_State, seed: u64) -> runtime.Random_Generator {
+			state^ = rand.create(seed)
+			return rand.default_random_generator(state)
+		}
+		names_equal :: proc(l: ^c.String_List, want: []string) -> bool {
+			return l != nil && slice.equal(l.items, want)
+		}
+		state: rand.Default_Random_State
+		N :: 48
+		x, z, yg, yc, yp, up: [N]f64
+		g, h, cat: [N]i64
+		cens: [N]c.Bayes_Censoring
+		lcens: [N]by.Censoring
+		for i in 0 ..< N {
+			t := f64(i)
+			x[i] = math.sin(t * 0.9) + 0.02 * t
+			z[i] = math.cos(t * 2.3)
+			g[i], h[i] = i64(i % 4), i64(i % 3)
+			yg[i] = 1 + 0.8 * x[i] - 0.4 * z[i] + 0.3 * f64(g[i]) + 0.4 * math.sin(t * 5.1)
+			yc[i] = math.floor(math.exp(0.6 + 0.3 * x[i] + 0.2 * f64(h[i])) + math.cos(t * 7.7) + 0.5)
+			if i % 5 == 0 {yc[i] = 0}
+			yp[i] = math.exp(0.5 * yg[i])
+			up[i] = yp[i] + 0.5
+			cat[i] = i64(i * 7 % 3)
+			cens[i] = c.Bayes_Censoring(i % 6 if i % 6 < 4 else 0)
+			lcens[i] = by.Censoring(int(cens[i]))
+		}
+		lg, lh := transmute([]int)g[:], transmute([]int)h[:]
+		so: c.Bayes_Sample_Options
+		c.wotan_bayes_sample_options_init(&so)
+		so.chains, so.warmup, so.draws = 2, 60, 40
+		ls := by.Sample_Options{chains = 2, warmup = 60, draws = 40}
+
+		// the options, each fit against bayes_glm under the same seed
+		{
+			Case :: struct {
+				what:   string,
+				y:      [^]f64,
+				family: by.Glm_Family,
+				o:      c.Bayes_Glm_Options,
+				l:      by.Bayes_Glm_Options,
+			}
+			o0: c.Bayes_Glm_Options
+			c.wotan_bayes_glm_options_init(&o0)
+			o0.sample = &so
+			slopes := [1]i64{0}
+			tm: [1]c.Bayes_Glm_Group_Term
+			c.wotan_bayes_glm_group_term_init(&tm[0])
+			tm[0].groups, tm[0].groups_len = &h[0], N
+			tm[0].slopes, tm[0].slopes_len = &slopes[0], 1
+			sm: [2]c.Bayes_Glm_Smooth
+			for &s in sm {c.wotan_bayes_glm_smooth_init(&s)}
+			sm[0].kind, sm[0].x, sm[0].x_len, sm[0].k = .Spline, &z[0], N, 6
+			sm[1].kind, sm[1].x, sm[1].x_len, sm[1].k, sm[1].c, sm[1].kernel = .Gp, &z[0], N, 5, 1.4, .Matern32
+			grp := Case{"varying slopes, offset, priors", &yc[0], .Poisson, o0, {
+				sample = ls, offset = z[:], groups = lg, terms = {{groups = lh, slopes = {0}}}, lkj = 2,
+				prior = {kind = .Student_T, loc = 0.1, scale = 1.5, df = 4}, prior_intercept = {kind = .Normal, scale = 3},
+				prior_tau = {kind = .Half_T, scale = 0.7, df = 3},
+			}}
+			grp.o.offset, grp.o.groups, grp.o.terms, grp.o.terms_len, grp.o.lkj = &z[0], &g[0], &tm[0], 1, 2
+			grp.o.prior = {kind = .Student_T, loc = 0.1, scale = 1.5, df = 4}
+			grp.o.prior_intercept = {kind = .Normal, scale = 3}
+			grp.o.prior_tau = {kind = .Half_T, scale = 0.7, df = 3}
+			aux := Case{"smooth terms and a modelled sigma", &yg[0], .Gaussian, o0, {
+				sample = ls, aux_x = z[:], aux_p = 1, prior_aux_coef = {kind = .Normal, scale = 0.5},
+				smooths = {{kind = .Spline, x = z[:], k = 6}, {kind = .Gp, x = z[:], k = 5, c = 1.4, kernel = .Matern32}},
+				prior_smooth_sd = {kind = .Exponential, scale = 0.4}, prior_lengthscale = {kind = .Inverse_Gamma, df = 3, scale = 2},
+			}}
+			aux.o.aux_x, aux.o.aux_p, aux.o.prior_aux_coef = &z[0], 1, {kind = .Normal, scale = 0.5}
+			aux.o.smooths, aux.o.smooths_len = &sm[0], 2
+			aux.o.prior_smooth_sd = {kind = .Exponential, scale = 0.4}
+			aux.o.prior_lengthscale = {kind = .Inverse_Gamma, df = 3, scale = 2}
+			zi := Case{"zero inflation with predictors", &yc[0], .Zero_Inflated_Negative_Binomial, o0, {
+				sample = ls, zi_x = z[:], zi_p = 1, prior_zi_coef = {kind = .Normal, scale = 0.8}, prior_aux = {kind = .Gamma, df = 2, scale = 3},
+			}}
+			zi.o.zi_x, zi.o.zi_p, zi.o.prior_zi_coef, zi.o.prior_aux = &z[0], 1, {kind = .Normal, scale = 0.8}, {kind = .Gamma, df = 2, scale = 3}
+			hu := Case{"a prior of the zero probability", &yc[0], .Hurdle_Poisson, o0, {sample = ls, prior_zi = {2, 5}}}
+			hu.o.prior_zi = {2, 5}
+			ce := Case{"censoring", &yp[0], .Lognormal, o0, {sample = ls, censoring = lcens[:], y_upper = up[:], prior_sigma = {kind = .Half_Normal, scale = 0.6}}}
+			ce.o.censoring, ce.o.y_upper, ce.o.prior_sigma = &cens[0], &up[0], {kind = .Half_Normal, scale = 0.6}
+			st_ := Case{"Student t errors", &yg[0], .Student_T, o0, {sample = ls, prior_df = {kind = .Gamma, df = 3, scale = 5}}}
+			st_.o.prior_df = {kind = .Gamma, df = 3, scale = 5}
+			yo: [N]f64
+			for v, i in cat {yo[i] = f64(v)}
+			od := Case{"ordinal with an empty top category", &yo[0], .Ordinal, o0, {sample = ls, categories = 4}}
+			od.o.categories = 4
+			for &cs in ([]Case{grp, aux, zi, hu, ce, st_, od}) {
+				fit: ^c.Bayes_Bayes_Glm
+				c.wotan_set_seed(17)
+				s := c.wotan_bayes_glm(&x[0], cs.y, N, 1, c.Bayes_Glm_Family(int(cs.family)), &cs.o, &fit)
+				ref: by.Bayes_Glm
+				rok: bool
+				{context.random_generator = seeded(&state, 17); ref, rok = by.bayes_glm(x[:], cs.y[:N], 1, cs.family, cs.l)}
+				check(&ok, s, cs.what)
+				step(&ok, rok && fit != nil && _bits_equal(fit.value.draws, ref.draws) && _bits_equal(fit.value.log_lik, ref.log_lik), cs.what)
+				// the model alone, and its log density as a callback
+				m: ^c.Bayes_Bayes_Glm_Model
+				check(&ok, c.wotan_bayes_glm_model_new(&x[0], cs.y, N, 1, c.Bayes_Glm_Family(int(cs.family)), &cs.o, &m), cs.what)
+				if m != nil && rok {
+					d := m.value.dim
+					q, g1, g2 := make([]f64, d, context.temp_allocator), make([]f64, d, context.temp_allocator), make([]f64, d, context.temp_allocator)
+					for &v, i in q {v = 0.1 * math.sin(f64(i) + 1)}
+					a := c.wotan_bayes_glm_log_density(raw_data(q), i64(d), raw_data(g1), i64(d), m)
+					b := by.bayes_glm_log_density(q, g2, &ref.model)
+					step(&ok, a == b && _bits_equal(g1, g2) && a == c.wotan_bayes_glm_log_density(raw_data(q), i64(d), nil, 0, m), "bayes_glm_log_density")
+					step(&ok, math.is_nan(c.wotan_bayes_glm_log_density(raw_data(q), i64(d) - 1, nil, 0, m)) && math.is_nan(c.wotan_bayes_glm_log_density(raw_data(q), i64(d), raw_data(g1), 1, m)) && math.is_nan(c.wotan_bayes_glm_log_density(raw_data(q), i64(d), nil, 0, nil)), "log density of wrong sizes")
+					lp: f64
+					step(&ok, c.wotan_bayes_bayes_glm_log_prior(m, raw_data(q), i64(d) - 1, &lp) == .Invalid_Argument, "log prior of a short x")
+					nat: ^c.Array_F64
+					step(&ok, c.wotan_bayes_bayes_glm_natural(m, raw_data(q), i64(d) + 1, &nat) == .Invalid_Argument, "natural of a long x")
+				}
+				c.wotan_bayes_bayes_glm_model_free(m)
+				nl: ^c.String_List
+				check(&ok, c.wotan_bayes_glm_param_names(fit, nil, &nl), "names")
+				lnames := by.bayes_glm_param_names(&ref, context.temp_allocator)
+				step(&ok, names_equal(nl, lnames), "names")
+				c.wotan_string_list_free(nl)
+				c.wotan_bayes_bayes_glm_free(fit)
+				by.bayes_glm_destroy(&ref)
+			}
+			// prior draws, a saved fit, predictions with new rows
+			pr: ^c.Bayes_Bayes_Glm
+			c.wotan_set_seed(23)
+			check(&ok, c.wotan_bayes_glm_prior(&x[0], &yc[0], N, 1, .Poisson, &grp.o, 50, &pr), "prior")
+			lp: by.Bayes_Glm
+			{context.random_generator = seeded(&state, 23); lp, _ = by.bayes_glm_prior(x[:], yc[:], 1, .Poisson, grp.l, 50)}
+			step(&ok, pr != nil && _bits_equal(pr.value.draws, lp.draws), "prior draws")
+			path := strings.clone_to_cstring(fmt.tprintf("%s/capi_glm_fit.parquet", os.get_env("TEMP", context.temp_allocator)), context.temp_allocator)
+			saved: i32
+			check(&ok, c.wotan_bayes_bayes_glm_save(pr, path, &saved), "save")
+			back: ^c.Bayes_Bayes_Glm
+			check(&ok, c.wotan_bayes_glm_load(path, &x[0], &yc[0], N, 1, .Poisson, &grp.o, &back), "load")
+			step(&ok, saved != 0 && back != nil && _bits_equal(back.value.draws, lp.draws), "a saved fit")
+			none: ^c.Bayes_Bayes_Glm
+			step(&ok, c.wotan_bayes_glm_load(path, &x[0], &yc[0], N, 1, .Gaussian, &o0, &none) == .Failed && none == nil, "a fit loaded into another model")
+			os.remove(string(path))
+			xn := [3]f64{0.1, 0.5, -0.4}
+			g0, g1, off := [3]i64{0, 9, -1}, [3]i64{2, 2, 7}, [3]f64{0.2, 0, -0.1}
+			gp := [2][^]i64{&g0[0], &g1[0]}
+			nr: c.Bayes_Glm_New_Rows
+			c.wotan_bayes_glm_new_rows_init(&nr)
+			nr.groups, nr.terms, nr.offset = &gp[0], 2, &off[0]
+			nd: ^c.Bayes_Glm_New_Data
+			check(&ok, c.wotan_bayes_glm_new_data_new(3, &nr, &nd), "new data")
+			arr, arr0: ^c.Array_F64
+			c.wotan_set_seed(5)
+			check(&ok, c.wotan_bayes_bayes_glm_predict(back, &xn[0], 3, nd, &arr), "predict")
+			c.wotan_set_seed(5)
+			check(&ok, c.wotan_bayes_bayes_glm_predict(back, &xn[0], 3, nil, &arr0), "predict without new data")
+			la1, la0: []f64
+			{context.random_generator = seeded(&state, 5); la1, _ = by.bayes_glm_predict(lp, xn[:], {groups = transmute([]int)g0[:], more_groups = {transmute([]int)g1[:]}, offset = off[:]})}
+			{context.random_generator = seeded(&state, 5); la0, _ = by.bayes_glm_predict(lp, xn[:])}
+			step(&ok, arr != nil && arr0 != nil && _bits_equal(arr.data, la1) && _bits_equal(arr0.data, la0) && !_bits_equal(la1, la0), "predictions")
+			delete(la1); delete(la0)
+			c.wotan_array_f64_free(arr)
+			c.wotan_array_f64_free(arr0)
+			c.wotan_bayes_glm_new_data_free(nd)
+			c.wotan_bayes_bayes_glm_free(back)
+			c.wotan_bayes_bayes_glm_free(pr)
+			by.bayes_glm_destroy(&lp)
+			// refused
+			bad := grp.o
+			tm[0].struct_size = 0
+			step(&ok, c.wotan_bayes_glm(&x[0], &yc[0], N, 1, .Poisson, &bad, &none) == .Invalid_Argument && none == nil, "a term without struct_size")
+			tm[0].struct_size = size_of(c.Bayes_Glm_Group_Term)
+			tm[0].groups_len = N - 1
+			step(&ok, c.wotan_bayes_glm(&x[0], &yc[0], N, 1, .Poisson, &bad, &none) != .Ok, "a short group array")
+			tm[0].groups_len = N
+			ce.o.censoring[3] = c.Bayes_Censoring(9)
+			step(&ok, c.wotan_bayes_glm(&x[0], &yp[0], N, 1, .Lognormal, &ce.o, &none) == .Invalid_Argument, "a censoring out of range")
+			yo[5] = 1e12
+			step(&ok, c.wotan_bayes_glm(&x[0], &yo[0], N, 1, .Ordinal, nil, &none) != .Ok, "a wild category")
+			step(&ok, c.wotan_bayes_glm(&x[0], &yo[0], N, 1, .Categorical, nil, &none) != .Ok && none == nil, "a wild category")
+			bad = o0
+			bad.prior.kind = c.Bayes_Coef_Prior_Kind(44)
+			step(&ok, c.wotan_bayes_glm(&x[0], &yg[0], N, 1, .Gaussian, &bad, &none) == .Invalid_Argument, "a prior out of range")
+		}
+		expect(&passed, &total, ok, "GLMs from C with varying slopes, offsets, priors, smooth terms, a modelled sigma, zero inflation, censoring and an empty category: the library's draws, log likelihoods, names and log densities (with gradients) bit for bit; prior draws, a saved fit and predictions for new groups too; bad sizes, enums, terms and categories are refused")
+
+		// DataFrames
+		ok = true
+		{
+			df: ^c.Core_Dataframe
+			check(&ok, c.wotan_core_dataframe_new(&df), "dataframe")
+			sites, arms: [N]cstring
+			SITE := [4]cstring{"north", "south", "east", "west"}
+			ARM := [3]cstring{"a", "b", "c"}
+			for i in 0 ..< N {sites[i], arms[i] = SITE[g[i]], ARM[h[i]]}
+			c.wotan_core_dataframe_add_f64(df, "x", &x[0], N)
+			c.wotan_core_dataframe_add_f64(df, "z", &z[0], N)
+			c.wotan_core_dataframe_add_f64(df, "y", &yg[0], N)
+			c.wotan_core_dataframe_add_f64(df, "y2", &yp[0], N)
+			c.wotan_core_dataframe_add_string(df, "site", &sites[0], N)
+			c.wotan_core_dataframe_add_string(df, "arm", &arms[0], N)
+			preds := [2]cstring{"x", "arm"}
+			aux := [1]cstring{"z"}
+			sl := [1]cstring{"x"}
+			o: c.Bayes_Glm_Options
+			c.wotan_bayes_glm_options_init(&o)
+			o.sample = &so
+			o.prior = {kind = .Normal, scale = 2}
+			d: c.Bayes_Glm_Df_Options
+			c.wotan_bayes_glm_df_options_init(&d)
+			t: c.Bayes_Glm_Df_Term
+			c.wotan_bayes_glm_df_term_init(&t)
+			t.groups, t.slopes, t.slopes_len = "site", &sl[0], 1
+			s: c.Bayes_Glm_Smooth
+			c.wotan_bayes_glm_smooth_init(&s)
+			s.k = 6
+			sc := [1]cstring{"z"}
+			d.terms, d.terms_len, d.aux, d.aux_len = &t, 1, &aux[0], 1
+			d.smooths, d.smooth_columns, d.smooths_len = &s, &sc[0], 1
+			fit: ^c.Bayes_Bayes_Glm
+			dz: ^c.Bayes_Glm_Design
+			c.wotan_set_seed(31)
+			check(&ok, c.wotan_bayes_glm_from_df(df, "y", &preds[0], 2, .Gaussian, &d, &o, &fit, &dz), "glm_from_df")
+			lf: by.Bayes_Glm
+			ld: by.Glm_Design
+			{
+				context.random_generator = seeded(&state, 31)
+				lf, ld, _ = by.bayes_glm_from_df(&df.df, "y", {"x", "arm"}, .Gaussian, {
+					terms = {{groups = "site", slopes = {"x"}}}, aux = {"z"}, smooths = {{column = "z", smooth = {k = 6}}},
+				}, {sample = ls, prior = {kind = .Normal, scale = 2}})
+			}
+			step(&ok, fit != nil && len(lf.draws) > 0 && _bits_equal(fit.value.draws, lf.draws), "a GLM of columns")
+			nl: ^c.String_List
+			check(&ok, c.wotan_bayes_glm_param_names(fit, dz, &nl), "names")
+			ln := by.bayes_glm_param_names(&lf, context.temp_allocator, &ld)
+			step(&ok, names_equal(nl, ln) && slice.contains(ln, "b_arm[T.b]"), "names of columns")
+			c.wotan_string_list_free(nl)
+			fr: ^c.Core_Dataframe
+			check(&ok, c.wotan_bayes_bayes_glm_draws_frame(fit, dz, &fr), "draws frame")
+			step(&ok, c.wotan_core_dataframe_rows(fr) == 80, "draws frame")
+			c.wotan_core_dataframe_free(fr)
+			buf: [16]byte
+			k := c.wotan_bayes_glm_design_get_group_labels(dz, 0, 1, &buf[0], 16)
+			step(&ok, c.wotan_bayes_glm_design_count_group_labels(dz, 0) == 4 && k > 0 && string(buf[:k]) == ld.group_labels[0][1] && c.wotan_bayes_glm_design_get_group_labels(dz, 0, 4, &buf[0], 16) == -1, "group labels")
+			step(&ok, c.wotan_bayes_glm_design_get_x(dz) != nil && c.wotan_bayes_glm_design_get_aux(dz) != nil && c.wotan_bayes_glm_design_get_zi(dz) == nil, "the designs")
+			// new rows with x shifted by 1
+			set: c.Stats_Model_Set
+			c.wotan_stats_model_set_init(&set)
+			set.name, set.value, set.shift = "x", 1, 1
+			ax, ay: ^c.Array_F64
+			nd: ^c.Bayes_Glm_New_Data
+			rows: ^c.Array_I64
+			check(&ok, c.wotan_bayes_glm_design_new(dz, df, &set, 1, 0, &ax, &nd, &rows), "design new")
+			c.wotan_set_seed(8)
+			check(&ok, c.wotan_bayes_bayes_glm_predict(fit, raw_data(ax.data), i64(len(ax.data)), nd, &ay), "predict")
+			lx, lnew, lrows, lok := by.glm_design_new(&ld, &df.df, {{name = "x", value = 1, shift = true}}, allocator = context.temp_allocator)
+			ly: []f64
+			{context.random_generator = seeded(&state, 8); ly, _ = by.bayes_glm_predict(lf, lx, lnew)}
+			step(&ok, lok && _bits_equal(ax.data, lx) && slice.equal(rows.data, transmute([]i64)lrows) && _bits_equal(ay.data, ly), "predictions of shifted rows")
+			delete(ly)
+			c.wotan_array_f64_free(ax)
+			c.wotan_array_f64_free(ay)
+			c.wotan_array_i64_free(rows)
+			c.wotan_bayes_glm_new_data_free(nd)
+			// refused: a missing column, and the design of another fit
+			none: ^c.Bayes_Bayes_Glm
+			step(&ok, c.wotan_bayes_glm_from_df(df, "nope", &preds[0], 2, .Gaussian, nil, &o, &none, nil) == .Failed && none == nil, "a missing column")
+			other: ^c.Bayes_Bayes_Glm
+			check(&ok, c.wotan_bayes_glm_from_df(df, "y", &preds[0], 1, .Gaussian, nil, &o, &other, nil), "glm_from_df")
+			step(&ok, c.wotan_bayes_glm_param_names(other, dz, &nl) == .Invalid_Argument && c.wotan_bayes_bayes_glm_draws_frame(other, dz, &fr) == .Invalid_Argument, "another fit's design")
+			// designs that differ in the number of predictors alone
+			d2: ^c.Bayes_Glm_Design
+			more: ^c.Bayes_Bayes_Glm
+			check(&ok, c.wotan_bayes_glm_from_df(df, "y", &preds[0], 2, .Gaussian, nil, &o, &more, &d2), "glm_from_df")
+			step(&ok, c.wotan_bayes_glm_param_names(other, d2, &nl) == .Invalid_Argument && nl == nil, "a design with more predictors")
+			c.wotan_bayes_bayes_glm_free(other)
+			c.wotan_bayes_bayes_glm_free(more)
+			c.wotan_bayes_glm_design_free(d2)
+			c.wotan_bayes_glm_design_free(dz)
+			c.wotan_bayes_bayes_glm_free(fit)
+			by.bayes_glm_destroy(&lf)
+			by.glm_design_destroy(&ld)
+
+			// multivariate regression, predictors per response
+			resp := [2]cstring{"y", "y2"}
+			p1, p2 := [1]cstring{"x"}, [2]cstring{"x", "arm"}
+			pp := [2][^]cstring{&p1[0], &p2[0]}
+			pl := [2]i64{1, 2}
+			md: c.Bayes_Mvreg_Df_Options
+			c.wotan_bayes_mvreg_df_options_init(&md)
+			md.predictors, md.predictors_lens, md.predictors_count, md.groups = &pp[0], &pl[0], 2, "site"
+			mo: c.Bayes_Bayes_Mvreg_Options
+			c.wotan_bayes_bayes_mvreg_options_init(&mo)
+			mo.sample, mo.lkj_rescor = &so, 2
+			mf: ^c.Bayes_Bayes_Mvreg_Result
+			mz: ^c.Bayes_Mvreg_Design
+			c.wotan_set_seed(41)
+			check(&ok, c.wotan_bayes_mvreg_from_df(df, &resp[0], 2, nil, 0, &md, &mo, &mf, &mz), "mvreg_from_df")
+			lm: by.Bayes_Mvreg
+			lz: by.Mvreg_Design
+			{
+				context.random_generator = seeded(&state, 41)
+				lm, lz, _ = by.bayes_mvreg_from_df(&df.df, {"y", "y2"}, nil, {predictors = {{"x"}, {"x", "arm"}}, groups = "site"}, {sample = ls, lkj_rescor = 2})
+			}
+			step(&ok, mf != nil && len(lm.draws) > 0 && _bits_equal(mf.value.draws, lm.draws), "a multivariate regression of columns")
+			check(&ok, c.wotan_bayes_mvreg_param_names(mf, mz, &nl), "names")
+			step(&ok, names_equal(nl, by.bayes_mvreg_param_names(&lm, context.temp_allocator, &lz)), "mvreg names")
+			c.wotan_string_list_free(nl)
+			for mean in 0 ..< 2 {
+				c.wotan_set_seed(9)
+				check(&ok, c.wotan_bayes_mvreg_predict_df(mf, mz, df, &set, 1, i32(mean), &ay, &rows), "mvreg_predict_df")
+				xs, new, lr, _ := by.mvreg_design_new(&lz, &df.df, {{name = "x", value = 1, shift = true}})
+				{
+					context.random_generator = seeded(&state, 9)
+					if mean == 1 {ly, _ = by.bayes_mvreg_mean(&lm, xs, new)} else {ly, _ = by.bayes_mvreg_predict(&lm, xs, new)}
+				}
+				step(&ok, _bits_equal(ay.data, ly) && len(ly) == 80 * N * 2 && slice.equal(rows.data, transmute([]i64)lr), "mvreg predictions of columns")
+				c.wotan_array_f64_free(ay)
+				c.wotan_array_i64_free(rows)
+				// the same rows as arrays
+				cx: [2]c.Bayes_Mvreg_X
+				for &e, i in cx {
+					c.wotan_bayes_mvreg_x_init(&e)
+					e.x, e.x_len, e.p = raw_data(xs[i].x), i64(len(xs[i].x)), i64(xs[i].p)
+				}
+				gr := [1][^]i64{(cast([^]i64)raw_data(new.groups[0]))}
+				f := c.wotan_bayes_mvreg_mean if mean == 1 else c.wotan_bayes_mvreg_predict
+				c.wotan_set_seed(9)
+				check(&ok, f(mf, &cx[0], 2, &gr[0], 1, N, &ay), "mvreg_predict")
+				step(&ok, _bits_equal(ay.data, ly), "mvreg predictions of arrays")
+				c.wotan_array_f64_free(ay)
+				delete(ly)
+				// new groups: no arrays, or a NULL one
+				gr[0] = nil
+				a2: ^c.Array_F64
+				c.wotan_set_seed(9)
+				check(&ok, f(mf, &cx[0], 2, &gr[0], 1, N, &ay), "mvreg new groups")
+				c.wotan_set_seed(9)
+				check(&ok, f(mf, &cx[0], 2, nil, 0, N, &a2), "mvreg new groups")
+				{
+					context.random_generator = seeded(&state, 9)
+					if mean == 1 {ly, _ = by.bayes_mvreg_mean(&lm, xs)} else {ly, _ = by.bayes_mvreg_predict(&lm, xs)}
+				}
+				step(&ok, _bits_equal(ay.data, ly) && _bits_equal(a2.data, ly), "mvreg predictions of new groups")
+				delete(ly)
+				c.wotan_array_f64_free(ay)
+				c.wotan_array_f64_free(a2)
+				step(&ok, f(mf, &cx[0], 2, nil, 0, N - 1, &ay) == .Invalid_Argument && ay == nil && f(mf, &cx[0], 1, nil, 0, N, &ay) != .Ok, "mvreg sizes")
+				by.mvreg_new_destroy(xs, &new)
+				delete(lr)
+			}
+			step(&ok, c.wotan_bayes_mvreg_design_count_x(mz) == 2 && c.wotan_bayes_mvreg_design_get_x(mz, 2) == nil && c.wotan_bayes_mvreg_design_get_x(mz, 1) != nil && c.wotan_bayes_mvreg_design_count_group_labels(mz, 0) == 4, "mvreg design")
+			small: ^c.Bayes_Bayes_Mvreg_Result
+			mo2 := mo
+			check(&ok, c.wotan_bayes_mvreg_from_df(df, &resp[0], 2, &p1[0], 1, nil, &mo2, &small, nil), "mvreg_from_df")
+			step(&ok, c.wotan_bayes_mvreg_param_names(small, mz, &nl) == .Invalid_Argument && c.wotan_bayes_bayes_mvreg_draws_frame(small, mz, &fr) == .Invalid_Argument && c.wotan_bayes_mvreg_predict_df(small, mz, df, nil, 0, 0, &ay, &rows) == .Invalid_Argument, "another multivariate fit's design")
+			c.wotan_bayes_bayes_mvreg_result_free(small)
+			// its log density
+			mm := c.wotan_bayes_bayes_mvreg_result_get_model(mf)
+			dim := lm.model.dim
+			q, g1, g2 := make([]f64, dim, context.temp_allocator), make([]f64, dim, context.temp_allocator), make([]f64, dim, context.temp_allocator)
+			for &v, i in q {v = 0.2 * math.cos(f64(i))}
+			step(&ok, c.wotan_bayes_mvreg_log_density(raw_data(q), i64(dim), raw_data(g1), i64(dim), mm) == by.bayes_mvreg_log_density(q, g2, &lm.model) && _bits_equal(g1, g2), "mvreg log density")
+			v: f64
+			step(&ok, c.wotan_bayes_bayes_mvreg_log_likelihood(mm, raw_data(q), i64(dim) - 1, &v) == .Invalid_Argument, "mvreg log likelihood of a short x")
+			c.wotan_bayes_mvreg_design_free(mz)
+			c.wotan_bayes_bayes_mvreg_result_free(mf)
+			by.bayes_mvreg_destroy(&lm)
+			by.mvreg_design_destroy(&lz)
+			c.wotan_core_dataframe_free(df)
+		}
+		expect(&passed, &total, ok, "GLMs and multivariate regressions of DataFrame columns from C (contrasts, varying slopes, a smooth term, a modelled sigma, predictors per response): the library's draws, column names, group labels and predictions of shifted rows bit for bit; a missing column, another fit's design and sizes that do not match are refused")
+
+		// the other models' log densities, and the samplers on them
+		ok = true
+		{
+			density :: proc(ok: ^bool, what: string, cf: c.Bayes_Log_Density, cm: rawptr, lf: by.Log_Density, lm: rawptr, dim: int) {
+				q, g1, g2 := make([]f64, dim, context.temp_allocator), make([]f64, dim, context.temp_allocator), make([]f64, dim, context.temp_allocator)
+				for &v, i in q {v = -0.3 + 0.1 * f64(i)}
+				a := cf(raw_data(q), i64(dim), raw_data(g1), i64(dim), cm)
+				b := lf(q, g2, lm)
+				step(ok, a == b && !math.is_nan(a) && _bits_equal(g1, g2) && math.is_nan(cf(raw_data(q), i64(dim) + 1, nil, 0, cm)) && math.is_nan(cf(nil, i64(dim), nil, 0, cm)) && math.is_nan(cf(raw_data(q), i64(dim), nil, 0, nil)), what)
+			}
+			am: ^c.Bayes_Bayes_Arma_Model_Result
+			check(&ok, c.wotan_bayes_bayes_arma_model(&yg[0], N, 1, 1, nil, &am), "arma model")
+			la1, _ := by.bayes_arma_model(yg[:], 1, 1)
+			density(&ok, "arma", c.wotan_bayes_arma_log_density, am, by.bayes_arma_log_density, &la1, la1.dim)
+			gm: ^c.Bayes_Bayes_Garch_Model_Result
+			check(&ok, c.wotan_bayes_bayes_garch_model(&z[0], N, 1, 1, nil, &gm), "garch model")
+			lg1, _ := by.bayes_garch_model(z[:], 1, 1)
+			density(&ok, "garch", c.wotan_bayes_garch_log_density, gm, by.bayes_garch_log_density, &lg1, lg1.dim)
+			sp: c.Bayes_Dlm_Spec
+			c.wotan_bayes_dlm_spec_init(&sp)
+			dm: ^c.Bayes_Dlm_Model_Result
+			check(&ok, c.wotan_bayes_dlm_model(&yg[0], N, &sp, &dm), "dlm model")
+			ld1, _ := by.dlm_model(yg[:], {})
+			density(&ok, "dlm", c.wotan_bayes_dlm_log_density, dm, by.dlm_log_density, &ld1, len(ld1.components))
+			gt: c.Bayes_Gp_Term
+			c.wotan_bayes_gp_term_init(&gt)
+			pm: ^c.Bayes_Gp_Model_Result
+			check(&ok, c.wotan_bayes_gp_model(&x[0], N, &yg[0], N, 1, &gt, 1, nil, 0, &pm), "gp model")
+			lp1, _ := by.gp_model(x[:], yg[:], 1, {{}})
+			density(&ok, "gp", c.wotan_bayes_gp_log_density, pm, by.gp_log_density, &lp1, lp1.dim)
+			nl: ^c.String_List
+			check(&ok, c.wotan_bayes_gp_param_names(pm, &nl), "gp names")
+			step(&ok, names_equal(nl, by.gp_param_names(&lp1)), "gp names")
+			c.wotan_string_list_free(nl)
+			// NUTS on the ARMA model's own density, per chain
+			o := so
+			o.has_gradient = 1
+			sr: ^c.Bayes_Sample_Result
+			c.wotan_set_seed(3)
+			check(&ok, c.wotan_bayes_sample(c.wotan_bayes_arma_log_density, am, i64(la1.dim), &o, &sr), "sample")
+			lo := ls
+			lo.has_gradient = true
+			lr: by.Sample_Result
+			{context.random_generator = seeded(&state, 3); lr, _ = by.sample(by.bayes_arma_log_density, &la1, la1.dim, lo)}
+			step(&ok, _bits_equal(sr.value.samples, lr.samples), "NUTS on a model's log density")
+			ch: ^c.Array_Array_F64
+			check(&ok, c.wotan_bayes_sample_chains(sr, 1, &ch), "sample_chains")
+			lch := by.sample_chains(lr, 1, context.temp_allocator)
+			step(&ok, len(ch.rows) == 2 && _bits_equal(ch.rows[0], lch[0]) && _bits_equal(ch.rows[1], lch[1]), "sample_chains")
+			c.wotan_array_array_f64_free(ch)
+			step(&ok, c.wotan_bayes_sample_chains(sr, i64(la1.dim), &ch) == .Invalid_Argument && ch == nil, "a coordinate out of range")
+			c.wotan_bayes_sample_result_free(sr)
+			by.sample_result_destroy(&lr)
+			v: f64
+			q: [32]f64
+			step(&ok, c.wotan_bayes_bayes_arma_log_likelihood(am, &q[0], i64(la1.dim) + 1, &v) == .Invalid_Argument && c.wotan_bayes_bayes_garch_log_likelihood(gm, &q[0], 1, &v) == .Invalid_Argument, "log likelihoods of a wrong size")
+			c.wotan_bayes_bayes_arma_model_result_free(am)
+			c.wotan_bayes_bayes_garch_model_result_free(gm)
+			c.wotan_bayes_dlm_model_result_free(dm)
+			c.wotan_bayes_gp_model_result_free(pm)
+			by.bayes_arma_model_destroy(&la1)
+			by.bayes_garch_model_destroy(&lg1)
+			by.dlm_model_destroy(&ld1)
+			by.gp_model_destroy(&lp1)
+
+			// predictive statistics
+			ypr: [N * 3]f64
+			for &e, i in ypr {e = yc[(i * 5) % N]}
+			Stat :: struct {
+				cf: c.Bayes_Ppc_Stat_Result,
+				lf: by.Ppc_Stat,
+			}
+			for f in ([]Stat{{c.wotan_bayes_ppc_mean, by.ppc_mean}, {c.wotan_bayes_ppc_sd, by.ppc_sd}, {c.wotan_bayes_ppc_min, by.ppc_min}, {c.wotan_bayes_ppc_max, by.ppc_max}, {c.wotan_bayes_ppc_zeros, by.ppc_zeros}}) {
+				r: ^c.Bayes_Ppc_Result
+				check(&ok, c.wotan_bayes_ppc_stat(&yc[0], N, &ypr[0], N * 3, f.cf, nil, &r), "ppc_stat")
+				l, _ := by.ppc_stat(yc[:], ypr[:], f.lf)
+				step(&ok, r.value.observed == l.observed && _bits_equal(r.value.replicated, l.replicated) && r.value.p_value == l.p_value && math.is_nan(f.cf(nil, 0, nil)), "ppc statistics")
+				c.wotan_bayes_ppc_result_free(r)
+				by.ppc_destroy(&l)
+			}
+			// importance sampling and model weights
+			ra: [200]f64
+			for &e, i in ra {e = 0.8 * math.tan(1.4 * math.sin(f64(i) * 1.7))}
+			lw: ^c.Array_F64
+			kh, es: f64
+			tl: i64
+			check(&ok, c.wotan_bayes_psis(&ra[0], 200, 0.9, &lw, &kh, &es, &tl), "psis")
+			lps, _ := by.psis(ra[:], 0.9)
+			step(&ok, _bits_equal(lw.data, lps.log_weights) && kh == lps.k_hat && es == lps.ess && tl == i64(lps.tail_length), "psis")
+			c.wotan_array_f64_free(lw)
+			delete(lps.log_weights)
+			ra[7] = math.nan_f64()
+			step(&ok, c.wotan_bayes_psis(&ra[0], 200, 1, &lw, nil, nil, nil) == .Failed && lw == nil && c.wotan_bayes_psis(&ra[8], 100, 0, &lw, nil, nil, nil) == .Failed, "psis refusals")
+			ll: [2][100 * 10]f64
+			for &m, k in ll {for &e, i in m {e = -1 - 0.3 * math.sin(f64(i * (k + 3))) - 0.1 * f64((i + 3 * k) % 5)}}
+			lr2: [2]by.Loo_Result
+			hs: [2]^c.Bayes_Loo_Result
+			for k in 0 ..< 2 {
+				check(&ok, c.wotan_bayes_loo(&ll[k][0], 1000, 10, nil, 0, &hs[k]), "loo")
+				lr2[k], _ = by.loo(ll[k][:], 10)
+			}
+			for m in by.Model_Weight_Method {
+				c.wotan_set_seed(77)
+				check(&ok, c.wotan_bayes_loo_model_weights(&hs[0], 2, c.Bayes_Model_Weight_Method(int(m)), 0, &lw), "weights")
+				lwt: []f64
+				{context.random_generator = seeded(&state, 77); lwt, _ = by.loo_model_weights(lr2[:], m)}
+				step(&ok, len(lwt) == 2 && _bits_equal(lw.data, lwt), "model weights")
+				delete(lwt)
+				c.wotan_array_f64_free(lw)
+			}
+			hs2 := [2]^c.Bayes_Loo_Result{hs[0], nil}
+			step(&ok, c.wotan_bayes_loo_model_weights(&hs2[0], 2, .Stacking, 0, &lw) == .Invalid_Argument && c.wotan_bayes_loo_model_weights(&hs[0], 2, c.Bayes_Model_Weight_Method(7), 0, &lw) == .Invalid_Argument, "weights refusals")
+			for k in 0 ..< 2 {
+				c.wotan_bayes_loo_result_free(hs[k])
+				by.loo_destroy(&lr2[k])
+			}
+			// multinomial counts, model averaging, multivariate t posteriors
+			al, cn, oa := [3]f64{1, 0.5, 2}, [3]i64{4, 0, 7}, [3]f64{}
+			check(&ok, c.wotan_bayes_multinomial_posterior(&al[0], &cn[0], 3, &oa[0]), "multinomial")
+			check(&ok, c.wotan_bayes_multinomial_log_evidence(&al[0], &cn[0], 3, &v), "multinomial evidence")
+			step(&ok, oa == {5, 0.5, 9} && v == by.multinomial_log_evidence({al[:]}, {4, 0, 7}), "multinomial")
+			cn[1] = -1
+			step(&ok, c.wotan_bayes_multinomial_posterior(&al[0], &cn[0], 3, &oa[0]) == .Failed, "a negative count")
+			X: [N * 3]f64
+			for i in 0 ..< N {X[i * 3], X[i * 3 + 1], X[i * 3 + 2] = x[i], z[i], math.sin(f64(i) * 3.3)}
+			bm: ^c.Bayes_Bma_Result
+			zs, bb := by.ZELLNER_SIOW, by.BETA_BINOMIAL
+			check(&ok, c.wotan_bayes_regression_bma(&X[0], N * 3, &yg[0], N, 3, c.Bayes_G_Prior_Kind(int(zs.kind)), zs.r, zs.a, zs.g, c.Bayes_Model_Prior_Kind(int(bb.kind)), bb.a, bb.b, bb.p, nil, &bm), "bma")
+			lbm, _ := by.regression_bma(X[:], yg[:], 3)
+			step(&ok, c.wotan_bayes_bma_median_model(bm) == by.bma_median_model(lbm) && c.wotan_bayes_bma_median_model(bm) & 3 == 3, "median model")
+			for m, i in lbm.models {step(&ok, c.wotan_bayes_bma_result_get_models_include(bm, i64(i)) == m.include, "included predictors")}
+			step(&ok, c.wotan_bayes_bma_result_get_models_include(bm, -1) == 0 && c.wotan_bayes_bma_predict(bm, &X[0], 2, &v, &kh) == .Invalid_Argument, "bma refusals")
+			c.wotan_bayes_bma_result_free(bm)
+			by.bma_destroy(&lbm)
+			lpr: ^c.Bayes_Linear_Posterior_Result
+			check(&ok, c.wotan_bayes_linear_posterior(&X[0], N * 3, &yg[0], N, 3, nil, &lpr), "linear posterior")
+			llp, _ := by.linear_posterior(X[:], yg[:], 3)
+			mt: c.Bayes_Mv_T
+			check(&ok, c.wotan_bayes_linear_posterior_result_get_coefficients(lpr, &mt), "coefficients")
+			step(&ok, mt.dim == 3 && mt.df == llp.coefficients.df && _bits_equal(mt.loc[:3], llp.coefficients.loc) && _bits_equal(mt.scale[:9], llp.coefficients.scale), "coefficients")
+			sct: c.Bayes_Stats_Scaled_T
+			step(&ok, c.wotan_bayes_linear_predictive(lpr, &X[0], 2, &sct) == .Invalid_Argument, "a short row")
+			c.wotan_bayes_linear_posterior_result_free(lpr)
+			by.linear_posterior_destroy(&llp)
+		}
+		expect(&passed, &total, ok, "the log densities of ARMA, GARCH, dynamic linear and Gaussian process models as C callbacks (values, gradients and a NUTS run), predictive statistics, PSIS, model weights, multinomial counts, the median probability model and multivariate t posteriors: the library's results bit for bit; wrong sizes give NaN or are refused")
+
+		// tensor models
+		ok = true
+		{
+			// y ~ N(alpha + b[group] + w' beta, sigma), b ~ N(0, tau); a
+			// correlation matrix with an LKJ prior beside it
+			Data :: struct {
+				y, X:   []f64, // X: p x n, transposed
+				g:      []i64,
+				layout: ^c.Bayes_Param_Layout_Result,
+				lib:    ^by.Param_Layout,
+			}
+			model_c :: proc "c" (p: ^c.Tensor, data: rawptr) -> ^c.Tensor {
+				d := (^Data)(data)
+				n := i64(len(d.y))
+				a, b, beta, s, tau, L, bg, xt, xb, mu, y, e, e2, zero, one, t0, t1, t2, t3, t4, t5: ^c.Tensor
+				if c.wotan_bayes_tensor_param(d.layout, p, "alpha", &a) != .Ok ||
+				   c.wotan_bayes_tensor_param(d.layout, p, "b", &b) != .Ok ||
+				   c.wotan_bayes_tensor_param(d.layout, p, "beta", &beta) != .Ok ||
+				   c.wotan_bayes_tensor_param(d.layout, p, "sigma", &s) != .Ok ||
+				   c.wotan_bayes_tensor_param(d.layout, p, "tau", &tau) != .Ok ||
+				   c.wotan_bayes_tensor_param(d.layout, p, "L", &L) != .Ok ||
+				   c.wotan_bayes_gather(b, raw_data(d.g), n, &bg) != .Ok ||
+				   c.wotan_bayes_const_matrix(raw_data(d.X), 2 * n, 2, n, &xt) != .Ok ||
+				   c.wotan_tensor_matmul(beta, xt, &xb) != .Ok ||
+				   c.wotan_tensor_add(bg, xb, &e) != .Ok ||
+				   c.wotan_bayes_broadcast(a, n, &e2) != .Ok ||
+				   c.wotan_tensor_add(e, e2, &mu) != .Ok ||
+				   c.wotan_bayes_const_row(raw_data(d.y), n, &y) != .Ok ||
+				   c.wotan_bayes_const_fill(0, 1, &zero) != .Ok ||
+				   c.wotan_bayes_const_fill(1, 1, &one) != .Ok ||
+				   c.wotan_bayes_lp_normal(y, mu, s, &t0) != .Ok ||
+				   c.wotan_bayes_lp_normal(b, zero, tau, &t1) != .Ok ||
+				   c.wotan_bayes_lp_exponential(tau, one, &t2) != .Ok ||
+				   c.wotan_bayes_lp_student_t(beta, one, zero, one, &t3) != .Ok ||
+				   c.wotan_bayes_lp_lkj_cholesky(L, 3, 2, &t4) != .Ok ||
+				   c.wotan_tensor_add(t0, t1, &t5) != .Ok ||
+				   c.wotan_tensor_add(t5, t2, &t5) != .Ok ||
+				   c.wotan_tensor_add(t5, t3, &t5) != .Ok ||
+				   c.wotan_tensor_add(t5, t4, &t5) != .Ok {
+					return nil
+				}
+				return t5
+			}
+			model_o :: proc(p: ^wt.Tensor, data: rawptr) -> ^wt.Tensor {
+				d := (^Data)(data)
+				n := len(d.y)
+				at :: proc(d: ^Data, p: ^wt.Tensor, s: string) -> ^wt.Tensor {return by.tensor_param(d.lib^, p, s)}
+				b, beta, tau := at(d, p, "b"), at(d, p, "beta"), at(d, p, "tau")
+				mu := wt.tensor_add(wt.tensor_add(by.gather(b, transmute([]int)d.g), wt.tensor_matmul(beta, by.const_matrix(p, d.X, 2, n))), by.broadcast(at(d, p, "alpha"), n))
+				zero, one := by.const_fill(p, 0, 1), by.const_fill(p, 1, 1)
+				t := wt.tensor_add(by.lp_normal(by.const_row(p, d.y), mu, at(d, p, "sigma")), by.lp_normal(b, zero, tau))
+				t = wt.tensor_add(t, by.lp_exponential(tau, one))
+				t = wt.tensor_add(t, by.lp_student_t(beta, one, zero, one))
+				return wt.tensor_add(t, by.lp_lkj_cholesky(at(d, p, "L"), 3, 2))
+			}
+			nm := [6][8]byte{}
+			PN := [6]string{"alpha", "b", "beta", "sigma", "tau", "L"}
+			PC := [6]c.Bayes_Constraint{.Real, .Real, .Real, .Positive, .Positive, .Cholesky_Corr}
+			PS := [6]i64{0, 4, 2, 0, 0, 3}
+			pars: [6]c.Bayes_Param
+			for &p, i in pars {
+				c.wotan_bayes_param_init(&p)
+				copy(nm[i][:], PN[i])
+				p.name, p.constraint, p.size = cstring(&nm[i][0]), PC[i], PS[i]
+			}
+			lay: ^c.Bayes_Param_Layout_Result
+			check(&ok, c.wotan_bayes_param_layout(&pars[0], 6, &lay), "layout")
+			// the layout keeps its own names
+			for &b in nm {b = 'q'}
+			ll, _ := by.param_layout({{name = "alpha"}, {name = "b", size = 4}, {name = "beta", size = 2}, {name = "sigma", constraint = .Positive}, {name = "tau", constraint = .Positive}, {name = "L", constraint = .Cholesky_Corr, size = 3}})
+			XT: [2 * N]f64
+			for i in 0 ..< N {XT[i], XT[N + i] = x[i], z[i]}
+			data := Data{yg[:], XT[:], g[:], lay, &ll}
+			prob: ^c.Bayes_Tensor_Problem
+			check(&ok, c.wotan_bayes_tensor_problem_new(model_c, &data, lay, &prob), "problem")
+			lprob := by.Tensor_Problem{model_o, &data, &ll}
+			dim := ll.dim
+			q, g1, g2 := make([]f64, dim, context.temp_allocator), make([]f64, dim, context.temp_allocator), make([]f64, dim, context.temp_allocator)
+			for r in 0 ..< 3 {
+				for &v, i in q {v = 0.4 * math.sin(f64(i * 3 + r))}
+				a := c.wotan_bayes_tensor_log_density(raw_data(q), i64(dim), raw_data(g1), i64(dim), prob)
+				b := by.tensor_log_density(q, g2, &lprob)
+				step(&ok, a == b && !math.is_nan(a) && _bits_equal(g1, g2) && a == c.wotan_bayes_tensor_log_density(raw_data(q), i64(dim), nil, 0, prob), "a tensor model")
+			}
+			// chains in parallel
+			o := so
+			o.has_gradient, o.chains = 1, 4
+			lo := ls
+			lo.has_gradient, lo.chains = true, 4
+			sr: ^c.Bayes_Sample_Result
+			c.wotan_set_seed(13)
+			check(&ok, c.wotan_bayes_sample(c.wotan_bayes_tensor_log_density, prob, i64(dim), &o, &sr), "sample")
+			lr: by.Sample_Result
+			{context.random_generator = seeded(&state, 13); lr, _ = by.sample(by.tensor_log_density, &lprob, dim, lo)}
+			step(&ok, sr != nil && _bits_equal(sr.value.samples, lr.samples), "NUTS on a tensor model")
+			dr: ^c.Bayes_Sample_Result
+			check(&ok, c.wotan_bayes_params_draws(lay, sr, &dr), "params_draws")
+			step(&ok, c.wotan_bayes_sample_result_get_dim(dr) == i64(ll.n_values), "params_draws")
+			c.wotan_bayes_sample_result_free(dr)
+			c.wotan_bayes_sample_result_free(sr)
+			by.sample_result_destroy(&lr)
+			// params_constrain writes its output and checks both lengths
+			vals, lvals := make([]f64, ll.n_values, context.temp_allocator), make([]f64, ll.n_values, context.temp_allocator)
+			lj: f64
+			check(&ok, c.wotan_bayes_params_constrain(lay, raw_data(q), i64(dim), raw_data(vals), i64(len(vals)), &lj), "constrain")
+			step(&ok, lj == by.params_constrain(ll, q, lvals) && _bits_equal(vals, lvals) && c.wotan_bayes_params_constrain(lay, raw_data(q), i64(dim), raw_data(vals), i64(len(vals)) - 1, &lj) == .Invalid_Argument && c.wotan_bayes_params_constrain(lay, raw_data(q), i64(dim) - 1, raw_data(vals), i64(len(vals)), &lj) == .Invalid_Argument, "constrain")
+			// models that fail: NULL, not 1 x 1, a scope left open
+			m_null :: proc "c" (p: ^c.Tensor, data: rawptr) -> ^c.Tensor {return nil}
+			m_row :: proc "c" (p: ^c.Tensor, data: rawptr) -> ^c.Tensor {return p}
+			m_open :: proc "c" (p: ^c.Tensor, data: rawptr) -> ^c.Tensor {
+				out: ^c.Tensor
+				c.wotan_tensor_scope_begin((^c.Tensor_Scope)(data), 0)
+				c.wotan_tensor_sum(p, &out)
+				return out
+			}
+			// a 1 x 1 constant is a density without a gradient
+			m_const :: proc "c" (p: ^c.Tensor, data: rawptr) -> ^c.Tensor {
+				out: ^c.Tensor
+				c.wotan_bayes_const_fill(-3, 1, &out)
+				return out
+			}
+			sc := c.wotan_tensor_scope_new()
+			for f, i in ([]c.Bayes_Tensor_Model_Fn{m_null, m_row, m_open, m_const}) {
+				pb: ^c.Bayes_Tensor_Problem
+				check(&ok, c.wotan_bayes_tensor_problem_new(f, sc, nil, &pb), "problem")
+				g1[0] = 5
+				v := c.wotan_bayes_tensor_log_density(raw_data(q), 4, raw_data(g1), 4, pb)
+				step(&ok, wt.graph_active_scope() == nil && (v == -3 && g1[0] == 0 if i == 3 else math.is_nan(v)), "a model that fails")
+				c.wotan_bayes_tensor_problem_free(pb)
+			}
+			check(&ok, c.wotan_tensor_scope_free(sc), "scope free")
+			none: ^c.Bayes_Tensor_Problem
+			step(&ok, c.wotan_bayes_tensor_problem_new(nil, nil, nil, &none) == .Invalid_Argument && none == nil && math.is_nan(c.wotan_bayes_tensor_log_density(raw_data(q), i64(dim) - 1, nil, 0, prob)) && math.is_nan(c.wotan_bayes_tensor_log_density(raw_data(q), i64(dim), nil, 0, nil)), "problem refusals")
+			c.wotan_bayes_tensor_problem_free(prob)
+
+			// every lp_ function, its value and gradient
+			scope := c.wotan_tensor_scope_new()
+			th :: proc(t: ^wt.Tensor) -> ^c.Tensor {return (^c.Tensor)(rawptr(t))}
+			leaf :: proc(v: []f64) -> ^wt.Tensor {
+				m := la.matrix_new(f64, 1, len(v), context.allocator)
+				copy(m.data, v)
+				return wt.tensor_new(m, true, context.allocator)
+			}
+			// sums, differentiates and compares the gradients of ins
+			same :: proc(ok: ^bool, what: string, s: c.Status, a: ^c.Tensor, b: ^wt.Tensor, ins: []^wt.Tensor) {
+				check(ok, s, what)
+				if a == nil {return}
+				ta := (^wt.Tensor)(rawptr(a))
+				step(ok, ta.data.rows == b.data.rows && _bits_equal(ta.data.data, b.data.data) && !math.is_nan(b.data.data[0]) && !math.is_inf(b.data.data[0]), what)
+				grads: [2][dynamic]f64
+				for t, k in ([]^wt.Tensor{ta, b}) {
+					grads[k] = make([dynamic]f64, context.temp_allocator)
+					for x in ins {wt.tensor_zero_grad(x)}
+					wt.tensor_backward(t if t.data.cols == 1 else wt.tensor_sum(t))
+					for x in ins {append(&grads[k], ..x.grad.data)}
+				}
+				step(ok, len(grads[0]) > 0 && _bits_equal(grads[0][:], grads[1][:]), what)
+			}
+			check(&ok, c.wotan_tensor_scope_begin(scope, 0), "scope")
+			row := leaf({0.3, 0.7, 0.45, 0.2, 0.9})
+			p1, p2, p3 := leaf({1.4}), leaf({0.6, 0.8, 1.1, 0.9, 1.3}), leaf({0.5})
+			F2 :: struct {
+				what: string,
+				cf:   proc "c" (a, b: ^c.Tensor, out: ^^c.Tensor) -> c.Status,
+				lf:   proc(a, b: ^wt.Tensor) -> ^wt.Tensor,
+			}
+			F3 :: struct {
+				what: string,
+				cf:   proc "c" (a, b, d: ^c.Tensor, out: ^^c.Tensor) -> c.Status,
+				lf:   proc(a, b, d: ^wt.Tensor) -> ^wt.Tensor,
+			}
+			F4 :: struct {
+				what: string,
+				cf:   proc "c" (a, b, d, e: ^c.Tensor, out: ^^c.Tensor) -> c.Status,
+				lf:   proc(a, b, d, e: ^wt.Tensor) -> ^wt.Tensor,
+			}
+			out: ^c.Tensor
+			for f in ([]F2{
+				{"exponential", c.wotan_bayes_lp_exponential, by.lp_exponential},
+				{"exponential_pointwise", c.wotan_bayes_lp_exponential_pointwise, by.lp_exponential_pointwise},
+				{"exponential_lccdf", c.wotan_bayes_lp_exponential_lccdf, by.lp_exponential_lccdf},
+				{"exponential_lccdf_pointwise", c.wotan_bayes_lp_exponential_lccdf_pointwise, by.lp_exponential_lccdf_pointwise},
+			}) {
+				same(&ok, f.what, f.cf(th(row), th(p1), &out), out, f.lf(row, p1), {row, p1})
+				step(&ok, f.cf(nil, th(p1), &out) == .Invalid_Argument && out == nil, f.what)
+			}
+			for f in ([]F3{
+				{"normal", c.wotan_bayes_lp_normal, by.lp_normal},
+				{"normal_pointwise", c.wotan_bayes_lp_normal_pointwise, by.lp_normal_pointwise},
+				{"lognormal", c.wotan_bayes_lp_lognormal, by.lp_lognormal},
+				{"lognormal_pointwise", c.wotan_bayes_lp_lognormal_pointwise, by.lp_lognormal_pointwise},
+				{"cauchy", c.wotan_bayes_lp_cauchy, by.lp_cauchy},
+				{"cauchy_pointwise", c.wotan_bayes_lp_cauchy_pointwise, by.lp_cauchy_pointwise},
+				{"gamma", c.wotan_bayes_lp_gamma, by.lp_gamma},
+				{"gamma_pointwise", c.wotan_bayes_lp_gamma_pointwise, by.lp_gamma_pointwise},
+				{"inv_gamma", c.wotan_bayes_lp_inv_gamma, by.lp_inv_gamma},
+				{"inv_gamma_pointwise", c.wotan_bayes_lp_inv_gamma_pointwise, by.lp_inv_gamma_pointwise},
+				{"beta", c.wotan_bayes_lp_beta, by.lp_beta},
+				{"beta_pointwise", c.wotan_bayes_lp_beta_pointwise, by.lp_beta_pointwise},
+				{"weibull", c.wotan_bayes_lp_weibull, by.lp_weibull},
+				{"weibull_pointwise", c.wotan_bayes_lp_weibull_pointwise, by.lp_weibull_pointwise},
+				{"weibull_lccdf", c.wotan_bayes_lp_weibull_lccdf, by.lp_weibull_lccdf},
+				{"weibull_lccdf_pointwise", c.wotan_bayes_lp_weibull_lccdf_pointwise, by.lp_weibull_lccdf_pointwise},
+				{"normal_lcdf", c.wotan_bayes_lp_normal_lcdf, by.lp_normal_lcdf},
+				{"normal_lcdf_pointwise", c.wotan_bayes_lp_normal_lcdf_pointwise, by.lp_normal_lcdf_pointwise},
+				{"normal_lccdf", c.wotan_bayes_lp_normal_lccdf, by.lp_normal_lccdf},
+				{"normal_lccdf_pointwise", c.wotan_bayes_lp_normal_lccdf_pointwise, by.lp_normal_lccdf_pointwise},
+				{"lognormal_lccdf", c.wotan_bayes_lp_lognormal_lccdf, by.lp_lognormal_lccdf},
+				{"lognormal_lccdf_pointwise", c.wotan_bayes_lp_lognormal_lccdf_pointwise, by.lp_lognormal_lccdf_pointwise},
+			}) {
+				same(&ok, f.what, f.cf(th(row), th(p1), th(p2), &out), out, f.lf(row, p1, p2), {row, p1, p2})
+			}
+			for f in ([]F4{
+				{"student_t", c.wotan_bayes_lp_student_t, by.lp_student_t},
+				{"student_t_pointwise", c.wotan_bayes_lp_student_t_pointwise, by.lp_student_t_pointwise},
+			}) {
+				same(&ok, f.what, f.cf(th(row), th(p1), th(p3), th(p2), &out), out, f.lf(row, p1, p3, p2), {row, p1, p2, p3})
+			}
+			ks, tr := [5]f64{2, 0, 3, 1, 1}, [5]f64{4, 2, 3, 5, 1}
+			ki := [5]i64{2, 0, 1, 2, 1}
+			li := transmute([]int)ki[:]
+			same(&ok, "poisson", c.wotan_bayes_lp_poisson_log(&ks[0], 5, th(row), &out), out, by.lp_poisson_log(ks[:], row), {row})
+			same(&ok, "poisson", c.wotan_bayes_lp_poisson_log_pointwise(&ks[0], 5, th(p3), &out), out, by.lp_poisson_log_pointwise(ks[:], p3), {p3})
+			same(&ok, "binomial", c.wotan_bayes_lp_binomial_logit(&ks[0], &tr[0], 5, th(row), &out), out, by.lp_binomial_logit(ks[:], tr[:], row), {row})
+			same(&ok, "binomial", c.wotan_bayes_lp_binomial_logit_pointwise(&ks[0], &tr[0], 5, th(row), &out), out, by.lp_binomial_logit_pointwise(ks[:], tr[:], row), {row})
+			same(&ok, "neg binomial", c.wotan_bayes_lp_neg_binomial_2_log(&ks[0], 5, th(row), th(p1), &out), out, by.lp_neg_binomial_2_log(ks[:], row, p1), {row, p1})
+			same(&ok, "neg binomial", c.wotan_bayes_lp_neg_binomial_2_log_pointwise(&ks[0], 5, th(row), th(p2), &out), out, by.lp_neg_binomial_2_log_pointwise(ks[:], row, p2), {row, p2})
+			mu2, L2 := leaf({0.2, -0.1}), leaf({1.1, 0, 0.4, 0.8})
+			same(&ok, "multi normal", c.wotan_bayes_lp_multi_normal_cholesky(&yg[0], 3, 2, th(mu2), th(L2), &out), out, by.lp_multi_normal_cholesky(yg[:6], 2, mu2, L2), {mu2, L2})
+			same(&ok, "multi normal", c.wotan_bayes_lp_multi_normal_cholesky_pointwise(&yg[0], 3, 2, th(mu2), th(L2), &out), out, by.lp_multi_normal_cholesky_pointwise(yg[:6], 2, mu2, L2), {mu2, L2})
+			et := [3]^wt.Tensor{row, p2, p3}
+			ce := transmute([3]^c.Tensor)et
+			same(&ok, "categorical", c.wotan_bayes_lp_categorical_logit(&ki[0], 5, &ce[0], 3, &out), out, by.lp_categorical_logit(li, et[:]), {row, p2, p3})
+			same(&ok, "categorical", c.wotan_bayes_lp_categorical_logit_pointwise(&ki[0], 5, &ce[0], 3, &out), out, by.lp_categorical_logit_pointwise(li, et[:]), {row, p2, p3})
+			cut := leaf({-0.2, 0.9})
+			same(&ok, "ordered", c.wotan_bayes_lp_ordered_logistic(&ki[0], 5, th(row), th(cut), &out), out, by.lp_ordered_logistic(li, row, cut), {row, cut})
+			same(&ok, "ordered", c.wotan_bayes_lp_ordered_logistic_pointwise(&ki[0], 5, th(row), th(cut), &out), out, by.lp_ordered_logistic_pointwise(li, row, cut), {row, cut})
+			wts := leaf({-0.4, -1.1})
+			comps := [2]^wt.Tensor{by.lp_normal_pointwise(row, p1, p3), by.lp_cauchy_pointwise(row, p3, p2)}
+			cc := transmute([2]^c.Tensor)comps
+			same(&ok, "mixture", c.wotan_bayes_lp_mixture(th(wts), &cc[0], 2, &out), out, by.lp_mixture(wts, comps[:]), {wts})
+			same(&ok, "mixture", c.wotan_bayes_lp_mixture_pointwise(th(wts), &cc[0], 2, &out), out, by.lp_mixture_pointwise(wts, comps[:]), {wts})
+			si, al := leaf({0.2, 0.5, 0.3}), leaf({1.5, 0.7, 2})
+			same(&ok, "dirichlet", c.wotan_bayes_lp_dirichlet(th(si), th(al), &out), out, by.lp_dirichlet(si, al), {si, al})
+			LC := leaf({1, 0, 0, 0.6, 0.8, 0, 0.3, 0.4, math.sqrt(f64(0.75))})
+			same(&ok, "lkj", c.wotan_bayes_lp_lkj_cholesky(th(LC), 3, 1.7, &out), out, by.lp_lkj_cholesky(LC, 3, 1.7), {LC})
+			dist: [9]f64
+			for i in 0 ..< 3 {for j in 0 ..< 3 {dist[i * 3 + j] = abs(f64(i - j)) * 0.7}}
+			for kn in ([]by.Gp_Kernel{.Squared_Exponential, .Matern12, .Matern32, .Matern52}) {
+				same(&ok, "gp cov", c.wotan_bayes_tensor_gp_cov(c.Bayes_Gp_Kernel(int(kn)), &dist[0], 9, 3, th(p1), th(p3), 1e-8, &out), out, by.tensor_gp_cov(kn, dist[:], 3, p1, p3, 1e-8), {p1, p3})
+			}
+			bx := leaf(q)
+			lv, ljt := by.tensor_constrain(ll, bx)
+			cj: ^c.Tensor
+			check(&ok, c.wotan_bayes_tensor_constrain(lay, th(bx), &out, &cj), "tensor_constrain")
+			same(&ok, "tensor_constrain", .Ok, out, lv, {bx})
+			same(&ok, "log jacobian", .Ok, cj, ljt, {bx})
+			// refused inside a scope
+			I :: c.Status.Invalid_Argument
+			step(&ok, c.wotan_bayes_lp_normal(th(row), th(mu2), th(p1), &out) == I && out == nil, "rows of different lengths")
+			ki[2] = 3
+			step(&ok, c.wotan_bayes_lp_categorical_logit(&ki[0], 5, &ce[0], 3, &out) == I && c.wotan_bayes_lp_ordered_logistic(&ki[0], 5, th(row), th(cut), &out) == I, "categories out of range")
+			step(&ok, c.wotan_bayes_lp_categorical_logit(&ki[0], 2, &ce[0], 1, &out) == I, "one category")
+			step(&ok, c.wotan_bayes_gather(th(row), &ki[0], 5, &out) == .Ok && c.wotan_bayes_gather(th(mu2), &ki[0], 5, &out) == I && out == nil, "gather")
+			step(&ok, c.wotan_bayes_lp_multi_normal_cholesky(&yg[0], 3, 2, th(mu2), th(mu2), &out) == I && c.wotan_bayes_lp_lkj_cholesky(th(L2), 3, 1, &out) == I && c.wotan_bayes_lp_lkj_cholesky(th(L2), 2, 0, &out) == I, "Cholesky factors of a wrong size")
+			step(&ok, c.wotan_bayes_lp_mixture(th(wts), &ce[0], 3, &out) == I && c.wotan_bayes_lp_mixture(th(si), &ce[0], 3, &out) == I && c.wotan_bayes_lp_dirichlet(th(si), th(wts), &out) == I, "mixtures and simplexes of a wrong size")
+			step(&ok, c.wotan_bayes_tensor_gp_cov(.Periodic, &dist[0], 9, 3, th(p1), th(p3), 0, &out) == I && c.wotan_bayes_tensor_gp_cov(.Matern12, &dist[0], 8, 3, th(p1), th(p3), 0, &out) == I, "gp covariances")
+			step(&ok, c.wotan_bayes_tensor_param(lay, out if out != nil else th(row), "alpha", &out) == I && c.wotan_bayes_tensor_constrain(lay, th(row), &out, &cj) == I, "parameters of another layout")
+			step(&ok, c.wotan_bayes_const_matrix(&x[0], 5, 2, 3, &out) == I && c.wotan_bayes_const_row(nil, 3, &out) == I && c.wotan_bayes_const_fill(1, 0, &out) == I && c.wotan_bayes_broadcast(th(row), 4, &out) == I, "constants")
+			check(&ok, c.wotan_tensor_scope_end(scope), "scope end")
+			step(&ok, c.wotan_bayes_lp_normal(th(row), th(p1), th(p1), &out) == I && strings.contains(last_error(), "graph scope") && c.wotan_bayes_const_fill(1, 1, &out) == I, "without a graph scope")
+			c.wotan_tensor_scope_free(scope)
+			for t in ([]^wt.Tensor{row, p1, p2, p3, mu2, L2, cut, wts, si, al, LC, bx}) {c.wotan_tensor_free(th(t))}
+			c.wotan_bayes_param_layout_result_free(lay)
+			by.param_layout_destroy(&ll)
+
+			// a 1 x 1 correlation matrix has a value and no free parameter
+			c1: [2]c.Bayes_Param
+			for &p in c1 {c.wotan_bayes_param_init(&p)}
+			c1[0].name, c1[1].name = "L", "m"
+			c1[0].constraint, c1[0].size = .Cholesky_Corr, 1
+			check(&ok, c.wotan_bayes_param_layout(&c1[0], 2, &lay), "layout")
+			m_sum :: proc "c" (p: ^c.Tensor, data: rawptr) -> ^c.Tensor {
+				o: ^c.Tensor
+				c.wotan_tensor_sum(p, &o)
+				return o
+			}
+			check(&ok, c.wotan_bayes_tensor_problem_new(m_sum, nil, lay, &prob), "problem")
+			one := [1]f64{0.25}
+			step(&ok, c.wotan_bayes_tensor_log_density(&one[0], 1, raw_data(g1), 1, prob) == 1.25 && g1[0] == 1, "a 1 x 1 correlation matrix")
+			c.wotan_bayes_tensor_problem_free(prob)
+			c.wotan_bayes_param_layout_result_free(lay)
+			check(&ok, c.wotan_bayes_param_layout(&c1[0], 1, &lay), "layout")
+			step(&ok, c.wotan_bayes_tensor_problem_new(m_sum, nil, lay, &prob) == .Invalid_Argument, "a layout without free parameters")
+			c.wotan_bayes_param_layout_result_free(lay)
+		}
+		expect(&passed, &total, ok, "tensor models from C: a hierarchical regression written with C tensor operations gives the values, gradients and NUTS draws (four chains in parallel) of the same model in Odin bit for bit, as do all lp_ functions, Gaussian process covariances and constrained parameters with their gradients; a layout keeps its own names; failing models give NaN; wrong sizes, categories and calls outside a graph scope are refused")
+	}
 	fmt.printf("capi: %d/%d passed\n", passed, total)
 }
 

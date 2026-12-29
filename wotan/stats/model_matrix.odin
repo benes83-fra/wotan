@@ -27,6 +27,7 @@ import "core:strings"
 //   indicators "g[l_0]" .. otherwise: so an interaction without its main
 //   effects, or a model without intercept, stays full rank (patsy's rule,
 //   which agrees with R's for models with all their lower-order terms);
+//   the contrasts of a variable with one level have no columns;
 // - a numeric variable is one column, its value; an interaction's columns
 //   are the products of its parts' columns ("a:b", "region[T.M]:sex[T.M]",
 //   "age:sex[F]"), the leftmost part varying fastest;
@@ -301,6 +302,13 @@ _mm_part_cols :: proc(s: Model_Subterm, k: int, var_cat: []int, nlev: []int) -> 
 	return nlev[c] if s.full[k] else nlev[c] - 1
 }
 
+// whether a subterm has no columns: contrasts of a variable with one level
+@(private = "file")
+_mm_no_cols :: proc(s: Model_Subterm, var_cat: []int, nlev: []int) -> bool {
+	for _, k in s.vars {if _mm_part_cols(s, k, var_cat, nlev) < 1 {return true}}
+	return false
+}
+
 // the rows' columns of the subterms into x (len(rows) x p row-major):
 // vals[v][i] is variable v's value or level index in row i
 @(private = "file")
@@ -317,6 +325,7 @@ _mm_fill :: proc(
 		row := x[ri * p:(ri + 1) * p]
 		j := 0
 		for s in subs {
+			if _mm_no_cols(s, var_cat, nlev) {continue}
 			np := len(s.vars)
 			idx: [64]int // the current column of each part
 			for {
@@ -634,6 +643,7 @@ _mm_build :: proc(
 			copy(s.vars, st.vars)
 			copy(s.full, st.full)
 			append(&subs_out, s)
+			if _mm_no_cols(s, mm.var_cat, nlev) {continue}
 			// the column names, leftmost fastest
 			np := len(s.vars)
 			idx: [64]int

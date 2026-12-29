@@ -511,7 +511,29 @@ bayes_autodiff_test :: proc(allocator: mem.Allocator) {
 		)
 	}
 
-	// 7. invalid input
+	// 7. a layout keeps its own names, and a correlation matrix of dimension 1
+	// (the value 1, no free parameter) beside other parameters
+	{
+		name := [2]u8{'m', 'u'}
+		l, ok := by.param_layout(
+			[]by.Param{{name = "L", constraint = .Cholesky_Corr, size = 1}, {name = string(name[:])}},
+		)
+		defer by.param_layout_destroy(&l)
+		name = {'x', 'x'}
+		ok = ok && by.param_value_index(l, "mu") == 1 && by.param_value_index(l, "xx") == -1
+		// N(mu | L, 1)
+		model :: proc(p: ^tn.Tensor, data: rawptr) -> ^tn.Tensor {
+			l := (^by.Param_Layout)(data)^
+			return by.lp_normal(by.tensor_param(l, p, "mu"), by.tensor_param(l, p, "L"), by.const_fill(p, 1, 1))
+		}
+		prob := by.Tensor_Problem{model, &l, &l}
+		g: [1]f64
+		v := by.tensor_log_density({3}, g[:], &prob)
+		ok = ok && l.dim == 1 && abs(v - (-0.5 * math.ln(2 * math.PI) - 2)) < 1e-14 && abs(g[0] + 2) < 1e-14
+		expect(&passed, &total, ok, "a layout keeps its own names; a 1 x 1 correlation matrix")
+	}
+
+	// 8. invalid input
 	{
 		ok := true
 		bad :: proc(p: by.Param) -> bool {

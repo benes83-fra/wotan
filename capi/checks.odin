@@ -937,3 +937,25 @@ _labels_missing :: proc "contextless" (y, classes: []f64) -> bool {
 	}
 	return false
 }
+
+// a design of glm_design that does not belong to the fit
+@(private)
+_glm_design_bad :: proc(f: ^bay.Bayes_Glm, d: ^bay.Glm_Design) -> bool {
+	m := &f.model
+	if d.x.p != m.p || d.has_zi != (m.zi_p > 0) || d.has_aux != (m.aux_p > 0) {return true}
+	if (d.has_zi && d.zi.p != m.zi_p) || (d.has_aux && d.aux.p != m.aux_p) {return true}
+	nb := max(m.blocks, 1)
+	if len(d.group_columns) * nb != len(m.terms) || len(d.smooth_columns) != len(m.smooths) {return true}
+	for g, t in d.group_labels {if len(g) != m.terms[t * nb].n_groups {return true}}
+	return false
+}
+
+// a design of mvreg_design that does not belong to the fit
+@(private)
+_mvreg_design_bad :: proc(f: ^bay.Bayes_Mvreg, d: ^bay.Mvreg_Design) -> bool {
+	m := &f.model
+	if len(d.responses) != m.r || (len(d.x) != 1 && len(d.x) != m.r) || len(d.group_columns) != m.n_user_terms {return true}
+	for p, k in m.p {if d.x[k if len(d.x) > 1 else 0].p != p {return true}}
+	for t in m.terms {if len(d.group_labels[t.user_term]) != t.n_groups {return true}}
+	return false
+}

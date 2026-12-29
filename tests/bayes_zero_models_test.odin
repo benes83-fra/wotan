@@ -275,7 +275,42 @@ bayes_zero_models_test :: proc(allocator: mem.Allocator) {
 		)
 	}
 
-	// 7. invalid input
+	// 7. predictions at extreme means: at eta = 710 the mean overflows; at
+	// eta = 30 the count is far above the exact Poisson sampler's range
+	{
+		y := []f64{0, 1, 3, 0}
+		ok := true
+		for fam in ([]by.Glm_Family{.Poisson, .Negative_Binomial, .Zero_Inflated_Poisson, .Zero_Inflated_Negative_Binomial, .Hurdle_Poisson, .Hurdle_Negative_Binomial}) {
+			for eta in ([]f64{30, 710}) {
+				o := by.Bayes_Glm_Options {
+					prior_intercept = {kind = .Normal, loc = eta, scale = 1e-12},
+				}
+				fit, fok := by.bayes_glm_prior(nil, y, 0, fam, o, 500)
+				if !fok {ok = false; continue}
+				defer by.bayes_glm_destroy(&fit)
+				yr, pok := by.bayes_glm_predict(fit, nil, {offset = {0}})
+				defer delete(yr)
+				ok &&= pok
+				nb := fam == .Negative_Binomial || fam == .Zero_Inflated_Negative_Binomial || fam == .Hurdle_Negative_Binomial
+				positive := 0
+				worst := 0.0
+				for v in yr {
+					if v == 0 {continue}
+					positive += 1
+					if eta == 710 {ok &&= math.is_inf(v, 1)} else {
+						ok &&= v > 0 && v == math.floor(v)
+						mu := math.exp(eta)
+						if !nb {worst = max(worst, abs(v - mu) / math.sqrt(mu))}
+					}
+				}
+				ok &&= positive > 100 && worst < 5.5
+				if eta == 30 && !nb {ok &&= worst > 1.5}
+			}
+		}
+		expect(&passed, &total, ok, "predicted counts at huge and overflowing means: positive whole numbers within 5.5 sd, and +infinity")
+	}
+
+	// 8. invalid input
 	{
 		y := []f64{0, 1, 3, 0}
 		z := []f64{1, 2, 3, 4}

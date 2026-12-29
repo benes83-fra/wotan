@@ -712,8 +712,10 @@ main :: proc() {
 	test.bayes_glm_df_test(context.temp_allocator)
 	test.bayes_timeseries_more_test(context.temp_allocator)
 	test.bayes_mvreg_test(context.temp_allocator)
-	test.capi_test(context.temp_allocator)
-	test.capi_handles_test(context.temp_allocator)
+	// not the temp allocator: a C function clears its temp memory on return, and with it the
+	// output of an op on a tensor made in temp memory
+	test.capi_test(context.allocator)
+	test.capi_handles_test(context.allocator)
 	free_all(context.temp_allocator)
 	test.matrix_test(context.temp_allocator)
 	free_all(context.temp_allocator)

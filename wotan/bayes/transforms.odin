@@ -4,6 +4,7 @@ import w "../core"
 import st "../stats"
 import "core:math"
 import "core:mem"
+import "core:strings"
 
 // Constrained parameters for log densities of your own. The samplers work
 // on the whole real line; a parameter with a constraint (a standard
@@ -65,11 +66,12 @@ Param_Layout :: struct {
 }
 
 param_layout_destroy :: proc(l: ^Param_Layout) {
+	for s in l.slots {delete(s.name, l.allocator)}
 	delete(l.slots, l.allocator)
 	l^ = {}
 }
 
-// The layout of params. ok = false for a negative size, a simplex of fewer
+// The layout of params (the names are copied). ok = false for a negative size, a simplex of fewer
 // than 2 shares, bounds that are not finite or an empty interval.
 param_layout :: proc(
 	params: []Param,
@@ -92,6 +94,8 @@ param_layout :: proc(
 			value_first = l.n_values,
 		}
 		s.size = n
+		s.name = strings.clone(p.name, allocator)
+		l.slots[i] = s
 		switch p.constraint {
 		case .Real, .Positive, .Ordered, .Positive_Ordered:
 			s.n_free, s.n_values = n, n

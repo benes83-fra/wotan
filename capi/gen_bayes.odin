@@ -6094,6 +6094,7 @@ wotan_bayes_bayes_arma_log_likelihood :: proc "c" (
 	if m == nil {return _fail(.Invalid_Argument, "wotan_bayes_bayes_arma_log_likelihood: m is NULL")}
 	a_x, a_x_ok := _slice(x, x_len)
 	if !a_x_ok {return _fail(.Invalid_Argument, "wotan_bayes_bayes_arma_log_likelihood: x is NULL or its length is negative")}
+	if x_len != i64(m.value.dim) {return _fail(.Invalid_Argument, "wotan_bayes_bayes_arma_log_likelihood: x needs the model's dim values")}
 	res_result := w_bayes.bayes_arma_log_likelihood(m = &m.value, x = a_x)
 	out_result^ = res_result
 	return .Ok
@@ -6146,6 +6147,7 @@ wotan_bayes_bayes_arma_forecast :: proc "c" (
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_bayes_bayes_arma_forecast: out_result is NULL")}
 	out_result^ = nil
 	if fit == nil {return _fail(.Invalid_Argument, "wotan_bayes_bayes_arma_forecast: fit is NULL")}
+	if h > 1_000_000 {return _fail(.Invalid_Argument, "wotan_bayes_bayes_arma_forecast: h is at most 1000000")}
 	res_result := w_bayes.bayes_arma_forecast(fit = &fit.value, h = int(h))
 	out_result^ = new_clone(Array_F64{res_result})
 	return .Ok
@@ -6426,6 +6428,7 @@ wotan_bayes_bma_predict :: proc "c" (
 	if r == nil {return _fail(.Invalid_Argument, "wotan_bayes_bma_predict: r is NULL")}
 	a_x_new, a_x_new_ok := _slice(x_new, x_new_len)
 	if !a_x_new_ok {return _fail(.Invalid_Argument, "wotan_bayes_bma_predict: x_new is NULL or its length is negative")}
+	if x_new_len != i64(r.value.p) {return _fail(.Invalid_Argument, "wotan_bayes_bma_predict: x_new needs one value per predictor")}
 	res_mean, res_sd := w_bayes.bma_predict(r = r.value, x_new = a_x_new)
 	out_mean^ = res_mean
 	out_sd^ = res_sd
@@ -7623,6 +7626,7 @@ wotan_bayes_dlm_predict :: proc "c" (
 	if !a_sd_ok {return _fail(.Invalid_Argument, "wotan_bayes_dlm_predict: sd is NULL or its length is negative")}
 	a_x_future, a_x_future_ok := _slice(x_future, x_future_len)
 	if !a_x_future_ok {return _fail(.Invalid_Argument, "wotan_bayes_dlm_predict: x_future is NULL or its length is negative")}
+	if h > 1_000_000 {return _fail(.Invalid_Argument, "wotan_bayes_dlm_predict: h is at most 1000000")}
 	res_mean, res_variance, res_ok := w_bayes.dlm_predict(m = &m.value, sd = a_sd, h = int(h), x_future = a_x_future)
 	if !res_ok {return _fail(.Failed, "wotan_bayes_dlm_predict: the input is not valid for bayes.dlm_predict")}
 	out_mean^ = new_clone(Array_F64{res_mean})
@@ -7685,6 +7689,7 @@ wotan_bayes_dlm_forecast :: proc "c" (
 	if fit == nil {return _fail(.Invalid_Argument, "wotan_bayes_dlm_forecast: fit is NULL")}
 	a_x_future, a_x_future_ok := _slice(x_future, x_future_len)
 	if !a_x_future_ok {return _fail(.Invalid_Argument, "wotan_bayes_dlm_forecast: x_future is NULL or its length is negative")}
+	if h > 1_000_000 {return _fail(.Invalid_Argument, "wotan_bayes_dlm_forecast: h is at most 1000000")}
 	res_result := w_bayes.dlm_forecast(fit = &fit.value, h = int(h), x_future = a_x_future)
 	out_result^ = new_clone(Array_F64{res_result})
 	return .Ok
@@ -7752,6 +7757,7 @@ wotan_bayes_bayes_glm_save :: proc "c" (
 
 // The draws of r in a DataFrame: columns chain and draw (Int, from 0), then
 // one Float column per coordinate, named by names (nil: x[0], x[1], ...).
+// A name that is already a column gets the suffix _2, _3, ...
 // The frame owns its column names; free it with core.destroy_dataframe.
 //
 // Wraps bayes.draws_frame.
@@ -7793,6 +7799,7 @@ wotan_bayes_bayes_glm_draws_frame :: proc "c" (
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_bayes_bayes_glm_draws_frame: out_result is NULL")}
 	out_result^ = nil
 	if fit == nil {return _fail(.Invalid_Argument, "wotan_bayes_bayes_glm_draws_frame: fit is NULL")}
+	if design != nil && _glm_design_bad(&fit.value, &design.value) {return _fail(.Invalid_Argument, "wotan_bayes_bayes_glm_draws_frame: design is of another fit")}
 	res_result := w_bayes.bayes_glm_draws_frame(fit = &fit.value, design = nil if design == nil else &design.value)
 	out_result^ = new_clone(Core_Dataframe{res_result})
 	return .Ok
@@ -7843,6 +7850,7 @@ wotan_bayes_bayes_garch_log_likelihood :: proc "c" (
 	if m == nil {return _fail(.Invalid_Argument, "wotan_bayes_bayes_garch_log_likelihood: m is NULL")}
 	a_x, a_x_ok := _slice(x, x_len)
 	if !a_x_ok {return _fail(.Invalid_Argument, "wotan_bayes_bayes_garch_log_likelihood: x is NULL or its length is negative")}
+	if x_len != i64(m.value.dim) {return _fail(.Invalid_Argument, "wotan_bayes_bayes_garch_log_likelihood: x needs the model's dim values")}
 	res_result := w_bayes.bayes_garch_log_likelihood(m = &m.value, x = a_x)
 	out_result^ = res_result
 	return .Ok
@@ -7919,6 +7927,7 @@ wotan_bayes_bayes_garch_forecast :: proc "c" (
 	if out_y == nil {return _fail(.Invalid_Argument, "wotan_bayes_bayes_garch_forecast: out_y is NULL")}
 	out_y^ = nil
 	if fit == nil {return _fail(.Invalid_Argument, "wotan_bayes_bayes_garch_forecast: fit is NULL")}
+	if h > 1_000_000 {return _fail(.Invalid_Argument, "wotan_bayes_bayes_garch_forecast: h is at most 1000000")}
 	res_sigma, res_y := w_bayes.bayes_garch_forecast(fit = &fit.value, h = int(h))
 	out_sigma^ = new_clone(Array_F64{res_sigma})
 	out_y^ = new_clone(Array_F64{res_y})
@@ -7983,6 +7992,7 @@ wotan_bayes_bayes_glm_log_prior :: proc "c" (
 	if m == nil {return _fail(.Invalid_Argument, "wotan_bayes_bayes_glm_log_prior: m is NULL")}
 	a_x, a_x_ok := _slice(x, x_len)
 	if !a_x_ok {return _fail(.Invalid_Argument, "wotan_bayes_bayes_glm_log_prior: x is NULL or its length is negative")}
+	if x_len != i64(m.value.dim) {return _fail(.Invalid_Argument, "wotan_bayes_bayes_glm_log_prior: x needs the model's dim values")}
 	res_result := w_bayes.bayes_glm_log_prior(m = &m.value, x = a_x)
 	out_result^ = res_result
 	return .Ok
@@ -8008,6 +8018,7 @@ wotan_bayes_bayes_glm_natural :: proc "c" (
 	if m == nil {return _fail(.Invalid_Argument, "wotan_bayes_bayes_glm_natural: m is NULL")}
 	a_x, a_x_ok := _slice(x, x_len)
 	if !a_x_ok {return _fail(.Invalid_Argument, "wotan_bayes_bayes_glm_natural: x is NULL or its length is negative")}
+	if x_len != i64(m.value.dim) {return _fail(.Invalid_Argument, "wotan_bayes_bayes_glm_natural: x needs the model's dim values")}
 	res_result := w_bayes.bayes_glm_natural(m = &m.value, x = a_x)
 	out_result^ = new_clone(Array_F64{res_result})
 	return .Ok
@@ -8683,6 +8694,7 @@ wotan_bayes_linear_coefficient :: proc "c" (
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_bayes_linear_coefficient: out_result is NULL")}
 	if post == nil {return _fail(.Invalid_Argument, "wotan_bayes_linear_coefficient: post is NULL")}
+	if j < 0 || j >= i64(post.value.k) {return _fail(.Invalid_Argument, "wotan_bayes_linear_coefficient: no such coefficient")}
 	res_result := w_bayes.linear_coefficient(post = post.value, j = int(j))
 	out_result^ = _bayes_stats_scaled_t(res_result)
 	return .Ok
@@ -8709,6 +8721,7 @@ wotan_bayes_linear_predictive :: proc "c" (
 	if post == nil {return _fail(.Invalid_Argument, "wotan_bayes_linear_predictive: post is NULL")}
 	a_x_new, a_x_new_ok := _slice(x_new, x_new_len)
 	if !a_x_new_ok {return _fail(.Invalid_Argument, "wotan_bayes_linear_predictive: x_new is NULL or its length is negative")}
+	if x_new_len != i64(post.value.k) {return _fail(.Invalid_Argument, "wotan_bayes_linear_predictive: x_new needs one value per coefficient")}
 	res_result := w_bayes.linear_predictive(post = post.value, x_new = a_x_new)
 	out_result^ = _bayes_stats_scaled_t(res_result)
 	return .Ok
@@ -8732,6 +8745,7 @@ wotan_bayes_linear_mean_response :: proc "c" (
 	if post == nil {return _fail(.Invalid_Argument, "wotan_bayes_linear_mean_response: post is NULL")}
 	a_x_new, a_x_new_ok := _slice(x_new, x_new_len)
 	if !a_x_new_ok {return _fail(.Invalid_Argument, "wotan_bayes_linear_mean_response: x_new is NULL or its length is negative")}
+	if x_new_len != i64(post.value.k) {return _fail(.Invalid_Argument, "wotan_bayes_linear_mean_response: x_new needs one value per coefficient")}
 	res_result := w_bayes.linear_mean_response(post = post.value, x_new = a_x_new)
 	out_result^ = _bayes_stats_scaled_t(res_result)
 	return .Ok
@@ -9417,6 +9431,7 @@ wotan_bayes_bayes_mvreg_log_likelihood :: proc "c" (
 	if m == nil {return _fail(.Invalid_Argument, "wotan_bayes_bayes_mvreg_log_likelihood: m is NULL")}
 	a_x, a_x_ok := _slice(x, x_len)
 	if !a_x_ok {return _fail(.Invalid_Argument, "wotan_bayes_bayes_mvreg_log_likelihood: x is NULL or its length is negative")}
+	if x_len != i64(m.value.dim) {return _fail(.Invalid_Argument, "wotan_bayes_bayes_mvreg_log_likelihood: x needs the model's dim values")}
 	res_result := w_bayes.bayes_mvreg_log_likelihood(m = &m.value, x = a_x)
 	out_result^ = res_result
 	return .Ok
@@ -9505,6 +9520,7 @@ wotan_bayes_bayes_mvreg_draws_frame :: proc "c" (
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_bayes_bayes_mvreg_draws_frame: out_result is NULL")}
 	out_result^ = nil
 	if fit == nil {return _fail(.Invalid_Argument, "wotan_bayes_bayes_mvreg_draws_frame: fit is NULL")}
+	if design != nil && _mvreg_design_bad(&fit.value, &design.value) {return _fail(.Invalid_Argument, "wotan_bayes_bayes_mvreg_draws_frame: design is of another fit")}
 	res_result := w_bayes.bayes_mvreg_draws_frame(fit = &fit.value, design = nil if design == nil else &design.value)
 	out_result^ = new_clone(Core_Dataframe{res_result})
 	return .Ok
@@ -9760,8 +9776,7 @@ wotan_bayes_bayes_glm_predict :: proc "c" (
 	if fit == nil {return _fail(.Invalid_Argument, "wotan_bayes_bayes_glm_predict: fit is NULL")}
 	a_x_new, a_x_new_ok := _slice(x_new, x_new_len)
 	if !a_x_new_ok {return _fail(.Invalid_Argument, "wotan_bayes_bayes_glm_predict: x_new is NULL or its length is negative")}
-	if new_ == nil {return _fail(.Invalid_Argument, "wotan_bayes_bayes_glm_predict: new_ is NULL")}
-	res_y_rep, res_ok := w_bayes.bayes_glm_predict(fit = fit.value, x_new = a_x_new, new = new_.value)
+	res_y_rep, res_ok := w_bayes.bayes_glm_predict(fit = fit.value, x_new = a_x_new, new = (w_bayes.Glm_New_Data{} if new_ == nil else new_.value))
 	if !res_ok {return _fail(.Failed, "wotan_bayes_bayes_glm_predict: the input is not valid for bayes.bayes_glm_predict")}
 	out_y_rep^ = new_clone(Array_F64{res_y_rep})
 	return .Ok
@@ -10120,7 +10135,7 @@ wotan_bayes_hdi_scaled_t :: proc "c" (
 	return .Ok
 }
 
-// The layout of params. ok = false for a negative size, a simplex of fewer
+// The layout of params (the names are copied). ok = false for a negative size, a simplex of fewer
 // than 2 shares, bounds that are not finite or an empty interval.
 //
 // Wraps bayes.param_layout.
@@ -10177,8 +10192,8 @@ wotan_bayes_params_constrain :: proc "c" (
 	l: ^Bayes_Param_Layout_Result,
 	x: [^]f64,
 	x_len: i64,
-	values: [^]f64,
-	values_len: i64,
+	out_values: [^]f64,
+	out_values_len: i64,
 	out_log_jacobian: ^f64,
 ) -> Status {
 	context = _context() // with the seed of wotan_set_seed
@@ -10188,9 +10203,10 @@ wotan_bayes_params_constrain :: proc "c" (
 	if l == nil {return _fail(.Invalid_Argument, "wotan_bayes_params_constrain: l is NULL")}
 	a_x, a_x_ok := _slice(x, x_len)
 	if !a_x_ok {return _fail(.Invalid_Argument, "wotan_bayes_params_constrain: x is NULL or its length is negative")}
-	a_values, a_values_ok := _slice(values, values_len)
-	if !a_values_ok {return _fail(.Invalid_Argument, "wotan_bayes_params_constrain: values is NULL or its length is negative")}
-	res_log_jacobian := w_bayes.params_constrain(l = l.value, x = a_x, values = a_values)
+	a_out_values, a_out_values_ok := _slice(out_values, out_values_len)
+	if !a_out_values_ok {return _fail(.Invalid_Argument, "wotan_bayes_params_constrain: out_values is NULL or its length is negative")}
+	if x_len != i64(l.value.dim) || out_values_len != i64(l.value.n_values) {return _fail(.Invalid_Argument, "wotan_bayes_params_constrain: needs dim values in x and n_values in values")}
+	res_log_jacobian := w_bayes.params_constrain(l = l.value, x = a_x, values = a_out_values)
 	out_log_jacobian^ = res_log_jacobian
 	return .Ok
 }
@@ -10272,6 +10288,7 @@ wotan_bayes_params_draws :: proc "c" (
 	out_result^ = nil
 	if l == nil {return _fail(.Invalid_Argument, "wotan_bayes_params_draws: l is NULL")}
 	if r == nil {return _fail(.Invalid_Argument, "wotan_bayes_params_draws: r is NULL")}
+	if r.value.dim != l.value.dim {return _fail(.Invalid_Argument, "wotan_bayes_params_draws: the draws need the layout's dim coordinates")}
 	res_result := w_bayes.params_draws(l = l.value, r = r.value)
 	out_result^ = new_clone(Bayes_Sample_Result{res_result})
 	return .Ok
@@ -10391,6 +10408,7 @@ wotan_bayes_lbfgs_normal_draw :: proc "c" (
 	if !a_u_ok {return _fail(.Invalid_Argument, "wotan_bayes_lbfgs_normal_draw: u is NULL or its length is negative")}
 	a_out, a_out_ok := _slice(out, out_len)
 	if !a_out_ok {return _fail(.Invalid_Argument, "wotan_bayes_lbfgs_normal_draw: out is NULL or its length is negative")}
+	if u_len != i64(a.value.dim) || out_len != u_len {return _fail(.Invalid_Argument, "wotan_bayes_lbfgs_normal_draw: u and out need dim values")}
 	res_log_q := w_bayes.lbfgs_normal_draw(a = a.value, u = a_u, out = a_out)
 	out_log_q^ = res_log_q
 	return .Ok

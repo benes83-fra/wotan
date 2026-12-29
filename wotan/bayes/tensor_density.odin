@@ -5,6 +5,7 @@ import l "../linalg"
 import st "../stats"
 import tn "../tensor"
 import "core:math"
+import "core:mem"
 
 // Log densities of your own with gradients by the tensor package's
 // automatic differentiation: write the log density with tensor operations,
@@ -75,11 +76,17 @@ tensor_log_density :: proc(x: []f64, grad: []f64, data: rawptr) -> f64 {
 // ---------------------------------------------------------------------------
 // building blocks
 
-// A constant row (no gradient) with the values, in like's allocator
+// where a constant beside like is made: the active graph scope, else like's
+// allocator
+@(private = "file")
+_const_alloc :: proc(like: ^tn.Tensor) -> mem.Allocator {return tn._scope_or(like.allocator)}
+
+// A constant row (no gradient) with the values, in the active graph scope or
+// like's allocator
 const_row :: proc(like: ^tn.Tensor, values: []f64) -> ^tn.Tensor {
-	m := l.matrix_new(f64, 1, len(values), like.allocator)
+	m := l.matrix_new(f64, 1, len(values), _const_alloc(like))
 	copy(m.data, values)
-	return tn.tensor_new(m, false, like.allocator)
+	return tn.tensor_new(m, false, _const_alloc(like))
 }
 
 // A constant rows x cols matrix (row-major values), for designs: a
@@ -88,16 +95,16 @@ const_row :: proc(like: ^tn.Tensor, values: []f64) -> ^tn.Tensor {
 // effects (1 x G) into a row of n
 const_matrix :: proc(like: ^tn.Tensor, values: []f64, rows, cols: int) -> ^tn.Tensor {
 	assert(len(values) == rows * cols, "const_matrix: sizes")
-	m := l.matrix_new(f64, rows, cols, like.allocator)
+	m := l.matrix_new(f64, rows, cols, _const_alloc(like))
 	copy(m.data, values)
-	return tn.tensor_new(m, false, like.allocator)
+	return tn.tensor_new(m, false, _const_alloc(like))
 }
 
 // A constant row of n copies of v
 const_fill :: proc(like: ^tn.Tensor, v: f64, n := 1) -> ^tn.Tensor {
-	m := l.matrix_new(f64, 1, n, like.allocator)
+	m := l.matrix_new(f64, 1, n, _const_alloc(like))
 	for &x in m.data {x = v}
-	return tn.tensor_new(m, false, like.allocator)
+	return tn.tensor_new(m, false, _const_alloc(like))
 }
 
 // a (1 x 1) repeated n times as a row; a row of n values unchanged
@@ -114,12 +121,12 @@ gather :: proc(values: ^tn.Tensor, index: []int) -> ^tn.Tensor {
 	G := values.data.cols
 	assert(values.data.rows == 1, "gather: a row of values")
 	n := len(index)
-	m := l.matrix_new(f64, 1, n, values.allocator)
+	m := l.matrix_new(f64, 1, n, _const_alloc(values))
 	for g, i in index {
 		assert(g >= 0 && g < G, "gather: index out of range")
 		m.data[i] = f64(g)
 	}
-	idx := tn.tensor_new(m, false, values.allocator)
+	idx := tn.tensor_new(m, false, _const_alloc(values))
 	idx.shape = {1, n, 1, 1}
 	table := tn.tensor_reshape(values, {G, 1, 1, 1})
 	return tn.tensor_reshape(tn.tensor_embedding(idx, table), {1, n, 1, 1})
@@ -164,7 +171,8 @@ tensor_constrain :: proc(
 	ljs := make([dynamic]^tn.Tensor, 0, 4 * len(layout.slots), context.temp_allocator)
 	for s in layout.slots {
 		n := s.size
-		y := tn.tensor_slice_cols(x, s.first, s.n_free)
+		y: ^tn.Tensor // nil for a 1 x 1 correlation factor, which has no free value
+		if s.n_free > 0 {y = tn.tensor_slice_cols(x, s.first, s.n_free)}
 		switch s.constraint {
 		case .Real:
 			append(&pieces, y)
@@ -288,11 +296,11 @@ tensor_constrain :: proc(
 // a constant rows x cols matrix with ones where j < k (strict) or j ≤ k
 @(private = "file")
 _ones_upper :: proc(like: ^tn.Tensor, rows, cols: int, inclusive: bool) -> ^tn.Tensor {
-	m := l.matrix_new(f64, rows, cols, like.allocator)
+	m := l.matrix_new(f64, rows, cols, _const_alloc(like))
 	for j in 0 ..< rows {
 		for k in 0 ..< cols {if j < k || (inclusive && j == k) {m.data[j * cols + k] = 1}}
 	}
-	return tn.tensor_new(m, false, like.allocator)
+	return tn.tensor_new(m, false, _const_alloc(like))
 }
 
 // ---------------------------------------------------------------------------

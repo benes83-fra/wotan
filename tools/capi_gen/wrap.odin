@@ -1134,6 +1134,11 @@ _write_flat_in :: proc(b: ^strings.Builder, s: ^Wrap_State, name, src, dst, labe
 	}
 }
 
+// a handle passed by value whose Odin default is the zero value (T{})
+_zero_handle :: proc(prm: Param) -> bool {
+	return prm.ty.kind == .Handle && strings.has_suffix(strings.trim_space(prm.default), "{}")
+}
+
 // does the destroy procedure's body mention .field (so the handle owns it)?
 _owned :: proc(body, field: string) -> bool {
 	needle := fmt.tprintf(".%s", field)
@@ -1606,7 +1611,8 @@ _write_wrapper :: proc(b: ^strings.Builder, s: ^Wrap_State, pd: Proc_Decl, sig: 
 			}
 		case .Handle, .Handle_Ptr, .Frame_Ptr:
 			// a pointer whose Odin default is nil: NULL keeps that default
-			if !(prm.ty.kind == .Handle_Ptr && strings.trim_space(prm.default) == "nil") {
+			// (and a handle whose default is the zero value, T{}: NULL is that)
+			if !(prm.ty.kind == .Handle_Ptr && strings.trim_space(prm.default) == "nil") && !_zero_handle(prm) {
 				fmt.sbprintf(b, "\tif %s == nil {{return _fail(.Invalid_Argument, \"%s: %s is NULL\")}}\n", n, cfn, n)
 			}
 		case .Matrix, .Matrix_Ptr:
@@ -1688,7 +1694,11 @@ _write_wrapper :: proc(b: ^strings.Builder, s: ^Wrap_State, pd: Proc_Decl, sig: 
 		case .U64:
 			strings.write_string(b, n)
 		case .Handle:
-			fmt.sbprintf(b, "%s.value", n)
+			if _zero_handle(prm) {
+				fmt.sbprintf(b, "(%s{{}} if %s == nil else %s.value)", _odin_type(s, prm.ty.name), n, n)
+			} else {
+				fmt.sbprintf(b, "%s.value", n)
+			}
 		case .Matrix:
 			fmt.sbprintf(b, "a_%s", n)
 		case .Options_Ptr:

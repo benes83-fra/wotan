@@ -2,7 +2,10 @@ package capi
 
 import "base:runtime"
 import "core:math"
+import "core:slice"
 import bay "../wotan/bayes"
+import st "../wotan/stats"
+import w "../wotan/core"
 
 // ---------------------------------------------------------------------------
 // MCMC on a log density written in the calling language
@@ -74,14 +77,90 @@ wotan_bayes_sample_summary :: proc "c" (
 
 #assert(len(Bayes_Glm_Family) == len(bay.Glm_Family))
 
-Bayes_Glm_Options :: struct {
-	struct_size: i64,
-	trials:      [^]f64, // binomial: n trials per row, or NULL (y in {0, 1})
-	offset:      [^]f64, // n values added to the linear predictor, or NULL
-	groups:      [^]i64, // n group indices 0 .. G-1 for a varying intercept, or NULL
-	sample:      ^Bayes_Sample_Options, // the sampler's options, or NULL for its defaults
+// How an observation is censored
+Bayes_Censoring :: enum i32 {
+	None     = 0,
+	Right    = 1, // the value exceeds y
+	Left     = 2, // the value is at most y
+	Interval = 3, // the value lies in (y, y_upper]
 }
-#assert(size_of(Bayes_Glm_Options) == 40)
+#assert(len(Bayes_Censoring) == len(bay.Censoring))
+
+// A group-level term: the group (0 .. G-1) of every row, with a varying
+// intercept (unless no_intercept) and varying slopes of the predictor
+// columns in slopes (0 .. p-1)
+Bayes_Glm_Group_Term :: struct {
+	struct_size:  i64,
+	groups:       [^]i64, // n group indices
+	groups_len:   i64,
+	no_intercept: i32,
+	slopes:       [^]i64,
+	slopes_len:   i64,
+}
+
+// Sets the options to their defaults (zero) and struct_size.
+@(export, link_name = "wotan_bayes_glm_group_term_init")
+wotan_bayes_glm_group_term_init :: proc "c" (out: ^Bayes_Glm_Group_Term) {
+	if out == nil {return}
+	out^ = {}
+	out.struct_size = size_of(Bayes_Glm_Group_Term)
+}
+
+// A smooth term of one covariate: a penalized spline or an approximate
+// Gaussian process
+Bayes_Glm_Smooth :: struct {
+	struct_size: i64,
+	kind:        Bayes_Glm_Smooth_Kind,
+	x:           [^]f64, // the covariate, n values (a DataFrame fit takes the column instead)
+	x_len:       i64,
+	k:           i64, // Spline: the basis dimension (0 = 10, at least 5, at most the distinct values of x); Gp: the number of basis functions (0 = 20)
+	c:           f64, // Gp: the boundary factor (0 = 1.5; above 1)
+	kernel:      Bayes_Gp_Kernel, // Gp: Squared_Exponential, Matern12, Matern32 or Matern52
+}
+
+// Sets the options to their defaults (zero) and struct_size.
+@(export, link_name = "wotan_bayes_glm_smooth_init")
+wotan_bayes_glm_smooth_init :: proc "c" (out: ^Bayes_Glm_Smooth) {
+	if out == nil {return}
+	out^ = {}
+	out.struct_size = size_of(Bayes_Glm_Smooth)
+}
+
+// The options of a GLM: the data beyond x and y, the terms, the priors and
+// the sampler. A prior left at zero is the default of the family, scaled to
+// the data. Arrays without a length hold one value per row.
+Bayes_Glm_Options :: struct {
+	struct_size:       i64,
+	trials:            [^]f64, // binomial: n trials per row, or NULL (y in {0, 1})
+	offset:            [^]f64, // n values added to the linear predictor, or NULL
+	groups:            [^]i64, // n group indices 0 .. G-1 for a varying intercept, or NULL
+	sample:            ^Bayes_Sample_Options, // the sampler's options, or NULL for its defaults
+	terms:             [^]Bayes_Glm_Group_Term, // group-level terms (after the one of groups); each needs its struct_size
+	terms_len:         i64,
+	prior:             Bayes_Coef_Prior, // every slope
+	prior_intercept:   Bayes_Coef_Prior, // the intercept; ordinal: every cutpoint
+	prior_sigma:       Bayes_Scale_Prior, // Gaussian, Student t, Lognormal
+	prior_aux:         Bayes_Scale_Prior, // the dispersion (negative binomial, beta) or shape (gamma, Weibull)
+	prior_zi:          Bayes_Stats_Beta, // zero-inflated and hurdle families: the probability of a zero (zero = beta(1, 1))
+	zi_x:              [^]f64, // zero-inflated and hurdle families: n x zi_p row-major predictors of its logit, or NULL
+	zi_p:              i64,
+	prior_zi_coef:     Bayes_Coef_Prior, // the slopes of zi_x (not Horseshoe)
+	aux_x:             [^]f64, // n x aux_p row-major predictors of the log auxiliary parameter (sigma, dispersion or shape), or NULL
+	aux_p:             i64,
+	prior_aux_coef:    Bayes_Coef_Prior, // the slopes of aux_x (not Horseshoe)
+	censoring:         [^]Bayes_Censoring, // n values (Gaussian, Lognormal, Weibull, Exponential), or NULL
+	y_upper:           [^]f64, // with censoring: n upper bounds, read in the Interval rows, or NULL
+	prior_df:          Bayes_Scale_Prior, // Student t: the degrees of freedom
+	prior_tau:         Bayes_Scale_Prior, // every group-level standard deviation
+	lkj:               f64, // the LKJ shape of the group-level correlations (0 = 1, uniform)
+	smooths:           [^]Bayes_Glm_Smooth, // smooth terms; each needs its struct_size
+	smooths_len:       i64,
+	prior_smooth_sd:   Bayes_Scale_Prior, // every smooth term's standard deviation
+	prior_lengthscale: Bayes_Scale_Prior, // every Gp smooth term's length scale
+	categories:        i64, // ordinal and categorical: the number of categories (0 = max(y) + 1), at most 10000
+}
+// the first five fields are those of the first version of the struct
+#assert(offset_of(Bayes_Glm_Options, terms) == 40)
 
 // Sets the options to their defaults (zero) and struct_size.
 @(export, link_name = "wotan_bayes_glm_options_init")
@@ -91,9 +170,167 @@ wotan_bayes_glm_options_init :: proc "c" (out: ^Bayes_Glm_Options) {
 	out.struct_size = size_of(Bayes_Glm_Options)
 }
 
-// A Bayesian GLM sampled by NUTS with wotan's default priors. x: n x p
-// predictors, row-major, without an intercept column; y: n values. options
-// NULL = defaults. Free the fit with wotan_bayes_bayes_glm_free.
+@(private = "file")
+_MAX_CATEGORIES :: 10_000
+
+@(private = "file")
+_coef_in :: proc(c: Bayes_Coef_Prior, name: string) -> (o: bay.Coef_Prior, msg: string) {
+	if c.kind < min(Bayes_Coef_Prior_Kind) || c.kind > max(Bayes_Coef_Prior_Kind) {
+		return {}, _nested_msg(name, "options.kind is out of range")
+	}
+	return {bay.Coef_Prior_Kind(c.kind), c.loc, c.scale, c.df, c.global_df, c.slab_df, c.slab_scale}, ""
+}
+
+@(private = "file")
+_scale_in :: proc(c: Bayes_Scale_Prior, name: string) -> (o: bay.Scale_Prior, msg: string) {
+	if c.kind < min(Bayes_Scale_Prior_Kind) || c.kind > max(Bayes_Scale_Prior_Kind) {
+		return {}, _nested_msg(name, "options.kind is out of range")
+	}
+	return {kind = bay.Scale_Prior_Kind(c.kind), scale = c.scale, df = c.df}, ""
+}
+
+@(private = "file")
+_smooth_in :: proc(p: ^Bayes_Glm_Smooth) -> (o: bay.Glm_Smooth, msg: string) {
+	m, ok := _read_options(p, Bayes_Glm_Smooth)
+	if !ok {return {}, "struct_size of the options is not set"}
+	if m.kind < min(Bayes_Glm_Smooth_Kind) || m.kind > max(Bayes_Glm_Smooth_Kind) {return {}, "options.kind is out of range"}
+	if m.kernel < min(Bayes_Gp_Kernel) || m.kernel > max(Bayes_Gp_Kernel) {return {}, "options.kernel is out of range"}
+	if m.k < 0 || m.k > 10_000 {return {}, "options.k must be between 0 and 10000"}
+	x, xok := _slice(m.x, m.x_len)
+	if !xok {return {}, "options.x is NULL or its length is negative"}
+	return {kind = bay.Glm_Smooth_Kind(m.kind), x = x, k = int(m.k), c = m.c, kernel = bay.Gp_Kernel(m.kernel)}, ""
+}
+
+// one value per row (and column) of an optional array; false when their
+// number overflows
+@(private = "file")
+_rows_of :: proc(p: [^]$T, n, cols: i64) -> ([]T, bool) {
+	if p == nil {return nil, true}
+	if cols < 0 || n > max(i64) / max(cols, 1) {return nil, false}
+	return p[:n * cols], true
+}
+
+// The options in wotan's form (n rows), or the reason they are refused.
+// frame: the options of a DataFrame fit, whose per-row data are columns (the
+// arrays are not read).
+@(private = "file")
+_glm_options_in :: proc(p: ^Bayes_Glm_Options, n: i64, frame := false) -> (go: bay.Bayes_Glm_Options, msg: string) {
+	o, ook := _read_options(p, Bayes_Glm_Options)
+	if !ook {return {}, "struct_size of the options is not set"}
+	go.sample, msg = _bayes_sample_options_in(o.sample)
+	if msg != "" {return}
+	for q in ([4]struct {
+			src:  Bayes_Coef_Prior,
+			dst:  ^bay.Coef_Prior,
+			name: string,
+		} {
+			{o.prior, &go.prior, "prior"},
+			{o.prior_intercept, &go.prior_intercept, "prior_intercept"},
+			{o.prior_zi_coef, &go.prior_zi_coef, "prior_zi_coef"},
+			{o.prior_aux_coef, &go.prior_aux_coef, "prior_aux_coef"},
+		}) {
+		q.dst^, msg = _coef_in(q.src, q.name)
+		if msg != "" {return}
+	}
+	for q in ([6]struct {
+			src:  Bayes_Scale_Prior,
+			dst:  ^bay.Scale_Prior,
+			name: string,
+		} {
+			{o.prior_sigma, &go.prior_sigma, "prior_sigma"},
+			{o.prior_aux, &go.prior_aux, "prior_aux"},
+			{o.prior_df, &go.prior_df, "prior_df"},
+			{o.prior_tau, &go.prior_tau, "prior_tau"},
+			{o.prior_smooth_sd, &go.prior_smooth_sd, "prior_smooth_sd"},
+			{o.prior_lengthscale, &go.prior_lengthscale, "prior_lengthscale"},
+		}) {
+		q.dst^, msg = _scale_in(q.src, q.name)
+		if msg != "" {return}
+	}
+	go.prior_zi = {o.prior_zi.a, o.prior_zi.b}
+	go.lkj = o.lkj
+	if o.categories < 0 || o.categories > _MAX_CATEGORIES {return {}, "options.categories must be between 0 and 10000"}
+	go.categories = int(o.categories)
+	if frame {return go, ""}
+
+	go.trials, _ = _rows_of(o.trials, n, 1)
+	go.offset, _ = _rows_of(o.offset, n, 1)
+	groups, _ := _rows_of(o.groups, n, 1)
+	go.groups = transmute([]int)groups
+	go.y_upper, _ = _rows_of(o.y_upper, n, 1)
+	ok: bool
+	go.zi_x, ok = _rows_of(o.zi_x, n, o.zi_p)
+	if !ok {return {}, "options.zi_p is negative or too large"}
+	go.zi_p = int(o.zi_p)
+	go.aux_x, ok = _rows_of(o.aux_x, n, o.aux_p)
+	if !ok {return {}, "options.aux_p is negative or too large"}
+	go.aux_p = int(o.aux_p)
+	if o.censoring != nil {
+		go.censoring = make([]bay.Censoring, n, context.temp_allocator)
+		for &c, i in go.censoring {
+			v := o.censoring[i]
+			if v < min(Bayes_Censoring) || v > max(Bayes_Censoring) {return {}, "options.censoring holds a value out of range"}
+			c = bay.Censoring(v)
+		}
+	}
+	terms, tok := _slice(o.terms, o.terms_len)
+	if !tok {return {}, "options.terms is NULL or its length is negative"}
+	gt := make([]bay.Glm_Group_Term, len(terms), context.temp_allocator)
+	for &t, i in terms {
+		m, mok := _read_options(&t, Bayes_Glm_Group_Term)
+		if !mok {return {}, "options.terms[i]: struct_size of the options is not set"}
+		g, gok := _slice(m.groups, m.groups_len)
+		s, sok := _slice(m.slopes, m.slopes_len)
+		if !gok || !sok {return {}, "options.terms[i]: groups or slopes is NULL or its length is negative"}
+		gt[i] = {transmute([]int)g, m.no_intercept != 0, transmute([]int)s}
+	}
+	go.terms = gt
+	smooths, mok := _slice(o.smooths, o.smooths_len)
+	if !mok {return {}, "options.smooths is NULL or its length is negative"}
+	gs := make([]bay.Glm_Smooth, len(smooths), context.temp_allocator)
+	for &s, i in smooths {
+		gs[i], msg = _smooth_in(&s)
+		if msg != "" {return {}, _nested_msg("smooths[i]", msg)}
+	}
+	go.smooths = gs
+	return go, ""
+}
+
+@(private = "file")
+_Glm_Input :: struct {
+	x, y:    []f64,
+	p:       int,
+	family:  bay.Glm_Family,
+	options: bay.Bayes_Glm_Options,
+}
+
+// the data, family and options of a GLM; not Ok: the error is set
+@(private = "file")
+_glm_in :: proc(fn: string, x, y: [^]f64, n, p: i64, family: Bayes_Glm_Family, options: ^Bayes_Glm_Options) -> (g: _Glm_Input, s: Status) {
+	if n < 1 || p < 0 || n > max(i64) / max(p, 1) {return {}, _fail_in(.Invalid_Argument, fn, "needs n >= 1 and p >= 0")}
+	xok, yok: bool
+	g.x, xok = _slice(x, n * p)
+	g.y, yok = _slice(y, n)
+	if !xok || !yok {return {}, _fail_in(.Invalid_Argument, fn, "x or y is NULL")}
+	if family < min(Bayes_Glm_Family) || family > max(Bayes_Glm_Family) {
+		return {}, _fail_in(.Invalid_Argument, fn, "family is not a valid wotan_bayes_glm_family")
+	}
+	g.p = int(p)
+	g.family = bay.Glm_Family(family)
+	msg: string
+	g.options, msg = _glm_options_in(options, n)
+	if msg != "" {return {}, _fail_in(.Invalid_Argument, fn, msg)}
+	if g.family == .Ordinal || g.family == .Categorical {
+		// max(y) + 1 categories: a wild value would ask for as many parameters
+		for v in g.y {if !(v >= 0 && v < _MAX_CATEGORIES) {return {}, _fail_in(.Invalid_Argument, fn, "the categories in y must be 0 .. K-1, at most 10000 of them")}}
+	}
+	return g, .Ok
+}
+
+// A Bayesian GLM sampled by NUTS (options.sample; or another sampler). x:
+// n x p predictors, row-major, without an intercept column; y: n values.
+// options NULL = defaults, with weakly informative priors scaled to the
+// data. Free the fit with wotan_bayes_bayes_glm_free.
 @(export, link_name = "wotan_bayes_glm")
 wotan_bayes_glm :: proc "c" (
 	x: [^]f64,
@@ -107,38 +344,421 @@ wotan_bayes_glm :: proc "c" (
 	context = _context() // with the seed of wotan_set_seed
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD() // rolls back only this call's temp memory
 	_clear_error()
-	if out == nil {return _fail(.Invalid_Argument, "wotan_bayes_glm: out is NULL")}
+	fn :: "wotan_bayes_glm"
+	if out == nil {return _fail_in(.Invalid_Argument, fn, "out is NULL")}
 	out^ = nil
-	o, ook := _read_options(options, Bayes_Glm_Options)
-	if !ook {return _fail(.Invalid_Argument, "wotan_bayes_glm: struct_size of the options is not set")}
-	if n < 1 || p < 0 || n > max(i64) / max(p, 1) {
-		return _fail(.Invalid_Argument, "wotan_bayes_glm: needs n >= 1 and p >= 0")
+	g, s := _glm_in(fn, x, y, n, p, family, options)
+	if s != .Ok {return s}
+	fit, ok := bay.bayes_glm(g.x, g.y, g.p, g.family, g.options)
+	if !ok {return _fail_in(.Failed, fn, "invalid data, terms or priors for the family, or no chain found a finite starting point")}
+	out^ = new_clone(Bayes_Bayes_Glm{fit})
+	return .Ok
+}
+
+// The model of wotan_bayes_glm without sampling it: its log density
+// (wotan_bayes_glm_log_density) for wotan_bayes_laplace, wotan_bayes_sample
+// or wotan_bayes_bridge_sampling, and its layout. Free it with
+// wotan_bayes_bayes_glm_model_free.
+@(export, link_name = "wotan_bayes_glm_model_new")
+wotan_bayes_glm_model_new :: proc "c" (
+	x: [^]f64,
+	y: [^]f64,
+	n: i64,
+	p: i64,
+	family: Bayes_Glm_Family,
+	options: ^Bayes_Glm_Options,
+	out: ^^Bayes_Bayes_Glm_Model,
+) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	fn :: "wotan_bayes_glm_model_new"
+	if out == nil {return _fail_in(.Invalid_Argument, fn, "out is NULL")}
+	out^ = nil
+	g, s := _glm_in(fn, x, y, n, p, family, options)
+	if s != .Ok {return s}
+	m, ok := bay.bayes_glm_model(g.x, g.y, g.p, g.family, g.options)
+	if !ok {return _fail_in(.Failed, fn, "invalid data, terms or priors for the family")}
+	out^ = new_clone(Bayes_Bayes_Glm_Model{m})
+	return .Ok
+}
+
+// Draws of the parameters from their priors alone, as a fit with one chain:
+// wotan_bayes_bayes_glm_replicate and _predict of it give the prior
+// predictive distribution. y scales the default priors. Fails for improper
+// priors.
+@(export, link_name = "wotan_bayes_glm_prior")
+wotan_bayes_glm_prior :: proc "c" (
+	x: [^]f64,
+	y: [^]f64,
+	n: i64,
+	p: i64,
+	family: Bayes_Glm_Family,
+	options: ^Bayes_Glm_Options,
+	draws: i64,
+	out: ^^Bayes_Bayes_Glm,
+) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	fn :: "wotan_bayes_glm_prior"
+	if out == nil {return _fail_in(.Invalid_Argument, fn, "out is NULL")}
+	out^ = nil
+	g, s := _glm_in(fn, x, y, n, p, family, options)
+	if s != .Ok {return s}
+	if draws < 2 || draws > 10_000_000 {return _fail_in(.Invalid_Argument, fn, "draws must be between 2 and 10000000")}
+	fit, ok := bay.bayes_glm_prior(g.x, g.y, g.p, g.family, g.options, int(draws))
+	if !ok {return _fail_in(.Failed, fn, "invalid data, terms or priors for the family, or an improper prior")}
+	out^ = new_clone(Bayes_Bayes_Glm{fit})
+	return .Ok
+}
+
+// Loads a fit of wotan_bayes_bayes_glm_save, for the data and options it was
+// fitted with. Fails (the reason also on stderr) for a file that is missing,
+// damaged or of another model.
+@(export, link_name = "wotan_bayes_glm_load")
+wotan_bayes_glm_load :: proc "c" (
+	path: cstring,
+	x: [^]f64,
+	y: [^]f64,
+	n: i64,
+	p: i64,
+	family: Bayes_Glm_Family,
+	options: ^Bayes_Glm_Options,
+	out: ^^Bayes_Bayes_Glm,
+) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	fn :: "wotan_bayes_glm_load"
+	if out == nil {return _fail_in(.Invalid_Argument, fn, "out is NULL")}
+	out^ = nil
+	if path == nil {return _fail_in(.Invalid_Argument, fn, "path is NULL")}
+	g, s := _glm_in(fn, x, y, n, p, family, options)
+	if s != .Ok {return s}
+	fit, ok := bay.bayes_glm_load(string(path), g.x, g.y, g.p, g.family, g.options)
+	if !ok {return _fail_in(.Failed, fn, "the file cannot be read, is not a fit, or is the fit of another model")}
+	out^ = new_clone(Bayes_Bayes_Glm{fit})
+	return .Ok
+}
+
+// New rows for wotan_bayes_bayes_glm_predict: m rows of the data besides the
+// predictors x_new. NULL arrays take their defaults; the arrays have m rows.
+Bayes_Glm_New_Rows :: struct {
+	struct_size: i64,
+	groups:      [^][^]i64, // one array per group-level term: a group of the fit (0 .. G-1), a new group (G or more; rows with the same index share it) or -1 (a new group of its own); a NULL array: new groups
+	terms:       i64, // the number of those arrays
+	trials:      [^]f64, // binomial (NULL = 1)
+	offset:      [^]f64, // (NULL = 0)
+	zi_x:        [^]f64, // m x zi_p, row-major (needed when the fit has zi_x)
+	zi_p:        i64,
+	smooth_x:    [^]f64, // m x smooths, row-major: the covariate of every smooth term (needed with smooth terms)
+	smooths:     i64,
+	aux_x:       [^]f64, // m x aux_p, row-major (needed when the fit has aux_x)
+	aux_p:       i64,
+}
+
+// Sets the options to their defaults (zero) and struct_size.
+@(export, link_name = "wotan_bayes_glm_new_rows_init")
+wotan_bayes_glm_new_rows_init :: proc "c" (out: ^Bayes_Glm_New_Rows) {
+	if out == nil {return}
+	out^ = {}
+	out.struct_size = size_of(Bayes_Glm_New_Rows)
+}
+
+// The new data of m rows as the handle wotan_bayes_bayes_glm_predict takes
+// (copied). Free it with wotan_bayes_glm_new_data_free.
+@(export, link_name = "wotan_bayes_glm_new_data_new")
+wotan_bayes_glm_new_data_new :: proc "c" (m: i64, rows: ^Bayes_Glm_New_Rows, out: ^^Bayes_Glm_New_Data) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	fn :: "wotan_bayes_glm_new_data_new"
+	if out == nil {return _fail_in(.Invalid_Argument, fn, "out is NULL")}
+	out^ = nil
+	r, rok := _read_options(rows, Bayes_Glm_New_Rows)
+	if !rok {return _fail_in(.Invalid_Argument, fn, "struct_size of rows is not set")}
+	if m < 1 {return _fail_in(.Invalid_Argument, fn, "m must be at least 1")}
+	gs, gok := _slice(r.groups, r.terms)
+	if !gok {return _fail_in(.Invalid_Argument, fn, "rows.groups is NULL or rows.terms is negative")}
+	zi, ok1 := _rows_of(r.zi_x, m, r.zi_p)
+	sm, ok2 := _rows_of(r.smooth_x, m, r.smooths)
+	ax, ok3 := _rows_of(r.aux_x, m, r.aux_p)
+	if !ok1 || !ok2 || !ok3 {return _fail_in(.Invalid_Argument, fn, "rows.zi_p, rows.smooths or rows.aux_p is negative or too large")}
+	trials, _ := _rows_of(r.trials, m, 1)
+	offset, _ := _rows_of(r.offset, m, 1)
+	d := bay.Glm_New_Data {
+		trials   = slice.clone(trials),
+		offset   = slice.clone(offset),
+		zi_x     = slice.clone(zi),
+		smooth_x = slice.clone(sm),
+		aux_x    = slice.clone(ax),
 	}
-	xs, xok := _slice(x, n * p)
-	ys, yok := _slice(y, n)
-	if !xok || !yok {return _fail(.Invalid_Argument, "wotan_bayes_glm: x or y is NULL")}
+	copy_groups :: proc(p: [^]i64, m: i64) -> []int {
+		if p == nil {return nil}
+		return slice.clone(transmute([]int)p[:m])
+	}
+	if len(gs) > 0 {d.groups = copy_groups(gs[0], m)}
+	if len(gs) > 1 {
+		d.more_groups = make([][]int, len(gs) - 1)
+		for &g, i in d.more_groups {g = copy_groups(gs[i + 1], m)}
+	}
+	out^ = new_clone(Bayes_Glm_New_Data{d})
+	return .Ok
+}
+
+// ---------------------------------------------------------------------------
+// GLMs from DataFrame columns
+// ---------------------------------------------------------------------------
+
+// A group-level term by column: the grouping column, and the varying slopes
+// as names of design columns ("Days", "wc[T.yes]")
+Bayes_Glm_Df_Term :: struct {
+	struct_size:  i64,
+	groups:       cstring,
+	no_intercept: i32,
+	slopes:       [^]cstring,
+	slopes_len:   i64,
+}
+
+// Sets the options to their defaults (zero) and struct_size.
+@(export, link_name = "wotan_bayes_glm_df_term_init")
+wotan_bayes_glm_df_term_init :: proc "c" (out: ^Bayes_Glm_Df_Term) {
+	if out == nil {return}
+	out^ = {}
+	out.struct_size = size_of(Bayes_Glm_Df_Term)
+}
+
+// The columns of a GLM besides the response and the predictors (NULL: none)
+Bayes_Glm_Df_Options :: struct {
+	struct_size:         i64,
+	groups:              cstring, // a varying intercept per value of this column
+	terms:               [^]Bayes_Glm_Df_Term, // group-level terms (after the one of groups); each needs its struct_size
+	terms_len:           i64,
+	trials:              cstring, // binomial trials
+	offset:              cstring, // added to the linear predictor
+	zi:                  [^]cstring, // model terms of the predictors of the zero probability (zero-inflated and hurdle families)
+	zi_len:              i64,
+	aux:                 [^]cstring, // model terms of the predictors of the log auxiliary parameter
+	aux_len:             i64,
+	smooths:             [^]Bayes_Glm_Smooth, // smooth terms of the columns in smooth_columns (their x is ignored); each needs its struct_size
+	smooth_columns:      [^]cstring, // smooths_len names
+	smooths_len:         i64,
+	censoring:           cstring, // text none / right / left / interval, or integers 0 .. 3
+	y_upper:             cstring, // the upper bounds of the interval-censored rows
+	response_levels:     [^]cstring, // a text response's labels in order (default: sorted)
+	response_levels_len: i64,
+	design:              ^Stats_Model_Matrix_Options, // levels and factors of the design (no_intercept is not supported)
+}
+
+// Sets the options to their defaults (zero) and struct_size.
+@(export, link_name = "wotan_bayes_glm_df_options_init")
+wotan_bayes_glm_df_options_init :: proc "c" (out: ^Bayes_Glm_Df_Options) {
+	if out == nil {return}
+	out^ = {}
+	out.struct_size = size_of(Bayes_Glm_Df_Options)
+}
+
+// A Bayesian GLM of DataFrame columns. predictors are model terms ("age", a
+// text column as treatment contrasts, "a:b", "a*b"); the response is numeric
+// or text (binomial: two labels, the second is 1; ordinal and categorical:
+// the labels are the categories). Rows with a null in a column used are left
+// out. The priors, sampler and lkj of options apply; its per-row data and
+// terms do not (columns replace them). out_design (may be NULL) describes
+// the columns: it names the parameters and builds the data of new rows. Free
+// both.
+@(export, link_name = "wotan_bayes_glm_from_df")
+wotan_bayes_glm_from_df :: proc "c" (
+	df: ^Core_Dataframe,
+	response: cstring,
+	predictors: [^]cstring,
+	predictors_len: i64,
+	family: Bayes_Glm_Family,
+	df_options: ^Bayes_Glm_Df_Options,
+	options: ^Bayes_Glm_Options,
+	out: ^^Bayes_Bayes_Glm,
+	out_design: ^^Bayes_Glm_Design,
+) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	fn :: "wotan_bayes_glm_from_df"
+	if out_design != nil {out_design^ = nil}
+	if out == nil {return _fail_in(.Invalid_Argument, fn, "out is NULL")}
+	out^ = nil
+	if df == nil || response == nil {return _fail_in(.Invalid_Argument, fn, "df or response is NULL")}
+	pr, pok := _strings(predictors, predictors_len)
+	if !pok {return _fail_in(.Invalid_Argument, fn, "predictors is NULL or its length is negative")}
 	if family < min(Bayes_Glm_Family) || family > max(Bayes_Glm_Family) {
-		return _fail(.Invalid_Argument, "wotan_bayes_glm: family is not a valid wotan_bayes_glm_family")
+		return _fail_in(.Invalid_Argument, fn, "family is not a valid wotan_bayes_glm_family")
 	}
-	so, msg := _bayes_sample_options_in(o.sample)
-	if msg != "" {return _fail_in(.Invalid_Argument, "wotan_bayes_glm", msg)}
-	trials, _ := _slice(o.trials, n if o.trials != nil else 0)
-	offset, _ := _slice(o.offset, n if o.offset != nil else 0)
-	groups, _ := _slice(o.groups, n if o.groups != nil else 0)
-	go := bay.Bayes_Glm_Options {
-		trials = trials,
-		offset = offset,
-		groups = transmute([]int)groups,
-		sample = so,
+	c, cok := _read_options(df_options, Bayes_Glm_Df_Options)
+	if !cok {return _fail_in(.Invalid_Argument, fn, "struct_size of df_options is not set")}
+	d := bay.Glm_Df_Options {
+		groups    = string(c.groups),
+		trials    = string(c.trials),
+		offset    = string(c.offset),
+		censoring = string(c.censoring),
+		y_upper   = string(c.y_upper),
 	}
-	fit := new(Bayes_Bayes_Glm)
-	ok: bool
-	fit.value, ok = bay.bayes_glm(xs, ys, int(p), bay.Glm_Family(family), go)
-	if !ok {
-		free(fit)
-		return _fail(.Failed, "wotan_bayes_glm: invalid data for the family, or no chain found a finite starting point")
+	ok1, ok2, ok3: bool
+	d.zi, ok1 = _strings(c.zi, c.zi_len)
+	d.aux, ok2 = _strings(c.aux, c.aux_len)
+	d.response_levels, ok3 = _strings(c.response_levels, c.response_levels_len)
+	if c.response_levels_len == 0 {d.response_levels = nil}
+	if !ok1 || !ok2 || !ok3 {return _fail_in(.Invalid_Argument, fn, "df_options: zi, aux or response_levels is NULL or its length is negative")}
+	terms, tok := _slice(c.terms, c.terms_len)
+	if !tok {return _fail_in(.Invalid_Argument, fn, "df_options: terms is NULL or its length is negative")}
+	dt := make([]bay.Glm_Df_Term, len(terms), context.temp_allocator)
+	for &t, i in terms {
+		m, mok := _read_options(&t, Bayes_Glm_Df_Term)
+		if !mok {return _fail_in(.Invalid_Argument, fn, "df_options.terms[i]: struct_size is not set")}
+		s, sok := _strings(m.slopes, m.slopes_len)
+		if !sok || m.groups == nil {return _fail_in(.Invalid_Argument, fn, "df_options.terms[i]: groups or slopes is NULL")}
+		dt[i] = {string(m.groups), m.no_intercept != 0, s}
 	}
-	out^ = fit
+	d.terms = dt
+	smooths, sok := _slice(c.smooths, c.smooths_len)
+	cols, colok := _strings(c.smooth_columns, c.smooths_len)
+	if !sok || !colok {return _fail_in(.Invalid_Argument, fn, "df_options: smooths or smooth_columns is NULL or their length is negative")}
+	ds := make([]bay.Glm_Df_Smooth, len(smooths), context.temp_allocator)
+	for &s, i in smooths {
+		sm := s
+		if s.struct_size >= size_of(Bayes_Glm_Smooth) {sm.x, sm.x_len = nil, 0}
+		g, smsg := _smooth_in(&sm)
+		if smsg != "" {return _fail_in(.Invalid_Argument, fn, _nested_msg("smooths[i]", smsg))}
+		ds[i] = {cols[i], g}
+	}
+	d.smooths = ds
+	msg: string
+	d.design, msg = _stats_model_matrix_options_in(c.design)
+	if msg != "" {return _fail_in(.Invalid_Argument, fn, _nested_msg("design", msg))}
+	if d.design.no_intercept {return _fail_in(.Invalid_Argument, fn, "df_options.design.no_intercept is not supported")}
+	go, gmsg := _glm_options_in(options, 0, frame = true)
+	if gmsg != "" {return _fail_in(.Invalid_Argument, fn, gmsg)}
+	if family == .Ordinal || family == .Categorical {
+		if !_categories_ok(df, string(response)) {return _fail_in(.Invalid_Argument, fn, "the response's categories must be 0 .. K-1, at most 10000 of them")}
+	}
+	fit, design, ok := bay.bayes_glm_from_df(&df.df, string(response), pr, bay.Glm_Family(family), d, go)
+	if !ok {return _fail_in(.Failed, fn, "a column is missing or of the wrong type, no rows are left, or the data, terms or priors are invalid for the family")}
+	out^ = new_clone(Bayes_Bayes_Glm{fit})
+	if out_design != nil {
+		out_design^ = new_clone(Bayes_Glm_Design{design})
+	} else {
+		bay.glm_design_destroy(&design)
+	}
+	return .Ok
+}
+
+// a numeric response of categories holds no wild value (a missing column or
+// a text one is left to the fit)
+@(private = "file")
+_categories_ok :: proc(h: ^Core_Dataframe, name: string) -> bool {
+	idx, found := h.df.name_to_index[name]
+	if !found {return true}
+	c := &h.df.columns[idx]
+	if c.type == .String {return true}
+	for i in 0 ..< h.df.rows {
+		v, null := w.column_at_numeric(c, i)
+		if !null && !(v >= 0 && v < _MAX_CATEGORIES) {return false}
+	}
+	return true
+}
+
+// The predictors x (rows x p, row-major) and the new data of the rows of df,
+// for a fit of wotan_bayes_glm_from_df, with the variables in set held at
+// values: for wotan_bayes_bayes_glm_predict, and with fitted_rows (df is then
+// the fit's own DataFrame) the counterfactual designs of
+// wotan_bayes_bayes_glm_avg_comparison_at. Groups map to the fitted ones by
+// label; an unknown label is a new group. Rows with a null in a column used
+// are left out: out_rows lists the rest. Free the three handles.
+@(export, link_name = "wotan_bayes_glm_design_new")
+wotan_bayes_glm_design_new :: proc "c" (
+	design: ^Bayes_Glm_Design,
+	df: ^Core_Dataframe,
+	set: [^]Stats_Model_Set,
+	set_len: i64,
+	fitted_rows: i32,
+	out_x: ^^Array_F64,
+	out_new: ^^Bayes_Glm_New_Data,
+	out_rows: ^^Array_I64,
+) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	fn :: "wotan_bayes_glm_design_new"
+	if out_x == nil || out_new == nil || out_rows == nil {return _fail_in(.Invalid_Argument, fn, "an output is NULL")}
+	out_x^, out_new^, out_rows^ = nil, nil, nil
+	if design == nil || df == nil {return _fail_in(.Invalid_Argument, fn, "design or df is NULL")}
+	ms, msg := _model_sets_in(set, set_len)
+	if msg != "" {return _fail_in(.Invalid_Argument, fn, msg)}
+	x, new_, rows, ok := bay.glm_design_new(&design.value, &df.df, ms, fitted_rows != 0)
+	if !ok {return _fail_in(.Failed, fn, "a column or a fitted row is missing, or a level is unknown to the design")}
+	out_x^ = new_clone(Array_F64{x})
+	out_new^ = new_clone(Bayes_Glm_New_Data{new_})
+	out_rows^ = new_clone(Array_I64{transmute([]i64)rows})
+	return .Ok
+}
+
+@(private)
+_model_sets_in :: proc(set: [^]Stats_Model_Set, n: i64) -> (out: []st.Model_Set, msg: string) {
+	s, ok := _slice(set, n)
+	if !ok {return nil, "set is NULL or its length is negative"}
+	out = make([]st.Model_Set, len(s), context.temp_allocator)
+	for &e, i in s {
+		out[i], msg = _stats_model_set_in(&e)
+		if msg != "" {return nil, _nested_msg("set[i]", msg)}
+	}
+	return out, ""
+}
+
+// The design of the predictors, borrowed from the design handle (do not free
+// it): its column names are wotan_stats_model_matrix_result_get_names.
+@(export, link_name = "wotan_bayes_glm_design_get_x")
+wotan_bayes_glm_design_get_x :: proc "c" (h: ^Bayes_Glm_Design) -> ^Stats_Model_Matrix_Result {
+	return nil if h == nil else (^Stats_Model_Matrix_Result)(&h.value.x)
+}
+
+// The design of the zero probability's predictors (borrowed), NULL without.
+@(export, link_name = "wotan_bayes_glm_design_get_zi")
+wotan_bayes_glm_design_get_zi :: proc "c" (h: ^Bayes_Glm_Design) -> ^Stats_Model_Matrix_Result {
+	return nil if h == nil || !h.value.has_zi else (^Stats_Model_Matrix_Result)(&h.value.zi)
+}
+
+// The design of the auxiliary parameter's predictors (borrowed), NULL without.
+@(export, link_name = "wotan_bayes_glm_design_get_aux")
+wotan_bayes_glm_design_get_aux :: proc "c" (h: ^Bayes_Glm_Design) -> ^Stats_Model_Matrix_Result {
+	return nil if h == nil || !h.value.has_aux else (^Stats_Model_Matrix_Result)(&h.value.aux)
+}
+
+// The number of groups of group-level term term (0 for no such term).
+@(export, link_name = "wotan_bayes_glm_design_count_group_labels")
+wotan_bayes_glm_design_count_group_labels :: proc "c" (h: ^Bayes_Glm_Design, term: i64) -> i64 {
+	if h == nil || term < 0 || term >= i64(len(h.value.group_labels)) {return 0}
+	return i64(len(h.value.group_labels[term]))
+}
+
+// The label of group g of term term, copied into out_buf; -1 for none.
+@(export, link_name = "wotan_bayes_glm_design_get_group_labels")
+wotan_bayes_glm_design_get_group_labels :: proc "c" (h: ^Bayes_Glm_Design, term, g: i64, out_buf: [^]byte, buf_len: i64) -> i64 {
+	if g < 0 || g >= wotan_bayes_glm_design_count_group_labels(h, term) {return -1}
+	return _copy_string(h.value.group_labels[term][g], out_buf, buf_len)
+}
+
+// The names of the parameters of a draw (wotan_bayes_bayes_glm_get_draws),
+// after brms: Intercept, b[1], sigma, sd_1[1], ...; with the design of
+// wotan_bayes_glm_from_df (else NULL) by column: b_age, sd_Subject[Days].
+@(export, link_name = "wotan_bayes_glm_param_names")
+wotan_bayes_glm_param_names :: proc "c" (fit: ^Bayes_Bayes_Glm, design: ^Bayes_Glm_Design, out: ^^String_List) -> Status {
+	context = _context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	fn :: "wotan_bayes_glm_param_names"
+	if out == nil {return _fail_in(.Invalid_Argument, fn, "out is NULL")}
+	out^ = nil
+	if fit == nil {return _fail_in(.Invalid_Argument, fn, "fit is NULL")}
+	if design != nil && _glm_design_bad(&fit.value, &design.value) {return _fail_in(.Invalid_Argument, fn, "design is of another fit")}
+	out^ = new_clone(String_List{bay.bayes_glm_param_names(&fit.value, design = nil if design == nil else &design.value)})
 	return .Ok
 }
 
