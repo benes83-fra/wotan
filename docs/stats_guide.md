@@ -165,8 +165,8 @@ For the normal distribution there are also the logarithms of the tails:
 | `Scaled_T` | `df` > 0 (`+Inf` gives the normal), `loc`, `scale` > 0: loc + scale T | all reals | `t(df, loc, scale)` |
 | `Studentized_Range` | `k` > 1 groups, `df` > 0 (`+Inf` allowed) | x ≥ 0 | `studentized_range(k, df)`; `cdf`, `sf`, `ppf` and `isf` only |
 | `Noncentral_T` | `df` > 0 (`+Inf` gives the normal with mean nc), noncentrality `nc` (any real) | all reals | `nct(df, nc)` |
-| `Noncentral_Chi_Squared` | `df` > 0, `nc` ≥ 0 | x ≥ 0 | `ncx2(df, nc)` |
-| `Noncentral_F` | `d1`, `d2` > 0, `nc` ≥ 0 | x ≥ 0 | `ncf(d1, d2, nc)` |
+| `Noncentral_Chi_Squared` | 0 < `df` ≤ 1e15, 0 ≤ `nc` ≤ 2e12 | x ≥ 0 | `ncx2(df, nc)` |
+| `Noncentral_F` | `d1`, `d2` > 0, 0 ≤ `nc` ≤ 2e12 | x ≥ 0 | `ncf(d1, d2, nc)` |
 
 Degrees of freedom and shapes may be any positive real, not only integers. A density that is infinite at the edge of its support, such as Gamma or Weibull with shape below 1 at 0, is `+Inf` there.
 
@@ -202,7 +202,7 @@ Where a moment does not exist, `mean` and `variance` follow scipy:
 
 `Inverse_Gamma` and `Scaled_T` are the posteriors of a normal variance and mean in the [Bayesian guide](bayes_guide.md). The inverse gamma's mean is `+Inf` for shape ≤ 1 and its variance for shape ≤ 2; `Scaled_T`'s moments are those of t, scaled.
 
-The noncentral distributions are those of the t, chi-squared and F statistics when the null hypothesis is false, and the power calculations of section 32 are built on them. With `nc = 0` each is the central distribution. Their mean and variance are NaN where they do not exist (the mean of the noncentral t for df ≤ 1, its variance for df ≤ 2, the noncentral F's mean for d2 ≤ 2 and variance for d2 ≤ 4), as in scipy. A cdf or sf takes 1 to 100 µs, a quantile up to a few milliseconds.
+The noncentral distributions are those of the t, chi-squared and F statistics when the null hypothesis is false, and the power calculations of section 32 are built on them. With `nc = 0` each is the central distribution. Their mean and variance are NaN where they do not exist (the mean of the noncentral t for df ≤ 1, its variance for df ≤ 2, the noncentral F's mean for d2 ≤ 2 and variance for d2 ≤ 4), as in scipy. A cdf or sf takes 1 to 100 µs, a quantile up to a few milliseconds; the cost grows with the noncentrality, to milliseconds and seconds at nc = 1e6.
 
 ## 4. Discrete distributions
 
@@ -1788,7 +1788,7 @@ Each unit of log dose multiplies the odds of death by e^1.064 = 2.9. Males have 
 
 `glm_from_df(&df, response, predictors, family, options, trials = "", offset = "")` takes the columns by name:
 - **Int, Float and Bool predictors** enter as numbers.
-- **A String predictor** with L labels enters as L − 1 indicator columns against its first label in sorted order. They are named `"name[T.label]"`, as in patsy and R's treatment contrasts.
+- **A String predictor** with L labels enters as L − 1 indicator columns against its first label in sorted order. They are named `"name[T.label]"`, as in patsy and R's treatment contrasts. A column with a single label adds no column.
 - **Interactions:** `"a:b"` is the product of a and b, and `"a*b"` stands for a, b and a:b, as in R's and patsy's formulas. The predictors are terms of `model_matrix` (the next subsection), kept in the order given.
 - **`trials` and `offset`** name optional columns.
 - **Nulls:** a row with a null in any column used is left out.
@@ -4004,7 +4004,7 @@ predicted stopping distance at 5, 15, 30 mph: 6.228 38.608 125.102
 
 At 30 mph, beyond the fastest car in the data, the natural spline continues in a straight line.
 
-Beyond the boundary knots, `ns` is linear and `bs` uses R's Taylor expansion at a point a quarter of the way inside the boundary. In the fit itself this happens only when `boundary` is given and some x lies outside it, as in R. `spline_design(knots, x, ord, derivs, outer_ok)` is R's `splineDesign`: the B-spline basis of any order on a knot sequence you give, or its derivatives.
+Beyond the boundary knots, `ns` is linear and `bs` uses R's Taylor expansion at a point a quarter of the way inside the boundary. In the fit itself this happens only when `boundary` is given and some x lies outside it, as in R. The order of a basis (degree + 1) is at most 32. `spline_design(knots, x, ord, derivs, outer_ok)` is R's `splineDesign`: the B-spline basis of any order on a knot sequence you give, or its derivatives.
 
 ### Smoothing splines
 

@@ -53,6 +53,10 @@ _cvm_from_cdf :: proc(f: []f64) -> (res: Test_Result) {
 	}
 	res.statistic = _sum(ws)
 	x := res.statistic
+	if math.is_nan(x) { // a distribution with invalid parameters
+		res.p_value = math.nan_f64()
+		return
+	}
 	y: f64
 	if x <= 1 / (12 * n) {
 		y = 0

@@ -99,7 +99,9 @@ _discrete_search :: proc(fn: _Disc_Fn, data: rawptr, guess, lo_in, hi_in: f64) -
 		}
 	}
 	for lo < hi {
-		mid := math.floor(0.5 * (lo + hi))
+		mid := math.floor(lo + 0.5 * (hi - lo))
+		// neighbours; above 2^53 they are more than 1 apart and mid + 1 = mid
+		if mid <= lo || mid >= hi {return lo if fn(data, lo) else hi}
 		if fn(data, mid) {hi = mid} else {lo = mid + 1}
 	}
 	return lo

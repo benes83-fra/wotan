@@ -11,6 +11,9 @@ import "core:slice"
 // regressions; spline_basis_predict evaluates a basis at new points with the
 // same knots (R's predict.bs / predict.ns).
 
+// The largest order (degree + 1) of a B-spline basis
+SPLINE_MAX_ORDER :: 32
+
 Spline_Kind :: enum {
 	B_Spline, // bs()
 	Natural, // ns()
@@ -19,7 +22,7 @@ Spline_Kind :: enum {
 Spline_Options :: struct {
 	df:        int, // degrees of freedom: chooses the interior knots at quantiles of x (0 = not given)
 	knots:     []f64, // interior knots (overrides df)
-	degree:    int, // bs only: degree of the pieces (0 = 3, cubic)
+	degree:    int, // bs only: degree of the pieces (0 = 3, cubic; at most 31)
 	intercept: bool, // keep the first basis function (the columns then sum to 1 for bs)
 	boundary:  []f64, // the two boundary knots (nil = range of x); x outside is extrapolated
 }
@@ -45,7 +48,7 @@ bs_basis :: proc(
 	ok: bool,
 ) {
 	degree := options.degree if options.degree != 0 else 3
-	if degree < 1 {return}
+	if degree < 1 || degree >= SPLINE_MAX_ORDER {return}
 	return _spline_make(.B_Spline, x, options, degree, allocator)
 }
 
@@ -98,7 +101,7 @@ spline_design_destroy :: proc(design: [][]f64, allocator := context.allocator) {
 }
 
 // R's splineDesign(knots, x, ord, derivs, outer.ok): the B-spline basis of
-// order ord (degree ord-1) on the knot sequence, or its derivatives
+// order ord (degree ord-1, ord at most 32) on the knot sequence, or its derivatives
 // (derivs recycled over x), as len(knots)-ord columns. Without outer_ok, x
 // must lie in [knots[ord-1], knots[len-ord]].
 spline_design :: proc(
@@ -113,7 +116,7 @@ spline_design :: proc(
 	ok: bool,
 ) {
 	nk := len(knots)
-	if nk == 0 || ord < 1 || ord > nk {return}
+	if nk == 0 || ord < 1 || ord > nk || ord > SPLINE_MAX_ORDER {return}
 	for v in knots {if !_finite(v) {return}}
 	for v in x {if math.is_nan(v) {return}}
 	for d in derivs {if d < 0 || d >= ord {return}}

@@ -1,5 +1,6 @@
 package tests
 
+import "base:intrinsics"
 import "base:runtime"
 import gen "../tools/capi_gen"
 import an "../wotan/analytics"
@@ -6740,6 +6741,731 @@ capi_test :: proc(allocator: mem.Allocator) {
 			c.wotan_bayes_param_layout_result_free(lay)
 		}
 		expect(&passed, &total, ok, "tensor models from C: a hierarchical regression written with C tensor operations gives the values, gradients and NUTS draws (four chains in parallel) of the same model in Odin bit for bit, as do all lp_ functions, Gaussian process covariances and constrained parameters with their gradients; a layout keeps its own names; failing models give NaN; wrong sizes, categories and calls outside a graph scope are refused")
+	}
+
+	// 40. the rest of stats from C: tests and plots that take a distribution,
+	// permutation tests and bootstraps of a C statistic, 2 x 2 tables, tests
+	// on matrices of groups, spline bases, lowess, nonlinear least squares
+	// with a callback the fit keeps, summaries as text and nested fields
+	{
+		ok := true
+		check :: proc(ok: ^bool, s: c.Status, what: string) {
+			if s != .Ok {
+				fmt.println("  failed:", what, string(c.wotan_last_error()))
+				ok^ = false
+			}
+		}
+		step :: proc(ok: ^bool, cond: bool, what: string) {
+			if !cond {
+				fmt.println("  differs:", what)
+				ok^ = false
+			}
+		}
+		seeded :: proc(state: ^rand.Default_Random_State, seed: u64) -> runtime.Random_Generator {
+			state^ = rand.create(seed)
+			return rand.default_random_generator(state)
+		}
+		test_is :: proc(a: c.Stats_Test_Result, b: st.Test_Result) -> bool {
+			return _bits_equal({a.statistic, a.p_value, a.df, a.df2}, {b.statistic, b.p_value, b.df, b.df2})
+		}
+		array_is :: proc(a: ^^c.Array_F64, want: []f64) -> bool { // and frees it
+			same := a^ != nil && _bits_equal(a^.data, want)
+			c.wotan_array_f64_free(a^)
+			a^ = nil
+			return same
+		}
+		rows_are :: proc(a: ^^c.Array_Array_F64, want: [][]f64) -> bool {
+			same := a^ != nil && len(a^.rows) == len(want)
+			if same {for r, i in a^.rows {same &&= _bits_equal(r, want[i])}}
+			c.wotan_array_array_f64_free(a^)
+			a^ = nil
+			return same
+		}
+		labels_are :: proc(l: ^^c.String_List, want: []string) -> bool {
+			same := l^ != nil && slice.equal(l^.items, want)
+			c.wotan_string_list_free(l^)
+			l^ = nil
+			return same
+		}
+		ta := context.temp_allocator
+		state: rand.Default_Random_State
+		N :: 24
+		x, y, u: [N]f64
+		for i in 0 ..< N {
+			t := f64(i)
+			x[i] = 0.4 * t + math.sin(t * 1.7)
+			y[i] = 1 + 0.5 * x[i] + math.cos(t * 2.9)
+			u[i] = 0.02 + 0.96 * (0.5 + 0.5 * math.sin(t * 3.3))
+		}
+		xp, yp, up := raw_data(x[:]), raw_data(y[:]), raw_data(u[:])
+
+		// every distribution: KS, Cramer-von Mises and the probability plot
+		dist_case :: proc(ok: ^bool, kind: c.Stats_Distribution, params: []f64, d: $D, x: []f64) {
+			name := fmt.tprint(kind)
+			r: c.Stats_Test_Result
+			for alt in c.Stats_Alternative {
+				check(ok, c.wotan_stats_ks_test_one_sample(raw_data(x), i64(len(x)), kind, raw_data(params), i64(len(params)), alt, .Auto, &r), name)
+				want, wok := st.ks_test_one_sample(x, d, st.Alternative(alt))
+				step(ok, wok && test_is(r, want), name)
+			}
+			check(ok, c.wotan_stats_cramer_von_mises(raw_data(x), i64(len(x)), kind, raw_data(params), i64(len(params)), &r), name)
+			want, wok := st.cramer_von_mises(x, d)
+			step(ok, wok && test_is(r, want), name)
+			line: c.Stats_Prob_Plot_Line
+			th, od: ^c.Array_F64
+			check(ok, c.wotan_stats_prob_plot(raw_data(x), i64(len(x)), kind, raw_data(params), i64(len(params)), .R_Ppoints, &line, &th, &od), name)
+			p, pok := st.prob_plot(x, d, .R_Ppoints, context.temp_allocator)
+			step(ok, pok && _bits_equal({line.slope, line.intercept, line.r}, {p.slope, p.intercept, p.r}) && !math.is_nan(p.theoretical[1]), name)
+			step(ok, array_is(&th, p.theoretical) && array_is(&od, p.ordered), name)
+			step(ok, c.wotan_stats_cramer_von_mises(raw_data(x), i64(len(x)), kind, raw_data(params), i64(len(params)) + 1, &r) == .Invalid_Argument, name)
+		}
+		dist_case(&ok, .Normal, {4, 3}, st.Normal{4, 3}, x[:])
+		dist_case(&ok, .Log_Normal, {1, 0.7}, st.Log_Normal{1, 0.7}, x[:])
+		dist_case(&ok, .Student_T, {5}, st.Student_T{5}, x[:])
+		dist_case(&ok, .Chi_Squared, {4}, st.Chi_Squared{4}, x[:])
+		dist_case(&ok, .Fisher_F, {5, 9}, st.Fisher_F{5, 9}, x[:])
+		dist_case(&ok, .Noncentral_T, {6, 1.5}, st.Noncentral_T{6, 1.5}, x[:])
+		dist_case(&ok, .Noncentral_Chi_Squared, {3, 2}, st.Noncentral_Chi_Squared{3, 2}, x[:])
+		dist_case(&ok, .Noncentral_F, {4, 11, 1.5}, st.Noncentral_F{4, 11, 1.5}, x[:])
+		dist_case(&ok, .Studentized_Range, {4, 12}, st.Studentized_Range{4, 12}, x[1:4])
+		dist_case(&ok, .Gamma, {2, 1.5}, st.Gamma{2, 1.5}, x[:])
+		dist_case(&ok, .Beta, {1.2, 0.8}, st.Beta{1.2, 0.8}, u[:])
+		dist_case(&ok, .Exponential, {0.3}, st.Exponential{0.3}, x[:])
+		dist_case(&ok, .Uniform, {-1, 11}, st.Uniform{-1, 11}, x[:])
+		dist_case(&ok, .Cauchy, {4, 2}, st.Cauchy{4, 2}, x[:])
+		dist_case(&ok, .Laplace, {4, 2.5}, st.Laplace{4, 2.5}, x[:])
+		dist_case(&ok, .Logistic, {4, 1.7}, st.Logistic{4, 1.7}, x[:])
+		dist_case(&ok, .Gumbel, {3, 2}, st.Gumbel{3, 2}, x[:])
+		dist_case(&ok, .Weibull, {1.4, 5}, st.Weibull{1.4, 5}, x[:])
+		dist_case(&ok, .Gen_Extreme, {0.1, 3, 2}, st.Gen_Extreme{0.1, 3, 2}, x[:])
+		dist_case(&ok, .Pareto, {1.5, 0.4}, st.Pareto{1.5, 0.4}, x[:])
+		dist_case(&ok, .Gen_Pareto, {0.1, -0.5, 4}, st.Gen_Pareto{0.1, -0.5, 4}, x[:])
+		dist_case(&ok, .Binomial, {12, 0.4}, st.Binomial{12, 0.4}, x[:])
+		dist_case(&ok, .Poisson, {4.5}, st.Poisson{4.5}, x[:])
+		dist_case(&ok, .Negative_Binomial, {3, 0.4}, st.Negative_Binomial{3, 0.4}, x[:])
+		dist_case(&ok, .Geometric, {0.2}, st.Geometric{0.2}, x[:])
+		dist_case(&ok, .Hypergeometric, {40, 15, 12}, st.Hypergeometric{40, 15, 12}, x[:])
+		dist_case(&ok, .Inverse_Gamma, {3, 6}, st.Inverse_Gamma{3, 6}, x[:])
+		dist_case(&ok, .Scaled_T, {5, 4, 2}, st.Scaled_T{5, 4, 2}, x[:])
+		dist_case(&ok, .Beta_Binomial, {12, 2, 3}, st.Beta_Binomial{12, 2, 3}, x[:])
+
+		// a distribution function in C, which may itself run such a test
+		Cdf :: struct {
+			d:     st.Normal,
+			inner: c.Stats_Test_Result,
+		}
+		cd := Cdf{d = {4, 3}}
+		plain :: proc "c" (x: f64, data: rawptr) -> f64 {
+			context = runtime.default_context()
+			return st.cdf((^Cdf)(data).d, x + 1)
+		}
+		cdf_fn :: proc "c" (x: f64, data: rawptr) -> f64 {
+			context = runtime.default_context()
+			d := (^Cdf)(data)
+			v := [4]f64{1, 3, 4, x}
+			c.wotan_stats_cramer_von_mises_fn(&v[0], 4, plain, data, &d.inner)
+			return st.cdf(d.d, x)
+		}
+		tr: c.Stats_Test_Result
+		check(&ok, c.wotan_stats_ks_test_one_sample_fn(xp, N, cdf_fn, &cd, .Greater, .Exact, &tr), "ks fn")
+		{
+			w1, _ := st.ks_test_one_sample(x[:], cd.d, .Greater, .Exact)
+			step(&ok, test_is(tr, w1), "ks fn")
+			check(&ok, c.wotan_stats_cramer_von_mises_fn(xp, N, cdf_fn, &cd, &tr), "cvm fn")
+			w2, _ := st.cramer_von_mises(x[:], cd.d)
+			step(&ok, test_is(tr, w2), "cvm fn")
+			step(&ok, c.wotan_stats_cramer_von_mises_fn(xp, N, nil, nil, &tr) == .Invalid_Argument, "no cdf")
+		}
+		{
+			np := [2]f64{4, 3}
+			hp := [3]f64{40.5, 15, 12}
+			step(&ok, c.wotan_stats_ks_test_one_sample(xp, N, c.Stats_Distribution(29), &np[0], 2, .Less, .Auto, &tr) == .Invalid_Argument, "unknown distribution")
+			step(&ok, c.wotan_stats_ks_test_one_sample(xp, N, .Hypergeometric, &hp[0], 3, .Less, .Auto, &tr) == .Invalid_Argument, "a count that is not whole")
+			step(&ok, c.wotan_stats_cramer_von_mises(xp, 1, .Normal, &np[0], 2, &tr) == .Failed, "one value")
+		}
+		// the fit by kind, and return levels of a GEV fit
+		fit, fit2: c.Stats_Distribution_Fit
+		for k in ([]c.Stats_Distribution{.Normal, .Exponential, .Uniform, .Laplace, .Gamma, .Weibull, .Gumbel, .Logistic, .Cauchy, .Gen_Extreme}) {
+			check(&ok, c.wotan_stats_fit(xp[1:], N - 1, k, &fit), fmt.tprint(k))
+			s := c.Status.Ok
+			#partial switch k {
+			case .Normal: s = c.wotan_stats_fit_normal(xp[1:], N - 1, &fit2)
+			case .Exponential: s = c.wotan_stats_fit_exponential(xp[1:], N - 1, &fit2)
+			case .Uniform: s = c.wotan_stats_fit_uniform(xp[1:], N - 1, &fit2)
+			case .Laplace: s = c.wotan_stats_fit_laplace(xp[1:], N - 1, &fit2)
+			case .Gamma: s = c.wotan_stats_fit_gamma(xp[1:], N - 1, &fit2)
+			case .Weibull: s = c.wotan_stats_fit_weibull(xp[1:], N - 1, &fit2)
+			case .Gumbel: s = c.wotan_stats_fit_gumbel(xp[1:], N - 1, &fit2)
+			case .Logistic: s = c.wotan_stats_fit_logistic(xp[1:], N - 1, &fit2)
+			case .Cauchy: s = c.wotan_stats_fit_cauchy(xp[1:], N - 1, &fit2)
+			case .Gen_Extreme: s = c.wotan_stats_fit_gen_extreme(xp[1:], N - 1, &fit2)
+			}
+			step(&ok, s == .Ok && fit.params == fit2.params && fit.log_likelihood == fit2.log_likelihood, fmt.tprint(k))
+		}
+		step(&ok, c.wotan_stats_fit(up, N, .Beta, &fit2) == .Ok && fit2.n_params == 2, "beta fit")
+		step(&ok, c.wotan_stats_fit(up, N, .Student_T, &fit2) == .Invalid_Argument && fit2.n_params == 0, "no fit of Student's t")
+		{
+			lf, lok := st.fit_gen_extreme(x[1:])
+			rl: c.Stats_Return_Level
+			for m in c.Stats_Return_Level_Method {
+				check(&ok, c.wotan_stats_gev_return_level(&fit, xp[1:], N - 1, 50, 0.9, m, &rl), "return level")
+				want, wok := st.gev_return_level(lf, x[1:], 50, 0.9, st.Return_Level_Method(m))
+				step(&ok, lok && wok && _bits_equal({rl.level, rl.std_error, rl.ci_low, rl.ci_high}, {want.level, want.std_error, want.ci_low, want.ci_high}) && rl.method == m, "return level")
+			}
+			step(&ok, c.wotan_stats_gev_return_level(&fit2, xp, N, 50, 0.9, .Delta, &rl) == .Invalid_Argument, "not a GEV fit")
+		}
+		expect(&passed, &total, ok, "tests against a distribution from C: Kolmogorov-Smirnov, Cramer-von Mises and probability plots for all 29 distributions, a distribution function written in C (also one that runs a test itself), the fit by kind and GEV return levels give the library's results bit for bit; unknown distributions, a wrong number of parameters and fractional counts are refused")
+
+		// permutation tests and bootstraps of a statistic written in C
+		ok = true
+		stat :: proc(s: [][]f64, data: rawptr) -> f64 { // a weighted difference of sums of squares
+			v := 0.0
+			for g, j in s {for e in g {v += e * e * (1 if j == 0 else -(^f64)(data)^) / f64(len(g))}}
+			return v
+		}
+		cstat :: proc "c" (s: [^][^]f64, lens: [^]i64, count: i64, data: rawptr) -> f64 {
+			context = runtime.default_context()
+			rows: [12][]f64
+			for j in 0 ..< count {rows[j] = s[j][:lens[j]]}
+			return stat(rows[:count], data)
+		}
+		w8 := 0.7
+		many: [10][^]f64
+		many_l: [10]i64
+		lmany: [10][]f64
+		for j in 0 ..< 10 {
+			many[j], many_l[j] = xp[2 * j:], 2
+			lmany[j] = x[2 * j:][:2]
+		}
+		three := [3][^]f64{xp, yp[3:], up}
+		three_l := [3]i64{4, 3, 2}
+		equal_l := [3]i64{9, 9, 9}
+		lthree := [][]f64{x[:4], y[3:6], u[:2]}
+		lequal := [][]f64{x[:9], y[3:12], u[:9]}
+		pr: c.Stats_Permutation_Result
+		perm_is :: proc(a: c.Stats_Permutation_Result, b: st.Permutation_Result) -> bool {
+			return a.statistic == b.statistic && a.p_value == b.p_value && int(a.n_resamples) == b.n_resamples && (a.exact == 1) == b.exact
+		}
+		for type in c.Stats_Permutation_Type {
+			for alt, k in c.Stats_Alternative {
+				par := k == 1
+				null: ^c.Array_F64
+				c.wotan_set_seed(21)
+				check(&ok, c.wotan_stats_permutation_test(&three[0], &equal_l[0], 3, cstat, &w8, type, alt, 700, 1 if par else 0, &pr, &null), "permutation test")
+				want: st.Permutation_Result
+				wok: bool
+				{
+					context.random_generator = seeded(&state, 21)
+					want, wok = st.permutation_test(lequal, stat, &w8, st.Permutation_Type(type), st.Alternative(alt), 700, true, par, ta)
+				}
+				step(&ok, wok && perm_is(pr, want) && !want.exact && array_is(&null, want.null_distribution), "permutation test")
+			}
+		}
+		check(&ok, c.wotan_stats_permutation_test(&three[0], &three_l[0], 3, cstat, &w8, .Independent, .Two_Sided, 5000, 0, &pr, nil), "exact permutation test")
+		{
+			want, _ := st.permutation_test(lthree, stat, &w8, n_resamples = 5000)
+			step(&ok, perm_is(pr, want) && pr.exact == 1 && pr.n_resamples == 1260, "exact permutation test: 9! / (4! 3! 2!) permutations")
+		}
+		// more samples than the callback's small buffer
+		c.wotan_set_seed(4)
+		check(&ok, c.wotan_stats_permutation_test(&many[0], &many_l[0], 10, cstat, &w8, .Independent, .Less, 300, 1, &pr, nil), "ten samples")
+		{
+			context.random_generator = seeded(&state, 4)
+			want, _ := st.permutation_test(lmany[:], stat, &w8, .Independent, .Less, 300, parallel = true)
+			step(&ok, perm_is(pr, want), "ten samples")
+		}
+		shortcut :: #type proc "c" (x: [^]f64, x_len: i64, y: [^]f64, y_len: i64, alternative: c.Stats_Alternative, n: i64, out: ^c.Stats_Permutation_Result) -> c.Status
+		for f, i in ([]shortcut{c.wotan_stats_permutation_test_means, c.wotan_stats_permutation_test_paired, c.wotan_stats_permutation_test_correlation}) {
+			c.wotan_set_seed(6)
+			check(&ok, f(xp, 12, yp, 12, .Greater, 900, &pr), "shortcut")
+			context.random_generator = seeded(&state, 6)
+			want: st.Permutation_Result
+			switch i {
+			case 0: want, _ = st.permutation_test_means(x[:12], y[:12], .Greater, 900)
+			case 1: want, _ = st.permutation_test_paired(x[:12], y[:12], .Greater, 900)
+			case 2: want, _ = st.permutation_test_correlation(x[:12], y[:12], .Greater, 900)
+			}
+			step(&ok, perm_is(pr, want) && want.p_value > 0, "shortcut")
+			step(&ok, f(xp, 12, yp, 12, .Greater, 0, &pr) == .Invalid_Argument, "no resamples")
+		}
+		step(&ok, c.wotan_stats_permutation_test(&three[0], &three_l[0], 3, nil, nil, .Independent, .Less, 10, 0, &pr, nil) == .Invalid_Argument, "no statistic")
+		step(&ok, c.wotan_stats_permutation_test(&three[0], &three_l[0], 3, cstat, &w8, .Independent, .Less, max(i64), 0, &pr, nil) == .Invalid_Argument, "too many resamples")
+		step(&ok, c.wotan_stats_permutation_test(&three[0], &three_l[0], 3, cstat, &w8, .Paired, .Less, 10, 0, &pr, nil) == .Failed, "paired samples of different lengths")
+
+		br: c.Stats_Bootstrap_Result
+		boot_is :: proc(a: c.Stats_Bootstrap_Result, b: st.Bootstrap_Result) -> bool {
+			return _bits_equal({a.statistic, a.ci_low, a.ci_high, a.standard_error}, {b.statistic, b.ci_low, b.ci_high, b.standard_error})
+		}
+		Boot :: struct {
+			conf:     f64,
+			method:   c.Stats_Bootstrap_Method,
+			paired:   bool,
+			n:        int,
+			resample: c.Stats_Bootstrap_Resample,
+			parallel: bool,
+			block:    int,
+		}
+		for b in ([]Boot{{0.95, .BCa, false, 9999, .IID, false, 1}, {0.8, .Percentile, true, 400, .IID, true, 1}, {0.9, .Basic, false, 300, .Moving_Block, false, 3}, {0.9, .Percentile, true, 300, .Stationary, true, 4}}) {
+			o: c.Stats_Bootstrap_Options
+			c.wotan_stats_bootstrap_options_init(&o)
+			defaults := b.n == 9999
+			if !defaults {
+				o.confidence, o.method, o.paired, o.n_resamples = b.conf, b.method, 1 if b.paired else 0, i64(b.n)
+				o.resample, o.parallel, o.block_size = b.resample, 1 if b.parallel else 0, i64(b.block)
+			}
+			dist: ^c.Array_F64
+			c.wotan_set_seed(8)
+			check(&ok, c.wotan_stats_bootstrap(&three[0], &equal_l[0], 3, cstat, &w8, nil if defaults else &o, &br, &dist), "bootstrap")
+			want: st.Bootstrap_Result
+			wok: bool
+			{
+				context.random_generator = seeded(&state, 8)
+				want, wok = st.bootstrap(lequal, stat, &w8, b.conf, st.Bootstrap_Method(b.method), b.n, b.paired, true, b.parallel, st.Bootstrap_Resample(b.resample), b.block, ta)
+			}
+			step(&ok, wok && boot_is(br, want) && want.ci_low < want.ci_high && array_is(&dist, want.bootstrap_distribution), "bootstrap")
+			again: c.Stats_Bootstrap_Result
+			check(&ok, c.wotan_stats_bootstrap_interval(&three[0], &equal_l[0], 3, cstat, &w8, raw_data(want.bootstrap_distribution), i64(b.n), b.conf, b.method, 1 if b.paired else 0, &again), "bootstrap interval")
+			step(&ok, again == br, "bootstrap interval")
+			o.resample, o.method = .Stationary, .BCa
+			step(&ok, c.wotan_stats_bootstrap(&three[0], &equal_l[0], 3, cstat, &w8, &o, &br, nil) == .Failed, "BCa with blocks")
+			o.struct_size = 0
+			step(&ok, c.wotan_stats_bootstrap(&three[0], &equal_l[0], 3, cstat, &w8, &o, &br, nil) == .Invalid_Argument, "no struct_size")
+		}
+
+		// 2 x 2 tables (the strata of R's UCBAdmissions, as int64 values)
+		tab := []i64{512, 89, 313, 19, 353, 17, 207, 8, 120, 202, 205, 391, 138, 131, 279, 244, 53, 94, 138, 299, 22, 24, 351, 317}
+		ltab := ([^][2][2]int)(raw_data(tab))[:6]
+		holes := slice.clone(tab, ta) // tables with an empty cell, where add counts
+		holes[0], holes[7] = 0, 0
+		cr: c.Stats_Cmh_Result
+		cmh_is :: proc(a: c.Stats_Cmh_Result, b: st.Cmh_Result) -> bool {
+			return _bits_equal({a.statistic, a.p_value, a.odds_ratio, a.ci_low, a.ci_high}, {b.statistic, b.p_value, b.odds_ratio, b.ci_low, b.ci_high})
+		}
+		for k in 0 ..< 4 {
+			corr, exact := k & 1 != 0, k & 2 != 0
+			alt := c.Stats_Alternative(k % 3)
+			check(&ok, c.wotan_stats_cmh_test(&tab[0], 6, 1 if corr else 0, 1 if exact else 0, alt, 0.9, &cr), "CMH")
+			want, wok := st.cmh_test(ltab, corr, exact, st.Alternative(alt), 0.9)
+			step(&ok, wok && cmh_is(cr, want), "CMH")
+			check(&ok, c.wotan_stats_breslow_day_test(&tab[0], 6, i32(k & 1), &tr), "Breslow-Day")
+			bd, _ := st.breslow_day_test(ltab, corr)
+			step(&ok, test_is(tr, bd), "Breslow-Day")
+			yi, vi: [6]f64
+			check(&ok, c.wotan_stats_effect_sizes_binary(&holes[0], 6, c.Stats_Binary_Measure(k), 0.25, &yi[0], &vi[0]), "effect sizes")
+			ly, lv, _ := st.effect_sizes_binary(([^][2][2]int)(raw_data(holes))[:6], st.Binary_Measure(k), 0.25, ta)
+			step(&ok, _bits_equal(yi[:], ly) && _bits_equal(vi[:], lv), "effect sizes")
+			mh: c.Stats_Meta_Mh_Result
+			want_mh: st.Meta_Mh_Result
+			if k < 3 {
+				check(&ok, c.wotan_stats_meta_mantel_haenszel(&tab[0], 6, c.Stats_Mh_Measure(k), 1 if k == 0 else 0, 0.9, &mh), "Mantel-Haenszel")
+				want_mh, _ = st.meta_mantel_haenszel(ltab, st.Mh_Measure(k), k == 0, 0.9)
+			} else {
+				check(&ok, c.wotan_stats_meta_peto(&tab[0], 6, 0.9, &mh), "Peto")
+				want_mh, _ = st.meta_peto(ltab, 0.9)
+			}
+			step(&ok, _bits_equal({mh.estimate, mh.std_error, mh.p_value, mh.ci_low, mh.q, mh.cmh, mh.cmh_p_value, mh.tarone_p_value}, {want_mh.estimate, want_mh.std_error, want_mh.p_value, want_mh.ci_low, want_mh.q, want_mh.cmh, want_mh.cmh_p_value, want_mh.tarone_p_value}) && mh.k == 6, "meta-analysis of tables")
+		}
+		neg := []i64{1, 2, -3, 4}
+		big := []i64{60_000, 2, 50_000, 4}
+		step(&ok, c.wotan_stats_cmh_test(&neg[0], 1, 1, 0, .Less, 0.9, &cr) == .Invalid_Argument, "a negative count")
+		step(&ok, c.wotan_stats_cmh_test(&big[0], 1, 1, 1, .Less, 0.9, &cr) == .Invalid_Argument, "an exact test of too many observations")
+
+		// matrices of groups and raters
+		gm := [3][^]f64{xp, yp, xp[12:]}
+		gn := [3]i64{5, 7, 6}
+		lg: [3][][]f64
+		for g in 0 ..< 3 {
+			lg[g] = make([][]f64, gn[g], ta)
+			for i in 0 ..< gn[g] {lg[g][i] = gm[g][2 * i:][:2]}
+		}
+		mr: c.Stats_Manova_Result
+		check(&ok, c.wotan_stats_manova_oneway(&gm[0], &gn[0], 3, 2, &mr), "MANOVA")
+		{
+			want, wok := st.manova_oneway(lg[:])
+			step(&ok, wok && mr.df_hypothesis == want.df_hypothesis && mr.df_error == want.df_error, "MANOVA")
+			for t, i in ([4]c.Stats_Manova_Test{mr.pillai, mr.wilks, mr.hotelling_lawley, mr.roy}) {
+				wt4 := want.tests[st.Manova_Statistic(i)]
+				step(&ok, _bits_equal({t.value, t.statistic, t.df1, t.df2, t.p_value}, {wt4.value, wt4.statistic, wt4.df1, wt4.df2, wt4.p_value}), "MANOVA")
+			}
+			bm: c.Stats_Box_M_Result
+			check(&ok, c.wotan_stats_box_m(&gm[0], &gn[0], 3, 2, &bm), "Box's M")
+			wb, _ := st.box_m(lg[:])
+			step(&ok, _bits_equal({bm.m, bm.chi2, bm.df_chi2, bm.p_chi2, bm.statistic, bm.df1, bm.df2, bm.p_value}, {wb.m, wb.chi2, wb.df_chi2, wb.p_chi2, wb.statistic, wb.df1, wb.df2, wb.p_value}), "Box's M")
+			step(&ok, c.wotan_stats_box_m(&gm[0], &gn[0], 3, 0, &bm) == .Invalid_Argument && c.wotan_stats_manova_oneway(&gm[0], &gn[0], 1, 2, &mr) == .Failed, "no columns, one group")
+		}
+		icc_is :: proc(a: c.Stats_Icc_Result, b: st.Icc_Result) -> bool {
+			same := _bits_equal({a.ms_subjects, a.ms_raters, a.ms_error, a.ms_within}, {b.ms_subjects, b.ms_raters, b.ms_error, b.ms_within}) && int(a.n_subjects) == b.n_subjects && int(a.n_raters) == b.n_raters
+			for r, i in ([6]c.Stats_Icc_Row{a.icc1, a.icc2, a.icc3, a.icc1k, a.icc2k, a.icc3k}) {
+				w := b.rows[st.Icc_Type(i)]
+				same &&= _bits_equal({r.icc, r.f, r.df1, r.df2, r.p_value, r.lower, r.upper}, {w.icc, w.f, w.df1, w.df2, w.p_value, w.lower, w.upper})
+			}
+			return same
+		}
+		{
+			ptr: [6][^]f64
+			ln: [6]i64
+			lx: [6][]f64
+			for i in 0 ..< 6 {ptr[i], ln[i], lx[i] = yp[4 * i:], 4, y[4 * i:][:4]}
+			ic: c.Stats_Icc_Result
+			check(&ok, c.wotan_stats_icc(&ptr[0], &ln[0], 6, 0.9, &ic), "ICC")
+			want, wok := st.icc(lx[:], 0.9)
+			step(&ok, wok && icc_is(ic, want), "ICC")
+		}
+		expect(&passed, &total, ok, "resampling, tables and groups from C: permutation tests (every type and alternative, exact and random, on several threads, ten samples) and bootstraps (BCa, percentile, basic, blocks, paired) of a C statistic, Cochran-Mantel-Haenszel, Breslow-Day, effect sizes and Mantel-Haenszel / Peto pooling of 2 x 2 tables, MANOVA, Box's M and the ICC give the library's results bit for bit; bad sizes, negative counts and too many resamples are refused")
+
+		// frames
+		ok = true
+		frame: ^c.Core_Dataframe
+		check(&ok, c.wotan_core_dataframe_new(&frame), "frame")
+		defer c.wotan_core_dataframe_free(frame)
+		names_s := [3]cstring{"low", "mid", "high"}
+		site_s := [2]cstring{"b", "a"}
+		arm, site: [N]cstring
+		ev, cause: [N]i64
+		tm: [N]f64
+		for i in 0 ..< N {
+			arm[i], site[i] = names_s[i % 3], site_s[(i / 3) % 2]
+			ev[i], cause[i] = 1 if i % 4 != 0 else 0, i64((i * 5) % 3)
+			tm[i] = 1 + abs(x[i]) + 0.3 * f64(i % 3)
+		}
+		check(&ok, c.wotan_core_dataframe_add_f64(frame, "x", xp, N), "x")
+		check(&ok, c.wotan_core_dataframe_add_f64(frame, "y", yp, N), "y")
+		check(&ok, c.wotan_core_dataframe_add_f64(frame, "u", up, N), "u")
+		yo := y
+		yo[N - 1] += 25 // an outlier for the influence flags
+		check(&ok, c.wotan_core_dataframe_add_f64(frame, "yo", &yo[0], N), "yo")
+		check(&ok, c.wotan_core_dataframe_add_f64(frame, "t", &tm[0], N), "t")
+		check(&ok, c.wotan_core_dataframe_add_i64(frame, "event", &ev[0], N), "event")
+		check(&ok, c.wotan_core_dataframe_add_i64(frame, "cause", &cause[0], N), "cause")
+		check(&ok, c.wotan_core_dataframe_add_string(frame, "arm", &arm[0], N), "arm")
+		check(&ok, c.wotan_core_dataframe_add_string(frame, "site", &site[0], N), "site")
+		{
+			raters := [3]cstring{"x", "y", "u"}
+			ic: c.Stats_Icc_Result
+			check(&ok, c.wotan_stats_icc_from_df(frame, &raters[0], 3, 0, &ic), "ICC of columns")
+			want, _ := st.icc_from_df(&frame.df, {"x", "y", "u"})
+			step(&ok, icc_is(ic, want) && ic.n_raters == 3, "ICC of columns")
+			check(&ok, c.wotan_stats_icc_from_df(frame, nil, 0, 0, &ic), "ICC of all columns")
+			step(&ok, ic.n_raters == 7, "ICC of all columns")
+
+			lo: c.Stats_Logrank_Options
+			c.wotan_stats_logrank_options_init(&lo)
+			lo.weight = .Fleming_Harrington
+			lo.p = 1
+			lr: ^c.Stats_Logrank_Result
+			lb: ^c.String_List
+			check(&ok, c.wotan_stats_logrank_test_from_df(frame, "t", "event", "arm", &lo, "site", &lr, &lb), "log-rank")
+			wl, wlab, wok := st.logrank_test_from_df(&frame.df, "t", "event", "arm", {weight = .Fleming_Harrington, p = 1}, "site", ta)
+			step(&ok, wok && lr.value.test == wl.test && _bits_equal(lr.value.expected, wl.expected) && labels_are(&lb, wlab) && slice.equal(wlab, []string{"high", "low", "mid"}), "log-rank")
+			c.wotan_stats_logrank_result_free(lr)
+			check(&ok, c.wotan_stats_logrank_test_from_df(frame, "t", "event", "arm", nil, nil, &lr, nil), "log-rank without strata")
+			wl, _, _ = st.logrank_test_from_df(&frame.df, "t", "event", "arm", allocator = ta)
+			step(&ok, lr.value.test == wl.test, "log-rank without strata")
+			c.wotan_stats_logrank_result_free(lr)
+			step(&ok, c.wotan_stats_logrank_test_from_df(frame, "t", "nope", "arm", nil, nil, &lr, &lb) == .Failed && lr == nil && lb == nil, "a missing column")
+
+			cf: ^c.Stats_Cif_Result
+			check(&ok, c.wotan_stats_cumulative_incidence_from_df(frame, "t", "cause", "arm", "site", 0.5, &cf, &lb), "cumulative incidence")
+			wc4, wclab, cok := st.cumulative_incidence_from_df(&frame.df, "t", "cause", "arm", "site", 0.5, ta)
+			step(&ok, cok && labels_are(&lb, wclab) && c.wotan_stats_cif_result_count_tests(cf) == 2, "cumulative incidence")
+			for t, i in wc4.tests {
+				k: i64
+				check(&ok, c.wotan_stats_cif_result_get_tests(cf, i64(i), &k, &tr), "Gray's test")
+				step(&ok, int(k) == t.cause && test_is(tr, t.test), "Gray's test")
+			}
+			for &cv, i in wc4.curves {
+				for at in ([]f64{0.5, 4, 7.3, 100}) {
+					e, v: f64
+					check(&ok, c.wotan_stats_cif_at(cf, i64(i), at, &e, &v), "cif at")
+					we, wv := st.cif_at(&cv, at)
+					step(&ok, _bits_equal({e, v}, {we, wv}), "cif at")
+				}
+			}
+			e: f64
+			step(&ok, c.wotan_stats_cif_at(cf, 6, 1, &e, nil) == .Invalid_Argument && c.wotan_stats_cif_result_get_tests(cf, 2, nil, &tr) == .Invalid_Argument, "indices out of range")
+			c.wotan_stats_cif_result_free(cf)
+			check(&ok, c.wotan_stats_cumulative_incidence_from_df(frame, "t", "cause", nil, nil, 0, &cf, &lb), "one group")
+			step(&ok, labels_are(&lb, {}) && c.wotan_stats_cif_result_count_tests(cf) == 0, "one group")
+			c.wotan_stats_cif_result_free(cf)
+
+			codes: ^c.Array_I64
+			check(&ok, c.wotan_stats_factor_codes(frame, "arm", &codes, &lb), "codes")
+			step(&ok, codes.data[0] == 1 && codes.data[1] == 2 && codes.data[2] == 0 && len(codes.data) == N && labels_are(&lb, {"high", "low", "mid"}), "codes")
+			c.wotan_array_i64_free(codes)
+			step(&ok, c.wotan_stats_factor_codes(frame, "x", &codes, nil) == .Failed && codes == nil, "codes of numbers")
+
+			mt := [2]cstring{"x", "arm"}
+			mm: ^c.Stats_Model_Matrix_Result
+			check(&ok, c.wotan_stats_model_matrix(frame, &mt[0], 2, nil, &mm), "design")
+			cols: ^c.Array_Array_F64
+			check(&ok, c.wotan_stats_model_matrix_columns(mm, &cols), "columns")
+			step(&ok, rows_are(&cols, st.model_matrix_columns(&mm.value, ta)), "columns")
+			buf: [32]u8
+			step(&ok, c.wotan_stats_model_matrix_result_count_factors_levels(mm, 0) == 3 && c.wotan_stats_model_matrix_result_get_factors_levels(mm, 0, 1, &buf[0], 32) == 3 && string(cstring(&buf[0])) == "low", "levels")
+			step(&ok, c.wotan_stats_model_matrix_result_get_factors_levels(mm, 0, 3, &buf[0], 32) == -1 && c.wotan_stats_model_matrix_result_count_factors_levels(mm, 1) == 0, "levels out of range")
+			c.wotan_stats_model_matrix_result_free(mm)
+
+			// models whose summaries and nested fields are read
+			text_is :: proc(ok: ^bool, f: proc "c" (r: ^$T, buf: [^]u8, n: i64) -> i64, h: ^T, want: string) {
+				b := make([]u8, len(want) + 1, context.temp_allocator)
+				n := f(h, raw_data(b), i64(len(b)))
+				step(ok, int(n) == len(want) && string(b[:len(want)]) == want && len(want) > 40 && f(h, nil, 0) == n && f(nil, nil, 0) == -1, want)
+				short: [5]u8
+				step(ok, f(h, &short[0], 5) == n && string(short[:4]) == want[:4] && short[4] == 0, "a short buffer")
+			}
+			g: ^c.Stats_Glm_Result
+			check(&ok, c.wotan_stats_glm_from_df(frame, "yo", &mt[0], 2, .Gaussian, nil, nil, nil, &g), "glm")
+			text_is(&ok, c.wotan_stats_glm_summary, g, st.glm_summary(&g.value, ta))
+			step(&ok, c.wotan_stats_glm_result_count_factors(g) == 1 && c.wotan_stats_glm_result_get_factors_name(g, 0, &buf[0], 32) == 3 && string(cstring(&buf[0])) == "arm", "factors of a glm")
+			step(&ok, c.wotan_stats_glm_result_count_factors_levels(g, 0) == 3 && c.wotan_stats_glm_result_get_factors_levels(g, 0, 0, &buf[0], 32) == 4 && string(cstring(&buf[0])) == "high", "levels of a glm")
+			inf: ^c.Stats_Glm_Influence_Result
+			check(&ok, c.wotan_stats_glm_influence(g, &inf), "influence")
+			flagged := 0
+			for f, i in inf.value.flags {
+				bits := c.wotan_stats_glm_influence_result_get_flags(inf, i64(i))
+				for fl in st.Influence_Flag {step(&ok, (bits >> u32(fl)) & 1 == (1 if fl in f else 0), "flags")}
+				if bits != 0 {flagged += 1}
+			}
+			step(&ok, flagged > 0 && c.wotan_stats_glm_influence_result_get_flags(inf, N) == 0, "some observation is flagged")
+			c.wotan_stats_glm_influence_result_free(inf)
+			c.wotan_stats_glm_result_free(g)
+			cx: ^c.Stats_Cox_Result
+			check(&ok, c.wotan_stats_cox_ph_from_df(frame, "t", "event", &mt[0], 1, nil, nil, nil, nil, nil, &cx), "cox")
+			text_is(&ok, c.wotan_stats_cox_summary, cx, st.cox_summary(&cx.value, ta))
+			cxn: i64
+			cxx := c.wotan_stats_cox_result_get_x(cx, 0, &cxn)
+			step(&ok, cxn == N && _bits_equal(cxx[:N], cx.value.data.x[0]) && c.wotan_stats_cox_result_get_x(cx, 1, &cxn) == nil && cxn == 0, "covariates of cox")
+			c.wotan_stats_cox_result_free(cx)
+		}
+		// smooths
+		{
+			o: c.Stats_Spline_Options
+			c.wotan_stats_spline_options_init(&o)
+			kn := [2]f64{3, 6}
+			bd := [2]f64{-1, 12}
+			xn := []f64{-3, 0.5, 4, 9, 15, math.nan_f64()}
+			for k in 0 ..< 4 {
+				kind := c.Stats_Spline_Kind(k & 1)
+				lo := st.Spline_Options{df = 6}
+				o.df = 6
+				if k >= 2 {
+					o.df, o.degree, o.intercept = 0, 2, 1
+					o.knots, o.knots_len, o.boundary, o.boundary_len = &kn[0], 2, &bd[0], 2
+					lo = {0, kn[:], 2, true, bd[:]}
+				}
+				h: ^c.Stats_Spline_Basis
+				dz: ^c.Array_Array_F64
+				check(&ok, c.wotan_stats_spline_basis_new(kind, xp, N, &o, &h, &dz), "spline basis")
+				lb2: st.Spline_Basis
+				ld: [][]f64
+				lok: bool
+				if kind == .B_Spline {lb2, ld, lok = st.bs_basis(x[:], lo, ta)} else {lb2, ld, lok = st.ns_basis(x[:], lo, ta)}
+				kl, bl: i64
+				kp := c.wotan_stats_spline_basis_get_knots(h, &kl)
+				bp := c.wotan_stats_spline_basis_get_boundary(h, &bl)
+				step(&ok, lok && rows_are(&dz, ld) && c.wotan_stats_spline_basis_get_columns(h) == i64(lb2.columns) && c.wotan_stats_spline_basis_get_degree(h) == i64(lb2.degree) && _bits_equal(kp[:kl], lb2.knots) && bl == 2 && _bits_equal(bp[:2], lb2.boundary[:]), "spline basis")
+				check(&ok, c.wotan_stats_spline_basis_predict(h, raw_data(xn), 6, &dz), "spline predict")
+				pd, _ := st.spline_basis_predict(&lb2, xn, ta)
+				step(&ok, rows_are(&dz, pd) && len(pd) > 3 && math.is_nan(pd[0][5]), "spline predict")
+				l: ^c.String_List
+				check(&ok, c.wotan_stats_spline_basis_names(h, "s", &l), "spline names")
+				step(&ok, labels_are(&l, st.spline_basis_names(&lb2, "s", ta)), "spline names")
+				c.wotan_stats_spline_basis_free(h)
+			}
+			o.degree = 32
+			h: ^c.Stats_Spline_Basis
+			step(&ok, c.wotan_stats_spline_basis_new(.B_Spline, xp, N, &o, &h, nil) == .Failed && h == nil, "a degree above 31")
+			o.degree = 31
+			check(&ok, c.wotan_stats_spline_basis_new(.B_Spline, xp, N, &o, &h, nil), "degree 31")
+			c.wotan_stats_spline_basis_free(h)
+			ks := []f64{0, 0, 0, 1, 2, 3, 5, 5, 5}
+			dv := []i64{0, 1}
+			xd := []f64{0.5, 2.5, 4.9}
+			sd: ^c.Array_Array_F64
+			check(&ok, c.wotan_stats_spline_design(raw_data(ks), 9, raw_data(xd), 3, 3, raw_data(dv), 2, 0, &sd), "spline design")
+			wd, _ := st.spline_design(ks, xd, 3, {0, 1}, allocator = ta)
+			step(&ok, rows_are(&sd, wd) && len(wd) == 6, "spline design")
+			xd[0] = -1
+			step(&ok, c.wotan_stats_spline_design(raw_data(ks), 9, raw_data(xd), 3, 3, nil, 0, 0, &sd) == .Failed, "x outside the knots")
+			check(&ok, c.wotan_stats_spline_design(raw_data(ks), 9, raw_data(xd), 3, 3, nil, 0, 1, &sd), "x outside allowed")
+			c.wotan_array_array_f64_free(sd)
+
+			fv, xo: ^c.Array_F64
+			ord: ^c.Array_I64
+			check(&ok, c.wotan_stats_lowess(xp, N, yp, N, 0.5, 2, 0.1, &fv, &xo, &ord), "lowess")
+			lw, _ := st.lowess(x[:], y[:], 0.5, 2, 0.1, ta)
+			step(&ok, array_is(&fv, lw.fitted) && array_is(&xo, lw.x) && slice.equal(transmute([]int)ord.data, lw.order), "lowess")
+			c.wotan_array_i64_free(ord)
+			check(&ok, c.wotan_stats_lowess(xp, N, yp, N, 0.5, 2, 0.1, &fv, nil, nil), "lowess, fitted only")
+			c.wotan_array_f64_free(fv)
+			check(&ok, c.wotan_stats_loess_smooth(xp, N, yp, N, 0.7, .Quadratic, .Symmetric, 11, &fv, &xo), "loess smooth")
+			sg, ss, _ := st.loess_smooth(x[:], y[:], 0.7, .Quadratic, .Symmetric, 11, ta)
+			step(&ok, array_is(&fv, ss) && array_is(&xo, sg), "loess smooth")
+			step(&ok, c.wotan_stats_loess_smooth(xp, N, yp, N, 0.7, .Quadratic, .Gaussian, 0, &fv, nil) == .Invalid_Argument, "no evaluation points")
+
+			xc := [2][^]f64{xp, up}
+			xl := [2]i64{N, N}
+			nl := [2]cstring{"x", "u"}
+			lf: ^c.Stats_Loess_Result
+			check(&ok, c.wotan_stats_loess(yp, N, &xc[0], &xl[0], 1, &nl[0], 1, nil, &lf), "loess")
+			b := make([]u8, 4000, ta)
+			n := c.wotan_stats_loess_summary(lf, raw_data(b), 4000)
+			step(&ok, string(b[:n]) == st.loess_summary(&lf.value, ta) && n > 40, "loess summary")
+			c.wotan_stats_loess_result_free(lf)
+
+			pt: c.Stats_Pot_Options
+			c.wotan_stats_pot_options_init(&pt)
+			po: ^c.Stats_Pot_Result
+			ex: [N]f64
+			for i in 0 ..< N {ex[(i * 7) % N] = -math.ln(1 - (f64(i) + 0.5) / N)}
+			check(&ok, c.wotan_stats_pot_fit(&ex[0], N, 0.4, &pt, &po), "pot")
+			pf: c.Stats_Distribution_Fit
+			check(&ok, c.wotan_stats_pot_result_get_fit(po, &pf), "pot fit")
+			wf := po.value.fit
+			step(&ok, pf.params == [3]f64{wf.dist.shape, wf.dist.loc, wf.dist.scale} && pf.params[1] == 0.4 && !math.is_nan(pf.cov[2]) && pf.log_likelihood == wf.log_likelihood && pf.cov[2] == wf.cov[0][2], "pot fit")
+			c.wotan_stats_pot_result_free(po)
+		}
+		// nonlinear least squares: the fit calls the model again after nls returned
+		Grow :: struct {
+			x:     []f64,
+			calls: int,
+		}
+		model :: proc(b: []f64, f: []f64, data: rawptr) {
+			for v, i in (^Grow)(data).x[:len(f)] {f[i] = b[0] * (1 - math.exp(-b[1] * v))}
+		}
+		jac :: proc(b: []f64, j: []f64, data: rawptr) {
+			for v, i in (^Grow)(data).x[:len(j) / 2] {
+				e := math.exp(-b[1] * v)
+				j[2 * i], j[2 * i + 1] = 1 - e, b[0] * v * e
+			}
+		}
+		cmodel :: proc "c" (b: [^]f64, bn: i64, f: [^]f64, fn: i64, data: rawptr) {
+			context = runtime.default_context()
+			(^Grow)(data).calls += 1
+			model(b[:bn], f[:fn], data)
+		}
+		cjac :: proc "c" (b: [^]f64, bn: i64, f: [^]f64, fn: i64, data: rawptr) {
+			context = runtime.default_context()
+			jac(b[:bn], f[:fn], data)
+		}
+		fit_c :: proc(y: [^]f64, d: ^Grow, o: ^c.Stats_Nls_Options, out: ^^c.Stats_Nls_Result) -> c.Status {
+			start := [2]f64{5, 0.4}
+			nm := [2]cstring{"top", "rate"}
+			return c.wotan_stats_nls(y, N, cmodel, &start[0], 2, &nm[0], 2, d, o, out)
+		}
+		overwrite_stack :: proc() -> int { // where a dangling context of the call would lie
+			junk: [4096]int
+			for &v in junk {intrinsics.volatile_store(&v, 0x5a5a)}
+			return junk[17]
+		}
+		for with_jac in ([]bool{false, true}) {
+			d := Grow{x = tm[:]}
+			yn: [N]f64
+			for i in 0 ..< N {yn[i] = 6 * (1 - math.exp(-0.35 * tm[i])) + 0.2 * math.sin(f64(i) * 1.3)}
+			o: c.Stats_Nls_Options
+			c.wotan_stats_nls_options_init(&o)
+			lo: st.Nls_Options
+			if with_jac {o.jacobian, lo.jacobian = cjac, jac}
+			o.confidence, lo.confidence = 0.9, 0.9
+			h: ^c.Stats_Nls_Result
+			check(&ok, fit_c(&yn[0], &d, &o, &h), "nls")
+			step(&ok, overwrite_stack() == 0x5a5a, "stack")
+			w4, wok := st.nls(yn[:], model, {5, 0.4}, {"top", "rate"}, &d, lo, ta)
+			step(&ok, wok && _bits_equal(h.value.params, w4.params) && _bits_equal(h.value.cov, w4.cov) && _bits_equal(h.value.ci_low, w4.ci_low), "nls")
+			calls := d.calls
+			lo_, hi_: ^c.Array_F64
+			check(&ok, c.wotan_stats_nls_profile_intervals(h, 0.95, &lo_, &hi_), "profile intervals")
+			wlo, whi, _ := st.nls_profile_intervals(&w4, 0.95, ta)
+			step(&ok, array_is(&lo_, wlo) && array_is(&hi_, whi) && d.calls > calls && !math.is_nan(wlo[0]), "profile intervals")
+			ro: c.Stats_Robust_Cov_Options
+			c.wotan_stats_robust_cov_options_init(&ro)
+			ro.type = .HC1
+			cv: ^c.Array_F64
+			check(&ok, c.wotan_stats_nls_robust_cov(h, &ro, &cv), "robust covariance")
+			wcv, _ := st.nls_robust_cov(&w4, {type = .HC1}, ta)
+			step(&ok, array_is(&cv, wcv), "robust covariance")
+			po: c.Stats_Predict_Options
+			c.wotan_stats_predict_options_init(&po)
+			po.interval = .Prediction
+			nd := Grow{x = {0.5, 3, 20}}
+			pr4: ^c.Stats_Model_Prediction
+			check(&ok, c.wotan_stats_nls_prediction(h, &nd, 3, &po, &pr4), "prediction")
+			wp, _ := st.nls_prediction(&w4, &nd, 3, {interval = .Prediction}, ta)
+			step(&ok, _bits_equal(pr4.value.fit, wp.fit) && _bits_equal(pr4.value.se_fit, wp.se_fit) && _bits_equal(pr4.value.high, wp.high) && len(wp.fit) == 3, "prediction")
+			c.wotan_stats_model_prediction_free(pr4)
+			step(&ok, c.wotan_stats_nls_prediction(h, &nd, 0, nil, &pr4) == .Invalid_Argument && pr4 == nil, "no new points")
+			b := make([]u8, 4000, ta)
+			n := c.wotan_stats_nls_summary(h, raw_data(b), 4000)
+			step(&ok, string(b[:n]) == st.nls_summary(&w4, ta) && n > 40, "nls summary")
+			c.wotan_stats_nls_result_free(h)
+			bad := [2]f64{math.nan_f64(), 1}
+			step(&ok, c.wotan_stats_nls(&yn[0], N, cmodel, &bad[0], 2, nil, 0, &d, nil, &h) == .Failed && h == nil, "a start that is not finite")
+			step(&ok, c.wotan_stats_nls(&yn[0], N, nil, &bad[0], 2, nil, 0, &d, nil, &h) == .Invalid_Argument, "no model")
+		}
+		// the other summaries, from small fits
+		{
+			b := make([]u8, 8000, ta)
+			sub, cond: [N]i64
+			for i in 0 ..< N {sub[i], cond[i] = i64(i / 3), i64(i % 3)}
+			wi := [1][^]i64{&cond[0]}
+			wl := [1]i64{N}
+			wn := [1]cstring{"dose"}
+			ra: ^c.Stats_Rm_Anova_Result
+			check(&ok, c.wotan_stats_anova_rm(yp, N, &sub[0], N, &wi[0], &wl[0], 1, &wn[0], 1, 0, &ra), "repeated measures")
+			n := c.wotan_stats_anova_rm_summary(ra, raw_data(b), 8000)
+			step(&ok, n > 40 && string(b[:n]) == st.anova_rm_summary(&ra.value, ta), "repeated measures")
+			c.wotan_stats_rm_anova_result_free(ra)
+
+			gd: ^c.Core_Dataframe
+			check(&ok, c.wotan_core_dataframe_new(&gd), "frame")
+			defer c.wotan_core_dataframe_free(gd)
+			grp: [N]i64
+			hit: [N]f64
+			for i in 0 ..< N {grp[i], hit[i] = i64(i % 6), math.floor(2 + math.sin(f64(i)) + 0.2 * x[i])}
+			check(&ok, c.wotan_core_dataframe_add_f64(gd, "x", xp, N), "x")
+			check(&ok, c.wotan_core_dataframe_add_f64(gd, "y", yp, N), "y")
+			check(&ok, c.wotan_core_dataframe_add_f64(gd, "k", &hit[0], N), "k")
+			check(&ok, c.wotan_core_dataframe_add_i64(gd, "g", &grp[0], N), "g")
+			px := [1]cstring{"x"}
+			mx: ^c.Stats_Mixed_Result
+			check(&ok, c.wotan_stats_mixed_from_df(gd, "y", &px[0], 1, "g", nil, 0, nil, &mx), "mixed model")
+			n = c.wotan_stats_mixed_summary(mx, raw_data(b), 8000)
+			step(&ok, n > 40 && string(b[:n]) == st.mixed_summary(&mx.value, ta), "mixed model")
+			c.wotan_stats_mixed_result_free(mx)
+			gx: ^c.Stats_Glmm_Result
+			check(&ok, c.wotan_stats_glmm_from_df(gd, "k", &px[0], 1, "g", nil, 0, .Poisson, nil, nil, nil, &gx), "glmm")
+			n = c.wotan_stats_glmm_summary(gx, raw_data(b), 8000)
+			step(&ok, n > 40 && string(b[:n]) == st.glmm_summary(&gx.value, ta), "glmm")
+			c.wotan_stats_glmm_result_free(gx)
+
+			lx := [][]f64{x[:], u[:]}
+			lgam, gok := st.gam(y[:], lx, {"x", "u"}, {4, 1}, .Gaussian)
+			gh := new_clone(c.Stats_Gam_Result{lgam})
+			n = c.wotan_stats_gam_summary(gh, raw_data(b), 8000)
+			step(&ok, gok && n > 40 && string(b[:n]) == st.gam_summary(&gh.value, ta), "gam")
+			xc := [2][^]f64{xp, up}
+			xl := [2]i64{N, N}
+			terms: ^c.Array_Array_F64
+			check(&ok, c.wotan_stats_gam_predict_terms(gh, &xc[0], &xl[0], 2, &terms), "gam terms")
+			wt2, _ := st.gam_predict_terms(&gh.value, lx, ta)
+			step(&ok, rows_are(&terms, wt2) && len(wt2) == 2, "gam terms")
+			step(&ok, c.wotan_stats_gam_predict_terms(gh, &xc[0], &xl[0], 1, &terms) == .Failed, "gam terms of one predictor")
+			ga: ^c.Stats_Gam_Anova_Result
+			check(&ok, c.wotan_stats_gam_anova(gh, &ga), "gam anova")
+			for r, i in ga.value.parametric {
+				m := c.wotan_stats_gam_anova_result_get_parametric_term(ga, i64(i), raw_data(b), 100)
+				step(&ok, string(b[:max(m, 0)]) == r.term && m > 0, "terms")
+			}
+			for r, i in ga.value.nonparametric {
+				m := c.wotan_stats_gam_anova_result_get_nonparametric_term(ga, i64(i), raw_data(b), 100)
+				step(&ok, string(b[:max(m, 0)]) == r.term && m > 0, "terms")
+			}
+			step(&ok, len(ga.value.parametric) > 0 && len(ga.value.nonparametric) > 0 && c.wotan_stats_gam_anova_result_get_parametric_term(ga, 99, nil, 0) == -1, "terms")
+			c.wotan_stats_gam_anova_result_free(ga)
+			st.gam_destroy(&gh.value) // allocated here, not by the library's context
+			free(gh)
+		}
+		expect(&passed, &total, ok, "models and smoothers of stats from C: nonlinear least squares with a C model and Jacobian, whose profile intervals, robust covariance and predictions call the model again after the fit returned; log-rank tests and cumulative incidence of DataFrame columns with group labels, Gray's tests, factor codes, designs as columns, spline bases (bs, ns, splineDesign), lowess, loess.smooth and GAM terms give the library's results bit for bit; summaries as text, influence flags, factor levels, covariates and the generalized Pareto fit are read; missing columns, indices out of range and a spline degree above 31 are refused")
 	}
 	fmt.printf("capi: %d/%d passed\n", passed, total)
 }

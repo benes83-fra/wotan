@@ -46,6 +46,7 @@ EXCLUDE := []string {
 	"ml.dt_build_node", // one recursion step of dt_fit: grows a tree in place from row indices
 	"finance.load_option_chain", // panics on a file without the expected columns: try_load_option_chain reports it
 	"bayes.sample",
+	"stats.nls", // the fit keeps the callback: hand-written with a context the handle owns
 	"bayes.sample_summary", // hand-written beside bayes.sample
 	// LINPACK-style kernels that factor in place (a []bool output, packed
 	// layouts); qr_decompose and cholesky cover them
@@ -94,6 +95,10 @@ EXCLUDE := []string {
 // Destroy procedures whose names the rule (..._destroy, destroy_..., ..._free,
 // free_...) misses.
 EXTRA_DESTROY := []string{"metrics_free_classification_report"}
+
+// Statements that free what a hand-written constructor added to a handle,
+// before its destroy procedure runs (package.type, statement)
+EXTRA_FREE := [][2]string{{"stats.Nls_Result", "free(h.value.user_data)"}}
 
 // Procedures whose [][]f64 result owns each row (allocated row by row with
 // the allocator), so that a wotan_array_array_f64 can free it

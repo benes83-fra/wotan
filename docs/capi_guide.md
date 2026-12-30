@@ -2,9 +2,9 @@
 
 `capi` turns Wotan into a shared library with a C interface, `wotan.dll` (`wotan.so`, `wotan.dylib`), described by one header, [`capi/wotan.h`](../capi/wotan.h). Every language that can call C can use it: C and C++ directly, Python through `ctypes` (or cffi), Rust through `extern "C"`, Java through the Foreign Function & Memory API, and others such as C#, Go, Julia and R in the same way.
 
-The header declares 4886 functions:
+The header declares 5054 functions:
 
-- **The `stats` package, generated from its source:** 673 procedures, which is all of `stats` except about 80 (section 12 says which). They cover distributions, hypothesis tests, ANOVA, GLMs, survival analysis, mixed models, multivariate methods, smoothing, meta-analysis, power analysis and more. A fitted model is a *handle*, read through generated functions and freed with its `_free`; there are 65 kinds, from `wotan_stats_glm_result` to `wotan_stats_cox_result`.
+- **The `stats` package, generated from its source:** 672 procedures of `stats`; the rest are hand-written (below), so all of it is available. They cover distributions, hypothesis tests, ANOVA, GLMs, survival analysis, mixed models, multivariate methods, smoothing, meta-analysis, power analysis and more. A fitted model is a *handle*, read through generated functions and freed with its `_free`; there are 65 kinds, from `wotan_stats_glm_result` to `wotan_stats_cox_result`.
 - **The `finance` and `analytics` packages, generated the same way:** 357 procedures of `finance` (dates, calendars, schedules and day counts, dated and inflation-linked bonds, CPI fixings and zero inflation curves, option pricing and Greeks, implied volatility, Heston and SABR calibration to a volatility surface, Heston and Merton prices of a strike grid by COS, local and rough volatility, Monte Carlo paths, bonds, variance swaps, Value at Risk, factor models, portfolio measures, mean-variance, constrained, minimum-CVaR and Black-Litterman portfolios, yield, CDS and inflation curves, copula fits, dated bonds, swaps and CDS, Sobol sequences) and 126 of `analytics` (the autocorrelations of a DataFrame column, returns, stationarity, unit-root and cointegration tests, the HP filter, seasonal and STL decompositions, Holt-Winters, GARCH, Kalman filtering, ARIMA, SARIMA and ARIMAX fits and forecasts, regime-switching GARCH, PCA, VAR fits, regression diagnostics, rolling covariance matrices of a DataFrame, the covariance matrix and PCA transforms of nested arrays; hand-written: rolling and exponentially weighted aggregations of DataFrame columns, PCAs at every row, VAR impulse responses and GARCH error quantiles, [Rolling windows over a DataFrame](#rolling-windows-over-a-dataframe)). Section 12 says what is left out.
 - **The `bayes` package, generated the same way:** 162 procedures: conjugate updates, predictives and HDIs of the `stats` distributions, Bayesian change points (`bocpd`, `bayes_changepoints`), model fits (Bayesian GARCH and ARMA, Gaussian processes, dynamic linear models, multivariate regression, meta-analysis), Laplace approximations, variational inference and bridge sampling of a log density you write, posterior diagnostics (R-hat, ESS, MCSE, HDI), PSIS-LOO and WAIC, Bayesian meta-analysis, Bayes factors (t-tests, correlations, proportions, contingency tables, regressions), Bayesian linear regression and model averaging, the Kalman machinery of dynamic linear models, Gaussian-process prediction, power-scaling sensitivity, and the predictions, LOO and saved files of a fitted GLM.
 - **The `linalg` package, generated the same way:** 88 procedures: matrix inverses, LU, QR and Cholesky factorizations and solves (also in place on factors you keep), symmetric and general eigenvalues, the SVD and pseudo-inverse, condition numbers, covariance and correlation matrices, products and Kronecker products, products accumulated into a matrix, and the SIMD vector kernels (sums, products, `axpy`, activations and their derivatives). A matrix goes in as a row-major array with its numbers of rows and columns, and comes back as a `wotan_matrix_f64`.
@@ -24,7 +24,7 @@ The header declares 4886 functions:
 - **Tensors (`tensor`), hand-written:** 104 functions: tensors as nodes of a computation graph, about 80 differentiable ops and layers (element-wise, reductions, matrix products, Cholesky solves, losses, convolutions, pooling, normalisations, embeddings, RNN, GRU and LSTM cells, a state-space scan, attention, sequence ops, CTC), back-propagation, and graph scopes (section 4, [Tensors](#tensors-gradients-from-c)).
 - **Neural networks (`nn`), hand-written:** 163 functions: Sequential models of 22 kinds of layers (dense, convolutional, recurrent, attention, Transformer encoders, Mamba, mixtures of experts, graph attention, TCN) and their layers on their own, positional encodings, cross-attention and Transformer decoder blocks, GPT models with cached generation and sampling, BERT models, the GPT-2, WordPiece and time-series tokenizers, VAEs, GANs and MLPs, the Adam (also on a learning-rate schedule) and SGD optimizers, parameter and model files, checkpoints of whole training states, image augmentation and probabilistic losses (section 4, [Neural networks](#neural-networks-from-c), [GPT](#gpt-from-c), [the GPT-2 tokenizer](#the-gpt-2-tokenizer-from-c), [BERT and WordPiece](#bert-and-wordpiece-from-c), [VAEs, GANs and MLPs](#vaes-gans-and-mlps-from-c), [time series as tokens](#time-series-as-tokens-from-c), [layers on their own](#layers-on-their-own-from-c), [checkpoints and schedules](#checkpoints-and-learning-rate-schedules-from-c) and [image augmentation](#image-augmentation-from-c)).
 - **DataFrames:** build one column by column or read a CSV, Excel, JSON, JSON Lines, HTML or Parquet file, pass it to any `*_from_df` function, and write it back in any of these formats.
-- **Hand-written functions:** MCMC on a log density written in your language, and fitting a Bayesian GLM, which return handles of the generated `bayes` types; the calibrations of prospect theory to option prices (log-normal and Heston), `prospect_portfolio_optimize`, `mental_account_portfolio` and `generate_behavioral_signal` of `behavioral_finance`; the event study (`wotan_ml_finance_compute_car`), the dispersion and volatility-risk-premium signals and the token forecaster's loss and optimizer registration of `ml_finance`; and the maximum likelihood fits of 18 distributions (`wotan_stats_fit_normal`, `_fit_gamma`, `_fit_weibull`, ...), which return one struct, `wotan_stats_distribution_fit`: the fitted parameters in the order the distribution's functions take them, their standard errors and covariance (NaN for a parameter that is fixed or unused), the log-likelihood, AIC, BIC and whether the fit converged.
+- **Hand-written functions:** the procedures of `stats` that take a distribution, a statistic or curve you write, 2 x 2 tables per stratum or groups of matrices (the one-sample Kolmogorov-Smirnov and Cramér-von Mises tests, probability plots, the bootstrap, permutation tests, `nls`, Cochran-Mantel-Haenszel, `box_m`, `icc`), spline bases, `lowess` and the printed summaries of fitted models; 95 procedures of `bayes`: MCMC on a log density written in your language, Bayesian GLMs with all their options and from DataFrame columns, multivariate regression from DataFrame columns, models written with tensor operations, whose gradients Wotan computes ([Tensor models](#tensor-models-from-c)), and the `lp_` log densities they are made of. They return handles of the generated `bayes` types; the calibrations of prospect theory to option prices (log-normal and Heston), `prospect_portfolio_optimize`, `mental_account_portfolio` and `generate_behavioral_signal` of `behavioral_finance`; the event study (`wotan_ml_finance_compute_car`), the dispersion and volatility-risk-premium signals and the token forecaster's loss and optimizer registration of `ml_finance`; and the maximum likelihood fits of 18 distributions (`wotan_stats_fit_normal`, `_fit_gamma`, `_fit_weibull`, ...), which return one struct, `wotan_stats_distribution_fit`: the fitted parameters in the order the distribution's functions take them, their standard errors and covariance (NaN for a parameter that is fixed or unused), the log-likelihood, AIC, BIC and whether the fit converged.
 
 A tool, `tools/capi_gen`, writes the wrappers of these seven packages and the whole header from Odin's own source, so the header always matches the library.
 
@@ -549,7 +549,7 @@ Both estimates lie within two standard errors of the exact log evidence. The dat
 
 ### In C++
 
-A `std::unique_ptr` with the `_free` function as deleter frees a handle for you. Fitting a Bayesian GLM is hand-written: `wotan_bayes_glm` takes the data and a short options struct, `wotan_bayes_glm_options` (trials, offset, groups and the sampler's options), and returns a handle of the generated type `wotan_bayes_bayes_glm` (the package prefix and the Odin type `Bayes_Glm`). Everything else on the fit is generated: its fields, its summaries and its predictions. Here it is on the 23 shuttle flights before Challenger:
+A `std::unique_ptr` with the `_free` function as deleter frees a handle for you. Fitting a Bayesian GLM is hand-written: `wotan_bayes_glm` takes the data and an options struct, `wotan_bayes_glm_options` (trials, offset, group-level terms, smooth terms, censoring, priors, the sampler's options), and returns a handle of the generated type `wotan_bayes_bayes_glm` (the package prefix and the Odin type `Bayes_Glm`). Everything else on the fit is generated: its fields, its summaries and its predictions. Here it is on the 23 shuttle flights before Challenger:
 
 ```cpp
 #include <cstdio>
@@ -603,6 +603,88 @@ P(failure at 31 F) = 0.988 over 4000 draws
 ```
 
 This is the logistic regression of the [Bayesian statistics guide](bayes_guide.md#a-first-model), sampled by NUTS with 4 chains of 1000 draws after 1000 warmup iterations. `wotan_set_seed` makes the run reproducible (section 3). The sampler's settings are a `wotan_bayes_sample_options` that `o.sample` can point to; NULL takes the defaults. A summary nests the summary of the draws (`s.draws.mean`, `s.draws.lower`) with the diagnostics (`s.rhat`, `s.ess_bulk`). `wotan_bayes_bayes_glm_get_draws(fit, &len)` returns the draws themselves, `wotan_bayes_bayes_glm_get_q(fit)` parameters per draw with draw `s`, parameter `j` at `[s * q + j]`, borrowed like every array an accessor returns. `wotan_bayes_bayes_glm_mean` takes the new predictors and, for models that have them, the predictors of zero-inflation, the smooth terms and the auxiliary parameter; pass NULL and 0 for those the model lacks, and a wrong count is refused.
+
+### Bayesian GLMs from a DataFrame
+
+`wotan_bayes_glm_from_df` takes the response and the predictors by column name. A text column enters as contrasts against its first label, and `"a:b"` and `"a*b"` are interactions. Its `wotan_bayes_glm_df_options` names the columns of group-level terms, trials, offsets, smooth terms, censoring and the predictors of zero inflation or of the auxiliary parameter. The design it returns names the parameters after the columns and turns other rows into data for predictions:
+
+```c
+#include <stdio.h>
+#include "wotan.h"
+
+int main(void) {
+    // insects left in 72 plots treated with sprays A to F (R's InsectSprays)
+    double count[72] = {10, 7,  20, 14, 14, 12, 10, 23, 17, 20, 14, 13, 11, 17, 21, 11, 16, 14,
+                        17, 17, 19, 21, 7,  13, 0,  1,  7,  2,  3,  1,  2,  1,  3,  0,  1,  4,
+                        3,  5,  12, 6,  4,  3,  5,  5,  5,  5,  2,  4,  3,  5,  3,  5,  3,  6,
+                        1,  1,  3,  2,  6,  4,  11, 9,  15, 22, 15, 16, 13, 10, 26, 26, 24, 13};
+    const char *label[6] = {"A", "B", "C", "D", "E", "F"}, *spray[72];
+    for (int i = 0; i < 72; i++) spray[i] = label[i / 12];
+    wotan_core_dataframe *df;
+    wotan_core_dataframe_new(&df);
+    wotan_core_dataframe_add_f64(df, "count", count, 72);
+    wotan_core_dataframe_add_string(df, "spray", spray, 72);
+
+    const char *terms[1] = {"spray"};
+    wotan_bayes_bayes_glm *fit;
+    wotan_bayes_glm_design *design;
+    wotan_set_seed(1);
+    if (wotan_bayes_glm_from_df(df, "count", terms, 1, WOTAN_BAYES_GLM_FAMILY_NEGATIVE_BINOMIAL,
+                                NULL, NULL, &fit, &design)) {
+        printf("%s\n", wotan_last_error());
+        return 1;
+    }
+    wotan_string_list *names;
+    wotan_bayes_glm_param_names(fit, design, &names);
+    for (int64_t j = 0; j < wotan_string_list_count(names); j++) {
+        char name[64];
+        wotan_bayes_chain_summary s;
+        wotan_string_list_get(names, j, name, sizeof name);
+        wotan_bayes_bayes_glm_get_summary(fit, j, &s);
+        printf("%-12s %6.2f [%5.2f, %5.2f]\n", name, s.draws.mean, s.draws.lower, s.draws.upper);
+    }
+
+    // new counts for the rows of the frame, all of them treated with spray C
+    wotan_stats_model_set set;
+    wotan_stats_model_set_init(&set);
+    set.name = "spray";
+    set.level = "C";
+    wotan_array_f64 *x, *y;
+    wotan_array_i64 *rows;
+    wotan_bayes_glm_new_data *extra;
+    wotan_bayes_glm_design_new(design, df, &set, 1, 0, &x, &extra, &rows);
+    int64_t nx, ny, over = 0;
+    const double *px = wotan_array_f64_data(x, &nx);
+    wotan_bayes_bayes_glm_predict(fit, px, nx, extra, &y);
+    const double *py = wotan_array_f64_data(y, &ny);
+    for (int64_t i = 0; i < ny; i++) over += py[i] > 5;
+    printf("P(more than 5 insects with C) = %.3f\n", (double)over / ny);
+
+    wotan_array_f64_free(x);
+    wotan_array_f64_free(y);
+    wotan_array_i64_free(rows);
+    wotan_bayes_glm_new_data_free(extra);
+    wotan_string_list_free(names);
+    wotan_bayes_glm_design_free(design);
+    wotan_bayes_bayes_glm_free(fit);
+    wotan_core_dataframe_free(df);
+}
+```
+
+```
+Intercept      2.68 [ 2.43,  2.94]
+b_spray[T.B]   0.05 [-0.31,  0.40]
+b_spray[T.C]  -1.96 [-2.47, -1.45]
+b_spray[T.D]  -1.09 [-1.49, -0.68]
+b_spray[T.E]  -1.43 [-1.87, -0.99]
+b_spray[T.F]   0.14 [-0.22,  0.49]
+shape          7.45 [ 4.35, 11.79]
+P(more than 5 insects with C) = 0.045
+```
+
+- **From arrays:** `wotan_bayes_glm` takes the same model as arrays. New rows are then a `wotan_bayes_glm_new_rows`, which `wotan_bayes_glm_new_data_new` turns into the handle `wotan_bayes_bayes_glm_predict` takes. NULL instead of the handle means new groups, one trial and no offset.
+- **Related functions:** `wotan_bayes_glm_prior` draws from the prior, `wotan_bayes_glm_load` reads a fit saved by `wotan_bayes_bayes_glm_save`, and `wotan_bayes_glm_model_new` makes the model without sampling it.
+- **Several responses:** `wotan_bayes_mvreg_from_df` fits a multivariate regression in the same way. `wotan_bayes_mvreg_predict_df` predicts the rows of a DataFrame, and `wotan_bayes_mvreg_predict` rows given as arrays.
 
 ### Tensors: gradients from C
 
@@ -2324,6 +2406,98 @@ int main(void) {
 minimum at (1.000000, 1.000000), f = 5.18e-17, 42 iterations, converged 1
 ```
 
+### A statistic or a curve of your own
+
+`wotan_stats_bootstrap` and `wotan_stats_permutation_test` take a statistic you write. It gets the samples as an array of pointers, their lengths and their number, and returns one number. The samples may be resampled ones, so use the lengths you are given (the BCa interval leaves one value out at a time), and copy a sample before you sort it. With `parallel` set, several threads call it at once.
+
+`wotan_stats_nls` fits a curve you write by nonlinear least squares: the callback fills `fitted` from the parameters. Its options take bounds, weights and the analytic Jacobian. The fit keeps the callback and the `void *`, because profile intervals and robust covariances evaluate the curve again. Keep the data behind the pointer alive until you free the fit.
+
+```c
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include "wotan.h"
+
+static int by_value(const void *a, const void *b) {
+    double x = *(const double *)a, y = *(const double *)b;
+    return (x > y) - (x < y);
+}
+
+static double median(const double *x, int64_t n) {
+    double v[64], m; /* a copy: the samples are read-only */
+    for (int64_t i = 0; i < n; i++) v[i] = x[i];
+    qsort(v, n, sizeof *v, by_value);
+    m = v[n / 2];
+    return n % 2 ? m : 0.5 * (m + v[n / 2 - 1]);
+}
+
+/* the statistic: difference of the medians of two samples */
+static double median_difference(const double *const *samples, const int64_t *lens, int64_t count, void *user_data) {
+    return median(samples[0], lens[0]) - median(samples[1], lens[1]);
+}
+
+/* the curve v s / (k + s) at the concentrations s, passed as user data */
+static void michaelis_menten(const double *p, int64_t p_len, double *fitted, int64_t n, void *user_data) {
+    const double *s = user_data;
+    for (int64_t i = 0; i < n; i++) fitted[i] = p[0] * s[i] / (p[1] + s[i]);
+}
+
+int main(void) {
+    /* extra hours of sleep under two drugs (R's sleep data) */
+    double a[10] = {0.7, -1.6, -0.2, -1.2, -0.1, 3.4, 3.7, 0.8, 0.0, 2.0};
+    double b[10] = {1.9, 0.8, 1.1, 0.1, -0.1, 4.4, 5.5, 1.6, 4.6, 3.4};
+    const double *samples[2] = {a, b};
+    int64_t lens[2] = {10, 10};
+    wotan_set_seed(1);
+
+    wotan_stats_bootstrap_options o;
+    wotan_stats_bootstrap_options_init(&o); /* 9999 resamples, BCa, 95 % */
+    wotan_stats_bootstrap_result boot;
+    if (wotan_stats_bootstrap(samples, lens, 2, median_difference, NULL, &o, &boot, NULL)) goto failed;
+    printf("difference of medians %.2f, 95%% interval [%.2f, %.2f]\n", boot.statistic, boot.ci_low, boot.ci_high);
+
+    wotan_stats_permutation_result perm;
+    if (wotan_stats_permutation_test(samples, lens, 2, median_difference, NULL,
+                                     WOTAN_STATS_PERMUTATION_TYPE_INDEPENDENT,
+                                     WOTAN_STATS_ALTERNATIVE_TWO_SIDED, 200000, 1, &perm, NULL)) goto failed;
+    printf("permutation test: p = %.4f (%s)\n", perm.p_value, perm.exact ? "exact" : "random");
+
+    /* enzyme velocity against substrate concentration (R's Puromycin, treated) */
+    double conc[12] = {0.02, 0.02, 0.06, 0.06, 0.11, 0.11, 0.22, 0.22, 0.56, 0.56, 1.10, 1.10};
+    double rate[12] = {76, 47, 97, 107, 123, 139, 159, 152, 191, 201, 207, 200};
+    double start[2] = {200, 0.05};
+    const char *names[2] = {"Vmax", "K"};
+    wotan_stats_nls_result *fit;
+    if (wotan_stats_nls(rate, 12, michaelis_menten, start, 2, names, 2, conc, NULL, &fit)) goto failed;
+    char text[2000];
+    wotan_stats_nls_summary(fit, text, sizeof text);
+    printf("%s", text);
+    wotan_stats_nls_result_free(fit);
+    return 0;
+failed:
+    printf("%s\n", wotan_last_error());
+    return 1;
+}
+```
+
+```
+difference of medians -1.40, 95% interval [-4.05, 0.90]
+permutation test: p = 0.2135 (exact)
+Nonlinear least squares: 12 observations, 2 parameters
+
+                   Estimate     Std. Error    t value   Pr(>|t|)
+Vmax                212.684        6.94716     30.615  3.241e-11
+K                 0.0641213     0.00828095      7.743  1.565e-05
+
+Residual standard error: 10.9337 on 10 degrees of freedom
+Log-likelihood -44.6355, AIC 95.271, BIC 96.7257
+Iterations: 17, achieved convergence tolerance: 9.16e-15
+```
+
+The two samples of 10 have 184,756 distinct permutations, fewer than the 200,000 allowed, so the test is exact.
+
+The tests that compare data with a distribution (`wotan_stats_ks_test_one_sample`, `wotan_stats_cramer_von_mises`, `wotan_stats_prob_plot`) and `wotan_stats_fit` name it by a constant, with its parameters in an array: `WOTAN_STATS_DISTRIBUTION_GAMMA` with `{shape, scale}`, for example. The comment of each constant in the header lists the parameters. To test against a distribution function you write, use the functions that end in `_fn`.
+
 ### A log density
 
 `wotan_bayes_sample` runs NUTS (or Metropolis, slice sampling, variational inference) on a log density you write in your own language. `wotan_bayes_laplace`, `wotan_bayes_variational` and `wotan_bayes_bridge_sampling` take the same kind of function. Its type is `wotan_bayes_log_density`:
@@ -2388,6 +2562,96 @@ print(f"{x.shape}: means {flat.mean(axis=0).round(3)}, correlation {np.corrcoef(
 **Threads.** The chains run in parallel, so the function is called from several of Wotan's worker threads at once. Other procedures that run in parallel do the same, such as `least_squares` and `calibrate` with `parallel` set. It must not change shared state without a lock. Set `serial = 1` to run the chains one after another on the calling thread. In Python, each call takes the GIL, so the chains take turns and a Python log density is no faster with four chains than with one. That is fine for small models. For large ones, write the density in C, Rust or Numba, or use the models Wotan has built in, such as `wotan_bayes_glm`. Java and Rust callbacks run truly in parallel.
 
 **Errors in the callback.** Return NaN or −infinity for a point outside the support. Do not let an exception or a panic cross into Wotan: in Python, `ctypes` prints the exception and returns 0; in Rust, catch panics with `std::panic::catch_unwind`.
+
+**The log densities of Wotan's models** have the same type, with the model's handle as `data`: `wotan_bayes_glm_log_density`, `_mvreg_log_density`, `_arma_log_density`, `_garch_log_density`, `_dlm_log_density` and `_gp_log_density`. Pass one to `wotan_bayes_laplace` or `wotan_bayes_bridge_sampling`, or add your own terms to it in a callback.
+
+### Tensor models from C
+
+A log density needs its gradient for NUTS. Written with tensor operations, it gets the gradient from Wotan. The model is a function that takes the parameters as a 1 x n tensor and returns the log density as a 1 x 1 tensor. A parameter layout names the parameters and maps constrained ones (positive, simplex, ordered, correlation matrices and others) to the sampler's scale; the log Jacobian is added for you. The eight schools, with the between-school sd `tau` positive and the school effects written as `mu + tau z`:
+
+```c
+#include <stdio.h>
+#include "wotan.h"
+
+// eight schools' coaching effects and their standard errors (Rubin 1981)
+static const double Y[8] = {28, 8, -3, 7, -1, 1, 18, 12}, SE[8] = {15, 10, 16, 11, 9, 11, 10, 18};
+
+// y_j ~ N(mu + tau z_j, se_j), z_j ~ N(0, 1), mu ~ N(0, 5), tau ~ half-Cauchy(0, 5)
+static wotan_tensor *schools(wotan_tensor *p, void *data) {
+    wotan_bayes_param_layout_result *l = data;
+    wotan_tensor *mu, *tau, *z, *mus, *theta, *y, *se, *zero, *one, *five, *a, *b, *lp;
+    wotan_status s = 0;
+    s |= wotan_bayes_tensor_param(l, p, "mu", &mu);
+    s |= wotan_bayes_tensor_param(l, p, "tau", &tau);
+    s |= wotan_bayes_tensor_param(l, p, "z", &z);
+    s |= wotan_bayes_const_row(Y, 8, &y);
+    s |= wotan_bayes_const_row(SE, 8, &se);
+    s |= wotan_bayes_const_fill(0, 1, &zero);
+    s |= wotan_bayes_const_fill(1, 1, &one);
+    s |= wotan_bayes_const_fill(5, 1, &five);
+    s |= wotan_bayes_broadcast(tau, 8, &a);
+    s |= wotan_tensor_mul(a, z, &b);
+    s |= wotan_bayes_broadcast(mu, 8, &mus);
+    s |= wotan_tensor_add(mus, b, &theta);
+    s |= wotan_bayes_lp_normal(y, theta, se, &lp);
+    s |= wotan_bayes_lp_normal(z, zero, one, &a);
+    s |= wotan_tensor_add(lp, a, &lp);
+    s |= wotan_bayes_lp_normal(mu, zero, five, &a);
+    s |= wotan_tensor_add(lp, a, &lp);
+    s |= wotan_bayes_lp_cauchy(tau, zero, five, &a);
+    s |= wotan_tensor_add(lp, a, &lp);
+    return s == WOTAN_STATUS_OK ? lp : NULL;
+}
+
+int main(void) {
+    wotan_bayes_param par[3];
+    for (int i = 0; i < 3; i++) wotan_bayes_param_init(&par[i]);
+    par[0].name = "mu";
+    par[1].name = "tau";
+    par[1].constraint = WOTAN_BAYES_CONSTRAINT_POSITIVE;
+    par[2].name = "z";
+    par[2].size = 8;
+    wotan_bayes_param_layout_result *layout;
+    wotan_bayes_param_layout(par, 3, &layout);
+    wotan_bayes_tensor_problem *problem;
+    wotan_bayes_tensor_problem_new(schools, layout, layout, &problem);
+
+    wotan_bayes_sample_options o;
+    wotan_bayes_sample_options_init(&o);
+    o.has_gradient = 1;  // from the tensor graph
+    o.draws = 4000;
+    o.target_accept = 0.95;
+    wotan_set_seed(1);
+    wotan_bayes_sample_result *x, *draws;
+    if (wotan_bayes_sample(wotan_bayes_tensor_log_density, problem,
+                           wotan_bayes_param_layout_result_get_dim(layout), &o, &x)) {
+        printf("%s\n", wotan_last_error());
+        return 1;
+    }
+    wotan_bayes_params_draws(layout, x, &draws);  // the draws of mu, tau and z, not of log tau
+    for (int j = 0; j < 2; j++) {
+        wotan_bayes_chain_summary s;
+        wotan_bayes_sample_summary(draws, j, 0.95, &s);
+        printf("%-3s %.2f, sd %.2f, 95%% [%.2f, %.2f], R-hat %.3f\n", par[j].name, s.draws.mean,
+               s.draws.sd, s.draws.lower, s.draws.upper, s.rhat);
+    }
+    wotan_bayes_sample_result_free(draws);
+    wotan_bayes_sample_result_free(x);
+    wotan_bayes_tensor_problem_free(problem);
+    wotan_bayes_param_layout_result_free(layout);
+}
+```
+
+```
+mu  4.44, sd 3.39, 95% [-2.28, 11.00], R-hat 1.000
+tau 3.66, sd 3.28, 95% [0.14, 12.15], R-hat 1.001
+```
+
+- **Log densities:** `wotan_bayes_lp_<name>` is the sum over a row of observations. The `_pointwise` form is the row of its terms, for `wotan_bayes_lp_mixture`. A 1 x 1 argument counts for every observation. There are the normal, lognormal, Student t, Cauchy, exponential, gamma, inverse gamma, beta, Weibull, Poisson, binomial, negative binomial, categorical, ordered logistic, multivariate normal, Dirichlet and LKJ distributions, and the tail probabilities for censored data (`_lccdf`, `_lcdf`).
+- **Data and indexing:** `wotan_bayes_const_row` and `_const_matrix` copy data into the graph, `_gather` picks the group effect of every observation, and `_tensor_gp_cov` is the covariance matrix of a Gaussian process.
+- **Memory:** free nothing inside the model. A graph scope around each evaluation holds the tensors. Outside a model, these functions need a scope of your own (`wotan_tensor_scope_begin`).
+- **Errors:** return NULL when an operation fails; the log density is then NaN.
+- **Threads:** the chains call the model at the same time, so it must not change shared data.
 
 ### Model selection
 
@@ -2497,7 +2761,7 @@ ml: 146 procedures wrapped, 127 functions reading handles
 ml_finance: 151 procedures wrapped, 120 functions reading handles
 optimize: 39 procedures wrapped, 50 functions reading handles
 plot: 35 procedures wrapped, 2 functions reading handles
-stats: 673 procedures wrapped, 964 functions reading handles
+stats: 672 procedures wrapped, 976 functions reading handles
 left out:
 ```
 
@@ -2521,6 +2785,7 @@ left out:
 | `[]O` of options structs (a parameter) | a pointer and `_len`; each element with its `struct_size` |
 | an options struct whose default is a constant (`config: PlotConfig = DEFAULT_PLOT_CONFIG`) | a pointer; NULL passes the constant, a struct passes its fields (zero fields are zero in Odin) |
 | `^O` of an options struct with the default `nil` | a pointer; NULL is `nil` |
+| a struct held as a handle, with the default `T{}` (`new: Glm_New_Data = {}`) | the handle; NULL is the zero struct |
 | a struct of numbers, enums, fixed arrays and such structs (a result) | a C struct, copied |
 | `[N]f64` (a result) | `out_x` receives N values |
 | a struct with a destroy procedure (a result, or `^T` and `T` parameters) | a handle with `_free` and accessors |
@@ -2568,13 +2833,13 @@ The generator fails with a message when two declarations would get the same C na
 
 - **The interface changes no bit.** Five programs ran the same computations: native Odin calling Wotan directly, and C (gcc), Python (`ctypes`), Rust (`rustc`) and Java 21 through the DLL. They printed the raw bits of every result: the t-test, the draws, summaries and posterior means of a seeded Bayesian GLM, and NUTS draws of a log density written in each language. All five printed the same bits. The callbacks of the other languages ran on Wotan's worker threads.
 - **The values are right.** The t-test matches scipy's `ttest_ind(equal_var = False)` within 7e-16. The Bayesian GLM's posterior means and standard deviations on the Challenger data are within 0.84 Monte Carlo standard errors of the exact posterior (from quadrature), with R-hat below 1.001.
-- **Invalid input does not crash.** A sweep called each of the 4886 functions in its own process, four times. The arguments were:
+- **Invalid input does not crash.** A sweep called each of the 5054 functions in its own process, four times. The arguments were:
   1. empty arrays and zeros;
   2. one element of 1.0;
   3. three NaNs;
-  4. varied values in arrays of unequal length (the first 5 long, the others 3), with a DataFrame holding a numeric column `x` wherever a DataFrame is taken, a fitted binomial GLM wherever a `wotan_bayes_bayes_glm` is taken, and a NUTS sample wherever a `wotan_bayes_sample_result` is taken.
+  4. varied values in arrays of unequal length (the first 5 long, the others 3), with a DataFrame holding a numeric column `x` wherever a DataFrame is taken, a fitted binomial GLM wherever a `wotan_bayes_bayes_glm` is taken, a NUTS sample wherever a `wotan_bayes_sample_result` is taken, and a small fitted model for 16 more handle types of `bayes` (GLM, ARMA, GARCH, dynamic linear, Gaussian process and multivariate regression models, their designs, parameter layouts, LOO results and others). The tensor functions of `bayes` got rows of different lengths inside a graph scope.
 
-  Options and other structs passed by pointer were NULL in the first case and zeroed in the others, and handles other than those were NULL. Dates were the zero date, 29 February 2024, 29 February 2023 (refused) and 30 June 2025; calendars 0, 1, every bit (refused) and 3. Callbacks were NULL in the first case; in the others a stub computed Σ (x_i − 0.3)² (negated for log densities) and its gradient. Before the checks of `PRECHECKS` were added, 60 functions of `finance` and `analytics`, 53 of `behavioral_finance` (argument assertions), 39 of `ml_finance`, 46 of `ml`, 29 of `linalg`, 5 of `bayes`, 3 of `optimize` and 1 of `stats` crashed on some of these inputs (one, `min_cvar_portfolio` at a confidence of 1, looped forever). With them, none of the 19544 calls crashes or hangs: each returns a status, NaN or an empty result. The sweep catches crashes: a deliberate write through a NULL pointer showed up as one. Functions that take a handle other than a DataFrame, a GLM fit or a sample were only called with NULL.
+  Options and other structs passed by pointer were NULL in the first case and zeroed in the others, and handles other than those were NULL. Dates were the zero date, 29 February 2024, 29 February 2023 (refused) and 30 June 2025; calendars 0, 1, every bit (refused) and 3. Callbacks were NULL in the first case; in the others a stub computed Σ (x_i − 0.3)² (negated for log densities) and its gradient. Before the checks of `PRECHECKS` were added, 60 functions of `finance` and `analytics`, 53 of `behavioral_finance` (argument assertions), 39 of `ml_finance`, 46 of `ml`, 29 of `linalg`, 5 of `bayes`, 3 of `optimize` and 1 of `stats` crashed on some of these inputs (one, `min_cvar_portfolio` at a confidence of 1, looped forever). With them, none of the 19964 calls crashes or hangs: each returns a status, NaN or an empty result. The sweep catches crashes: a deliberate write through a NULL pointer showed up as one. Functions that take a handle other than a DataFrame or one of these `bayes` types were only called with NULL.
 - **Threads.** Eight host threads fitting the same seeded GLM at once got the same bits as one thread. Each thread got its own error message.
 - **Memory.** 300 fits in a row with create and free left the process memory unchanged. The tests run under a tracking allocator and leak nothing.
 - **The tests.** `capi_test` and `capi_handles_test` (see the [test catalog](test_catalog.md)) run in the test suite. They check that the generated files are current, and compare generated and hand-written functions with the Odin procedures they wrap, bit for bit:
@@ -2650,27 +2915,21 @@ The generator fails with a message when two declarations would get the same C na
 
     A bond without a schedule, months that are not consecutive firsts of the month, stale contexts, unknown symbols, intrabar fills without OHLC columns, a fast period above the slow one, a zero rebalancing period and a failing strategy are refused. A fuzz run outside the suite made about 60,000 calls. It used random bonds and schedules, CPI indices, inflation bootstraps, swaps with zero dates, and backtests whose C strategies called every context function with random symbols, periods and prices, without a crash or a hang;
   - Bayesian models as callbacks: SMC, LOO moment matching, power-scaling sensitivity, sequences and moment matching, SBC and k-fold cross-validation of models written as C callbacks give the library's results bit for bit, and SMC's log evidence matches the closed form. Conjugate updates and HDIs of `stats` distributions match. Missing callbacks, draws and log likelihoods of the wrong size, a third power-scaling component, zero simulations and out-of-range folds are refused. A fuzz run outside the suite made about 19,000 calls with callbacks that return NaN, infinities or NULL, random dimensions, draws, folds and options, and the models of small GLM fits, without a crash;
+  - Bayesian GLMs, multivariate regression and tensor models: GLMs with varying slopes, offsets, priors, smooth terms, a modelled sigma, zero inflation, censoring and an empty category, GLMs and multivariate regressions of DataFrame columns, prior draws, saved fits, predictions of new rows and groups, and the parameter names equal the library's bit for bit. So do the log densities of six kinds of model with their gradients, a hierarchical tensor model with its NUTS draws from four parallel chains, every `lp_` function with its gradients, PSIS, model weights and the median probability model. Wrong sizes, categories, enums, another fit's design, calls outside a graph scope and models that fail are refused or give NaN. A fuzz run outside the suite made about 10 million calls with random data (also NaN, infinite and huge values), options, columns, groups, tensors and layouts without a crash or a hang;
   - analytics windows and fitted parameters: rolling aggregations of Float, Int, Bool and String columns (one and several at once, centred, with a second column, over a window longer than the frame), the EWM columns, rolling and EWM PCAs, the covariance and PCA transforms of nested arrays, VAR impulse responses and GARCH error quantiles give the library's results bit for bit, and the fitted parameters of GARCH and Holt-Winters fits read back. Duplicate names, missing or mistyped columns, alpha outside (0, 1], uneven rows and horizons whose size would overflow are refused. A fuzz run outside the suite made 704,000 calls with random frames, aggregators, windows and arrays without a crash;
   - model selection: splitter folds, the eleven built-in evaluators of one fold, cross-validation, grid search (a C evaluator, the generated `grid_search_ridge`, a splitter) and random search (a C sampler of candidates, the built-in ridge and tree searches with C samplers) give the library's results bit for bit, as do the train/test split, Fama-MacBeth, log loss, the classification report, tree and k-means statistics and GMM selection. Labels a fold cannot be fitted on, NaN labels for k-NN, samplers drawing invalid parameters and bad indices are refused. A fuzz run outside the suite made 146,000 calls with random data, labels, parameters, indices and splitters without a crash;
+  - the hand-written part of `stats`: Kolmogorov-Smirnov, Cramér-von Mises and probability plots for all 29 distributions, fits, the bootstrap and permutation tests with a C statistic (also in parallel), stratified 2 x 2 tables, MANOVA, Box's M, ICC, survival from DataFrames, spline bases, `lowess`, `loess_smooth`, GAM terms, `nls` with a C curve, Jacobian and bounds, and the summaries equal the library's bit for bit; wrong lengths, enum values, parameter counts, negative counts and out-of-range sizes are refused. A fuzz run outside the suite made about 108,000 calls with NaN, infinities, extreme parameters and wrong sizes without a crash or an endless loop;
   - C callbacks: L-BFGS and Nelder-Mead on Rosenbrock's function, a root, and least squares of a curve with user data (also checked against scipy), `out_ok = 0`, and a NULL callback;
   - every error path and the versioning of options structs.
 
 ## 12. Limits
 
 - **Platforms.** Built and tested on Windows x64 only. Linux and macOS builds should need only the output name, but have not been tried.
-- **Coverage.** All of `stats` but about 80 procedures, 373 of `finance`'s 435 (357 generated, 16 hand-written), 126 of `analytics`'s 206 (114 generated, 12 hand-written), 172 of `bayes`'s 298 (162 generated, 10 hand-written), 88 of `linalg`'s 112, 39 of `optimize`'s 50, 186 of `ml`'s 274 (156 generated, 30 hand-written) and all of `behavioral_finance` but its frees and one internal objective (82 generated, 5 hand-written), 243 of `ml_finance`'s 286 (151 generated, 92 hand-written) and 35 of `plot`'s 67; `-- -list` names the rest. In `stats`, those left out are mostly:
-  - procedures whose callback takes other types (`bootstrap` and `permutation_test`, whose statistic takes `[][]f64`) or that take `rawptr` without a callback;
-  - procedures that take a distribution as a type (`fit`, `ks_test_one_sample`, `prob_plot`) or a procedure (`ks_test_one_sample_fn`);
-  - procedures whose results hold texts or other structs (the `*_summary` tables, `icc`, the `permutation_test_*` results), or whose parameters are arrays of tables (`cmh_test`, `box_m`, `meta_peto`);
-  - procedures that return arrays of texts or of arrays (`bs_basis`, `meta_predict`).
+- **Coverage.** All of `stats` but its frees, 373 of `finance`'s 435 (357 generated, 16 hand-written), 126 of `analytics`'s 206 (114 generated, 12 hand-written), all of `bayes` but its frees and `laplace_normal` (162 generated, 95 hand-written), 88 of `linalg`'s 112, 39 of `optimize`'s 50, 186 of `ml`'s 274 (156 generated, 30 hand-written) and all of `behavioral_finance` but its frees and one internal objective (82 generated, 5 hand-written), 243 of `ml_finance`'s 286 (151 generated, 92 hand-written) and 35 of `plot`'s 67; `-- -list` names the rest.
 
   In `finance`, most of those left out work on the portfolio and context of a backtest (maps; C runs backtests through its own strategies, [Backtests from C](#backtests-from-c)), take tensors, plots or procedures, or return a struct without a free procedure (`PortfolioMetrics`, `InterestRateSwap`, a calibrated SDF, which holds a handle). In `analytics`, they are mostly the Kalman filters of a fixed-size state and the extended and unscented ones (generic in Odin; the scalar Kalman filters are wrapped), the per-type procedures that `rolling_apply` dispatches to, the aggregator constructors (`make_ewm_*`: fill a `wotan_core_aggregator` instead) and the objectives of the ARIMA and GARCH optimizers.
 
-  In `bayes`, those left out are mostly:
-  - `laplace_normal`, which returns a multivariate normal holding arrays, and the Dirichlet updates (`multinomial_posterior`);
-  - most of `bayes_glm`'s options (group terms, censoring, smooth terms, the zero-inflation prior); the hand-written `wotan_bayes_glm` takes trials, offsets, a varying intercept and the sampler's options;
-  - the lists of parameter names (`bayes_glm_param_names`) and the chains of a sample as arrays;
-  - the tensor log densities (`lp_normal` and the rest) and procedures that take a log density as `rawptr`, which are for Odin models.
+  In `bayes`, `laplace_normal` is left out: it returns the mode and covariance that the Laplace result has accessors for.
 
   In `ml_finance`, the procedures left out are frees and internals whose work other functions do: `decision_free`, `event_study_result_free` and `timegan_scaler_free` (their results come as copies), `env_reset` and `env_step` (each environment's `_reset` and `_step`), and `new_trading_env` (`wotan_ml_finance_trading_env_new`).
 
@@ -2685,9 +2944,10 @@ The generator fails with a message when two declarations would get the same C na
   Of the other packages, the interface has DataFrames and their files, and of `tensor` the graph, back-propagation, scopes, the ops and the layers (hand-written). Left out are the GPU backend and the in-place writes of a key-value cache (`tensor_write_steps`). Of `nn`, the interface has Sequential models with every layer kind, the optimizers, parameter files and losses (hand-written); GPT models with their key-value cache and sampling, BERT models, VAEs, GANs and MLPs, the GPT-2, WordPiece and time-series tokenizers, layers used on their own, positional encodings, cross-attention and Transformer decoder blocks, checkpoints, Adam steps on a learning-rate schedule and image augmentation: all of `nn`.
 
   In `plot`, those left out are the internals of the renderer (axes, fonts, the PNG and deflate encoders, coverage masks); every chart is wrapped.
-- **Crashes instead of errors.** Inputs are checked at the boundary (with `PRECHECKS` where a procedure would panic), and the sweep found no crash. A bug in Wotan that asserts or indexes out of bounds would still end the calling process, as it ends an Odin program. Functions that take a handle check the handle, but the sweep tried them with valid handles and mismatched data only for GLM fits, samples and DataFrames.
+- **Crashes instead of errors.** Inputs are checked at the boundary (with `PRECHECKS` where a procedure would panic), and the sweep found no crash. A bug in Wotan that asserts or indexes out of bounds would still end the calling process, as it ends an Odin program. Functions that take a handle check the handle, but the sweep tried them with valid handles and mismatched data only for DataFrames and the main handles of `bayes`.
 - **Image size.** Charts and images are at most 16384 pixels a side (`PLOT_MAX_SIDE`), checked against the config after its defaults; `plot` does not report an allocation that fails, so a larger image is refused at the boundary. The pairs plot draws a panel of at least 200 pixels per coordinate, so it takes at most 79 coordinates.
 - **Output on stderr.** The CSV reader prints the reason a file cannot be read to stderr, besides returning `WOTAN_STATUS_FAILED`.
+- **Extreme parameters take time.** The distribution functions of beta, F, t and binomial type need about √(largest parameter) steps, the beta-binomial n steps, and the noncentral ones √nc sums: with parameters of 1e12 or more a call can take seconds, and a quantile makes several.
 - **Memory of the thread pool.** Each worker thread keeps about 4 MB of scratch memory. After the first parallel call on a machine with 16 logical processors the process holds about 70 MB more. `wotan_set_max_threads(1)` avoids the pool.
 - **Callbacks in Python** run one at a time because of the GIL (section 9).
 
@@ -2714,6 +2974,11 @@ The generator fails with a message when two declarations would get the same C na
 | `wotan_stats_<result>_count_<field>(h)` | the length of an array field read element by element |
 | `wotan_stats_<result>_get_<field>_<subfield>(h, i, ...)` | a field of row `i` of an array of rows |
 | `wotan_stats_<result>_free(h)` | free a handle |
+| `wotan_stats_bootstrap(samples, lens, n, statistic, data, &o, &out, &dist)`, `_permutation_test(...)` | resampling with your statistic |
+| `wotan_stats_nls(y, n, model, start, k, names, k, data, &o, &fit)` | fit your curve; `_nls_prediction`, `_nls_summary` |
+| `wotan_stats_ks_test_one_sample(x, n, dist, params, k, ...)`, `_fit`, `_prob_plot` | a distribution by its constant and parameters |
+| `wotan_stats_spline_basis_new(kind, x, n, &o, &basis, &design)`, `_spline_basis_predict` | B-spline and natural spline bases |
+| `wotan_stats_<model>_summary(fit, buf, len)` | the printed table of a model; returns the text's length |
 
 **DataFrames and files**
 
@@ -2747,6 +3012,16 @@ The generator fails with a message when two declarations would get the same C na
 | `wotan_bayes_sample_summary(h, j, prob, &s)` | mean, sd, intervals, MCSE, ESS, R-hat of coordinate `j` |
 | `wotan_bayes_glm_options_init(o)` | defaults for `wotan_bayes_glm_options` |
 | `wotan_bayes_glm(x, y, n, p, family, options, &h)` | a Bayesian GLM sampled by NUTS → `wotan_bayes_bayes_glm` handle |
+| `wotan_bayes_glm_from_df(df, response, terms, n, family, df_options, options, &h, &design)` | the same from DataFrame columns, with a design for names and new rows |
+| `wotan_bayes_glm_param_names(h, design, &names)` | the parameters' names (`design` may be NULL) |
+| `wotan_bayes_glm_design_new(design, df, set, n, fitted_rows, &x, &new, &rows)` | the data of other rows for `wotan_bayes_bayes_glm_predict` |
+| `wotan_bayes_glm_new_data_new(m, rows, &new)` | the same from arrays |
+| `wotan_bayes_glm_prior`, `_glm_load`, `_glm_model_new` | prior draws, a saved fit, the model alone |
+| `wotan_bayes_mvreg_from_df`, `_mvreg_predict_df`, `_mvreg_predict`, `_mvreg_mean` | multivariate regression of DataFrame columns, predictions |
+| `wotan_bayes_glm_log_density`, `_mvreg_`, `_arma_`, `_garch_`, `_dlm_`, `_gp_log_density` | a model's log density as a callback (`data`: the model) |
+| `wotan_bayes_tensor_problem_new(model, data, layout, &problem)` | a log density written with tensor operations; sample `wotan_bayes_tensor_log_density` with it |
+| `wotan_bayes_lp_<name>`, `wotan_bayes_lp_<name>_pointwise` | log densities as tensor operations |
+| `wotan_bayes_psis`, `wotan_bayes_loo_model_weights`, `wotan_bayes_sample_chains` | Pareto-smoothed importance sampling, model weights, a coordinate's draws per chain |
 
 **Generated, on the handles of these two**
 

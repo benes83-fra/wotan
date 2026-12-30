@@ -285,6 +285,31 @@ calibrate_api_test :: proc(allocator: mem.Allocator) {
 		),
 	)
 
+	// 12. least_squares (trust region) ends when the derivatives leave the f64
+	// range, not converged, at the last accepted point
+	{
+		resid :: proc(x: []f64, r: []f64, _: rawptr) {
+			for i in 0 ..< 3 {r[i] = x[0] * f64(i + 1) - 1}
+		}
+		huge :: proc(x: []f64, J: []f64, _: rawptr) {for &v in J {v = 1e300}}
+		hole :: proc(x: []f64, J: []f64, _: rawptr) {for &v in J {v = math.nan_f64()}}
+		ends := true
+		for jac in ([]opt.Jacobian_Func{huge, hole}) {
+			r12 := opt.least_squares(
+				{{init = 0.1, lower = -10, upper = 10}},
+				resid,
+				3,
+				nil,
+				{method = .Trust_Region, jacobian = jac},
+				allocator,
+			)
+			ends &&= r12.evaluations < 5000 && !math.is_nan(r12.x[0]) && !math.is_nan(r12.cost)
+			if jac == hole {ends &&= !r12.converged && r12.x[0] == 0.1}
+			opt.least_squares_result_free(&r12)
+		}
+		expect(&passed, &total, ends, "least_squares: ends with a NaN or overflowing Jacobian")
+	}
+
 	fmt.printf("Calibration API summary: %d/%d passed\n", passed, total)
 	record_failures(total - passed)
 }

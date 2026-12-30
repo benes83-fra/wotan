@@ -497,6 +497,21 @@ stats_smoothing_test :: proc(allocator: mem.Allocator) {
 		yn[3] = math.nan_f64()
 		if _, ok := st.loess(yn, {x}, nil, {}, context.temp_allocator); ok {bad += 1}
 		if _, ok := st.loess(y, {x}, nil, {weights = y[:3]}, context.temp_allocator); ok {bad += 1}
+		// neighbourhoods of fewer points than a quadratic in 3 predictors has
+		// coefficients: singular local fits, finite values
+		x2 := make([]f64, n, context.temp_allocator)
+		x3 := make([]f64, n, context.temp_allocator)
+		for i in 0 ..< n {x2[i], x3[i] = math.sin(f64(3 * i)), math.cos(f64(5 * i))}
+		few, few_ok := st.loess(
+			y,
+			{x, x2, x3},
+			nil,
+			{span = 6 / f64(n), surface = .Direct, statistics = .Approximate},
+			context.temp_allocator,
+		)
+		few_ok &&= few.singular_fits > 0
+		for v in few.fitted {few_ok &&= !math.is_nan(v) && !math.is_inf(v)}
+		if !few_ok {bad += 100}
 		if _, ok := st.lowess(x, yn, allocator = context.temp_allocator); ok {bad += 1}
 		if _, ok := st.lowess(x, y, f = -1, allocator = context.temp_allocator); ok {bad += 1}
 		expect(
@@ -598,6 +613,19 @@ stats_smoothing_test :: proc(allocator: mem.Allocator) {
 		   ok {bad += 1}
 		if _, ok := st.spline_design(_sm_vec(0, 1, 2), xs, 4, nil, false, context.temp_allocator);
 		   ok {bad += 1}
+		// orders above 32 (SPLINE_MAX_ORDER) are refused, order 32 is a basis
+		if _, _, ok := st.bs_basis(xs, {degree = 32}, context.temp_allocator); ok {bad += 1}
+		long := make([]f64, 80, context.temp_allocator)
+		for &v, i in long {v = f64(i) / 79}
+		mid := _sm_vec(0.5)
+		if _, ok := st.spline_design(long, mid, 33, nil, true, context.temp_allocator); ok {bad += 1}
+		if d, ok := st.spline_design(long, mid, 32, nil, false, context.temp_allocator); !ok {
+			bad += 1
+		} else {
+			unity := 0.0
+			for c in d {unity += c[0]}
+			if abs(unity - 1) > 1e-14 {bad += 1}
+		}
 		expect(
 			&passed,
 			&total,

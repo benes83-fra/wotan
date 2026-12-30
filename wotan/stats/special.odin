@@ -193,6 +193,22 @@ _gamma_prefix :: proc(a, x: f64) -> f64 {
 	return math.exp(_gamma_log_prefix(a, x))
 }
 
+// P and Q for a >= 1e12, where the series needs about sqrt(a) terms: the first
+// term of Temme's uniform expansion, Q = erfc(η sqrt(a / 2)) / 2 +
+// e^(-a η² / 2) / sqrt(2 π a) (1/μ - 1/η) with μ = x/a - 1 and η²/2 = μ -
+// log(1 + μ). The next term is smaller by a factor of about 1 / a.
+@(private)
+_gamma_pq_large :: proc(a, x: f64) -> (p, q: f64) {
+	mu := (x - a) / a
+	h := -log1pmx(mu) if abs(mu) <= 0.5 else mu - math.ln(x / a) // η² / 2
+	eta := math.copy_sign(math.sqrt(2 * h), mu)
+	c0 := -1.0 / 3 + eta / 12 - 2 * eta * eta / 135
+	if abs(mu) > 1e-3 {c0 = 1 / mu - 1 / eta}
+	r := math.exp(-a * h) / math.sqrt(2 * math.PI * a) * c0
+	z := eta * math.sqrt(0.5 * a)
+	return 0.5 * math.erfc(-z) - r, 0.5 * math.erfc(z) + r
+}
+
 // The regularized incomplete gamma functions P(a, x) = γ(a, x) / Γ(a) and
 // Q(a, x) = 1 - P(a, x), each to full relative precision
 gamma_pq :: proc(a, x: f64) -> (p, q: f64) {
@@ -201,6 +217,7 @@ gamma_pq :: proc(a, x: f64) -> (p, q: f64) {
 	}
 	if x == 0 {return 0, 1}
 	if math.is_inf(x) {return 1, 0}
+	if a >= 1e12 {return _gamma_pq_large(a, x)}
 	iters := 100 + int(16 * math.sqrt(a))
 	if a < 1 && x < 1.1 {
 		// small a: Q = 1 - x^a / Γ(a + 1) - x^a / Γ(a + 1) * a Σ_{n≥1} (-x)^n / (n! (a + n))

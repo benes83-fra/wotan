@@ -27,7 +27,7 @@ Stats_Distribution_Fit :: struct {
 }
 
 // copies a Fit_Result(D) into out; D's fields are f64 or int
-@(private = "file")
+@(private)
 _fit_out :: proc(fn: string, r: st.Fit_Result($D), ok: bool, out: ^Stats_Distribution_Fit) -> Status {
 	if !ok {return _fail_in(.Failed, fn, "no fit: too few or invalid observations for this distribution, or the optimizer did not converge")}
 	d := r.dist

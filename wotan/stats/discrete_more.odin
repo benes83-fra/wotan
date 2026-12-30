@@ -59,8 +59,10 @@ geometric_ppf :: proc(d: Geometric, p: f64) -> f64 {
 	if p == 0 {return 0}
 	if d.p == 1 {return 1}
 	if p == 1 {return math.inf_f64(1)}
-	// the closed form, then a step either way against the rounding
+	// the closed form, then a step either way against the rounding (above 2^53
+	// steps of 1 no longer change k)
 	k := max(1, math.ceil(math.log1p(-p) / math.log1p(-d.p)))
+	if k >= 1 << 53 {return k}
 	for k > 1 && geometric_cdf(d, k - 1) >= p {k -= 1}
 	for geometric_cdf(d, k) < p {k += 1}
 	return k
@@ -72,6 +74,7 @@ geometric_isf :: proc(d: Geometric, q: f64) -> f64 {
 	if d.p == 1 {return 1}
 	if q == 0 {return math.inf_f64(1)}
 	k := max(1, math.ceil(math.ln(q) / math.log1p(-d.p)))
+	if k >= 1 << 53 {return k}
 	for k > 1 && geometric_sf(d, k - 1) <= q {k -= 1}
 	for geometric_sf(d, k) > q {k += 1}
 	return k

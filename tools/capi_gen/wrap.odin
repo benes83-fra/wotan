@@ -1167,7 +1167,9 @@ _write_handle :: proc(b: ^strings.Builder, s: ^Wrap_State, name: string, r: ^Rep
 	fmt.sbprintf(b, "// Frees the handle (NULL is ignored).\n@(export, link_name = \"%s_free\")\n%s_free :: proc \"c\" (h: ^%s) {{\n", cbase, cbase, mirror)
 	// a destroy procedure that frees the struct frees the handle (value is its first field)
 	free_h := "" if s.info.destroy_frees[name] else "\tfree(h)\n"
-	fmt.sbprintf(b, "\tif h == nil {{return}}\n\tcontext = runtime.default_context()\n\t%s.%s(%sh.value)\n%s}}\n\n", s.alias, d.name, "" if s.info.destroy_by_value[name] else "&", free_h)
+	extra := ""
+	for e in EXTRA_FREE {if e[0] == fmt.tprintf("%s.%s", s.alias[2:], name) {extra = fmt.tprintf("\t%s\n", e[1])}}
+	fmt.sbprintf(b, "\tif h == nil {{return}}\n\tcontext = runtime.default_context()\n%s\t%s.%s(%sh.value)\n%s}}\n\n", extra, s.alias, d.name, "" if s.info.destroy_by_value[name] else "&", free_h)
 	for f in st.fields.list {
 		ty := _ty(s.info, f.type)
 		comment := _comment_lines(f.comment)

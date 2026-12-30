@@ -3806,7 +3806,7 @@ The predictions for new rows with fitted, unknown and null subjects are the same
 | `sample_summary(res, prob = 0.95, allocator)` | `[]Chain_Summary`, one per coordinate; `delete` it |
 | `sample_result_save(res, path)` | `bool`: the result in a binary file, exactly |
 | `sample_result_load(path, allocator)` | `(Sample_Result, ok)`; false for a missing, foreign, truncated or inconsistent file |
-| `draws_frame(res, names = nil, allocator)` | a `core.DataFrame`: `chain`, `draw`, one Float column per coordinate (`x[0]`, ... without names); free with `core.destroy_dataframe` |
+| `draws_frame(res, names = nil, allocator)` | a `core.DataFrame`: `chain`, `draw`, one Float column per coordinate (`x[0]`, ... without names; a name that is taken gets the suffix `_2`); free with `core.destroy_dataframe` |
 
 | `Sample_Options` field | Meaning (zero value) |
 |---|---|

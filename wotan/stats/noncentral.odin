@@ -19,6 +19,17 @@ import "core:math/rand"
 // ---------------------------------------------------------------------------
 // Poisson mixtures
 
+// Largest noncentrality of the chi-squared and F mixtures: their sums run over
+// about 9 sqrt(nc / 2) terms on each side of the peak, and beyond this the
+// upper side would pass its limit of 1e7 terms. NaN above it.
+@(private)
+_MAX_MIX_NC :: 2e12
+
+// Largest df of the noncentral chi-squared: above it df / 2 + j does not
+// resolve the term number j. NaN above it.
+@(private)
+_MAX_MIX_DF :: 1e15
+
 @(private)
 _Mix_Kind :: enum {
 	Pdf,
@@ -97,14 +108,15 @@ _mix_log_sum :: proc(term: _Mix_Term, data: rawptr, kind: ^_Mix_Kind, mu: f64) -
 
 // The noncentral chi-squared distribution with `df` > 0 degrees of freedom
 // and noncentrality `nc` >= 0: the sum of df squared normals with unit
-// variance whose squared means add up to nc (scipy's ncx2)
+// variance whose squared means add up to nc (scipy's ncx2). NaN for nc > 2e12 or
+// df > 1e15
 Noncentral_Chi_Squared :: struct {
 	df, nc: f64,
 }
 
 @(private)
 _ncx2_ok :: #force_inline proc(d: Noncentral_Chi_Squared) -> bool {
-	return d.df > 0 && d.nc >= 0 && !math.is_inf(d.df) && !math.is_inf(d.nc)
+	return d.df > 0 && d.nc >= 0 && d.df <= _MAX_MIX_DF && d.nc <= _MAX_MIX_NC
 }
 
 @(private)
@@ -191,14 +203,14 @@ noncentral_chi_squared_variance :: proc(d: Noncentral_Chi_Squared) -> f64 {
 // The noncentral F distribution with `d1` > 0 and `d2` > 0 degrees of
 // freedom and noncentrality `nc` >= 0: (χ²'(d1, nc) / d1) / (χ²(d2) / d2)
 // with a noncentral chi-squared numerator (scipy's ncf with dfn = d1,
-// dfd = d2)
+// dfd = d2). NaN for nc > 2e12
 Noncentral_F :: struct {
 	d1, d2, nc: f64,
 }
 
 @(private)
 _ncf_ok :: #force_inline proc(d: Noncentral_F) -> bool {
-	return _f_ok(Fisher_F{d.d1, d.d2}) && d.nc >= 0 && !math.is_inf(d.nc)
+	return _f_ok(Fisher_F{d.d1, d.d2}) && d.nc >= 0 && d.nc <= _MAX_MIX_NC
 }
 
 @(private)

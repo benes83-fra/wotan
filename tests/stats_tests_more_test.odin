@@ -6139,6 +6139,20 @@ stats_tests_more_test :: proc(allocator: mem.Allocator) {
 			!bad,
 			"ok = false: negative counts, no time, no events, too few groups or values, x > n, all values equal, |r| = 1, n below 4",
 		)
+		// a distribution whose parameters are invalid, or a distribution
+		// function that is NaN somewhere: NaN results, no endless series
+		x := []f64{0.4, 1.1, 2.3, 0.7}
+		hole :: proc(x: f64) -> f64 {return math.nan_f64() if x > 1 && x < 2 else st.normal_cdf(st.STANDARD_NORMAL, x)}
+		r1, _ := st.cramer_von_mises(x, st.Gamma{-1, 2})
+		r2, _ := st.cramer_von_mises_fn(x, hole)
+		r3, _ := st.ks_test_one_sample(x, st.Gamma{-1, 2})
+		nan_ok := true
+		for r in ([]st.Test_Result{r1, r2, r3}) {nan_ok &&= math.is_nan(r.statistic) && math.is_nan(r.p_value)}
+		for alt in st.Alternative {
+			r, _ := st.ks_test_one_sample_fn(x, hole, alt)
+			nan_ok &&= math.is_nan(r.statistic) && math.is_nan(r.p_value)
+		}
+		expect(&passed, &total, nan_ok, "Kolmogorov-Smirnov and Cramer-von Mises with invalid parameters or a NaN distribution function: NaN")
 	}
 
 	fmt.printf("More hypothesis tests: %d/%d passed\n", passed, total)

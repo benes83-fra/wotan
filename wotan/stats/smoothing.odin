@@ -900,7 +900,7 @@ _lo_local :: proc(lo: ^_Lo, q: []f64, y, rw: []f64, s: []f64, want_op: bool) -> 
 		for j in 0 ..< k {
 			if lo.tol < lo.sigma[j] {
 				t := 0.0
-				for i in 0 ..< k {t += lo.u[i * k + j] * eta[i]}
+				for i in 0 ..< min(k, nf) {t += lo.u[i * k + j] * eta[i]} // u is 0 in the rows beyond nf
 				dg[j] = t / lo.sigma[j]
 			}
 		}
@@ -921,7 +921,7 @@ _lo_local :: proc(lo: ^_Lo, q: []f64, y, rw: []f64, s: []f64, want_op: bool) -> 
 	for j in 0 ..< k {
 		if !(lo.tol < lo.sigma[j]) {continue}
 		for i in 0 ..< nf {zv[i] = 0}
-		for i in 0 ..< k {zv[i] = lo.u[i * k + j]}
+		for i in 0 ..< min(k, nf) {zv[i] = lo.u[i * k + j]}
 		la.qr_qy(b, nf, lo.qraux[:], lo.rank, zv)
 		sc := 1 / lo.sigma[j]
 		for c in 0 ..< min(od, k) {

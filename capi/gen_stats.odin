@@ -2884,45 +2884,6 @@ _stats_inverse_wishart_in :: proc(p: ^Stats_Inverse_Wishart) -> (o: w_stats.Inve
 	return o, ""
 }
 
-// Options: zero the struct and set struct_size (or call wotan_stats_nls_options_init); a zero field is the default.
-Stats_Nls_Options :: struct {
-	struct_size: i64,
-	weights: [^]f64, // prior weights >= 0 (nil = 1); weight 0 leaves an observation out
-	weights_len: i64,
-	lower: [^]f64, // bounds per parameter (nil = none; ±Inf allowed)
-	lower_len: i64,
-	upper: [^]f64,
-	upper_len: i64,
-	max_iter: i64, // trust-region iterations (0 = 500)
-	confidence: f64, // level of ci_low / ci_high (0 = 0.95)
-}
-
-// Sets the options to their defaults (zero) and struct_size.
-@(export, link_name = "wotan_stats_nls_options_init")
-wotan_stats_nls_options_init :: proc "c" (out: ^Stats_Nls_Options) {
-	if out == nil {return}
-	out^ = {}
-	out.struct_size = size_of(Stats_Nls_Options)
-}
-
-@(private)
-_stats_nls_options_in :: proc(p: ^Stats_Nls_Options) -> (o: w_stats.Nls_Options, msg: string) {
-	m, ok := _read_options(p, Stats_Nls_Options)
-	if !ok {return {}, "struct_size of the options is not set"}
-	weights_s, weights_ok := _slice(m.weights, m.weights_len)
-	if !weights_ok {return {}, "options.weights is NULL or its length is negative"}
-	o.weights = weights_s
-	lower_s, lower_ok := _slice(m.lower, m.lower_len)
-	if !lower_ok {return {}, "options.lower is NULL or its length is negative"}
-	o.lower = lower_s
-	upper_s, upper_ok := _slice(m.upper, m.upper_len)
-	if !upper_ok {return {}, "options.upper is NULL or its length is negative"}
-	o.upper = upper_s
-	o.max_iter = int(m.max_iter)
-	o.confidence = m.confidence
-	return o, ""
-}
-
 // Options: zero the struct and set struct_size (or call wotan_stats_robust_cov_options_init); a zero field is the default.
 Stats_Robust_Cov_Options :: struct {
 	struct_size: i64,
@@ -7345,6 +7306,7 @@ Stats_Nls_Result :: struct {
 wotan_stats_nls_result_free :: proc "c" (h: ^Stats_Nls_Result) {
 	if h == nil {return}
 	context = runtime.default_context()
+	free(h.value.user_data)
 	w_stats.nls_destroy(&h.value)
 	free(h)
 }
@@ -12703,23 +12665,6 @@ _Stats_Log_Integrand_Ctx :: struct {
 _stats_log_integrand_tramp :: proc(data: rawptr, x: f64) -> f64 {
 	ctx := (^_Stats_Log_Integrand_Ctx)(data)
 	return ctx.fn(ctx.user_data, x)
-}
-
-// Fills fitted (one value per observation) with the model at params.
-//
-// The C form of stats.Nls_Model_Func. It may be called from several threads at once when the procedure runs in parallel.
-Stats_Nls_Model_Func :: #type proc "c" (params: [^]f64, params_len: i64, out_fitted: [^]f64, out_fitted_len: i64, user_data: rawptr)
-
-@(private)
-_Stats_Nls_Model_Func_Ctx :: struct {
-	fn:        Stats_Nls_Model_Func,
-	user_data: rawptr,
-}
-
-@(private)
-_stats_nls_model_func_tramp :: proc(params: []f64, fitted: []f64, user_data: rawptr) {
-	ctx := (^_Stats_Nls_Model_Func_Ctx)(user_data)
-	ctx.fn(raw_data(params), i64(len(params)), raw_data(fitted), i64(len(fitted)), ctx.user_data)
 }
 
 // An array of Stats_Meta_Result a function returned: read it with wotan_stats_meta_result_array_count and
@@ -23359,56 +23304,6 @@ wotan_stats_bartlett_sphericity :: proc "c" (
 	res_res, res_ok := w_stats.bartlett_sphericity(x = a_x)
 	if !res_ok {return _fail(.Failed, "wotan_stats_bartlett_sphericity: the input is not valid for stats.bartlett_sphericity")}
 	out_res^ = _stats_test_result(res_res)
-	return .Ok
-}
-
-// Fits the model to y from the start values. names (one per parameter)
-// may be nil ("b1", "b2", ... then). ok is false for invalid input (lengths
-// that differ, non-finite y or start, negative weights, start outside the
-// bounds, no more observations than parameters) or when the model gives
-// non-finite values at the start. A fit whose Jacobian is rank deficient
-// at the solution has NaN standard errors.
-//
-//     // y = b1 (1 - exp(-b2 x))
-//     model :: proc(b: []f64, f: []f64, data: rawptr) {
-//         x := (^[]f64)(data)^
-//         for xi, i in x {f[i] = b[0] * (1 - math.exp(-b[1] * xi))}
-//     }
-//     fit, _ := stats.nls(y, model, {500, 1e-4}, {"b1", "b2"}, &x)
-//     defer stats.nls_destroy(&fit)
-//
-// Wraps stats.nls. Defaults in Odin: user_data = nil. options NULL = defaults.
-@(export, link_name = "wotan_stats_nls")
-wotan_stats_nls :: proc "c" (
-	y: [^]f64,
-	y_len: i64,
-	model: Stats_Nls_Model_Func,
-	start: [^]f64,
-	start_len: i64,
-	names: [^]cstring,
-	names_len: i64,
-	user_data: rawptr,
-	options: ^Stats_Nls_Options,
-	out_res: ^^Stats_Nls_Result,
-) -> Status {
-	context = _context() // with the seed of wotan_set_seed
-	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
-	_clear_error()
-	if out_res == nil {return _fail(.Invalid_Argument, "wotan_stats_nls: out_res is NULL")}
-	out_res^ = nil
-	a_y, a_y_ok := _slice(y, y_len)
-	if !a_y_ok {return _fail(.Invalid_Argument, "wotan_stats_nls: y is NULL or its length is negative")}
-	if model == nil {return _fail(.Invalid_Argument, "wotan_stats_nls: model is NULL")}
-	a_model := _Stats_Nls_Model_Func_Ctx{model, user_data}
-	a_start, a_start_ok := _slice(start, start_len)
-	if !a_start_ok {return _fail(.Invalid_Argument, "wotan_stats_nls: start is NULL or its length is negative")}
-	a_names, a_names_ok := _strings(names, names_len)
-	if !a_names_ok {return _fail(.Invalid_Argument, "wotan_stats_nls: names is NULL or its length is negative")}
-	a_options, a_options_msg := _stats_nls_options_in(options)
-	if a_options_msg != "" {return _fail_in(.Invalid_Argument, "wotan_stats_nls", a_options_msg)}
-	res_res, res_ok := w_stats.nls(y = a_y, model = _stats_nls_model_func_tramp, start = a_start, names = a_names, user_data = &a_model, options = a_options)
-	if !res_ok {return _fail(.Failed, "wotan_stats_nls: the input is not valid for stats.nls")}
-	out_res^ = new_clone(Stats_Nls_Result{res_res})
 	return .Ok
 }
 

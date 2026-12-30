@@ -631,6 +631,61 @@ stats_distributions_test :: proc(allocator: mem.Allocator) {
 		)
 	}
 
+	// very large parameters: the incomplete gamma function by its uniform
+	// expansion against 80-digit mpmath, counts beyond 2^53 (where k + 1 = k)
+	{
+		worst := 0.0
+		for v in ([][4]f64 {
+				{1e12, 1e12 + 3e5, 0.617911537876583554, 0.382088462123416446},
+				{1e16, 1e16 - 5e8, 2.86651452941652928e-7, 0.999999713348547058},
+				{1e16, 1e16 + 1.2e9, 1, 1.77649234320202617e-33},
+				{9.99e11, 9.99e11 + 5e5, 0.69155062618301402, 0.30844937381698598}, // the series, below 1e12
+				{1e25, 10000000000010001737318400, 0.999218005254225006, 0.000781994745774994416},
+			}) {
+			p, q := st.gamma_pq(v[0], v[1])
+			worst = max(worst, abs(p / v[2] - 1), abs(q / v[3] - 1))
+		}
+		po := st.Poisson{1e18}
+		k := st.poisson_ppf(po, 0.3)
+		ki := st.poisson_isf(po, 0.7)
+		up := math.nextafter(k, math.INF_F64)
+		down := math.nextafter(k, 0)
+		pois :=
+			st.poisson_cdf(po, k) >= 0.3 &&
+			st.poisson_cdf(po, down) < 0.3 &&
+			abs(ki - k) <= 4 * (up - k) &&
+			abs(k - (1e18 - 0.5244005127080407 * 1e9)) <= 1e3
+		// every bracket ends, whichever way its midpoint rounds
+		for lam in ([]f64{2e16, 1e18, 1e20}) {
+			last := 0.0
+			for i in 1 ..< 100 {
+				q := st.poisson_ppf({lam}, f64(i) / 100)
+				pois &&= q >= last && abs(q - lam) <= 3 * math.sqrt(lam)
+				last = q
+			}
+		}
+		g := st.Geometric{1e-300}
+		geom :=
+			abs(st.geometric_ppf(g, 0.5) / (math.LN2 * 1e300) - 1) <= 1e-14 &&
+			abs(st.geometric_isf(g, 0.5) / (math.LN2 * 1e300) - 1) <= 1e-14
+		far :=
+			math.is_nan(st.noncentral_chi_squared_cdf({3, 1e18}, 1e18)) &&
+			math.is_nan(st.noncentral_chi_squared_ppf({1e300, 0.2}, 0.3)) &&
+			math.is_nan(st.noncentral_f_cdf({3, 4, 1e18}, 1e18))
+		expect(
+			&passed,
+			&total,
+			worst <= 1e-13 && pois && geom && far,
+			fmt.tprintf(
+				"very large parameters: incomplete gamma for shapes 1e12 to 1e25 (worst %.1e), Poisson (%v) and geometric (%v) quantiles beyond 2^53, NaN outside the noncentral range (%v)",
+				worst,
+				pois,
+				geom,
+				far,
+			),
+		)
+	}
+
 	fmt.printf("Distributions: %d/%d passed\n", passed, total)
 	record_failures(total - passed)
 }

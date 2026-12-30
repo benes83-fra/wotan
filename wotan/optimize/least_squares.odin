@@ -422,6 +422,10 @@ _ls_trust_region :: proc(
 			for i in m ..< ld {col[i] = 0}
 		}
 		_ls_qrfac(ld, nf, fjac, ld, ipvt, rdiag, acnorm, wb)
+		// a Jacobian with NaN or Inf gives no direction: stop, not converged
+		for c in 0 ..< nf {
+			if !_ls_finite(acnorm[c]) {break outer}
+		}
 
 		// Scaling: column norms on the first iteration (and when a parameter
 		// first becomes free), then their running maximum
@@ -526,6 +530,9 @@ _ls_trust_region :: proc(
 				dirder = rjs / (fnorm * fnorm)
 			}
 			ratio := actred / prered if prered != 0 else 0
+			// derivatives or a step beyond the f64 range: the radius cannot be
+			// adjusted any more, so no further progress is possible
+			if math.is_nan(ratio) || math.is_nan(pnorm) || math.is_nan(delta) {break outer}
 
 			// Radius and damping
 			if ratio <= 0.25 {

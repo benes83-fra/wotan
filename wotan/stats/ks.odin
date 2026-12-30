@@ -52,6 +52,12 @@ ks_test_one_sample_fn :: proc(
 @(private)
 _ks_from_cdf :: proc(f: []f64, alternative: Alternative, method: Method) -> (res: Test_Result) {
 	n := len(f)
+	for v in f {
+		if math.is_nan(v) { // a distribution with invalid parameters: max would drop the NaN
+			res.statistic, res.p_value = math.nan_f64(), math.nan_f64()
+			return
+		}
+	}
 	nf := f64(n)
 	dplus, dminus := math.inf_f64(-1), math.inf_f64(-1)
 	for v, i in f {
