@@ -706,6 +706,17 @@ _plot_config_bad :: proc(c: wplot.PlotConfig) -> bool {
 	return r.width > PLOT_MAX_SIDE || r.height > PLOT_MAX_SIDE
 }
 
+// a chart that grows with its rows (forest_png, posterior_intervals_png): its
+// height is that of the rows when the config's is smaller
+@(private)
+_plot_rows_bad :: proc(c: wplot.PlotConfig, n_rows: i64) -> bool {
+	if _plot_config_bad(c) {return true}
+	r := wplot.config_resolve(c)
+	size := r.font_size if r.font_size > 0 else wplot.font_size_for_scale(r.font_scale)
+	lh := f64(wplot.line_height(wplot.font_get(size)))
+	return 1.6 * lh * f64(n_rows + 2) + 6 * lh > PLOT_MAX_SIDE
+}
+
 // pairs_png: k panels of max(side / k, 200) pixels a side, k the coordinates
 @(private)
 _plot_pairs_bad :: proc(c: wplot.PlotConfig, n_coords, dim: i64) -> bool {

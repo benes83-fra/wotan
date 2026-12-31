@@ -116,6 +116,18 @@ WOTAN_API const int64_t *wotan_array_i64_data(wotan_array_i64 *h, int64_t *out_l
 WOTAN_API void wotan_array_i64_free(wotan_array_i64 *h);
 
 /*
+ * Bytes a function returned (an encoded PNG): read them with
+ * wotan_array_u8_data, free them with wotan_array_u8_free.
+ */
+typedef struct wotan_array_u8 wotan_array_u8;
+
+/* The bytes and their number; borrowed until the array is freed. */
+WOTAN_API const uint8_t *wotan_array_u8_data(wotan_array_u8 *h, int64_t *out_len);
+
+/* Frees the array (NULL is ignored). */
+WOTAN_API void wotan_array_u8_free(wotan_array_u8 *h);
+
+/*
  * Arrays of values a function returned, one per row (a signal per asset):
  * read them with wotan_array_array_f64_count and wotan_array_array_f64_row,
  * free them with wotan_array_array_f64_free. Rows may differ in length.
@@ -20175,7 +20187,8 @@ WOTAN_API wotan_status wotan_plot_draw_pixel(
     uint8_t c_a);
 
 /*
- * Bresenham's Line Algorithm (crisp 1-px lines for frames and grids)
+ * Bresenham's Line Algorithm (crisp 1-px lines for frames and grids). Only the
+ * steps inside the image are walked, so far end points cost nothing.
  *
  * Wraps plot.draw_line.
  */
@@ -20488,8 +20501,8 @@ WOTAN_API wotan_status wotan_plot_pit_ecdf_png(
  * alpha = 1. Alphas whose weights have a Pareto k̂ above k_threshold (0 =
  * 0.7) are marked red: there the estimates are unreliable. A flat band for
  * the prior and a moving one for the likelihood is the usual healthy
- * picture. false for fewer than 2 alphas, series of other lengths, neither
- * series, or a failed write.
+ * picture. false for fewer than 2 alphas, alphas that do not increase, series
+ * of other lengths, neither series, or a failed write.
  *
  * Wraps plot.powerscale_png. Defaults in Odin: k_threshold = 0.0. prior NULL = defaults; likelihood NULL = defaults; config NULL = defaults.
  */
@@ -41972,6 +41985,446 @@ WOTAN_API wotan_status wotan_ml_finance_gat_cross_val_score(
     int32_t verbose,
     wotan_ml_finance_gat_fold_result *out_results,
     int64_t out_len);
+
+/* ---- plot ---- */
+
+/* Fills the whole image with one colour (a new image is transparent black) */
+WOTAN_API wotan_status wotan_plot_image_clear(wotan_plot_image *img, uint8_t r, uint8_t g, uint8_t b, uint8_t a);
+
+/*
+ * The pixels: 4 bytes (red, green, blue, alpha) each, row by row from the
+ * top left, 4 x width x height in all. Borrowed until the image is freed;
+ * later drawing shows in it.
+ */
+WOTAN_API const uint8_t *wotan_plot_image_get_pixels(wotan_plot_image *h, int64_t *out_len);
+
+/*
+ * Copies pixels (the layout of wotan_plot_image_get_pixels) into the image;
+ * pixels_len must be 4 x width x height
+ */
+WOTAN_API wotan_status wotan_plot_image_set_pixels(wotan_plot_image *img, const uint8_t *pixels, int64_t pixels_len);
+
+/*
+ * Alpha-blends a colour at coverage a (0 .. 1) onto a pixel; outside the
+ * image nothing happens
+ */
+WOTAN_API wotan_status wotan_plot_blend_pixel(
+    wotan_plot_image *img,
+    int64_t x,
+    int64_t y,
+    uint8_t c_r,
+    uint8_t c_g,
+    uint8_t c_b,
+    uint8_t c_a,
+    double a);
+
+/*
+ * The image as the bytes of a PNG file: what wotan_plot_image_save_png
+ * writes, for a web response or a user interface. Free them with
+ * wotan_array_u8_free.
+ */
+WOTAN_API wotan_status wotan_plot_image_encode_png(wotan_plot_image *img, wotan_array_u8 **out);
+
+/* Where x lies in a text */
+typedef int32_t wotan_plot_h_align;
+enum {
+    WOTAN_PLOT_H_ALIGN_LEFT = 0,
+    WOTAN_PLOT_H_ALIGN_CENTER = 1,
+    WOTAN_PLOT_H_ALIGN_RIGHT = 2,
+};
+
+/* Where y lies in a text */
+typedef int32_t wotan_plot_v_align;
+enum {
+    WOTAN_PLOT_V_ALIGN_TOP = 0,
+    WOTAN_PLOT_V_ALIGN_MIDDLE = 1,
+    WOTAN_PLOT_V_ALIGN_BOTTOM = 2,
+};
+
+/* The embedded font nearest to a requested size, in pixels */
+typedef struct wotan_plot_font_metrics {
+    int64_t size; /* of the font found */
+    int32_t bold;
+    int64_t ascent; /* line box top to baseline */
+    int64_t descent; /* baseline to line box bottom */
+    int64_t cap_top; /* top and bottom of capital letters, from the line box top */
+    int64_t cap_bot;
+    int64_t line_height; /* ascent + descent */
+    int64_t n_glyphs;
+} wotan_plot_font_metrics;
+
+/*
+ * The font wotan_plot_draw_string uses for size_px and bold (the nearest of
+ * the embedded sizes)
+ */
+WOTAN_API wotan_status wotan_plot_font_get(int64_t size_px, int32_t bold, wotan_plot_font_metrics *out);
+
+/*
+ * One character of a font: a w x h mask at (x_off, y_off) from the pen
+ * position and the line box top
+ */
+typedef struct wotan_plot_glyph {
+    double advance; /* pen movement in pixels */
+    int64_t x_off;
+    int64_t y_off;
+    int64_t w;
+    int64_t h;
+} wotan_plot_glyph;
+
+/*
+ * The character with a Unicode code point in the font for size_px and bold.
+ * out_pixels (NULL: not wanted) points to its w x h coverage bytes (0 .. 255,
+ * row by row), which stay valid. Failed: the font does not have it (texts
+ * show "?").
+ */
+WOTAN_API wotan_status wotan_plot_font_glyph(
+    int64_t size_px,
+    int32_t bold,
+    int32_t code_point,
+    wotan_plot_glyph *out,
+    const uint8_t * *out_pixels);
+
+/* The width of a UTF-8 text in pixels */
+WOTAN_API wotan_status wotan_plot_text_width(int64_t size_px, int32_t bold, const char *text, double *out_width);
+
+/*
+ * Draws a UTF-8 text with its anchor at (x, y); out_width (NULL: not
+ * wanted) receives its width
+ */
+WOTAN_API wotan_status wotan_plot_draw_string(
+    wotan_plot_image *img,
+    int64_t size_px,
+    int32_t bold,
+    double x,
+    double y,
+    const char *text,
+    uint8_t c_r,
+    uint8_t c_g,
+    uint8_t c_b,
+    uint8_t c_a,
+    wotan_plot_h_align h_align,
+    wotan_plot_v_align v_align,
+    double *out_width);
+
+/*
+ * Draws a UTF-8 text turned 90 degrees counter-clockwise (it reads from
+ * bottom to top), centred on (cx, cy)
+ */
+WOTAN_API wotan_status wotan_plot_draw_string_vertical(
+    wotan_plot_image *img,
+    int64_t size_px,
+    int32_t bold,
+    double cx,
+    double cy,
+    const char *text,
+    uint8_t c_r,
+    uint8_t c_g,
+    uint8_t c_b,
+    uint8_t c_a);
+
+/*
+ * Draws one ASCII character, its line box's top left corner at (x, y), in
+ * the font size of scale (1 small .. 5 large)
+ */
+WOTAN_API wotan_status wotan_plot_draw_char(
+    wotan_plot_image *img,
+    int64_t x,
+    int64_t y,
+    uint8_t ch,
+    int64_t scale,
+    uint8_t c_r,
+    uint8_t c_g,
+    uint8_t c_b,
+    uint8_t c_a);
+
+/*
+ * Options of wotan_plot_axes_setup: zero the struct and set struct_size (or
+ * call wotan_plot_axes_options_init); a zero field is the default
+ */
+typedef struct wotan_plot_axes_options {
+    int64_t struct_size;
+    double pad_frac; /* padding around the data as a fraction of the range (0 = 0.03) */
+    int32_t y_from_zero; /* for bars: include 0, no padding on that side */
+    int32_t x_exact; /* no padding in x */
+    const char * const *x_categories; /* a categorical x axis with these names at 0, 1, ... */
+    int64_t x_categories_len;
+} wotan_plot_axes_options;
+
+/* Sets the options to their defaults (zero) and struct_size. */
+WOTAN_API void wotan_plot_axes_options_init(wotan_plot_axes_options *out);
+
+/*
+ * Axes laid out for images of one size: the plot box, the data limits, the
+ * ticks and their labels, and the config's texts and colours. They do not
+ * keep the image: each drawing call takes one of the size they were laid out
+ * for. Read them with the wotan_plot_axes_get_... functions, free them with
+ * wotan_plot_axes_free.
+ */
+typedef struct wotan_plot_axes wotan_plot_axes;
+
+/* The layout of axes, in pixels of the image and data units */
+typedef struct wotan_plot_axes_layout {
+    int64_t width; /* of the image */
+    int64_t height;
+    int64_t left; /* the frame around the plot box */
+    int64_t top;
+    int64_t right;
+    int64_t bottom;
+    double xmin; /* the data limits at the frame (padding included) */
+    double xmax;
+    double ymin;
+    double ymax;
+    int64_t font_size; /* of the labels */
+    int64_t pad; /* space between texts */
+    int64_t tick_len;
+    int32_t vertical_cat; /* the category names are turned */
+} wotan_plot_axes_layout;
+
+/*
+ * Lays out axes for img from a config (NULL = the defaults; its width and
+ * height are not used) and the range of the data: nice ticks, their labels
+ * and margins that fit them. An empty, reversed or non-finite range becomes
+ * 0 .. 1, and a single value gets some room. opts NULL = the defaults.
+ */
+WOTAN_API wotan_status wotan_plot_axes_setup(
+    wotan_plot_image *img,
+    const wotan_plot_plotconfig *cfg,
+    double xmin,
+    double xmax,
+    double ymin,
+    double ymax,
+    const wotan_plot_axes_options *opts,
+    wotan_plot_axes **out);
+
+/* Frees the axes (NULL is ignored). */
+WOTAN_API void wotan_plot_axes_free(wotan_plot_axes *h);
+
+/* The layout; all zero for NULL */
+WOTAN_API void wotan_plot_axes_get_layout(wotan_plot_axes *h, wotan_plot_axes_layout *out);
+
+/*
+ * The ticks of the x axis and their number (none with categories); borrowed
+ * until the axes are freed
+ */
+WOTAN_API const double *wotan_plot_axes_get_xticks(wotan_plot_axes *h, int64_t *out_len);
+
+/* The ticks of the y axis and their number; borrowed until the axes are freed */
+WOTAN_API const double *wotan_plot_axes_get_yticks(wotan_plot_axes *h, int64_t *out_len);
+
+/*
+ * The label of x tick i, copied into buf (see the text convention); -1 for
+ * NULL or an index out of range. With an offset (wotan_plot_axes_get_xoffset)
+ * the tick is the label plus the offset.
+ */
+WOTAN_API int64_t wotan_plot_axes_get_xlabels(wotan_plot_axes *h, int64_t i, char *out_buf, int64_t buf_len);
+
+/* The label of y tick i, as wotan_plot_axes_get_xlabels */
+WOTAN_API int64_t wotan_plot_axes_get_ylabels(wotan_plot_axes *h, int64_t i, char *out_buf, int64_t buf_len);
+
+/* The offset the x labels leave out ("" = none), copied into buf; -1 for NULL */
+WOTAN_API int64_t wotan_plot_axes_get_xoffset(wotan_plot_axes *h, char *out_buf, int64_t buf_len);
+
+/* The offset the y labels leave out ("" = none), copied into buf; -1 for NULL */
+WOTAN_API int64_t wotan_plot_axes_get_yoffset(wotan_plot_axes *h, char *out_buf, int64_t buf_len);
+
+/* The pixel of an x value in data units; NaN for NULL */
+WOTAN_API double wotan_plot_axes_px(wotan_plot_axes *ax, double x);
+
+/* The pixel of a y value in data units; NaN for NULL */
+WOTAN_API double wotan_plot_axes_py(wotan_plot_axes *ax, double y);
+
+/*
+ * The pixels of n points in data units, for wotan_plot_cov_polyline; NaN
+ * stays NaN. The outputs may be the inputs.
+ */
+WOTAN_API wotan_status wotan_plot_axes_to_pixels(
+    wotan_plot_axes *ax,
+    const double *xs,
+    const double *ys,
+    int64_t n,
+    double *out_px,
+    double *out_py);
+
+/*
+ * Draws the grid at the ticks when the config asks for one (show_grid):
+ * before the data
+ */
+WOTAN_API wotan_status wotan_plot_axes_draw_grid(wotan_plot_axes *ax, wotan_plot_image *img);
+
+/*
+ * Draws the frame, ticks, labels, offsets, axis labels and title: after the
+ * data
+ */
+WOTAN_API wotan_status wotan_plot_axes_draw_frame(wotan_plot_axes *ax, wotan_plot_image *img);
+
+/* One line of a legend */
+typedef struct wotan_plot_legend_entry {
+    const char *label;
+    wotan_plot_color color;
+    wotan_plot_linestyle style;
+    int32_t marker; /* a dot instead of a line sample */
+} wotan_plot_legend_entry;
+
+/*
+ * Draws a legend in the corner of the plot box that hides the fewest of the
+ * data points: n_series arrays in data units, series i with pts_len[i]
+ * points (n_series 0: the top right corner)
+ */
+WOTAN_API wotan_status wotan_plot_axes_draw_legend(
+    wotan_plot_axes *ax,
+    wotan_plot_image *img,
+    const wotan_plot_legend_entry *entries,
+    int64_t entries_len,
+    const double * const *pts_x,
+    const double * const *pts_y,
+    const int64_t *pts_len,
+    int64_t n_series);
+
+/*
+ * Fills a rectangle given in pixels (use wotan_plot_axes_px and _py), cut to
+ * the plot box: a bar. A NaN corner draws nothing.
+ */
+WOTAN_API wotan_status wotan_plot_fill_rect_clipped(
+    wotan_plot_axes *ax,
+    wotan_plot_image *img,
+    double x0,
+    double y0,
+    double x1,
+    double y1,
+    uint8_t c_r,
+    uint8_t c_g,
+    uint8_t c_b,
+    uint8_t c_a);
+
+/*
+ * A coverage buffer over the plot box: shapes of one colour are collected in
+ * it (the larger coverage counts where they overlap), then drawn at once
+ * with wotan_plot_cov_flush. Free it with wotan_plot_coverage_free.
+ */
+typedef struct wotan_plot_coverage wotan_plot_coverage;
+
+/*
+ * A coverage buffer over the plot box of ax, or over an image of width x
+ * height pixels when ax is NULL (width and height are only read then)
+ */
+WOTAN_API wotan_status wotan_plot_coverage_new(
+    wotan_plot_axes *ax,
+    int64_t width,
+    int64_t height,
+    wotan_plot_coverage **out);
+
+/* Frees the buffer (NULL is ignored). */
+WOTAN_API void wotan_plot_coverage_free(wotan_plot_coverage *h);
+
+/*
+ * The coverage (0 .. 1) of the buffer's pixels, row by row, and the
+ * rectangle of the image it covers (each out NULL: not wanted); borrowed
+ * until the buffer is freed. NULL for NULL.
+ */
+WOTAN_API const float *wotan_plot_coverage_get_values(
+    wotan_plot_coverage *h,
+    int64_t *out_x0,
+    int64_t *out_y0,
+    int64_t *out_width,
+    int64_t *out_height);
+
+/*
+ * Adds a line from (x0, y0) to (x1, y1) with round ends, hw its half-width,
+ * in pixels of the image. Non-finite positions add nothing.
+ */
+WOTAN_API wotan_status wotan_plot_cov_segment(
+    wotan_plot_coverage *cv,
+    double x0,
+    double y0,
+    double x1,
+    double y1,
+    double hw);
+
+/* Adds a disc: a marker of a scatter plot */
+WOTAN_API wotan_status wotan_plot_cov_disc(wotan_plot_coverage *cv, double cx, double cy, double radius);
+
+/*
+ * Adds a line through n points in pixels (wotan_plot_axes_to_pixels), hw its
+ * half-width. A NaN point breaks it, and dashes run on through the corners.
+ */
+WOTAN_API wotan_status wotan_plot_cov_polyline(
+    wotan_plot_coverage *cv,
+    const double *px,
+    const double *py,
+    int64_t n,
+    double hw,
+    wotan_plot_linestyle style);
+
+/*
+ * Draws the collected shapes on the image in one colour and empties the
+ * buffer
+ */
+WOTAN_API wotan_status wotan_plot_cov_flush(
+    wotan_plot_image *img,
+    wotan_plot_coverage *cv,
+    uint8_t c_r,
+    uint8_t c_g,
+    uint8_t c_b,
+    uint8_t c_a);
+
+/*
+ * The config with every zero (or negative) field replaced by its default;
+ * size an image from its width and height. cfg NULL = all defaults. The
+ * texts stay the caller's; out may be cfg.
+ */
+WOTAN_API wotan_status wotan_plot_config_resolve(const wotan_plot_plotconfig *cfg, wotan_plot_plotconfig *out);
+
+/*
+ * The labels of ticks that are step apart (wotan_plot_nice_ticks gives
+ * both), with the decimals the step needs; scientific for very large or
+ * small ticks
+ */
+WOTAN_API wotan_status wotan_plot_format_ticks(
+    const double *ticks,
+    int64_t ticks_len,
+    double step,
+    wotan_string_list **out_labels);
+
+/*
+ * As wotan_plot_format_ticks, with a common offset taken out of ticks that
+ * share many leading digits (matplotlib's rule): tick = label + offset.
+ * out_offset (0 = none) and out_offset_text ("" = none, else "+1000") may be
+ * NULL.
+ */
+WOTAN_API wotan_status wotan_plot_format_ticks_offset(
+    const double *ticks,
+    int64_t ticks_len,
+    double step,
+    wotan_string_list **out_labels,
+    double *out_offset,
+    char *out_offset_text,
+    int64_t offset_text_len);
+
+/* The CRC-32 of data after earlier data with the CRC crc (0 at the start) */
+WOTAN_API wotan_status wotan_plot_crc32_update(uint32_t crc, const uint8_t *data, int64_t data_len, uint32_t *out_crc);
+
+/* The CRC-32 of data (as zlib's crc32) */
+WOTAN_API wotan_status wotan_plot_crc32_checksum(const uint8_t *data, int64_t data_len, uint32_t *out_crc);
+
+/*
+ * data compressed as a zlib stream (RFC 1950), which zlib's uncompress
+ * reads; at most 2 GB. Free it with wotan_array_u8_free.
+ */
+WOTAN_API wotan_status wotan_plot_zlib_compress(const uint8_t *data, int64_t data_len, wotan_array_u8 **out);
+
+/*
+ * The rows of an image (height rows of width x bpp bytes) with PNG's row
+ * filters: per row the filter's byte and the filtered bytes, the filter
+ * chosen by the smallest sum of absolute differences. bpp: bytes per pixel,
+ * 1 .. 8. Compressed with wotan_plot_zlib_compress this is a PNG's IDAT.
+ */
+WOTAN_API wotan_status wotan_plot_png_filter_rows(
+    const uint8_t *px,
+    int64_t px_len,
+    int64_t width,
+    int64_t height,
+    int64_t bpp,
+    wotan_array_u8 **out);
 
 /* ---- stats ---- */
 

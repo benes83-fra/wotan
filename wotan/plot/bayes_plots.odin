@@ -60,7 +60,7 @@ rank_png :: proc(
 	config: PlotConfig = DEFAULT_PLOT_CONFIG,
 	allocator: mem.Allocator = context.allocator,
 ) -> bool {
-	if !_draws_fit(samples, chains, draws, dim, j) {return false}
+	if !_draws_fit(samples, chains, draws, dim, j) || bins > MAX_BINS {return false}
 	B := bins if bins > 0 else 20
 	w.TEMP_GUARD()
 	ta := context.temp_allocator
@@ -168,7 +168,7 @@ ppc_stat_png :: proc(
 	config: PlotConfig = DEFAULT_PLOT_CONFIG,
 	allocator: mem.Allocator = context.allocator,
 ) -> bool {
-	if len(replicated) == 0 || math.is_nan(observed) {return false}
+	if len(replicated) == 0 || math.is_nan(observed) || bins > MAX_BINS {return false}
 	w.TEMP_GUARD()
 	ta := context.temp_allocator
 	cfg := config_resolve(config)

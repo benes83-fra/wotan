@@ -4,6 +4,7 @@ import w "../wotan/core"
 import plot "../wotan/plot"
 import "base:runtime"
 import "core:fmt"
+import "core:math"
 import "core:mem"
 import "core:mem/virtual"
 import "core:os"
@@ -482,6 +483,75 @@ plot_fixes_test :: proc(allocator: mem.Allocator) {
 		report(
 			fmt.tprintf("heatmap_png draws x_label and y_label: %v", ok && differ),
 			ok && differ,
+			&passed,
+			&total,
+		)
+	}
+	{ 	// far coordinates return at once and draw the part inside the image
+		img := plot.image_new(40, 30, allocator)
+		defer plot.image_free(&img)
+		on :: proc(img: ^plot.Image, x, y: int) -> u8 {return img.pixels[(y * img.width + x) * 4]}
+		far :: 1 << 62
+		plot.draw_line(&img, -far, 10, far, 10, {9, 0, 0, 255})
+		plot.draw_line(&img, 5, min(int), 5, max(int), {8, 0, 0, 255})
+		plot.draw_line(&img, far + 20, far, -far + 20, -far, {7, 0, 0, 255}) // x = y + 20
+		plot.draw_rect(&img, 38, min(int), max(int), max(int), {1, 0, 0, 255}) // ends above the image
+		plot.draw_rect(&img, 36, -5, max(int), 7, {6, 0, 0, 255})
+		ok := true
+		for y in 0 ..< 30 {
+			for x in 0 ..< 40 {
+				want: u8 = 0
+				if y == 10 {want = 9}
+				if x == 5 {want = 8}
+				if x == y + 20 {want = 7}
+				if x >= 36 && y < 2 {want = 6}
+				ok &&= on(&img, x, y) == want
+			}
+		}
+		report("lines and rectangles with far ends: exact pixels", ok, &passed, &total)
+
+		// a dashed line from far left: dashes of the usual length and gap
+		plot.image_clear(&img, 0, 0, 0, 0)
+		plot.draw_line_segment(&img, -(1 << 50), 15, 1 << 50, 15, {255, 0, 0, 255}, .Dashed)
+		drawn, changes := 0, 0
+		for x in 0 ..< 40 {
+			a := img.pixels[(15 * 40 + x) * 4 + 3] > 127
+			if a {drawn += 1}
+			if x > 0 && a != (img.pixels[(15 * 40 + x - 1) * 4 + 3] > 127) {changes += 1}
+		}
+		report(
+			fmt.tprintf("a dashed line with far ends: %d of 40 pixels in %d runs", drawn, changes + 1),
+			drawn >= 20 && drawn <= 34 && changes >= 3 && changes <= 6,
+			&passed,
+			&total,
+		)
+
+		// a line through the image whose ends are far away, anti-aliased
+		plot.image_clear(&img, 0, 0, 0, 0)
+		plot.draw_line_segment(&img, -(1 << 40), 15, 1 << 40, 15, {255, 0, 0, 255}, .Solid)
+		solid := true
+		for x in 0 ..< 40 {solid &&= img.pixels[(15 * 40 + x) * 4 + 3] == 255}
+		report("a solid line with far ends", solid, &passed, &total)
+	}
+	{ 	// bars to infinity reach the edge, on either side; odd sizes are refused
+		cfg := plot.config_resolve({width = 200, height = 150, font_size = max(int), margin_left = max(int)})
+		img := plot.image_new(200, 150, allocator)
+		defer plot.image_free(&img)
+		ax := plot.axes_setup(&img, {}, 0, 1, -1, 1)
+		plot.fill_rect_clipped(&ax, 100, plot.axes_py(&ax, 0), 104, math.inf_f64(1), {3, 0, 0, 255})
+		plot.fill_rect_clipped(&ax, 110, plot.axes_py(&ax, 0), 114, math.inf_f64(-1), {4, 0, 0, 255})
+		at :: proc(img: ^plot.Image, x, y: int) -> u8 {return img.pixels[(y * img.width + x) * 4]}
+		ok := at(&img, 101, ax.bottom - 1) == 3 && at(&img, 101, ax.top + 1) == 0
+		ok &&= at(&img, 111, ax.top + 1) == 4 && at(&img, 111, ax.bottom - 1) == 0
+		report("bars to plus and minus infinity", ok, &passed, &total)
+		ax = plot.axes_setup(&img, cfg, 0, 1, 0, 1)
+		plot.axes_draw_frame(&ax)
+		cv := plot.coverage_new(&ax, allocator)
+		plot.coverage_free(&cv, allocator)
+		report("a huge font and margin leave no plot box", ax.right - ax.left < 0 && ax.pad == 500 && len(cv.a) <= 200 * 150, &passed, &total)
+		report(
+			"heatmap_png refuses sizes whose product only wraps to the length",
+			!plot.heatmap_png({1, 2}, -1, -2, "plots/no.png", nil, nil) && !plot.heatmap_png(nil, 1 << 32, 1 << 32, "plots/no.png", nil, nil),
 			&passed,
 			&total,
 		)

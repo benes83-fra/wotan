@@ -498,15 +498,21 @@ coverage_free :: proc(cv: ^Coverage, allocator: mem.Allocator) {
 	delete(cv.a, allocator)
 }
 
+// v as a pixel index; far values (and infinities) stay on their side of the image
+@(private = "file")
+_pixel :: proc(v: f64) -> int {return int(clamp(v, -1e9, 1e9))}
+
 // Capsule of half-width hw around segment (x0,y0)-(x1,y1), in image pixels
 cov_segment :: proc(cv: ^Coverage, x0, y0, x1, y1, hw: f64) {
-	r := hw + 1
-	ix0 := max(int(math.floor(min(x0, x1) - r)), cv.x0)
-	ix1 := min(int(math.ceil(max(x0, x1) + r)), cv.x0 + cv.w - 1)
-	iy0 := max(int(math.floor(min(y0, y1) - r)), cv.y0)
-	iy1 := min(int(math.ceil(max(y0, y1) + r)), cv.y0 + cv.h - 1)
 	dx, dy := x1 - x0, y1 - y0
 	len2 := dx * dx + dy * dy
+	// NaN, infinite or overflowing coordinates, or a NaN half-width: nothing
+	if !_finite(x0) || !_finite(y0) || !_finite(len2) || math.is_nan(hw) {return}
+	r := hw + 1
+	ix0 := max(_pixel(math.floor(min(x0, x1) - r)), cv.x0)
+	ix1 := min(_pixel(math.ceil(max(x0, x1) + r)), cv.x0 + cv.w - 1)
+	iy0 := max(_pixel(math.floor(min(y0, y1) - r)), cv.y0)
+	iy1 := min(_pixel(math.ceil(max(y0, y1) + r)), cv.y0 + cv.h - 1)
 	for py in iy0 ..= iy1 {
 		row := (py - cv.y0) * cv.w - cv.x0
 		for px in ix0 ..= ix1 {
@@ -527,6 +533,7 @@ cov_disc :: proc(cv: ^Coverage, cx, cy, radius: f64) {
 // Polyline in pixel coordinates; NaN points break the line. The dash pattern
 // runs continuously along the arc length (not restarted per segment)
 cov_polyline :: proc(cv: ^Coverage, px, py: []f64, hw: f64, style: LineStyle) {
+	if !(hw > -0.5) {return} 	// no coverage (and no dash pattern) at this width
 	on, off: f64
 	switch style {
 	case .Solid:
@@ -538,7 +545,7 @@ cov_polyline :: proc(cv: ^Coverage, px, py: []f64, hw: f64, style: LineStyle) {
 	}
 	period := on + off
 	phase := 0.0 // position within the dash period
-	for i in 1 ..< len(px) {
+	for i in 1 ..< min(len(px), len(py)) {
 		ax, ay, bx, by := px[i - 1], py[i - 1], px[i], py[i]
 		if !_finite(ax) || !_finite(ay) || !_finite(bx) || !_finite(by) {continue}
 		if style == .Solid {
@@ -546,6 +553,24 @@ cov_polyline :: proc(cv: ^Coverage, px, py: []f64, hw: f64, style: LineStyle) {
 			continue
 		}
 		seg := math.sqrt((bx - ax) * (bx - ax) + (by - ay) * (by - ay))
+		FAR :: 3e4 // longer than the diagonal of a 16384 x 16384 image
+		after := 0.0 // length beyond the walked part
+		if seg > FAR {
+			// walk only the dashes near the buffer
+			total := seg
+			if math.is_inf(total) {continue}
+			t0, t1 := _clip_segment(cv, hw + 2, ax, ay, bx, by)
+			dx, dy := bx - ax, by - ay
+			seg = max(t1 - t0, 0) * total
+			// outside, or so far away that its place is not known to a pixel
+			if !(t0 < t1) || seg > FAR {
+				phase = math.mod(phase + total, period)
+				continue
+			}
+			ax, ay, bx, by = ax + t0 * dx, ay + t0 * dy, ax + t1 * dx, ay + t1 * dy
+			phase = math.mod(phase + t0 * total, period)
+			after = (1 - t1) * total
+		}
 		pos := 0.0
 		for pos < seg {
 			if phase < on {
@@ -568,7 +593,28 @@ cov_polyline :: proc(cv: ^Coverage, px, py: []f64, hw: f64, style: LineStyle) {
 			}
 			if phase >= period {phase -= period}
 		}
+		if after > 0 {phase = math.mod(phase + after, period)}
 	}
+}
+
+// The part t0 .. t1 (0 .. 1 along the segment) within `margin` of the buffer;
+// t0 >= t1 when none is
+@(private = "file")
+_clip_segment :: proc(cv: ^Coverage, margin, x0, y0, x1, y1: f64) -> (t0, t1: f64) {
+	t0, t1 = 0, 1
+	p := [2]f64{x0, y0}
+	d := [2]f64{x1 - x0, y1 - y0}
+	lo := [2]f64{f64(cv.x0) - margin, f64(cv.y0) - margin}
+	hi := [2]f64{f64(cv.x0 + cv.w) + margin, f64(cv.y0 + cv.h) + margin}
+	for a in 0 ..< 2 {
+		if d[a] == 0 {
+			if p[a] < lo[a] || p[a] > hi[a] {return 1, 0}
+			continue
+		}
+		u, v := (lo[a] - p[a]) / d[a], (hi[a] - p[a]) / d[a]
+		t0, t1 = max(t0, min(u, v)), min(t1, max(u, v))
+	}
+	return
 }
 
 // Composite the accumulated coverage in colour c, then clear the buffer
@@ -586,10 +632,11 @@ cov_flush :: proc(img: ^Image, cv: ^Coverage, c: Color) {
 
 // Filled rectangle in image pixels, clipped to the plot box (crisp edges)
 fill_rect_clipped :: proc(ax: ^Axes, x0, y0, x1, y1: f64, c: Color) {
-	ix0 := max(int(math.round(min(x0, x1))), ax.left + 1)
-	ix1 := min(int(math.round(max(x0, x1))), ax.right)
-	iy0 := max(int(math.round(min(y0, y1))), ax.top + 1)
-	iy1 := min(int(math.round(max(y0, y1))), ax.bottom)
+	if math.is_nan(x0) || math.is_nan(y0) || math.is_nan(x1) || math.is_nan(y1) {return}
+	ix0 := max(_pixel(math.round(min(x0, x1))), ax.left + 1)
+	ix1 := min(_pixel(math.round(max(x0, x1))), ax.right)
+	iy0 := max(_pixel(math.round(min(y0, y1))), ax.top + 1)
+	iy1 := min(_pixel(math.round(max(y0, y1))), ax.bottom)
 	for y in iy0 ..< iy1 {
 		for x in ix0 ..< ix1 {blend_pixel(ax.img, x, y, c, 1)}
 	}

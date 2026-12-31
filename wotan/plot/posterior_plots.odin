@@ -553,7 +553,7 @@ pit_ecdf_png :: proc(
 	allocator: mem.Allocator = context.allocator,
 ) -> bool {
 	n := len(pit)
-	if n < 2 {return false}
+	if n < 2 || points > MAX_BINS {return false}
 	for v in pit {if !(v >= 0 && v <= 1) {return false}}
 	p := prob if prob > 0 && prob < 1 else 0.95
 	G := points if points > 0 else min(n, 100)
@@ -633,8 +633,8 @@ Powerscale_Series :: struct {
 // alpha = 1. Alphas whose weights have a Pareto k̂ above k_threshold (0 =
 // 0.7) are marked red: there the estimates are unreliable. A flat band for
 // the prior and a moving one for the likelihood is the usual healthy
-// picture. false for fewer than 2 alphas, series of other lengths, neither
-// series, or a failed write.
+// picture. false for fewer than 2 alphas, alphas that do not increase, series
+// of other lengths, neither series, or a failed write.
 powerscale_png :: proc(
 	alphas: []f64,
 	prior, likelihood: Powerscale_Series,
@@ -644,7 +644,8 @@ powerscale_png :: proc(
 	allocator: mem.Allocator = context.allocator,
 ) -> bool {
 	A := len(alphas)
-	if A < 2 {return false}
+	if A < 2 || !_pp_finite(alphas[0]) || !_pp_finite(alphas[A - 1]) {return false}
+	for i in 1 ..< A {if !(alphas[i] > alphas[i - 1]) {return false}}
 	series := [2]Powerscale_Series{prior, likelihood}
 	any := false
 	for s in series {

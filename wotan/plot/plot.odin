@@ -59,6 +59,9 @@ DEFAULT_PLOT_CONFIG :: PlotConfig {
 	line_width    = 1.5,
 }
 
+@(private = "file")
+_MAX_MARGIN :: 1 << 24
+
 // cfg with every zero (or negative) field replaced by its DEFAULT_PLOT_CONFIG
 // value. The charts and axes_setup call it; call it yourself when you size an
 // image from a config (image_new(cfg.width, cfg.height)).
@@ -77,6 +80,10 @@ config_resolve :: proc(cfg: PlotConfig) -> PlotConfig {
 	if c.bg_color == (Color{}) {c.bg_color = d.bg_color}
 	if c.font_scale <= 0 {c.font_scale = d.font_scale}
 	if c.line_width <= 0 {c.line_width = d.line_width}
+	// far beyond any image: larger values would overflow the layout
+	c.margin_left, c.margin_right = min(c.margin_left, _MAX_MARGIN), min(c.margin_right, _MAX_MARGIN)
+	c.margin_top, c.margin_bottom = min(c.margin_top, _MAX_MARGIN), min(c.margin_bottom, _MAX_MARGIN)
+	c.font_size = min(c.font_size, 1000)
 	return c
 }
 // ============================================================================
@@ -149,35 +156,35 @@ draw_pixel :: proc(img: ^Image, x, y: int, c: Color) {
 	img.pixels[idx + 3] = c.a
 }
 
-// Bresenham's Line Algorithm (crisp 1-px lines for frames and grids)
+// Bresenham's Line Algorithm (crisp 1-px lines for frames and grids). Only the
+// steps inside the image are walked, so far end points cost nothing.
 draw_line :: proc(img: ^Image, x0, y0, x1, y1: int, c: Color) {
-	x0 := x0
-	y0 := y0
-	dx := math.abs(x1 - x0)
-	dy := -math.abs(y1 - y0)
+	// i128: differences and products of any two coordinates fit
+	dx, dy := abs(i128(x1) - i128(x0)), abs(i128(y1) - i128(y0))
+	sx := 1 if x0 < x1 else -1
+	sy := 1 if y0 < y1 else -1
+	steep := dy > dx
+	// u along the longer side (one pixel per step), v along the other
+	n, m := dx, dy
+	u0, su, size := x0, sx, img.width
+	v0, sv := y0, sy
+	if steep {
+		n, m = dy, dx
+		u0, su, size = y0, sy, img.height
+		v0, sv = x0, sx
+	}
 
-	sx: int
-	if x0 < x1 {sx = 1} else {sx = -1}
-
-	sy: int
-	if y0 < y1 {sy = 1} else {sy = -1}
-
-	err := dx + dy
-
-	for {
-		draw_pixel(img, x0, y0, c)
-		if x0 == x1 && y0 == y1 {break}
-		e2 := 2 * err
-		if e2 >= dy {
-			if x0 == x1 {break}
-			err += dy
-			x0 += sx
-		}
-		if e2 <= dx {
-			if y0 == y1 {break}
-			err += dx
-			y0 += sy
-		}
+	// the steps whose u lies in the image
+	first := -i128(u0) if su > 0 else i128(u0) - i128(size) + 1
+	last := i128(size) - 1 - i128(u0) if su > 0 else i128(u0)
+	first, last = max(first, 0), min(last, n)
+	for k in first ..= last {
+		// v is k m / n rounded half up
+		j := (2 * k * m + n) / (2 * n) if n > 0 else 0
+		v := i128(v0) + i128(sv) * j
+		u := i128(u0) + i128(su) * k
+		if v < i128(min(i32)) || v > i128(max(i32)) {continue}
+		if steep {draw_pixel(img, int(v), int(u), c)} else {draw_pixel(img, int(u), int(v), c)}
 	}
 }
 
@@ -187,10 +194,11 @@ draw_text :: proc(img: ^Image, x, y: int, text: string, scale: int, c: Color) {
 }
 
 draw_rect :: proc(img: ^Image, x, y, w, h: int, c: Color) {
-	for i in 0 ..< w {
-		for j in 0 ..< h {
-			draw_pixel(img, x + i, y + j, c)
-		}
+	if w <= 0 || h <= 0 {return}
+	x1 := int(min(i128(x) + i128(w), i128(img.width)))
+	y1 := int(min(i128(y) + i128(h), i128(img.height)))
+	for px in max(x, 0) ..< x1 {
+		for py in max(y, 0) ..< y1 {draw_pixel(img, px, py, c)}
 	}
 }
 
@@ -455,6 +463,9 @@ scatter_png :: proc(
 	return image_save_png(&img, path)
 }
 
+// Charts refuse (return false) more bins or evaluation points than this
+MAX_BINS :: 1_000_000
+
 histogram_png :: proc(
 	df: ^w.DataFrame,
 	col_name: string,
@@ -466,7 +477,7 @@ histogram_png :: proc(
 	w.TEMP_GUARD() // scratch (ticks, labels, PNG bytes) released on return
 	config := config_resolve(config)
 	col, col_ok := _float_column(df, col_name)
-	if !col_ok || bins <= 0 {return false}
+	if !col_ok || bins <= 0 || bins > MAX_BINS {return false}
 
 	n := df.rows
 	vals := make([]f64, n, allocator)
@@ -671,7 +682,7 @@ heatmap_png :: proc(
 ) -> bool {
 	w.TEMP_GUARD() // scratch (ticks, labels, PNG bytes) released on return
 	config := config_resolve(config)
-	if len(data) != rows * cols || rows == 0 || cols == 0 {return false}
+	if rows <= 0 || cols <= 0 || len(data) % rows != 0 || len(data) / rows != cols {return false}
 
 	min_val, max_val := data_range(data)
 	if !(min_val <= max_val) {min_val, max_val = 0, 1}

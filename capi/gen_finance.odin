@@ -10505,7 +10505,7 @@ wotan_finance_drawdown_series :: proc "c" (
 	out_result^ = nil
 	a_returns, a_returns_ok := _slice(returns, returns_len)
 	if !a_returns_ok {return _fail(.Invalid_Argument, "wotan_finance_drawdown_series: returns is NULL or its length is negative")}
-	res_result := w_finance.drawdown_series(returns = a_returns)
+	res_result := w_finance.drawdown_series(returns = a_returns, allocator = context.allocator)
 	out_result^ = new_clone(Array_F64{res_result})
 	return .Ok
 }

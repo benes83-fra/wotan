@@ -62,7 +62,8 @@ The chart procedures:
 Each procedure returns `true` once the file is written. It returns `false` if the input cannot be drawn or the file cannot be written:
 - `xs` and `ys` of different lengths, or empty;
 - a column name the DataFrame doesn't have, or a column that is not `Float`;
-- `bins <= 0`;
+- `bins <= 0`, or more than 1,000,000 bins or evaluation points (`MAX_BINS`);
+- `alphas` of `powerscale_png` that do not increase;
 - `len(data) != rows · cols`.
 
 The last twelve take the draws, replicated data and diagnostics of the `bayes` package; the [Bayesian statistics guide](bayes_guide.md), sections 12 and 19, shows them in use.

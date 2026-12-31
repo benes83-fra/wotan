@@ -2,7 +2,7 @@
 
 `capi` turns Wotan into a shared library with a C interface, `wotan.dll` (`wotan.so`, `wotan.dylib`), described by one header, [`capi/wotan.h`](../capi/wotan.h). Every language that can call C can use it: C and C++ directly, Python through `ctypes` (or cffi), Rust through `extern "C"`, Java through the Foreign Function & Memory API, and others such as C#, Go, Julia and R in the same way.
 
-The header declares 5054 functions:
+The header declares 5098 functions:
 
 - **The `stats` package, generated from its source:** 672 procedures of `stats`; the rest are hand-written (below), so all of it is available. They cover distributions, hypothesis tests, ANOVA, GLMs, survival analysis, mixed models, multivariate methods, smoothing, meta-analysis, power analysis and more. A fitted model is a *handle*, read through generated functions and freed with its `_free`; there are 65 kinds, from `wotan_stats_glm_result` to `wotan_stats_cox_result`.
 - **The `finance` and `analytics` packages, generated the same way:** 357 procedures of `finance` (dates, calendars, schedules and day counts, dated and inflation-linked bonds, CPI fixings and zero inflation curves, option pricing and Greeks, implied volatility, Heston and SABR calibration to a volatility surface, Heston and Merton prices of a strike grid by COS, local and rough volatility, Monte Carlo paths, bonds, variance swaps, Value at Risk, factor models, portfolio measures, mean-variance, constrained, minimum-CVaR and Black-Litterman portfolios, yield, CDS and inflation curves, copula fits, dated bonds, swaps and CDS, Sobol sequences) and 126 of `analytics` (the autocorrelations of a DataFrame column, returns, stationarity, unit-root and cointegration tests, the HP filter, seasonal and STL decompositions, Holt-Winters, GARCH, Kalman filtering, ARIMA, SARIMA and ARIMAX fits and forecasts, regime-switching GARCH, PCA, VAR fits, regression diagnostics, rolling covariance matrices of a DataFrame, the covariance matrix and PCA transforms of nested arrays; hand-written: rolling and exponentially weighted aggregations of DataFrame columns, PCAs at every row, VAR impulse responses and GARCH error quantiles, [Rolling windows over a DataFrame](#rolling-windows-over-a-dataframe)). Section 12 says what is left out.
@@ -20,7 +20,7 @@ The header declares 5054 functions:
   - the multi-asset trading environment's observations.
 
   N-BEATS, PatchTST and PPO agents are created and read here. Running and training them, DeepLOB, the trading environments' steps, the training of deep hedgers, neural SDFs and conditional autoencoders, TimeGAN's losses, and the remaining models (CQL, deep BSDE, deep Heston calibration, the volatility forecasters, the probabilistic forecaster, the sentiment analyzer) are hand-written ([Neural models of ml_finance](#neural-models-of-ml_finance-from-c)), and so are the feature importances, the orchestrator's daily step, the correlation graph of assets and the cross-validation of a graph-attention forecaster ([Feature importance and the orchestrator](#feature-importance-and-the-orchestrator-from-c)).
-- **The `plot` package, generated the same way:** 35 procedures: PNG charts written to a path (line, multi-line, scatter and bar charts, histograms, heatmaps, Q-Q plots, forest and funnel plots of meta-analyses, and the Bayesian plots: traces, rank histograms, autocorrelation, pairs, posterior densities and intervals, energy, posterior predictive densities and statistics, Pareto k, PIT ECDF, power-scaling), each with a `wotan_plot_plotconfig` (NULL: the default chart), and a small raster API (`wotan_plot_image_new`, lines, rectangles, text, `wotan_plot_image_save_png`). Images are at most 16384 pixels a side.
+- **The `plot` package, generated the same way:** 35 procedures: PNG charts written to a path (line, multi-line, scatter and bar charts, histograms, heatmaps, Q-Q plots, forest and funnel plots of meta-analyses, and the Bayesian plots: traces, rank histograms, autocorrelation, pairs, posterior densities and intervals, energy, posterior predictive densities and statistics, Pareto k, PIT ECDF, power-scaling), each with a `wotan_plot_plotconfig` (NULL: the default chart), and a small raster API (`wotan_plot_image_new`, lines, rectangles, text, `wotan_plot_image_save_png`). Images are at most 16384 pixels a side. Another 42 hand-written functions draw charts of your own: axes, coverage buffers for anti-aliased shapes, legends, text in the embedded fonts, pixels, and PNG files in memory ([Charts of your own](#charts-of-your-own-from-c)).
 - **Tensors (`tensor`), hand-written:** 104 functions: tensors as nodes of a computation graph, about 80 differentiable ops and layers (element-wise, reductions, matrix products, Cholesky solves, losses, convolutions, pooling, normalisations, embeddings, RNN, GRU and LSTM cells, a state-space scan, attention, sequence ops, CTC), back-propagation, and graph scopes (section 4, [Tensors](#tensors-gradients-from-c)).
 - **Neural networks (`nn`), hand-written:** 163 functions: Sequential models of 22 kinds of layers (dense, convolutional, recurrent, attention, Transformer encoders, Mamba, mixtures of experts, graph attention, TCN) and their layers on their own, positional encodings, cross-attention and Transformer decoder blocks, GPT models with cached generation and sampling, BERT models, the GPT-2, WordPiece and time-series tokenizers, VAEs, GANs and MLPs, the Adam (also on a learning-rate schedule) and SGD optimizers, parameter and model files, checkpoints of whole training states, image augmentation and probabilistic losses (section 4, [Neural networks](#neural-networks-from-c), [GPT](#gpt-from-c), [the GPT-2 tokenizer](#the-gpt-2-tokenizer-from-c), [BERT and WordPiece](#bert-and-wordpiece-from-c), [VAEs, GANs and MLPs](#vaes-gans-and-mlps-from-c), [time series as tokens](#time-series-as-tokens-from-c), [layers on their own](#layers-on-their-own-from-c), [checkpoints and schedules](#checkpoints-and-learning-rate-schedules-from-c) and [image augmentation](#image-augmentation-from-c)).
 - **DataFrames:** build one column by column or read a CSV, Excel, JSON, JSON Lines, HTML or Parquet file, pass it to any `*_from_df` function, and write it back in any of these formats.
@@ -159,7 +159,7 @@ An options struct can hold others. A nested options struct is a pointer, NULL fo
 
 After a failure, `wotan_last_error()` returns a message naming the function and the reason. The message belongs to the calling thread and stays valid until that thread's next call; a successful call clears it. Wotan's distribution procedures have no `ok` result and report invalid parameters (a negative standard deviation, a probability outside [0, 1]) as NaN, as in Odin. Their C functions return `WOTAN_STATUS_OK` with a NaN result in that case.
 
-**What comes back.** A number or a struct of numbers is written to your variable. An array comes back as a `wotan_array_f64` (or `wotan_array_i64`, which also carries a `[]bool` as 0 and 1): read it with `wotan_array_f64_data(a, &len)` and free it with `wotan_array_f64_free`. Rows of arrays (a signal per asset) come back as a `wotan_array_array_f64`: `wotan_array_array_f64_count(a)` rows, row `i` from `wotan_array_array_f64_row(a, i, &len)`, all freed by `wotan_array_array_f64_free`. A matrix comes back as a `wotan_matrix_f64`: `wotan_matrix_f64_data(m, &rows, &cols)` gives its values in row-major order, and `wotan_matrix_f64_free` frees it. A fitted model and any other result that holds arrays comes back as a handle (section 4). A function that returns a handle sets it to NULL when it fails.
+**What comes back.** A number or a struct of numbers is written to your variable. An array comes back as a `wotan_array_f64` (or `wotan_array_i64`, which also carries a `[]bool` as 0 and 1): read it with `wotan_array_f64_data(a, &len)` and free it with `wotan_array_f64_free`. Bytes (an encoded PNG) come back as a `wotan_array_u8` in the same way. Rows of arrays (a signal per asset) come back as a `wotan_array_array_f64`: `wotan_array_array_f64_count(a)` rows, row `i` from `wotan_array_array_f64_row(a, i, &len)`, all freed by `wotan_array_array_f64_free`. A matrix comes back as a `wotan_matrix_f64`: `wotan_matrix_f64_data(m, &rows, &cols)` gives its values in row-major order, and `wotan_matrix_f64_free` frees it. A fitted model and any other result that holds arrays comes back as a handle (section 4). A function that returns a handle sets it to NULL when it fails.
 
 **Text out.** A function that returns text copies it into your buffer: `(…, char *out_buf, int64_t buf_len)`. It writes at most `buf_len - 1` bytes and a terminating NUL, and returns the full length of the text. If the return value is `buf_len` or more, the text was cut; call again with a larger buffer.
 
@@ -2062,6 +2062,121 @@ MDA and SFI both rank the two informative features above the noise. Permuting fe
   - The model trains with early stopping, and the results go into your array of `n_splits` `wotan_ml_finance_gat_fold_result`: the validation block's mean rank IC, its best loss and the epochs trained.
   - A fold whose training windows were all purged gives NaN.
 
+### Charts of your own from C
+
+The `wotan_plot_..._png` functions write finished charts to a file. For any other chart, draw on an image with the functions those charts are made of; the [plot guide](plot_guide.md), section 10, explains the steps:
+
+- **Axes:** `wotan_plot_axes_setup` lays out the plot box, ticks and labels for an image from a config and the range of the data. The axes copy the config's texts and do not keep the image: every drawing call takes an image of the size they were laid out for, so one layout can serve many frames.
+- **Data to pixels:** `wotan_plot_axes_px` and `_py` for one value, `wotan_plot_axes_to_pixels` for arrays (in place if you like).
+- **Shapes:** collect lines, polylines and discs of one colour in a coverage buffer (`wotan_plot_coverage_new`, `_cov_segment`, `_cov_polyline`, `_cov_disc`), then draw them with `wotan_plot_cov_flush`. The buffer covers the plot box of the axes, or a whole image when `ax` is NULL. `wotan_plot_fill_rect_clipped` draws bars.
+- **Text:** `wotan_plot_draw_string` anchors a UTF-8 text at a point; `wotan_plot_text_width` and `wotan_plot_font_get` measure it.
+- **Result:** `wotan_plot_image_save_png` writes a file, `wotan_plot_image_encode_png` gives the same bytes in memory, and `wotan_plot_image_get_pixels` the raw RGBA pixels.
+
+```c
+#include <math.h>
+#include <stdio.h>
+#include "wotan.h"
+
+#define N 60
+
+int main(void) {
+    double day[N], price[N], volume[N], px[N], py[N];
+    for (int i = 0; i < N; i++) {
+        day[i] = i;
+        price[i] = 50 + 0.1 * i + 4 * sin(i / 6.0) + sin(i * 1.9);
+        volume[i] = 40 + 25 * fabs(sin(i * 0.7));
+    }
+
+    /* the config: zero fields are the defaults, filled in by config_resolve */
+    wotan_plot_plotconfig cfg;
+    wotan_plot_plotconfig_init(&cfg);
+    cfg.width = 700;
+    cfg.height = 420;
+    cfg.title = "Price and volume";
+    cfg.x_label = "day";
+    cfg.show_grid = 1;
+    wotan_plot_config_resolve(&cfg, &cfg);
+
+    /* an image, and axes laid out for it: 0 to 60 in y, from zero */
+    wotan_plot_image *img;
+    wotan_plot_image_new(cfg.width, cfg.height, &img);
+    wotan_plot_image_clear(img, 255, 255, 255, 255);
+    wotan_plot_axes_options opts;
+    wotan_plot_axes_options_init(&opts);
+    opts.y_from_zero = 1;
+    wotan_plot_axes *ax;
+    if (wotan_plot_axes_setup(img, &cfg, 0, N - 1, 0, 60, &opts, &ax) != WOTAN_STATUS_OK) {
+        printf("%s\n", wotan_last_error());
+        return 1;
+    }
+    wotan_plot_axes_draw_grid(ax, img);
+
+    /* volume bars in the lower fifth, in translucent blue */
+    double zero = wotan_plot_axes_py(ax, 0);
+    for (int i = 0; i < N; i++) {
+        double x = wotan_plot_axes_px(ax, day[i]);
+        wotan_plot_fill_rect_clipped(ax, img, x - 3, wotan_plot_axes_py(ax, volume[i] / 65 * 12), x + 3, zero,
+                                     31, 119, 180, 90);
+    }
+
+    /* the price: a line 2 pixels wide through a coverage buffer, in red */
+    wotan_plot_coverage *cv;
+    wotan_plot_coverage_new(ax, 0, 0, &cv);
+    wotan_plot_axes_to_pixels(ax, day, price, N, px, py);
+    wotan_plot_cov_polyline(cv, px, py, N, 1.0, WOTAN_PLOT_LINESTYLE_SOLID);
+    wotan_plot_cov_flush(img, cv, 214, 39, 40, 255);
+
+    /* the frame with ticks and texts, a legend, and a note at the last day */
+    wotan_plot_axes_draw_frame(ax, img);
+    wotan_plot_legend_entry entries[] = {{"price", {214, 39, 40, 255}, WOTAN_PLOT_LINESTYLE_SOLID, 0},
+                                         {"volume", {31, 119, 180, 255}, WOTAN_PLOT_LINESTYLE_SOLID, 1}};
+    const double *xs[] = {day}, *ys[] = {price};
+    int64_t lens[] = {N};
+    wotan_plot_axes_draw_legend(ax, img, entries, 2, xs, ys, lens, 1);
+    char note[32];
+    snprintf(note, sizeof note, "%.1f", price[N - 1]);
+    wotan_plot_draw_string(img, 13, 1, px[N - 1], py[N - 1] + 5, note, 214, 39, 40, 255, WOTAN_PLOT_H_ALIGN_RIGHT,
+                           WOTAN_PLOT_V_ALIGN_TOP, NULL);
+
+    /* the PNG file's bytes, for a web response or a window */
+    wotan_array_u8 *png;
+    int64_t n;
+    wotan_plot_image_encode_png(img, &png);
+    const uint8_t *bytes = wotan_array_u8_data(png, &n);
+    FILE *f = fopen("price.png", "wb");
+    fwrite(bytes, 1, n, f);
+    fclose(f);
+
+    wotan_plot_axes_layout l;
+    wotan_plot_axes_get_layout(ax, &l);
+    printf("plot box: %lld..%lld x %lld..%lld of %lld x %lld pixels\n", (long long)l.left, (long long)l.right,
+           (long long)l.top, (long long)l.bottom, (long long)l.width, (long long)l.height);
+    printf("y ticks:");
+    int64_t ticks;
+    char label[32];
+    wotan_plot_axes_get_yticks(ax, &ticks);
+    for (int64_t i = 0; i < ticks; i++) {
+        wotan_plot_axes_get_ylabels(ax, i, label, sizeof label);
+        printf(" %s", label);
+    }
+    printf("\nPNG: %lld bytes, starts with %c%c%c\n", (long long)n, bytes[1], bytes[2], bytes[3]);
+
+    wotan_array_u8_free(png);
+    wotan_plot_coverage_free(cv);
+    wotan_plot_axes_free(ax);
+    wotan_plot_image_free(img);
+    return 0;
+}
+```
+
+```
+plot box: 60..680 x 31..370 of 700 x 420 pixels
+y ticks: 0 10 20 30 40 50 60
+PNG: 18242 bytes, starts with PNG
+```
+
+The picture looks like the price and volume chart of the plot guide. The bars are translucent, so the grid shows through; the line is drawn in one flush, so its joints are not blended twice. The legend takes the data points to find the corner that hides the fewest.
+
 ## 5. Python
 
 The `ctypes` module of the standard library loads the DLL. Declare each function's argument types once. NumPy arrays pass without copying when they are `float64` and contiguous:
@@ -2833,7 +2948,7 @@ The generator fails with a message when two declarations would get the same C na
 
 - **The interface changes no bit.** Five programs ran the same computations: native Odin calling Wotan directly, and C (gcc), Python (`ctypes`), Rust (`rustc`) and Java 21 through the DLL. They printed the raw bits of every result: the t-test, the draws, summaries and posterior means of a seeded Bayesian GLM, and NUTS draws of a log density written in each language. All five printed the same bits. The callbacks of the other languages ran on Wotan's worker threads.
 - **The values are right.** The t-test matches scipy's `ttest_ind(equal_var = False)` within 7e-16. The Bayesian GLM's posterior means and standard deviations on the Challenger data are within 0.84 Monte Carlo standard errors of the exact posterior (from quadrature), with R-hat below 1.001.
-- **Invalid input does not crash.** A sweep called each of the 5054 functions in its own process, four times. The arguments were:
+- **Invalid input does not crash.** A sweep called each of the 5098 functions in its own process, four times. The arguments were:
   1. empty arrays and zeros;
   2. one element of 1.0;
   3. three NaNs;
@@ -2859,7 +2974,7 @@ The generator fails with a message when two declarations would get the same C na
   - procedures that work in place: `lu_solve_factored` on the factor of `lu_factor`, an accumulating matrix product, two Adam steps and Heston prices by COS write the caller's arrays with the direct calls' bits; a pivot out of range and arrays of the wrong size are refused;
   - `behavioral_finance`: BSV beliefs with the values of the default constant, past returns as a `wotan_array_array_f64`, Odean's disposition counts from trades given as C structs, `double_sort` into the caller's arrays, sentiment lags as 0/1, a behavioral Heston price, a prospect-theory calibration with one parameter held, a mental account and the behavioral signal's texts, each with the direct call's bits; lookback 0, a sale larger than the position, an expiry of 0 and a probability of 1 are refused;
   - `ml_finance`: HRP weights with a linkage enum backed by `u8`, triple-barrier labels as an array of C structs, the probability of backtest overfitting with its metric left at `nil`, time-decay weights in place, an event study (CARs and the matched dates as copies) and the VRP signal's text, each with the direct call's bits; an asset without variance, an event outside the targets, an odd number of blocks and an index past the labels are refused;
-  - `plot`: a line chart with the default config (NULL) and with texts, `u8` colours, a grid and a dashed line, a forest plot with its summary, and lines drawn on an image of the raster API (also past its edges) write the same PNG bytes as the direct calls; an image of 20000 pixels and a negative size are refused;
+  - `plot`: a line chart with the default config (NULL) and with texts, `u8` colours, a grid and a dashed line, a forest plot with its summary, and lines drawn on an image of the raster API (also past its edges) write the same PNG bytes as the direct calls; an image of 20000 pixels and a negative size are refused. A chart built step by step on axes (bars, a dashed line with a gap, a disc, a legend, text) has the pixels, layout, tick labels and PNG bytes of the same calls in Odin, and Pillow and zlib read the PNG of the example in section 4 back to its pixels. A fuzz run outside the suite made about 85,000 calls of all functions of `plot` with random configs, NaN, infinite and huge values, without a crash or a hang;
   - `tensor`: gradients of sum(x @ w) against their closed form; a dense layer with tanh and an MSE loss, softmax and cross-entropy, and a Cholesky solve in a graph scope give the direct calls' values and gradients bit for bit; wrong shapes, targets out of range and scope misuse are refused, and every node is freed. Every layer (convolutions, pooling, normalisations, embeddings, recurrent cells, the state-space scan, attention, sequence ops, CTC, prospect utility) gives the direct call's output and input gradients bit for bit, and bad shapes, indices, labels and sizes are refused. A fuzz run outside the suite called the layers 38,000 times with random and slightly wrong shapes and arguments, without a crash;
   - `nn`: a CNN, a text model with Transformer encoders, a recurrent stack (LSTM, GRU, RNN, Mamba, mixture of experts, attention) and a temporal model (conv1d, TCN, graph attention) built from C give the outputs and parameter gradients of the library's own forward bit for bit. Adam fits a regression, an SGD step is p − lr·g, parameter files round-trip and refuse other shapes, frozen layers leave the trainable parameters, and the losses match. Bad inputs and settings are refused, and every node is freed. A fuzz run outside the suite ran 24,000 random stacks of layers on random inputs without a crash;
   - GPT: a model made in C gives the logits and parameter gradients of the library's forward bit for bit, with the ids stored as one row or one row per sequence. Cached generation gives the library's cached logits bit for bit and the full forward's within 1e-10. The load-balancing loss of a model with experts joins the graph. Sampling is greedy at temperature 0, applies the repetition penalty and repeats under a seed. A saved model loads with the same logits, and freezing, a new output head and Adam training work. Bad ids, masks, caches and settings are refused, and every node is freed. A fuzz run outside the suite made 6,000 random models (experts, tied weights, new heads, frozen blocks) and called the forward, the cache and the samplers on random and slightly wrong ids and masks, without a crash;
@@ -2925,7 +3040,7 @@ The generator fails with a message when two declarations would get the same C na
 ## 12. Limits
 
 - **Platforms.** Built and tested on Windows x64 only. Linux and macOS builds should need only the output name, but have not been tried.
-- **Coverage.** All of `stats` but its frees, 373 of `finance`'s 435 (357 generated, 16 hand-written), 126 of `analytics`'s 206 (114 generated, 12 hand-written), all of `bayes` but its frees and `laplace_normal` (162 generated, 95 hand-written), 88 of `linalg`'s 112, 39 of `optimize`'s 50, 186 of `ml`'s 274 (156 generated, 30 hand-written) and all of `behavioral_finance` but its frees and one internal objective (82 generated, 5 hand-written), 243 of `ml_finance`'s 286 (151 generated, 92 hand-written) and 35 of `plot`'s 67; `-- -list` names the rest.
+- **Coverage.** All of `stats` but its frees, 373 of `finance`'s 435 (357 generated, 16 hand-written), 126 of `analytics`'s 206 (114 generated, 12 hand-written), all of `bayes` but its frees and `laplace_normal` (162 generated, 95 hand-written), 88 of `linalg`'s 112, 39 of `optimize`'s 50, 186 of `ml`'s 274 (156 generated, 30 hand-written) and all of `behavioral_finance` but its frees and one internal objective (82 generated, 5 hand-written), 243 of `ml_finance`'s 286 (151 generated, 92 hand-written) and all of `plot` but its frees and `png_write_chunk` (35 generated, 30 hand-written); `-- -list` names the rest.
 
   In `finance`, most of those left out work on the portfolio and context of a backtest (maps; C runs backtests through its own strategies, [Backtests from C](#backtests-from-c)), take tensors, plots or procedures, or return a struct without a free procedure (`PortfolioMetrics`, `InterestRateSwap`, a calibrated SDF, which holds a handle). In `analytics`, they are mostly the Kalman filters of a fixed-size state and the extended and unscented ones (generic in Odin; the scalar Kalman filters are wrapped), the per-type procedures that `rolling_apply` dispatches to, the aggregator constructors (`make_ewm_*`: fill a `wotan_core_aggregator` instead) and the objectives of the ARIMA and GARCH optimizers.
 
@@ -2943,9 +3058,9 @@ The generator fails with a message when two declarations would get the same C na
 
   Of the other packages, the interface has DataFrames and their files, and of `tensor` the graph, back-propagation, scopes, the ops and the layers (hand-written). Left out are the GPU backend and the in-place writes of a key-value cache (`tensor_write_steps`). Of `nn`, the interface has Sequential models with every layer kind, the optimizers, parameter files and losses (hand-written); GPT models with their key-value cache and sampling, BERT models, VAEs, GANs and MLPs, the GPT-2, WordPiece and time-series tokenizers, layers used on their own, positional encodings, cross-attention and Transformer decoder blocks, checkpoints, Adam steps on a learning-rate schedule and image augmentation: all of `nn`.
 
-  In `plot`, those left out are the internals of the renderer (axes, fonts, the PNG and deflate encoders, coverage masks); every chart is wrapped.
+  In `plot`, `png_write_chunk` is left out: it writes to an open Odin file. The charts write to a path only; for a PNG in memory, draw the chart yourself ([Charts of your own](#charts-of-your-own-from-c)) or read the file back.
 - **Crashes instead of errors.** Inputs are checked at the boundary (with `PRECHECKS` where a procedure would panic), and the sweep found no crash. A bug in Wotan that asserts or indexes out of bounds would still end the calling process, as it ends an Odin program. Functions that take a handle check the handle, but the sweep tried them with valid handles and mismatched data only for DataFrames and the main handles of `bayes`.
-- **Image size.** Charts and images are at most 16384 pixels a side (`PLOT_MAX_SIDE`), checked against the config after its defaults; `plot` does not report an allocation that fails, so a larger image is refused at the boundary. The pairs plot draws a panel of at least 200 pixels per coordinate, so it takes at most 79 coordinates.
+- **Image size.** Charts and images are at most 16384 pixels a side (`PLOT_MAX_SIDE`), checked against the config after its defaults; `plot` does not report an allocation that fails, so a larger image is refused at the boundary. The pairs plot draws a panel of at least 200 pixels per coordinate, so it takes at most 79 coordinates, and the forest and interval plots, which grow with their rows, take a few hundred. Charts write nothing (`out_result` 0) for more than 1,000,000 bins or evaluation points.
 - **Output on stderr.** The CSV reader prints the reason a file cannot be read to stderr, besides returning `WOTAN_STATUS_FAILED`.
 - **Extreme parameters take time.** The distribution functions of beta, F, t and binomial type need about √(largest parameter) steps, the beta-binomial n steps, and the noncentral ones √nc sums: with parameters of 1e12 or more a call can take seconds, and a quantile makes several.
 - **Memory of the thread pool.** Each worker thread keeps about 4 MB of scratch memory. After the first parallel call on a machine with 16 logical processors the process holds about 70 MB more. `wotan_set_max_threads(1)` avoids the pool.
@@ -2961,7 +3076,7 @@ The generator fails with a message when two declarations would get the same C na
 | `wotan_last_error()` | the message of the last failure on this thread |
 | `wotan_set_max_threads(n)` | cap Wotan's worker threads (0 = all, 1 = serial) |
 | `wotan_set_seed(seed)` | seed this thread's random numbers (0 = random seeds) |
-| `wotan_array_f64_data(a, &len)`, `wotan_array_f64_free(a)` | an array of doubles a function returned (also `_i64`) |
+| `wotan_array_f64_data(a, &len)`, `wotan_array_f64_free(a)` | an array of doubles a function returned (also `_i64`, `_u8`) |
 | `wotan_matrix_f64_data(m, &rows, &cols)`, `wotan_matrix_f64_free(m)` | a matrix a function returned, row-major |
 
 **Generated (`stats`)**: search `wotan.h` for a procedure's name.
@@ -2979,6 +3094,24 @@ The generator fails with a message when two declarations would get the same C na
 | `wotan_stats_ks_test_one_sample(x, n, dist, params, k, ...)`, `_fit`, `_prob_plot` | a distribution by its constant and parameters |
 | `wotan_stats_spline_basis_new(kind, x, n, &o, &basis, &design)`, `_spline_basis_predict` | B-spline and natural spline bases |
 | `wotan_stats_<model>_summary(fit, buf, len)` | the printed table of a model; returns the text's length |
+
+**Charts (`plot`)**
+
+| Function | Purpose |
+|---|---|
+| `wotan_plot_<chart>_png(..., path, &cfg, &ok)` | a finished chart as a file; `&cfg` NULL = the default look |
+| `wotan_plot_plotconfig_init(&cfg)`, `wotan_plot_config_resolve(&cfg, &out)` | a config; its defaults filled in |
+| `wotan_plot_image_new(w, h, &img)`, `_image_clear`, `_image_get_pixels` / `_set_pixels`, `_image_free` | an RGBA image |
+| `wotan_plot_image_save_png(img, path, &ok)`, `_image_encode_png(img, &bytes)` | a PNG file, its bytes |
+| `wotan_plot_axes_setup(img, &cfg, xmin, xmax, ymin, ymax, &opts, &ax)`, `_axes_free` | lay out axes |
+| `wotan_plot_axes_draw_grid` / `_draw_frame(ax, img)`, `_axes_draw_legend(ax, img, entries, n, xs, ys, lens, k)` | grid, frame and texts, legend |
+| `wotan_plot_axes_px(ax, x)` / `_py(ax, y)`, `_axes_to_pixels(ax, xs, ys, n, px, py)` | data to pixels |
+| `wotan_plot_axes_get_layout(ax, &l)`, `_get_xticks` / `_yticks` / `_xlabels` / `_ylabels` / `_xoffset` / `_yoffset` | what was laid out |
+| `wotan_plot_coverage_new(ax, w, h, &cv)`, `_cov_segment` / `_cov_disc` / `_cov_polyline`, `_cov_flush(img, cv, r, g, b, a)` | anti-aliased shapes |
+| `wotan_plot_fill_rect_clipped(ax, img, x0, y0, x1, y1, r, g, b, a)` | a bar |
+| `wotan_plot_draw_string(img, size, bold, x, y, text, r, g, b, a, h_align, v_align, &width)`, `_text_width`, `_font_get`, `_font_glyph` | text |
+| `wotan_plot_nice_ticks`, `_format_ticks`, `_format_ticks_offset` | tick positions and labels |
+| `wotan_plot_zlib_compress`, `_png_filter_rows`, `_crc32_checksum` / `_crc32_update` | the encoder's parts |
 
 **DataFrames and files**
 

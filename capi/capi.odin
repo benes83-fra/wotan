@@ -292,6 +292,29 @@ wotan_array_i64_free :: proc "c" (h: ^Array_I64) {
 	free(h)
 }
 
+// Bytes a function returned (an encoded PNG): read them with
+// wotan_array_u8_data, free them with wotan_array_u8_free.
+Array_U8 :: struct {
+	data: []u8,
+}
+
+// The bytes and their number; borrowed until the array is freed.
+@(export, link_name = "wotan_array_u8_data")
+wotan_array_u8_data :: proc "c" (h: ^Array_U8, out_len: ^i64) -> [^]u8 {
+	if out_len != nil {out_len^ = 0 if h == nil else i64(len(h.data))}
+	if h == nil {return nil}
+	return raw_data(h.data)
+}
+
+// Frees the array (NULL is ignored).
+@(export, link_name = "wotan_array_u8_free")
+wotan_array_u8_free :: proc "c" (h: ^Array_U8) {
+	if h == nil {return}
+	context = runtime.default_context()
+	delete(h.data)
+	free(h)
+}
+
 // Arrays of values a function returned, one per row (a signal per asset):
 // read them with wotan_array_array_f64_count and wotan_array_array_f64_row,
 // free them with wotan_array_array_f64_free. Rows may differ in length.

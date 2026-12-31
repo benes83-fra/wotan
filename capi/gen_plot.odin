@@ -266,7 +266,8 @@ wotan_plot_nice_ticks :: proc "c" (
 	if out_ticks == nil {return _fail(.Invalid_Argument, "wotan_plot_nice_ticks: out_ticks is NULL")}
 	out_ticks^ = nil
 	if out_step == nil {return _fail(.Invalid_Argument, "wotan_plot_nice_ticks: out_step is NULL")}
-	res_ticks, res_step := w_plot.nice_ticks(lo = lo, hi = hi, max_ticks = int(max_ticks))
+	if max_ticks > PLOT_MAX_SIDE {return _fail(.Invalid_Argument, "wotan_plot_nice_ticks: max_ticks is larger than 16384")}
+	res_ticks, res_step := w_plot.nice_ticks(lo = lo, hi = hi, max_ticks = int(max_ticks), allocator = context.allocator)
 	out_ticks^ = new_clone(Array_F64{res_ticks})
 	out_step^ = res_step
 	return .Ok
@@ -527,7 +528,7 @@ wotan_plot_forest_png :: proc "c" (
 	a_config, a_config_msg := _plot_plotconfig_in(config)
 	if a_config_msg != "" {return _fail_in(.Invalid_Argument, "wotan_plot_forest_png", a_config_msg)}
 	if config == nil {a_config = w_plot.DEFAULT_PLOT_CONFIG}
-	if _plot_config_bad(a_config) {return _fail(.Invalid_Argument, "wotan_plot_forest_png: the image of the config is larger than 16384 pixels a side")}
+	if _plot_rows_bad(a_config, labels_len) {return _fail(.Invalid_Argument, "wotan_plot_forest_png: the image of the config or its rows is larger than 16384 pixels a side")}
 	res_result := w_plot.forest_png(labels = a_labels, estimates = a_estimates, ci_low = a_ci_low, ci_high = a_ci_high, path = string(path), weights = a_weights, summary = nil if summary == nil else &a_summary, reference = reference, config = a_config)
 	out_result^ = 1 if res_result else 0
 	return .Ok
@@ -611,7 +612,8 @@ wotan_plot_draw_pixel :: proc "c" (
 	return .Ok
 }
 
-// Bresenham's Line Algorithm (crisp 1-px lines for frames and grids)
+// Bresenham's Line Algorithm (crisp 1-px lines for frames and grids). Only the
+// steps inside the image are walked, so far end points cost nothing.
 //
 // Wraps plot.draw_line.
 @(export, link_name = "wotan_plot_draw_line")
@@ -969,7 +971,7 @@ wotan_plot_posterior_intervals_png :: proc "c" (
 	a_config, a_config_msg := _plot_plotconfig_in(config)
 	if a_config_msg != "" {return _fail_in(.Invalid_Argument, "wotan_plot_posterior_intervals_png", a_config_msg)}
 	if config == nil {a_config = w_plot.DEFAULT_PLOT_CONFIG}
-	if _plot_config_bad(a_config) {return _fail(.Invalid_Argument, "wotan_plot_posterior_intervals_png: the image of the config is larger than 16384 pixels a side")}
+	if _plot_rows_bad(a_config, coords_len if coords_len > 0 else dim) {return _fail(.Invalid_Argument, "wotan_plot_posterior_intervals_png: the image of the config or its rows is larger than 16384 pixels a side")}
 	res_result := w_plot.posterior_intervals_png(samples = a_samples, chains = int(chains), draws = int(draws), dim = int(dim), path = string(path), coords = transmute([]int)a_coords, labels = a_labels, inner = inner, outer = outer, reference = reference, config = a_config)
 	out_result^ = 1 if res_result else 0
 	return .Ok
@@ -1204,8 +1206,8 @@ wotan_plot_pit_ecdf_png :: proc "c" (
 // alpha = 1. Alphas whose weights have a Pareto k̂ above k_threshold (0 =
 // 0.7) are marked red: there the estimates are unreliable. A flat band for
 // the prior and a moving one for the likelihood is the usual healthy
-// picture. false for fewer than 2 alphas, series of other lengths, neither
-// series, or a failed write.
+// picture. false for fewer than 2 alphas, alphas that do not increase, series
+// of other lengths, neither series, or a failed write.
 //
 // Wraps plot.powerscale_png. Defaults in Odin: k_threshold = 0.0. prior NULL = defaults; likelihood NULL = defaults; config NULL = defaults.
 @(export, link_name = "wotan_plot_powerscale_png")

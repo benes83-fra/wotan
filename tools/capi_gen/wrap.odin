@@ -1657,9 +1657,14 @@ _write_wrapper :: proc(b: ^strings.Builder, s: ^Wrap_State, pd: Proc_Decl, sig: 
 	}
 	if outs > 0 {strings.write_string(b, " := ")}
 	fmt.sbprintf(b, "%s.%s(", s.alias, pd.name)
+	owned := false // a result holds memory
+	for res in sig.results {if res.ty.kind in (bit_set[Kind]{.Slice_F64, .Slice_Int, .Slice_Bool, .Slice_Slice_F64, .Slice_Struct, .Handle, .Handle_Ptr, .Frame, .Matrix, .Column}) {owned = true}}
 	first := true
 	for prm in sig.params {
-		if prm.ty.kind == .Drop && (prm.default != "" || prm.name == "loc") {continue}
+		// a result on the default context.temp_allocator would be released by
+		// the wrapper's temp guard before C reads it
+		on_temp := owned && strings.trim_space(prm.default) == "context.temp_allocator"
+		if prm.ty.kind == .Drop && (prm.default != "" || prm.name == "loc") && !on_temp {continue}
 		if !first {strings.write_string(b, ", ")}
 		if prm.ty.kind == .Drop {
 			// an allocator without a default

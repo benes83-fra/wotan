@@ -18,6 +18,7 @@ import opt "../wotan/optimize"
 import pl "../wotan/plot"
 import wt "../wotan/tensor"
 import st "../wotan/stats"
+import "core:compress/deflate"
 import "core:fmt"
 import "core:math"
 import "core:math/rand"
@@ -7466,6 +7467,275 @@ capi_test :: proc(allocator: mem.Allocator) {
 			free(gh)
 		}
 		expect(&passed, &total, ok, "models and smoothers of stats from C: nonlinear least squares with a C model and Jacobian, whose profile intervals, robust covariance and predictions call the model again after the fit returned; log-rank tests and cumulative incidence of DataFrame columns with group labels, Gray's tests, factor codes, designs as columns, spline bases (bs, ns, splineDesign), lowess, loess.smooth and GAM terms give the library's results bit for bit; summaries as text, influence flags, factor levels, covariates and the generalized Pareto fit are read; missing columns, indices out of range and a spline degree above 31 are refused")
+	}
+
+	// 41. the drawing layer of plot from C: images as pixels and PNG bytes,
+	// axes, coverage buffers, legends, text, tick labels and the encoder's
+	// parts, against the same calls in Odin
+	{
+		ok := true
+		check :: proc(ok: ^bool, s: c.Status, what: string) {
+			if s != .Ok {
+				fmt.println("  failed:", what, string(c.wotan_last_error()))
+				ok^ = false
+			}
+		}
+		step :: proc(ok: ^bool, cond: bool, what: string) {
+			if !cond {
+				fmt.println("  differs:", what)
+				ok^ = false
+			}
+		}
+		labels_are :: proc(l: ^^c.String_List, want: []string) -> bool { // and frees them
+			defer {c.wotan_string_list_free(l^); l^ = nil}
+			if l^ == nil || len(l^.items) != len(want) {return false}
+			buf: [64]u8
+			for s, i in want {
+				n := c.wotan_string_list_get(l^, i64(i), &buf[0], 64)
+				if n != i64(len(s)) || string(buf[:n]) != s {return false}
+			}
+			return true
+		}
+		pixels_are :: proc(im: ^c.Plot_Image, img: ^pl.Image) -> bool {
+			n: i64
+			p := c.wotan_plot_image_get_pixels(im, &n)
+			return n == i64(len(img.pixels)) && slice.equal(p[:n], img.pixels)
+		}
+
+		// a chart of volume bars and a price line, step by step in both
+		N :: 40
+		xs, price, volume: [N]f64
+		for i in 0 ..< N {
+			xs[i] = f64(i)
+			price[i] = 50 + 4 * math.sin(f64(i) / 5) + 0.1 * f64(i)
+			volume[i] = 30 + f64(i * 7 % 20)
+		}
+		price[17] = math.nan_f64() // a gap in the line
+		title := [?]u8{'P', 'r', 'i', 'c', 'e', 0}
+		cfg: c.Plot_PlotConfig
+		c.wotan_plot_plotconfig_init(&cfg)
+		cfg.width, cfg.title, cfg.x_label, cfg.show_grid = 500, cstring(&title[0]), "day", 1
+		full: c.Plot_PlotConfig
+		check(&ok, c.wotan_plot_config_resolve(&cfg, &full), "config_resolve")
+		wfull := pl.config_resolve({width = 500, title = "Price", x_label = "day", show_grid = true})
+		step(&ok, full.width == 500 && full.height == i64(wfull.height) && full.margin_left == i64(wfull.margin_left) && full.margin_right == i64(wfull.margin_right) && full.margin_top == i64(wfull.margin_top) && full.margin_bottom == i64(wfull.margin_bottom) && full.font_scale == i64(wfull.font_scale) && full.line_width == wfull.line_width && transmute(pl.Color)full.point_color == wfull.point_color && transmute(pl.Color)full.bar_color == wfull.bar_color && transmute(pl.Color)full.axis_color == wfull.axis_color && transmute(pl.Color)full.bg_color == wfull.bg_color && full.show_grid == 1 && full.title == cfg.title && full.x_label == cfg.x_label && full.y_label == nil && full.struct_size == size_of(full), "the resolved config")
+
+		im: ^c.Plot_Image
+		check(&ok, c.wotan_plot_image_new(full.width, full.height, &im), "image")
+		check(&ok, c.wotan_plot_image_clear(im, 250, 251, 252, 255), "clear")
+		opts: c.Plot_Axes_Options
+		c.wotan_plot_axes_options_init(&opts)
+		opts.y_from_zero = 1
+		ax: ^c.Plot_Axes
+		check(&ok, c.wotan_plot_axes_setup(im, &cfg, 0, N - 1, 0, 60, &opts, &ax), "axes")
+		title = '#' // the axes keep their own texts
+		check(&ok, c.wotan_plot_axes_draw_grid(ax, im), "grid")
+		for v, i in volume {
+			x := c.wotan_plot_axes_px(ax, f64(i))
+			check(&ok, c.wotan_plot_fill_rect_clipped(ax, im, x - 3, c.wotan_plot_axes_py(ax, v / 4), x + 3, c.wotan_plot_axes_py(ax, 0), 31, 119, 180, 90), "bar")
+		}
+		cv: ^c.Plot_Coverage
+		check(&ok, c.wotan_plot_coverage_new(ax, 0, 0, &cv), "coverage")
+		px, py := xs, price
+		check(&ok, c.wotan_plot_axes_to_pixels(ax, &px[0], &py[0], N, &px[0], &py[0]), "to_pixels in place")
+		check(&ok, c.wotan_plot_cov_polyline(cv, &px[0], &py[0], N, 1, .Dashed), "polyline")
+		check(&ok, c.wotan_plot_cov_disc(cv, px[3], py[3], 5), "disc")
+		check(&ok, c.wotan_plot_cov_segment(cv, 100, 90, 160, 130, 2.5), "segment")
+
+		img := pl.image_new(wfull.width, wfull.height)
+		defer pl.image_free(&img)
+		pl.image_clear(&img, 250, 251, 252, 255)
+		wax := pl.axes_setup(&img, wfull, 0, N - 1, 0, 60, {y_from_zero = true})
+		pl.axes_draw_grid(&wax)
+		for v, i in volume {
+			x := pl.axes_px(&wax, f64(i))
+			pl.fill_rect_clipped(&wax, x - 3, pl.axes_py(&wax, v / 4), x + 3, pl.axes_py(&wax, 0), {31, 119, 180, 90})
+		}
+		wcv := pl.coverage_new(&wax, context.temp_allocator)
+		wx, wy: [N]f64
+		for i in 0 ..< N {wx[i], wy[i] = pl.axes_px(&wax, xs[i]), pl.axes_py(&wax, price[i])}
+		step(&ok, _bits_equal(px[:], wx[:]) && _bits_equal(py[:], wy[:]), "the points in pixels")
+		pl.cov_polyline(&wcv, wx[:], wy[:], 1, .Dashed)
+		pl.cov_disc(&wcv, wx[3], wy[3], 5)
+		pl.cov_segment(&wcv, 100, 90, 160, 130, 2.5)
+		x0, y0, cw, ch: i64
+		cov := c.wotan_plot_coverage_get_values(cv, &x0, &y0, &cw, &ch)
+		step(&ok, int(x0) == wcv.x0 && int(y0) == wcv.y0 && int(cw) == wcv.w && int(ch) == wcv.h && slice.equal(cov[:cw * ch], wcv.a), "the coverage")
+
+		check(&ok, c.wotan_plot_cov_flush(im, cv, 214, 39, 40, 255), "flush")
+		pl.cov_flush(&img, &wcv, pl.RED)
+		step(&ok, slice.all_of(cov[:cw * ch], 0), "an empty buffer after the flush")
+		check(&ok, c.wotan_plot_axes_draw_frame(ax, im), "frame")
+		pl.axes_draw_frame(&wax)
+		entries := [2]c.Plot_Legend_Entry{{"price", {214, 39, 40, 255}, .Dashed, 0}, {"volume", {31, 119, 180, 255}, .Solid, 1}}
+		sx, sy, sl := [1][^]f64{&xs[0]}, [1][^]f64{&price[0]}, [1]i64{N}
+		check(&ok, c.wotan_plot_axes_draw_legend(ax, im, &entries[0], 2, &sx[0], &sy[0], &sl[0], 1), "legend")
+		pl.axes_draw_legend(&wax, {{"price", pl.RED, .Dashed, false}, {"volume", pl.BLUE, .Solid, true}}, {xs[:]}, {price[:]}, context.temp_allocator)
+		step(&ok, pixels_are(im, &img), "the chart")
+
+		// its layout, ticks and labels
+		lay: c.Plot_Axes_Layout
+		c.wotan_plot_axes_get_layout(ax, &lay)
+		step(&ok, lay == {i64(img.width), i64(img.height), i64(wax.left), i64(wax.top), i64(wax.right), i64(wax.bottom), wax.xmin, wax.xmax, wax.ymin, wax.ymax, i64(wax.font.size), i64(wax.pad), i64(wax.tick_len), 0}, "the layout")
+		n: i64
+		t := c.wotan_plot_axes_get_xticks(ax, &n)
+		step(&ok, n > 2 && slice.equal(t[:n], wax.xticks), "the x ticks")
+		t = c.wotan_plot_axes_get_yticks(ax, &n)
+		step(&ok, n > 2 && slice.equal(t[:n], wax.yticks), "the y ticks")
+		buf: [64]u8
+		for s, i in wax.xlabels {k := c.wotan_plot_axes_get_xlabels(ax, i64(i), &buf[0], 64); step(&ok, string(buf[:max(k, 0)]) == s, "an x label")}
+		for s, i in wax.ylabels {k := c.wotan_plot_axes_get_ylabels(ax, i64(i), &buf[0], 64); step(&ok, string(buf[:max(k, 0)]) == s, "a y label")}
+		step(&ok, c.wotan_plot_axes_get_xlabels(ax, i64(len(wax.xlabels)), &buf[0], 64) == -1 && c.wotan_plot_axes_get_xoffset(ax, &buf[0], 64) == 0, "no more labels, no offset")
+
+		// PNG bytes: the direct call's; core:compress reads the pixels back
+		png: ^c.Array_U8
+		check(&ok, c.wotan_plot_image_encode_png(im, &png), "PNG")
+		nb: i64
+		pb := c.wotan_array_u8_data(png, &nb)
+		want := pl.image_encode_png(&img, context.temp_allocator)
+		step(&ok, slice.equal(pb[:nb], want), "the PNG bytes")
+		c.wotan_array_u8_free(png)
+		filt, z: ^c.Array_U8
+		nf, nz: i64
+		check(&ok, c.wotan_plot_png_filter_rows(raw_data(img.pixels), i64(len(img.pixels)), lay.width, lay.height, 4, &filt), "filter")
+		fb := c.wotan_array_u8_data(filt, &nf)
+		step(&ok, slice.equal(fb[:nf], pl.png_filter_rows(img.pixels, img.width, img.height, 4, context.temp_allocator)), "the filtered rows")
+		check(&ok, c.wotan_plot_zlib_compress(fb, nf, &z), "compress")
+		zb := c.wotan_array_u8_data(z, &nz)
+		raw := make([dynamic]u8, context.temp_allocator)
+		zerr := deflate.decompress_zlib_from_bytes(&raw, zb[:nz])
+		step(&ok, zerr == nil && nz < nf && slice.equal(raw[:], fb[:nf]), "inflated")
+		c.wotan_array_u8_free(filt)
+		c.wotan_array_u8_free(z)
+		// the check value of CRC-32, whole and in two parts
+		digits := [9]u8{'1', '2', '3', '4', '5', '6', '7', '8', '9'}
+		crc, part: u32
+		check(&ok, c.wotan_plot_crc32_checksum(&digits[0], 9, &crc), "crc")
+		check(&ok, c.wotan_plot_crc32_update(0, &digits[0], 4, &part), "crc part")
+		check(&ok, c.wotan_plot_crc32_update(part, &digits[4], 5, &part), "crc part")
+		step(&ok, crc == 0xCBF43926 && part == crc, "the CRC")
+		// pixels copied into a second image
+		im2: ^c.Plot_Image
+		check(&ok, c.wotan_plot_image_new(full.width, full.height, &im2), "image")
+		check(&ok, c.wotan_plot_image_set_pixels(im2, raw_data(img.pixels), i64(len(img.pixels))), "set_pixels")
+		step(&ok, pixels_are(im2, &img) && c.wotan_plot_image_set_pixels(im2, raw_data(img.pixels), i64(len(img.pixels)) - 4) == .Invalid_Argument, "the copied pixels")
+		// the axes draw on it too: they do not need the first image
+		c.wotan_plot_image_free(im)
+		check(&ok, c.wotan_plot_axes_draw_frame(ax, im2), "frame on another image")
+		pl.axes_draw_frame(&wax)
+		step(&ok, pixels_are(im2, &img), "the frame on another image")
+
+		// refused: another size, options, enums, series, NULL
+		small: ^c.Plot_Image
+		check(&ok, c.wotan_plot_image_new(80, 60, &small), "image")
+		bad_ax := ax
+		nopts := opts
+		nopts.x_categories_len = 3
+		step(&ok, c.wotan_plot_axes_draw_frame(ax, small) == .Invalid_Argument && c.wotan_plot_axes_setup(small, nil, 0, 1, 0, 1, &nopts, &bad_ax) == .Invalid_Argument && bad_ax == nil, "another image size, categories without names")
+		nopts = opts
+		nopts.pad_frac = -1
+		step(&ok, c.wotan_plot_axes_setup(small, nil, 0, 1, 0, 1, &nopts, &bad_ax) == .Invalid_Argument, "a negative padding")
+		entries[1].style = c.Plot_LineStyle(7)
+		step(&ok, c.wotan_plot_axes_draw_legend(ax, im2, &entries[0], 2, &sx[0], &sy[0], &sl[0], 1) == .Invalid_Argument && c.wotan_plot_axes_draw_legend(ax, im2, &entries[0], 1, &sx[0], nil, &sl[0], 1) == .Invalid_Argument, "a style out of range, a series without y")
+		step(&ok, c.wotan_plot_cov_polyline(cv, &px[0], &py[0], N, 1, c.Plot_LineStyle(-1)) == .Invalid_Argument && math.is_nan(c.wotan_plot_axes_px(nil, 1)) && c.wotan_plot_axes_get_xoffset(nil, nil, 0) == -1, "a style and NULL axes")
+		c.wotan_plot_coverage_free(cv)
+		c.wotan_plot_axes_free(ax)
+		c.wotan_plot_image_free(im2)
+
+		// a buffer over a whole image, and text in both directions
+		check(&ok, c.wotan_plot_coverage_new(nil, 80, 60, &cv), "coverage of an image")
+		check(&ok, c.wotan_plot_cov_segment(cv, -10, -10, 90, 70, 1), "segment")
+		check(&ok, c.wotan_plot_cov_flush(small, cv, 0, 90, 0, 200), "flush")
+		wide: f64
+		check(&ok, c.wotan_plot_draw_string(small, 14, 1, 40.3, 20.7, "Äg−?€", 9, 9, 90, 255, .Center, .Middle, &wide), "draw_string")
+		check(&ok, c.wotan_plot_draw_string_vertical(small, 11, 0, 9.5, 30, "up 1", 200, 9, 9, 255), "vertical")
+		check(&ok, c.wotan_plot_draw_char(small, 60, 40, 'k', 3, 1, 2, 3, 255), "char")
+		check(&ok, c.wotan_plot_blend_pixel(small, 70, 5, 200, 100, 50, 255, 0.4), "blend")
+		check(&ok, c.wotan_plot_blend_pixel(small, 80, 5, 200, 100, 50, 255, 1), "blend outside")
+		si := pl.image_new(80, 60)
+		defer pl.image_free(&si)
+		whole := pl.Axes{left = -1, top = -1, right = 80, bottom = 60}
+		scv := pl.coverage_new(&whole, context.temp_allocator)
+		pl.cov_segment(&scv, -10, -10, 90, 70, 1)
+		pl.cov_flush(&si, &scv, {0, 90, 0, 200})
+		f := pl.font_get(14, true)
+		wwide := pl.draw_string(&si, f, 40.3, 20.7, "Äg−?€", {9, 9, 90, 255}, .Center, .Middle)
+		pl.draw_string_vertical(&si, pl.font_get(11), 9.5, 30, "up 1", {200, 9, 9, 255})
+		pl.draw_char(&si, 60, 40, 'k', 3, {1, 2, 3, 255})
+		pl.blend_pixel(&si, 70, 5, {200, 100, 50, 255}, 0.4)
+		step(&ok, pixels_are(small, &si) && wide == wwide && wide > 20, "shapes and text on an image")
+		tw: f64
+		check(&ok, c.wotan_plot_text_width(14, 1, "Äg−?€", &tw), "text_width")
+		fm: c.Plot_Font_Metrics
+		check(&ok, c.wotan_plot_font_get(14, 1, &fm), "font_get")
+		step(&ok, tw == wide && fm == {i64(f.size), 1, i64(f.ascent), i64(f.descent), i64(f.cap_top), i64(f.cap_bot), i64(f.ascent + f.descent), i64(f.n)}, "the font")
+		gl: c.Plot_Glyph
+		gp: [^]u8
+		check(&ok, c.wotan_plot_font_glyph(14, 1, 'g', &gl, &gp), "glyph")
+		wg, _ := pl.font_glyph(f, 'g')
+		step(&ok, gl == {wg.advance, i64(wg.x_off), i64(wg.y_off), i64(wg.w), i64(wg.h)} && len(wg.pixels) > 0 && slice.equal(gp[:gl.w * gl.h], wg.pixels), "the glyph")
+		step(&ok, c.wotan_plot_font_glyph(14, 1, 0x4E2D, &gl, &gp) == .Failed && gp == nil && c.wotan_plot_font_glyph(14, 1, -5, &gl, nil) == .Failed, "a character the font lacks")
+		step(&ok, c.wotan_plot_draw_string(small, 14, 0, math.nan_f64(), 0, "x", 0, 0, 0, 255, .Left, .Top, nil) == .Invalid_Argument && c.wotan_plot_draw_string(small, 14, 0, 0, 0, "x", 0, 0, 0, 255, c.Plot_H_Align(3), .Top, nil) == .Invalid_Argument && c.wotan_plot_draw_string(small, 14, 0, 0, 0, "x", 0, 0, 0, 255, .Left, c.Plot_V_Align(3), nil) == .Invalid_Argument, "a NaN position and alignments out of range")
+		c.wotan_plot_coverage_free(cv)
+
+		// far coordinates and huge sizes return at once: lines and rectangles
+		// that cross the image are drawn
+		far :: 1 << 62
+		check(&ok, c.wotan_plot_image_clear(small, 0, 0, 0, 0), "clear")
+		check(&ok, c.wotan_plot_draw_line(small, -far, -far, far, far, 5, 5, 5, 255), "a far line")
+		check(&ok, c.wotan_plot_draw_rect(small, 70, -far, max(i64), max(i64), 7, 7, 7, 255), "a huge rectangle")
+		pn: i64
+		pix := c.wotan_plot_image_get_pixels(small, &pn)
+		same := true
+		for y in 0 ..< 60 {for x in 0 ..< 80 {
+			v: u8 = 7 if x >= 70 else (5 if x == y else 0)
+			same &&= pix[(y * 80 + x) * 4] == v
+		}}
+		step(&ok, same, "the pixels of a far line and a huge rectangle")
+		check(&ok, c.wotan_plot_draw_line_segment(small, -far, 30, far, 31, 9, 9, 9, 255, .Dashed), "a far dashed line")
+		cfg.title, cfg.font_size, cfg.margin_left, cfg.margin_right = nil, max(i64), max(i64), max(i64)
+		check(&ok, c.wotan_plot_axes_setup(small, &cfg, -1e308, 1e308, 0, 1, nil, &ax), "a huge font and margins")
+		check(&ok, c.wotan_plot_axes_draw_frame(ax, small), "their frame")
+		c.wotan_plot_axes_get_layout(ax, &lay)
+		step(&ok, lay.pad == 500 && lay.right < lay.left, "a capped font size and no plot box")
+		c.wotan_plot_axes_free(ax)
+
+		// categories, and ticks with an offset
+		names := [3]cstring{"alpha", "beta", "gamma"}
+		opts = {struct_size = size_of(opts), x_categories = &names[0], x_categories_len = 3}
+		check(&ok, c.wotan_plot_axes_setup(small, nil, 0, 1, 1000000.1, 1000000.4, &opts, &ax), "categories")
+		wax = pl.axes_setup(&si, {}, 0, 1, 1000000.1, 1000000.4, {x_categories = {"alpha", "beta", "gamma"}})
+		k := c.wotan_plot_axes_get_yoffset(ax, &buf[0], 64)
+		c.wotan_plot_axes_get_layout(ax, &lay)
+		step(&ok, wax.yoffset != "" && string(buf[:k]) == wax.yoffset && lay.vertical_cat == i32(wax.vertical_cat) && lay.left == i64(wax.left), "an offset and names")
+		check(&ok, c.wotan_plot_image_clear(small, 255, 255, 255, 255), "clear")
+		pl.image_clear(&si, 255, 255, 255, 255)
+		check(&ok, c.wotan_plot_axes_draw_frame(ax, small), "frame")
+		pl.axes_draw_frame(&wax)
+		step(&ok, pixels_are(small, &si), "the frame with names")
+		c.wotan_plot_axes_free(ax)
+		c.wotan_plot_image_free(small)
+
+		// ticks and labels; the arrays stay valid through later calls
+		ticks, dd: ^c.Array_F64
+		tstep: f64
+		check(&ok, c.wotan_plot_nice_ticks(1000.012, 1000.034, 6, &ticks, &tstep), "nice_ticks")
+		rets := [4]f64{0.1, -0.2, 0.05, -0.1}
+		check(&ok, c.wotan_finance_drawdown_series(&rets[0], 4, &dd), "drawdown_series")
+		wt_, wstep := pl.nice_ticks(1000.012, 1000.034, 6)
+		wdd := fin.drawdown_series(rets[:])
+		list: ^c.String_List
+		check(&ok, c.wotan_plot_format_ticks(raw_data(wt_), i64(len(wt_)), wstep, &list), "format_ticks")
+		step(&ok, labels_are(&list, pl.format_ticks(wt_, wstep)), "the tick labels")
+		off: f64
+		check(&ok, c.wotan_plot_format_ticks_offset(raw_data(wt_), i64(len(wt_)), wstep, &list, &off, &buf[0], 64), "format_ticks_offset")
+		wl, woff, wtext := pl.format_ticks_offset(wt_, wstep)
+		step(&ok, labels_are(&list, wl) && off == woff && off == 1000 && string(cstring(&buf[0])) == wtext, "the labels with an offset")
+		step(&ok, slice.equal(ticks.data, wt_) && tstep == wstep && slice.equal(dd.data, wdd), "ticks and drawdowns after later calls")
+		c.wotan_array_f64_free(ticks)
+		c.wotan_array_f64_free(dd)
+		step(&ok, c.wotan_plot_nice_ticks(0, 1, 1 << 40, &ticks, &tstep) == .Invalid_Argument && c.wotan_plot_format_ticks(raw_data(wt_), 2, 0, &list) == .Invalid_Argument && c.wotan_plot_zlib_compress(nil, -1, &z) == .Invalid_Argument && c.wotan_plot_png_filter_rows(&digits[0], 9, 3, 2, 1, &filt) == .Invalid_Argument, "too many ticks, a step of 0, a negative length, a size that does not fit")
+		expect(&passed, &total, ok, "the drawing layer from C: a chart of bars, a dashed line with a gap, a disc and a legend built step by step gives the pixels, layout, ticks, labels and PNG bytes of the same calls in Odin; text, glyphs, categories, offsets, coverage and CRC-32's check value agree; PNG rows inflate back; axes outlive their image and keep their texts; tick arrays stay valid; far coordinates and huge sizes return at once; wrong sizes, styles and NULL are refused")
 	}
 	fmt.printf("capi: %d/%d passed\n", passed, total)
 }
