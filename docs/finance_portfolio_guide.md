@@ -38,6 +38,7 @@ The conventions in this part:
 - **Data.** Weights and expected returns are `[]f64`. Covariances are `l.Matrix(f64)` (n × n, row-major `data`). Returns histories are `l.Matrix(f64)` with one row per period and one column per asset. The factor procedures take `[][]f64` with one row per observation.
 - **Results.** Procedures that return weights allocate them; free them with `delete`. Result structs have free procedures:
   - `black_litterman_result_free`;
+  - `efficient_frontier_free`;
   - `factor_analysis_free`;
   - `risk_decomposition_free`;
   - `risk_decomp_free`;
@@ -92,7 +93,7 @@ bad := fin.max_sharpe_portfolio(mu, &cov, 0.05)
 defer delete(bad)
 fmt.println("max Sharpe with rf above the min-variance return:", bad)
 fr := fin.efficient_frontier(mu, &cov, 0.02, 5)
-defer {for p in fr {delete(p.weights)}; delete(fr)}
+defer fin.efficient_frontier_free(fr)
 for p in fr {fmt.printf("frontier: return %.4f vol %.6f Sharpe %.6f\n", p.expected_return, p.volatility, p.sharpe_ratio)}
 ```
 
@@ -134,6 +135,11 @@ The optimizers minimize their objective by spectral projected gradient: Barzilai
 | `project_constraints(v, c)`, `enforce_constraints` | the nearest feasible weights, by Dykstra's alternating projections onto the box, the budget and the group limits (with `min_weight_if_held`, by branch and bound) |
 
 Each takes `allocator` and accepts `max_iter` and `tol`.
+
+**Limits that no portfolio meets.** The procedures do not report this; they return weights that break some limits, so check the result when the limits come from outside:
+- Groups that contradict each other or the bounds: the weights meet the per-asset bounds and sum to 1, but break group limits.
+- Bounds that cannot add up to 1, such as five assets at most 15% each: every weight sits at its bound and the sum is not 1.
+- A `target` return out of reach of the bounds: the weights are those of the portfolio with the nearest return within reach.
 
 Below, the portfolio is long-only, each asset is capped at 40%, and the two bonds together at 50%:
 

@@ -148,7 +148,7 @@ The CPT price of an option is the premium at which a CPT investor is indifferent
 - **side:** `.Writer` receives the premium and pays the payoff (Versluis et al. take the writer's price as the market price); `.Holder` pays it;
 - **frame:** `.Aggregated` nets premium and payoff into one outcome; `.Segregated` values them as two separate prospects.
 
-`prospect_theory_price(S, K, T, r, mu, sigma, params, opt_type, side, frame, n_points)` prices a European option on a log-normal underlying. The distribution is cut into `n_points` cells (2000 by default) over ±10 standard deviations, with the strike on a cell edge.
+`prospect_theory_price(S, K, T, r, mu, sigma, params, opt_type, side, frame, n_points)` prices a European option on a log-normal underlying. The distribution is cut into `n_points` cells (2000 by default) over ±10 standard deviations, with the strike on a cell edge. With λ < 0 a loss counts as a gain, so a holder would pay any premium, and the price is NaN.
 
 ```odin
 S, K, Tm, r, mu, sig := 100.0, 100.0, 1.0, 0.05, 0.10, 0.20

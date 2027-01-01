@@ -914,6 +914,7 @@ wotan_behavioral_finance_extract_heston_cdf_grid :: proc "c" (
 	out_result^ = nil
 	a_nodes, a_nodes_ok := _slice(nodes, nodes_len)
 	if !a_nodes_ok {return _fail(.Invalid_Argument, "wotan_behavioral_finance_extract_heston_cdf_grid: nodes is NULL or its length is negative")}
+	if n_int < 1 || !(S > 0 && T > 0 && u_max > 0) {return _fail(.Invalid_Argument, "wotan_behavioral_finance_extract_heston_cdf_grid: needs S, T, u_max > 0 and n_int >= 1")}
 	res_result := w_behavioral_finance.extract_heston_cdf_grid(S = S, r = r, T = T, params = w_finance.Heston_Params{v0 = params_v0, kappa = params_kappa, theta = params_theta, sigma = params_sigma, rho = params_rho}, nodes = a_nodes, u_max = u_max, n_int = int(n_int))
 	out_result^ = new_clone(Array_F64{res_result})
 	return .Ok
@@ -945,7 +946,7 @@ wotan_behavioral_finance_behavioral_heston_precompute :: proc "c" (
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_behavioral_finance_behavioral_heston_precompute: out_result is NULL")}
 	out_result^ = nil
-	if !(S > 0 && K > 0 && T > 0) || n_grid < 2 {return _fail(.Invalid_Argument, "wotan_behavioral_finance_behavioral_heston_precompute: needs S, K, T > 0 and n_grid >= 2")}
+	if !(S > 0 && K > 0 && T > 0) || n_grid < 2 || !(heston_params_v0 >= 0 && heston_params_theta >= 0 && heston_params_v0 + heston_params_theta > 0) || !_all_finite({S, K, T, r, heston_params_v0, heston_params_kappa, heston_params_theta, heston_params_sigma, heston_params_rho}) || n_int < 1 {return _fail(.Invalid_Argument, "wotan_behavioral_finance_behavioral_heston_precompute: needs S, K, T > 0 and n_grid >= 2, finite parameters with v0, theta >= 0 and not both 0, and n_int >= 1")}
 	res_result := w_behavioral_finance.behavioral_heston_precompute(S = S, K = K, T = T, r = r, heston_params = w_finance.Heston_Params{v0 = heston_params_v0, kappa = heston_params_kappa, theta = heston_params_theta, sigma = heston_params_sigma, rho = heston_params_rho}, n_grid = int(n_grid), n_int = int(n_int))
 	out_result^ = new_clone(Behavioral_Finance_Prospect_Precomputed{res_result})
 	return .Ok
@@ -984,7 +985,7 @@ wotan_behavioral_finance_behavioral_heston_price :: proc "c" (
 	if opt_type < min(Finance_OptionType) || opt_type > max(Finance_OptionType) {return _fail(.Invalid_Argument, "wotan_behavioral_finance_behavioral_heston_price: opt_type is not a valid finance_optiontype")}
 	if side < min(Behavioral_Finance_CPT_Side) || side > max(Behavioral_Finance_CPT_Side) {return _fail(.Invalid_Argument, "wotan_behavioral_finance_behavioral_heston_price: side is not a valid behavioral_finance_cpt_side")}
 	if frame < min(Behavioral_Finance_CPT_Frame) || frame > max(Behavioral_Finance_CPT_Frame) {return _fail(.Invalid_Argument, "wotan_behavioral_finance_behavioral_heston_price: frame is not a valid behavioral_finance_cpt_frame")}
-	if !(S > 0 && K > 0 && T > 0) || n_grid < 2 {return _fail(.Invalid_Argument, "wotan_behavioral_finance_behavioral_heston_price: needs S, K, T > 0 and n_grid >= 2")}
+	if !(S > 0 && K > 0 && T > 0) || n_grid < 2 || !(heston_params_v0 >= 0 && heston_params_theta >= 0 && heston_params_v0 + heston_params_theta > 0) || !_all_finite({S, K, T, r, heston_params_v0, heston_params_kappa, heston_params_theta, heston_params_sigma, heston_params_rho}) || n_int < 1 {return _fail(.Invalid_Argument, "wotan_behavioral_finance_behavioral_heston_price: needs S, K, T > 0 and n_grid >= 2, finite parameters with v0, theta >= 0 and not both 0, and n_int >= 1")}
 	res_result := w_behavioral_finance.behavioral_heston_price(S = S, K = K, T = T, r = r, heston_params = w_finance.Heston_Params{v0 = heston_params_v0, kappa = heston_params_kappa, theta = heston_params_theta, sigma = heston_params_sigma, rho = heston_params_rho}, prospect_params = w_behavioral_finance.Prospect_Params{alpha = prospect_params_alpha, beta = prospect_params_beta, lambda = prospect_params_lambda, gamma = prospect_params_gamma, gamma_minus = prospect_params_gamma_minus, weighting = w_behavioral_finance.CPT_Weighting(prospect_params_weighting)}, opt_type = w_finance.OptionType(opt_type), side = w_behavioral_finance.CPT_Side(side), frame = w_behavioral_finance.CPT_Frame(frame), n_grid = int(n_grid), n_int = int(n_int))
 	out_result^ = res_result
 	return .Ok
@@ -1820,7 +1821,7 @@ wotan_behavioral_finance_hong_stein_ar_radius :: proc "c" (
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_behavioral_finance_hong_stein_ar_radius: out_result is NULL")}
-	if j < 1 {return _fail(.Invalid_Argument, "wotan_behavioral_finance_hong_stein_ar_radius: needs j >= 1")}
+	if j < 1 || !_all_finite({phi}) {return _fail(.Invalid_Argument, "wotan_behavioral_finance_hong_stein_ar_radius: needs j >= 1 and a finite phi")}
 	res_result := w_behavioral_finance.hong_stein_ar_radius(phi = phi, j = int(j))
 	out_result^ = res_result
 	return .Ok
@@ -1840,7 +1841,7 @@ wotan_behavioral_finance_hong_stein_stationary :: proc "c" (
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_behavioral_finance_hong_stein_stationary: out_result is NULL")}
-	if j < 1 {return _fail(.Invalid_Argument, "wotan_behavioral_finance_hong_stein_stationary: needs j >= 1")}
+	if j < 1 || !_all_finite({phi}) {return _fail(.Invalid_Argument, "wotan_behavioral_finance_hong_stein_stationary: needs j >= 1 and a finite phi")}
 	res_result := w_behavioral_finance.hong_stein_stationary(phi = phi, j = int(j))
 	out_result^ = 1 if res_result else 0
 	return .Ok
@@ -1865,7 +1866,7 @@ wotan_behavioral_finance_hong_stein_impulse :: proc "c" (
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_behavioral_finance_hong_stein_impulse: out_result is NULL")}
 	out_result^ = nil
-	if p_z < 1 || p_j < 1 {return _fail(.Invalid_Argument, "wotan_behavioral_finance_hong_stein_impulse: needs z, j >= 1")}
+	if p_z < 1 || p_j < 1 || n < 0 {return _fail(.Invalid_Argument, "wotan_behavioral_finance_hong_stein_impulse: needs z, j >= 1 and n >= 0")}
 	res_result := w_behavioral_finance.hong_stein_impulse(phi = phi, p = w_behavioral_finance.Hong_Stein_Params{z = int(p_z), j = int(p_j), gamma = p_gamma, sigma = p_sigma}, n = int(n))
 	out_result^ = new_clone(Array_F64{res_result})
 	return .Ok
@@ -1890,7 +1891,7 @@ wotan_behavioral_finance_hong_stein_autocovariances :: proc "c" (
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_behavioral_finance_hong_stein_autocovariances: out_result is NULL")}
 	out_result^ = nil
-	if p_z < 1 || p_j < 1 {return _fail(.Invalid_Argument, "wotan_behavioral_finance_hong_stein_autocovariances: needs z, j >= 1")}
+	if p_z < 1 || p_j < 1 || max_lag < 0 || _hs_phi_bad(phi, p_j) {return _fail(.Invalid_Argument, "wotan_behavioral_finance_hong_stein_autocovariances: needs z, j >= 1, max_lag >= 0 and a finite phi whose largest root is not within 1e-6 of 1")}
 	res_result := w_behavioral_finance.hong_stein_autocovariances(phi = phi, p = w_behavioral_finance.Hong_Stein_Params{z = int(p_z), j = int(p_j), gamma = p_gamma, sigma = p_sigma}, max_lag = int(max_lag))
 	out_result^ = new_clone(Array_F64{res_result})
 	return .Ok
@@ -1913,7 +1914,7 @@ wotan_behavioral_finance_hong_stein_pricing_error_sd :: proc "c" (
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_behavioral_finance_hong_stein_pricing_error_sd: out_result is NULL")}
-	if p_z < 1 || p_j < 1 {return _fail(.Invalid_Argument, "wotan_behavioral_finance_hong_stein_pricing_error_sd: needs z, j >= 1")}
+	if p_z < 1 || p_j < 1 || _hs_phi_bad(phi, p_j) {return _fail(.Invalid_Argument, "wotan_behavioral_finance_hong_stein_pricing_error_sd: needs z, j >= 1 and a finite phi whose largest root is not within 1e-6 of 1")}
 	res_result := w_behavioral_finance.hong_stein_pricing_error_sd(phi = phi, p = w_behavioral_finance.Hong_Stein_Params{z = int(p_z), j = int(p_j), gamma = p_gamma, sigma = p_sigma})
 	out_result^ = res_result
 	return .Ok
@@ -1935,7 +1936,7 @@ wotan_behavioral_finance_hong_stein_best_response :: proc "c" (
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_behavioral_finance_hong_stein_best_response: out_result is NULL")}
-	if p_z < 1 || p_j < 1 {return _fail(.Invalid_Argument, "wotan_behavioral_finance_hong_stein_best_response: needs z, j >= 1")}
+	if p_z < 1 || p_j < 1 || _hs_phi_bad(phi, p_j) {return _fail(.Invalid_Argument, "wotan_behavioral_finance_hong_stein_best_response: needs z, j >= 1 and a finite phi whose largest root is not within 1e-6 of 1")}
 	res_result := w_behavioral_finance.hong_stein_best_response(phi = phi, p = w_behavioral_finance.Hong_Stein_Params{z = int(p_z), j = int(p_j), gamma = p_gamma, sigma = p_sigma})
 	out_result^ = res_result
 	return .Ok
@@ -1959,7 +1960,7 @@ wotan_behavioral_finance_hong_stein_equilibrium :: proc "c" (
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_phi == nil {return _fail(.Invalid_Argument, "wotan_behavioral_finance_hong_stein_equilibrium: out_phi is NULL")}
-	if p_z < 1 || p_j < 1 || !(p_gamma > 0) || !(p_sigma > 0) {return _fail(.Invalid_Argument, "wotan_behavioral_finance_hong_stein_equilibrium: needs z, j >= 1 and gamma, sigma > 0")}
+	if p_z < 1 || p_j < 1 || !(p_gamma > 0) || !(p_sigma > 0) || !(step >= 1e-6 && step <= 1) {return _fail(.Invalid_Argument, "wotan_behavioral_finance_hong_stein_equilibrium: needs z, j >= 1 and gamma, sigma > 0 and step in [1e-6, 1]")}
 	res_phi, res_ok := w_behavioral_finance.hong_stein_equilibrium(p = w_behavioral_finance.Hong_Stein_Params{z = int(p_z), j = int(p_j), gamma = p_gamma, sigma = p_sigma}, step = step)
 	if !res_ok {return _fail(.Failed, "wotan_behavioral_finance_hong_stein_equilibrium: the input is not valid for behavioral_finance.hong_stein_equilibrium")}
 	out_phi^ = res_phi
@@ -2123,6 +2124,7 @@ wotan_behavioral_finance_orthogonalize :: proc "c" (
 	if !a_controls_ok {return _fail(.Invalid_Argument, "wotan_behavioral_finance_orthogonalize: controls, controls_lens or controls_count is not valid")}
 	a_use, a_use_ok := _bools(use, use_len)
 	if !a_use_ok {return _fail(.Invalid_Argument, "wotan_behavioral_finance_orthogonalize: use is NULL or its length is negative")}
+	if _rows_len_bad(a_controls, y_len) || (use_len != 0 && use_len != y_len) {return _fail(.Invalid_Argument, "wotan_behavioral_finance_orthogonalize: needs controls as long as y and one use flag per value (or none)")}
 	res_result := w_behavioral_finance.orthogonalize(y = a_y, controls = a_controls, use = a_use)
 	out_result^ = new_clone(Array_F64{res_result})
 	return .Ok
@@ -2224,6 +2226,7 @@ wotan_behavioral_finance_baker_wurgler_sentiment :: proc "c" (
 	out_sent_orth^ = nil
 	a_data, a_data_msg := _behavioral_finance_bw_sentiment_data_in(data)
 	if a_data_msg != "" {return _fail_in(.Invalid_Argument, "wotan_behavioral_finance_baker_wurgler_sentiment", a_data_msg)}
+	if _bw_bad(a_data) {return _fail(.Invalid_Argument, "wotan_behavioral_finance_baker_wurgler_sentiment: needs the twelve series of data at the same length, at least one month")}
 	res_sent, res_sent_orth := w_behavioral_finance.baker_wurgler_sentiment(data = a_data, first = int(first), last = int(last), sign_row = int(sign_row))
 	out_sent^ = new_clone(Behavioral_Finance_Sentiment_Index_Result{res_sent})
 	out_sent_orth^ = new_clone(Behavioral_Finance_Sentiment_Index_Result{res_sent_orth})
@@ -2278,7 +2281,7 @@ wotan_behavioral_finance_salience_weights :: proc "c" (
 	if !a_m_ok {return _fail(.Invalid_Argument, "wotan_behavioral_finance_salience_weights: m is NULL or its length is negative")}
 	a_out, a_out_ok := _slice(out, out_len)
 	if !a_out_ok {return _fail(.Invalid_Argument, "wotan_behavioral_finance_salience_weights: out is NULL or its length is negative")}
-	if m_len != r_len || out_len != r_len || !(theta > 0 && delta > 0 && delta <= 1) {return _fail(.Invalid_Argument, "wotan_behavioral_finance_salience_weights: needs one market return and one weight per return, theta > 0 and delta in (0, 1]")}
+	if m_len != r_len || out_len != r_len || !(theta > 0 && delta > 0 && delta <= 1) || !_all_finite(a_r) || !_all_finite(a_m) {return _fail(.Invalid_Argument, "wotan_behavioral_finance_salience_weights: needs one market return and one weight per return, theta > 0 and delta in (0, 1], all returns finite")}
 	w_behavioral_finance.salience_weights(r = a_r, m = a_m, out = a_out, theta = theta, delta = delta)
 	return .Ok
 }
@@ -2306,7 +2309,7 @@ wotan_behavioral_finance_salience_value :: proc "c" (
 	if !a_r_ok {return _fail(.Invalid_Argument, "wotan_behavioral_finance_salience_value: r is NULL or its length is negative")}
 	a_m, a_m_ok := _slice(m, m_len)
 	if !a_m_ok {return _fail(.Invalid_Argument, "wotan_behavioral_finance_salience_value: m is NULL or its length is negative")}
-	if m_len != r_len || !(theta > 0 && delta > 0 && delta <= 1) {return _fail(.Invalid_Argument, "wotan_behavioral_finance_salience_value: needs one market return per return, theta > 0 and delta in (0, 1]")}
+	if m_len != r_len || !(theta > 0 && delta > 0 && delta <= 1) || !_all_finite(a_r) || !_all_finite(a_m) {return _fail(.Invalid_Argument, "wotan_behavioral_finance_salience_value: needs one market return per return, theta > 0 and delta in (0, 1], all returns finite")}
 	res_result := w_behavioral_finance.salience_value(r = a_r, m = a_m, theta = theta, delta = delta, min_obs = int(min_obs))
 	out_result^ = res_result
 	return .Ok
@@ -3112,6 +3115,7 @@ wotan_behavioral_finance_prospect_price_precomputed :: proc "c" (
 	if opt_type < min(Finance_OptionType) || opt_type > max(Finance_OptionType) {return _fail(.Invalid_Argument, "wotan_behavioral_finance_prospect_price_precomputed: opt_type is not a valid finance_optiontype")}
 	if side < min(Behavioral_Finance_CPT_Side) || side > max(Behavioral_Finance_CPT_Side) {return _fail(.Invalid_Argument, "wotan_behavioral_finance_prospect_price_precomputed: side is not a valid behavioral_finance_cpt_side")}
 	if frame < min(Behavioral_Finance_CPT_Frame) || frame > max(Behavioral_Finance_CPT_Frame) {return _fail(.Invalid_Argument, "wotan_behavioral_finance_prospect_price_precomputed: frame is not a valid behavioral_finance_cpt_frame")}
+	if !(params_alpha > 0 && params_beta > 0 && params_lambda > 0) {return _fail(.Invalid_Argument, "wotan_behavioral_finance_prospect_price_precomputed: needs alpha, beta, lambda > 0")}
 	res_result := w_behavioral_finance.prospect_price_precomputed(pre = &pre.value, K = K, T = T, r = r, params = w_behavioral_finance.Prospect_Params{alpha = params_alpha, beta = params_beta, lambda = params_lambda, gamma = params_gamma, gamma_minus = params_gamma_minus, weighting = w_behavioral_finance.CPT_Weighting(params_weighting)}, opt_type = w_finance.OptionType(opt_type), side = w_behavioral_finance.CPT_Side(side), frame = w_behavioral_finance.CPT_Frame(frame))
 	out_result^ = res_result
 	return .Ok
@@ -3147,6 +3151,7 @@ wotan_behavioral_finance_prospect_option_value :: proc "c" (
 	if opt_type < min(Finance_OptionType) || opt_type > max(Finance_OptionType) {return _fail(.Invalid_Argument, "wotan_behavioral_finance_prospect_option_value: opt_type is not a valid finance_optiontype")}
 	if side < min(Behavioral_Finance_CPT_Side) || side > max(Behavioral_Finance_CPT_Side) {return _fail(.Invalid_Argument, "wotan_behavioral_finance_prospect_option_value: side is not a valid behavioral_finance_cpt_side")}
 	if frame < min(Behavioral_Finance_CPT_Frame) || frame > max(Behavioral_Finance_CPT_Frame) {return _fail(.Invalid_Argument, "wotan_behavioral_finance_prospect_option_value: frame is not a valid behavioral_finance_cpt_frame")}
+	if !(params_alpha > 0 && params_beta > 0 && params_lambda > 0) {return _fail(.Invalid_Argument, "wotan_behavioral_finance_prospect_option_value: needs alpha, beta, lambda > 0")}
 	res_result := w_behavioral_finance.prospect_option_value(pre = &pre.value, K = K, T = T, r = r, premium = premium, params = w_behavioral_finance.Prospect_Params{alpha = params_alpha, beta = params_beta, lambda = params_lambda, gamma = params_gamma, gamma_minus = params_gamma_minus, weighting = w_behavioral_finance.CPT_Weighting(params_weighting)}, opt_type = w_finance.OptionType(opt_type), side = w_behavioral_finance.CPT_Side(side), frame = w_behavioral_finance.CPT_Frame(frame))
 	out_result^ = res_result
 	return .Ok
@@ -3184,7 +3189,7 @@ wotan_behavioral_finance_prospect_theory_price :: proc "c" (
 	if opt_type < min(Finance_OptionType) || opt_type > max(Finance_OptionType) {return _fail(.Invalid_Argument, "wotan_behavioral_finance_prospect_theory_price: opt_type is not a valid finance_optiontype")}
 	if side < min(Behavioral_Finance_CPT_Side) || side > max(Behavioral_Finance_CPT_Side) {return _fail(.Invalid_Argument, "wotan_behavioral_finance_prospect_theory_price: side is not a valid behavioral_finance_cpt_side")}
 	if frame < min(Behavioral_Finance_CPT_Frame) || frame > max(Behavioral_Finance_CPT_Frame) {return _fail(.Invalid_Argument, "wotan_behavioral_finance_prospect_theory_price: frame is not a valid behavioral_finance_cpt_frame")}
-	if !(S > 0 && K > 0 && T > 0 && sigma > 0) || n_points < 2 {return _fail(.Invalid_Argument, "wotan_behavioral_finance_prospect_theory_price: needs S, K, T, sigma > 0 and n_points >= 2")}
+	if !(S > 0 && K > 0 && T > 0 && sigma > 0) || n_points < 2 || !(params_alpha > 0 && params_beta > 0 && params_lambda > 0) {return _fail(.Invalid_Argument, "wotan_behavioral_finance_prospect_theory_price: needs S, K, T, sigma > 0, n_points >= 2 and alpha, beta, lambda > 0")}
 	res_result := w_behavioral_finance.prospect_theory_price(S = S, K = K, T = T, r = r, mu = mu, sigma = sigma, params = w_behavioral_finance.Prospect_Params{alpha = params_alpha, beta = params_beta, lambda = params_lambda, gamma = params_gamma, gamma_minus = params_gamma_minus, weighting = w_behavioral_finance.CPT_Weighting(params_weighting)}, opt_type = w_finance.OptionType(opt_type), side = w_behavioral_finance.CPT_Side(side), frame = w_behavioral_finance.CPT_Frame(frame), n_points = int(n_points))
 	out_result^ = res_result
 	return .Ok

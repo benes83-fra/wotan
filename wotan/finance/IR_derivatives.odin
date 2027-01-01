@@ -1433,6 +1433,12 @@ CapFloorStripResult :: struct {
 	leg_prices:  []f64, // Price of each individual caplet/floorlet
 }
 
+// Frees the leg prices of hw_price_cap_floor_strip
+cap_floor_strip_free :: proc(r: ^CapFloorStripResult, allocator: mem.Allocator = context.allocator) {
+	delete(r.leg_prices, allocator)
+	r.leg_prices = nil
+}
+
 // Price a whole strip of caplets or floorlets analytically using HW 1F fitted
 // to `curve`
 hw_price_cap_floor_strip :: proc(

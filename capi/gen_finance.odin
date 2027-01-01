@@ -1350,6 +1350,49 @@ _finance_interestrateswap_in :: proc(p: ^Finance_InterestRateSwap) -> (o: w_fina
 	return o, ""
 }
 
+// A handle: read it with the wotan_finance_capfloorstripresult_get_... functions, free it with wotan_finance_capfloorstripresult_free.
+Finance_CapFloorStripResult :: struct {
+	value: w_finance.CapFloorStripResult,
+}
+
+// Frees the handle (NULL is ignored).
+@(export, link_name = "wotan_finance_capfloorstripresult_free")
+wotan_finance_capfloorstripresult_free :: proc "c" (h: ^Finance_CapFloorStripResult) {
+	if h == nil {return}
+	context = runtime.default_context()
+	w_finance.cap_floor_strip_free(&h.value)
+	free(h)
+}
+
+@(export, link_name = "wotan_finance_capfloorstripresult_get_total_price")
+wotan_finance_capfloorstripresult_get_total_price :: proc "c" (h: ^Finance_CapFloorStripResult, ) -> f64 {
+	if h == nil {return 0}
+	return h.value.total_price
+}
+
+@(export, link_name = "wotan_finance_capfloorstripresult_get_strike")
+wotan_finance_capfloorstripresult_get_strike :: proc "c" (h: ^Finance_CapFloorStripResult, ) -> f64 {
+	if h == nil {return 0}
+	return h.value.strike
+}
+
+@(export, link_name = "wotan_finance_capfloorstripresult_get_is_cap")
+wotan_finance_capfloorstripresult_get_is_cap :: proc "c" (h: ^Finance_CapFloorStripResult, ) -> i32 {
+	if h == nil {return 0}
+	return 1 if h.value.is_cap else 0
+}
+
+// Price of each individual caplet/floorlet
+@(export, link_name = "wotan_finance_capfloorstripresult_get_leg_prices")
+wotan_finance_capfloorstripresult_get_leg_prices :: proc "c" (h: ^Finance_CapFloorStripResult, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.leg_prices))}
+	return ([^]f64)(raw_data(h.value.leg_prices))
+}
+
 // RiskDecomp holds the breakdown of portfolio risk into individual asset contributions.
 // A handle: read it with the wotan_finance_riskdecomp_get_... functions, free it with wotan_finance_riskdecomp_free.
 Finance_RiskDecomp :: struct {
@@ -1977,6 +2020,98 @@ wotan_finance_riskdecomposition_get_factor_exposure :: proc "c" (h: ^Finance_Ris
 	}
 	if out_len != nil {out_len^ = i64(len(h.value.factor_exposure[i]))}
 	return raw_data(h.value.factor_exposure[i])
+}
+
+// A handle: read it with the wotan_finance_factormodelcovariance_get_... functions, free it with wotan_finance_factormodelcovariance_free.
+Finance_FactorModelCovariance :: struct {
+	value: w_finance.FactorModelCovariance,
+}
+
+// Frees the handle (NULL is ignored).
+@(export, link_name = "wotan_finance_factormodelcovariance_free")
+wotan_finance_factormodelcovariance_free :: proc "c" (h: ^Finance_FactorModelCovariance) {
+	if h == nil {return}
+	context = runtime.default_context()
+	w_finance.destroy_factor_model_covariance(&h.value)
+	free(h)
+}
+
+// The number of elements of factor_cov.
+@(export, link_name = "wotan_finance_factormodelcovariance_count_factor_cov")
+wotan_finance_factormodelcovariance_count_factor_cov :: proc "c" (h: ^Finance_FactorModelCovariance) -> i64 {
+	if h == nil {return 0}
+	return i64(len(h.value.factor_cov))
+}
+
+@(export, link_name = "wotan_finance_factormodelcovariance_get_factor_cov")
+wotan_finance_factormodelcovariance_get_factor_cov :: proc "c" (h: ^Finance_FactorModelCovariance, i: i64, out_len: ^i64) -> [^]f64 {
+	if h == nil || i < 0 || i >= i64(len(h.value.factor_cov)) {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.factor_cov[i]))}
+	return raw_data(h.value.factor_cov[i])
+}
+
+// The number of elements of betas.
+@(export, link_name = "wotan_finance_factormodelcovariance_count_betas")
+wotan_finance_factormodelcovariance_count_betas :: proc "c" (h: ^Finance_FactorModelCovariance) -> i64 {
+	if h == nil {return 0}
+	return i64(len(h.value.betas))
+}
+
+@(export, link_name = "wotan_finance_factormodelcovariance_get_betas")
+wotan_finance_factormodelcovariance_get_betas :: proc "c" (h: ^Finance_FactorModelCovariance, i: i64, out_len: ^i64) -> [^]f64 {
+	if h == nil || i < 0 || i >= i64(len(h.value.betas)) {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.betas[i]))}
+	return raw_data(h.value.betas[i])
+}
+
+@(export, link_name = "wotan_finance_factormodelcovariance_get_idiosyncratic_var")
+wotan_finance_factormodelcovariance_get_idiosyncratic_var :: proc "c" (h: ^Finance_FactorModelCovariance, out_len: ^i64) -> [^]f64 {
+	if h == nil {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.idiosyncratic_var))}
+	return ([^]f64)(raw_data(h.value.idiosyncratic_var))
+}
+
+// The number of elements of reconstructed_cov.
+@(export, link_name = "wotan_finance_factormodelcovariance_count_reconstructed_cov")
+wotan_finance_factormodelcovariance_count_reconstructed_cov :: proc "c" (h: ^Finance_FactorModelCovariance) -> i64 {
+	if h == nil {return 0}
+	return i64(len(h.value.reconstructed_cov))
+}
+
+@(export, link_name = "wotan_finance_factormodelcovariance_get_reconstructed_cov")
+wotan_finance_factormodelcovariance_get_reconstructed_cov :: proc "c" (h: ^Finance_FactorModelCovariance, i: i64, out_len: ^i64) -> [^]f64 {
+	if h == nil || i < 0 || i >= i64(len(h.value.reconstructed_cov)) {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.reconstructed_cov[i]))}
+	return raw_data(h.value.reconstructed_cov[i])
+}
+
+// The number of elements of sample_cov.
+@(export, link_name = "wotan_finance_factormodelcovariance_count_sample_cov")
+wotan_finance_factormodelcovariance_count_sample_cov :: proc "c" (h: ^Finance_FactorModelCovariance) -> i64 {
+	if h == nil {return 0}
+	return i64(len(h.value.sample_cov))
+}
+
+@(export, link_name = "wotan_finance_factormodelcovariance_get_sample_cov")
+wotan_finance_factormodelcovariance_get_sample_cov :: proc "c" (h: ^Finance_FactorModelCovariance, i: i64, out_len: ^i64) -> [^]f64 {
+	if h == nil || i < 0 || i >= i64(len(h.value.sample_cov)) {
+		if out_len != nil {out_len^ = 0}
+		return nil
+	}
+	if out_len != nil {out_len^ = i64(len(h.value.sample_cov[i]))}
+	return raw_data(h.value.sample_cov[i])
 }
 
 // A handle: read it with the wotan_finance_defaultprobresult_get_... functions, free it with wotan_finance_defaultprobresult_free.
@@ -2767,6 +2902,7 @@ Finance_DatedSwap :: struct {
 wotan_finance_datedswap_free :: proc "c" (h: ^Finance_DatedSwap) {
 	if h == nil {return}
 	context = runtime.default_context()
+	delete(h.value.overnight_fixings)
 	w_finance.free_dated_swap(&h.value)
 	free(h)
 }
@@ -2918,6 +3054,7 @@ wotan_finance_calibrate_hull_white :: proc "c" (
 	if !a_K_ok {return _fail(.Invalid_Argument, "wotan_finance_calibrate_hull_white: K is NULL or its length is negative")}
 	a_P, a_P_ok := _slice(P, P_len)
 	if !a_P_ok {return _fail(.Invalid_Argument, "wotan_finance_calibrate_hull_white: P is NULL or its length is negative")}
+	if n_caplets < 1 || i64(min(len(a_market_prices), len(a_T_start), len(a_T_end), len(a_F), len(a_K), len(a_P))) < n_caplets {return _fail(.Invalid_Argument, "wotan_finance_calibrate_hull_white: needs n_caplets >= 1 and that many values in every array")}
 	res_result := w_finance.calibrate_hull_white(market_prices = a_market_prices, T_start = a_T_start, T_end = a_T_end, F = a_F, K = a_K, P = a_P, n_caplets = int(n_caplets))
 	out_result^ = _finance_hw_calibrationresult(res_result)
 	return .Ok
@@ -3047,6 +3184,7 @@ wotan_finance_calibrate_hull_white_2f :: proc "c" (
 	if !a_K_ok {return _fail(.Invalid_Argument, "wotan_finance_calibrate_hull_white_2f: K is NULL or its length is negative")}
 	a_P, a_P_ok := _slice(P, P_len)
 	if !a_P_ok {return _fail(.Invalid_Argument, "wotan_finance_calibrate_hull_white_2f: P is NULL or its length is negative")}
+	if n_caplets < 1 || i64(min(len(a_market_prices), len(a_T_start), len(a_T_end), len(a_F), len(a_K), len(a_P))) < n_caplets {return _fail(.Invalid_Argument, "wotan_finance_calibrate_hull_white_2f: needs n_caplets >= 1 and that many values in every array")}
 	res_result := w_finance.calibrate_hull_white_2f(market_prices = a_market_prices, T_start = a_T_start, T_end = a_T_end, F = a_F, K = a_K, P = a_P, n_caplets = int(n_caplets))
 	out_result^ = _finance_hw2_calibrationresult(res_result)
 	return .Ok
@@ -3396,6 +3534,44 @@ wotan_finance_hw_mc_swaption_option :: proc "c" (
 	return .Ok
 }
 
+// Price a whole strip of caplets or floorlets analytically using HW 1F fitted
+// to `curve`
+//
+// Wraps finance.hw_price_cap_floor_strip.
+@(export, link_name = "wotan_finance_hw_price_cap_floor_strip")
+wotan_finance_hw_price_cap_floor_strip :: proc "c" (
+	curve: ^Finance_Rate_Curve,
+	K: f64,
+	T_start: [^]f64,
+	T_start_len: i64,
+	T_end: [^]f64,
+	T_end_len: i64,
+	delta: [^]f64,
+	delta_len: i64,
+	params_a: f64,
+	params_sigma: f64,
+	is_cap: i32,
+	out_result: ^^Finance_CapFloorStripResult,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_hw_price_cap_floor_strip: out_result is NULL")}
+	out_result^ = nil
+	a_curve, a_curve_msg := _rate_curve_in(curve)
+	if a_curve_msg != "" {return _fail_in(.Invalid_Argument, "wotan_finance_hw_price_cap_floor_strip", a_curve_msg)}
+	a_T_start, a_T_start_ok := _slice(T_start, T_start_len)
+	if !a_T_start_ok {return _fail(.Invalid_Argument, "wotan_finance_hw_price_cap_floor_strip: T_start is NULL or its length is negative")}
+	a_T_end, a_T_end_ok := _slice(T_end, T_end_len)
+	if !a_T_end_ok {return _fail(.Invalid_Argument, "wotan_finance_hw_price_cap_floor_strip: T_end is NULL or its length is negative")}
+	a_delta, a_delta_ok := _slice(delta, delta_len)
+	if !a_delta_ok {return _fail(.Invalid_Argument, "wotan_finance_hw_price_cap_floor_strip: delta is NULL or its length is negative")}
+	if len(a_T_start) == 0 || len(a_T_end) != len(a_T_start) || len(a_delta) != len(a_T_start) {return _fail(.Invalid_Argument, "wotan_finance_hw_price_cap_floor_strip: needs as many start, end and delta values, at least one")}
+	res_result := w_finance.hw_price_cap_floor_strip(curve = a_curve, K = K, T_start = a_T_start, T_end = a_T_end, delta = a_delta, params = w_finance.HW_Params{a = params_a, sigma = params_sigma}, is_cap = is_cap != 0)
+	out_result^ = new_clone(Finance_CapFloorStripResult{res_result})
+	return .Ok
+}
+
 // ============================================================================
 // CRR Binomial Tree for American Options
 // ============================================================================
@@ -3422,6 +3598,7 @@ wotan_finance_american_option_binomial :: proc "c" (
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_american_option_binomial: out_result is NULL")}
 	if opt < min(Finance_OptionType) || opt > max(Finance_OptionType) {return _fail(.Invalid_Argument, "wotan_finance_american_option_binomial: opt is not a valid finance_optiontype")}
+	if n_steps < 0 || n_steps > 1 << 16 {return _fail(.Invalid_Argument, "wotan_finance_american_option_binomial: needs n_steps of 0 to 65536")}
 	res_result := w_finance.american_option_binomial(S = S, K = K, T = T, r = r, sigma = sigma, q = q, opt = w_finance.OptionType(opt), n_steps = int(n_steps))
 	out_result^ = _finance_americanoptionresult(res_result)
 	return .Ok
@@ -3443,6 +3620,7 @@ wotan_finance_american_call_binomial :: proc "c" (
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_american_call_binomial: out_result is NULL")}
+	if n_steps < 0 || n_steps > 1 << 16 {return _fail(.Invalid_Argument, "wotan_finance_american_call_binomial: needs n_steps of 0 to 65536")}
 	res_result := w_finance.american_call_binomial(S = S, K = K, T = T, r = r, sigma = sigma, q = q, n_steps = int(n_steps))
 	out_result^ = _finance_americanoptionresult(res_result)
 	return .Ok
@@ -3464,6 +3642,7 @@ wotan_finance_american_put_binomial :: proc "c" (
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_american_put_binomial: out_result is NULL")}
+	if n_steps < 0 || n_steps > 1 << 16 {return _fail(.Invalid_Argument, "wotan_finance_american_put_binomial: needs n_steps of 0 to 65536")}
 	res_result := w_finance.american_put_binomial(S = S, K = K, T = T, r = r, sigma = sigma, q = q, n_steps = int(n_steps))
 	out_result^ = _finance_americanoptionresult(res_result)
 	return .Ok
@@ -3497,6 +3676,7 @@ wotan_finance_american_option_trinomial :: proc "c" (
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_american_option_trinomial: out_result is NULL")}
 	if opt < min(Finance_OptionType) || opt > max(Finance_OptionType) {return _fail(.Invalid_Argument, "wotan_finance_american_option_trinomial: opt is not a valid finance_optiontype")}
+	if n_steps < 0 || n_steps > 1 << 16 {return _fail(.Invalid_Argument, "wotan_finance_american_option_trinomial: needs n_steps of 0 to 65536")}
 	res_result := w_finance.american_option_trinomial(S = S, K = K, T = T, r = r, sigma = sigma, q = q, opt = w_finance.OptionType(opt), n_steps = int(n_steps))
 	out_result^ = _finance_americanoptionresult(res_result)
 	return .Ok
@@ -3518,6 +3698,7 @@ wotan_finance_american_call_trinomial :: proc "c" (
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_american_call_trinomial: out_result is NULL")}
+	if n_steps < 0 || n_steps > 1 << 16 {return _fail(.Invalid_Argument, "wotan_finance_american_call_trinomial: needs n_steps of 0 to 65536")}
 	res_result := w_finance.american_call_trinomial(S = S, K = K, T = T, r = r, sigma = sigma, q = q, n_steps = int(n_steps))
 	out_result^ = _finance_americanoptionresult(res_result)
 	return .Ok
@@ -3539,6 +3720,7 @@ wotan_finance_american_put_trinomial :: proc "c" (
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_american_put_trinomial: out_result is NULL")}
+	if n_steps < 0 || n_steps > 1 << 16 {return _fail(.Invalid_Argument, "wotan_finance_american_put_trinomial: needs n_steps of 0 to 65536")}
 	res_result := w_finance.american_put_trinomial(S = S, K = K, T = T, r = r, sigma = sigma, q = q, n_steps = int(n_steps))
 	out_result^ = _finance_americanoptionresult(res_result)
 	return .Ok
@@ -3565,6 +3747,7 @@ wotan_finance_crank_nicolson_european :: proc "c" (
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_crank_nicolson_european: out_result is NULL")}
 	if opt < min(Finance_OptionType) || opt > max(Finance_OptionType) {return _fail(.Invalid_Argument, "wotan_finance_crank_nicolson_european: opt is not a valid finance_optiontype")}
+	if !_all_finite({S, K, T, r, sigma, q}) || !(S > 0 && K > 0 && sigma > 0) || !_grid_ok(n_space) || !_grid_ok(n_time) {return _fail(.Invalid_Argument, "wotan_finance_crank_nicolson_european: needs S, K, sigma > 0, finite inputs and n_space, n_time of 0 to 2^24")}
 	res_result := w_finance.crank_nicolson_european(S = S, K = K, T = T, r = r, sigma = sigma, opt = w_finance.OptionType(opt), n_space = int(n_space), n_time = int(n_time), q = q)
 	out_result^ = _finance_finitedifferenceresult(res_result)
 	return .Ok
@@ -3591,6 +3774,7 @@ wotan_finance_crank_nicolson_call :: proc "c" (
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_crank_nicolson_call: out_result is NULL")}
+	if !_all_finite({S, K, T, r, sigma, q}) || !(S > 0 && K > 0 && sigma > 0) || !_grid_ok(n_space) || !_grid_ok(n_time) {return _fail(.Invalid_Argument, "wotan_finance_crank_nicolson_call: needs S, K, sigma > 0, finite inputs and n_space, n_time of 0 to 2^24")}
 	res_result := w_finance.crank_nicolson_call(S = S, K = K, T = T, r = r, sigma = sigma, n_space = int(n_space), n_time = int(n_time), q = q)
 	out_result^ = _finance_finitedifferenceresult(res_result)
 	return .Ok
@@ -3613,6 +3797,7 @@ wotan_finance_crank_nicolson_put :: proc "c" (
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_crank_nicolson_put: out_result is NULL")}
+	if !_all_finite({S, K, T, r, sigma, q}) || !(S > 0 && K > 0 && sigma > 0) || !_grid_ok(n_space) || !_grid_ok(n_time) {return _fail(.Invalid_Argument, "wotan_finance_crank_nicolson_put: needs S, K, sigma > 0, finite inputs and n_space, n_time of 0 to 2^24")}
 	res_result := w_finance.crank_nicolson_put(S = S, K = K, T = T, r = r, sigma = sigma, n_space = int(n_space), n_time = int(n_time), q = q)
 	out_result^ = _finance_finitedifferenceresult(res_result)
 	return .Ok
@@ -3640,6 +3825,7 @@ wotan_finance_finite_difference_american :: proc "c" (
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_finite_difference_american: out_result is NULL")}
 	if opt < min(Finance_OptionType) || opt > max(Finance_OptionType) {return _fail(.Invalid_Argument, "wotan_finance_finite_difference_american: opt is not a valid finance_optiontype")}
+	if !_all_finite({S, K, T, r, sigma, q}) || !(S > 0 && K > 0 && sigma > 0) || !_grid_ok(n_space) || !_grid_ok(n_time) {return _fail(.Invalid_Argument, "wotan_finance_finite_difference_american: needs S, K, sigma > 0, finite inputs and n_space, n_time of 0 to 2^24")}
 	res_result := w_finance.finite_difference_american(S = S, K = K, T = T, r = r, sigma = sigma, opt = w_finance.OptionType(opt), n_space = int(n_space), n_time = int(n_time), q = q)
 	out_result^ = _finance_finitedifferenceresult(res_result)
 	return .Ok
@@ -3664,6 +3850,7 @@ wotan_finance_fd_american_call :: proc "c" (
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_fd_american_call: out_result is NULL")}
+	if !_all_finite({S, K, T, r, sigma, q}) || !(S > 0 && K > 0 && sigma > 0) || !_grid_ok(n_space) || !_grid_ok(n_time) {return _fail(.Invalid_Argument, "wotan_finance_fd_american_call: needs S, K, sigma > 0, finite inputs and n_space, n_time of 0 to 2^24")}
 	res_result := w_finance.fd_american_call(S = S, K = K, T = T, r = r, sigma = sigma, n_space = int(n_space), n_time = int(n_time), q = q)
 	out_result^ = _finance_finitedifferenceresult(res_result)
 	return .Ok
@@ -3686,6 +3873,7 @@ wotan_finance_fd_american_put :: proc "c" (
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_fd_american_put: out_result is NULL")}
+	if !_all_finite({S, K, T, r, sigma, q}) || !(S > 0 && K > 0 && sigma > 0) || !_grid_ok(n_space) || !_grid_ok(n_time) {return _fail(.Invalid_Argument, "wotan_finance_fd_american_put: needs S, K, sigma > 0, finite inputs and n_space, n_time of 0 to 2^24")}
 	res_result := w_finance.fd_american_put(S = S, K = K, T = T, r = r, sigma = sigma, n_space = int(n_space), n_time = int(n_time), q = q)
 	out_result^ = _finance_finitedifferenceresult(res_result)
 	return .Ok
@@ -3716,6 +3904,7 @@ wotan_finance_lsm_american_vanilla :: proc "c" (
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_lsm_american_vanilla: out_result is NULL")}
 	if opt < min(Finance_OptionType) || opt > max(Finance_OptionType) {return _fail(.Invalid_Argument, "wotan_finance_lsm_american_vanilla: opt is not a valid finance_optiontype")}
+	if n_paths < 1 || n_steps < 1 || n_exercise_dates < 1 || poly_degree < 0 || poly_degree > 20 || !_fits(n_paths, n_steps) || !_all_finite({S_0, K, T, r, sigma, q}) {return _fail(.Invalid_Argument, "wotan_finance_lsm_american_vanilla: needs n_paths, n_steps, n_exercise_dates >= 1, poly_degree of 0 to 20 and finite inputs")}
 	res_result := w_finance.lsm_american_vanilla(S_0 = S_0, K = K, T = T, r = r, sigma = sigma, opt = w_finance.OptionType(opt), n_paths = int(n_paths), n_steps = int(n_steps), n_exercise_dates = int(n_exercise_dates), poly_degree = int(poly_degree), q = q)
 	out_result^ = _finance_lsm_result(res_result)
 	return .Ok
@@ -3742,6 +3931,7 @@ wotan_finance_lsm_american_call :: proc "c" (
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_lsm_american_call: out_result is NULL")}
+	if n_paths < 1 || n_steps < 1 || n_exercise_dates < 1 || poly_degree < 0 || poly_degree > 20 || !_fits(n_paths, n_steps) || !_all_finite({S_0, K, T, r, sigma, q}) {return _fail(.Invalid_Argument, "wotan_finance_lsm_american_call: needs n_paths, n_steps, n_exercise_dates >= 1, poly_degree of 0 to 20 and finite inputs")}
 	res_result := w_finance.lsm_american_call(S_0 = S_0, K = K, T = T, r = r, sigma = sigma, n_paths = int(n_paths), n_steps = int(n_steps), n_exercise_dates = int(n_exercise_dates), poly_degree = int(poly_degree), q = q)
 	out_result^ = _finance_lsm_result(res_result)
 	return .Ok
@@ -3766,6 +3956,7 @@ wotan_finance_lsm_american_put :: proc "c" (
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_lsm_american_put: out_result is NULL")}
+	if n_paths < 1 || n_steps < 1 || n_exercise_dates < 1 || poly_degree < 0 || poly_degree > 20 || !_fits(n_paths, n_steps) || !_all_finite({S_0, K, T, r, sigma, q}) {return _fail(.Invalid_Argument, "wotan_finance_lsm_american_put: needs n_paths, n_steps, n_exercise_dates >= 1, poly_degree of 0 to 20 and finite inputs")}
 	res_result := w_finance.lsm_american_put(S_0 = S_0, K = K, T = T, r = r, sigma = sigma, n_paths = int(n_paths), n_steps = int(n_steps), n_exercise_dates = int(n_exercise_dates), poly_degree = int(poly_degree), q = q)
 	out_result^ = _finance_lsm_result(res_result)
 	return .Ok
@@ -3795,6 +3986,7 @@ wotan_finance_lsm_american_asian_call :: proc "c" (
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_lsm_american_asian_call: out_result is NULL")}
+	if n_paths < 1 || n_steps < 1 || n_exercise_dates < 1 || poly_degree < 0 || poly_degree > 20 || !_fits(n_paths, n_steps) || !_all_finite({S_0, K, T, r, sigma, q}) {return _fail(.Invalid_Argument, "wotan_finance_lsm_american_asian_call: needs n_paths, n_steps, n_exercise_dates >= 1, poly_degree of 0 to 20 and finite inputs")}
 	res_result := w_finance.lsm_american_asian_call(S_0 = S_0, K = K, T = T, r = r, sigma = sigma, n_paths = int(n_paths), n_steps = int(n_steps), n_exercise_dates = int(n_exercise_dates), poly_degree = int(poly_degree), q = q)
 	out_result^ = _finance_lsm_result(res_result)
 	return .Ok
@@ -3821,6 +4013,7 @@ wotan_finance_lsm_american_vanilla_reduced :: proc "c" (
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_lsm_american_vanilla_reduced: out_result is NULL")}
 	if opt < min(Finance_OptionType) || opt > max(Finance_OptionType) {return _fail(.Invalid_Argument, "wotan_finance_lsm_american_vanilla_reduced: opt is not a valid finance_optiontype")}
+	if n_paths < 1 || n_steps < 1 || n_exercise_dates < 1 || poly_degree < 0 || poly_degree > 20 || !_fits(n_paths, n_steps) || !_all_finite({S_0, K, T, r, sigma, q}) {return _fail(.Invalid_Argument, "wotan_finance_lsm_american_vanilla_reduced: needs n_paths, n_steps, n_exercise_dates >= 1, poly_degree of 0 to 20 and finite inputs")}
 	res_result := w_finance.lsm_american_vanilla_reduced(S_0 = S_0, K = K, T = T, r = r, sigma = sigma, opt = w_finance.OptionType(opt), n_paths = int(n_paths), n_steps = int(n_steps), n_exercise_dates = int(n_exercise_dates), poly_degree = int(poly_degree), q = q)
 	out_result^ = _finance_vr_lsm_result(res_result)
 	return .Ok
@@ -3874,6 +4067,7 @@ wotan_finance_rolling_volatility :: proc "c" (
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_rolling_volatility: out_result is NULL")}
 	out_result^ = nil
 	if df == nil {return _fail(.Invalid_Argument, "wotan_finance_rolling_volatility: df is NULL")}
+	if !_numeric_columns(df, {string(col)}) || window < 0 {return _fail(.Invalid_Argument, "wotan_finance_rolling_volatility: col must name an Int or Float column of df, window >= 0")}
 	res_result := w_finance.rolling_volatility(df = &df.df, col = string(col), window = int(window), min_periods = int(min_periods), periods_per_year = periods_per_year)
 	out_result^ = new_clone(Array_F64{_column_f64(&res_result)})
 	return .Ok
@@ -3900,6 +4094,7 @@ wotan_finance_rolling_sharpe :: proc "c" (
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_rolling_sharpe: out_result is NULL")}
 	out_result^ = nil
 	if df == nil {return _fail(.Invalid_Argument, "wotan_finance_rolling_sharpe: df is NULL")}
+	if !_numeric_columns(df, {string(col)}) || window < 1 {return _fail(.Invalid_Argument, "wotan_finance_rolling_sharpe: col must name an Int or Float column of df, window >= 1")}
 	res_result := w_finance.rolling_sharpe(df = &df.df, col = string(col), window = int(window), rf_annual = rf_annual, periods = periods)
 	out_result^ = new_clone(Array_F64{_column_f64(&res_result)})
 	return .Ok
@@ -3925,6 +4120,7 @@ wotan_finance_ewma_rolling_volatility :: proc "c" (
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_ewma_rolling_volatility: out_result is NULL")}
 	out_result^ = nil
 	if df == nil {return _fail(.Invalid_Argument, "wotan_finance_ewma_rolling_volatility: df is NULL")}
+	if !_numeric_columns(df, {string(col)}) || !(alpha > 0 && alpha <= 1) {return _fail(.Invalid_Argument, "wotan_finance_ewma_rolling_volatility: col must name an Int or Float column of df, 0 < alpha <= 1")}
 	res_result := w_finance.ewma_rolling_volatility(df = &df.df, col = string(col), alpha = alpha, min_periods = int(min_periods), bias = bias != 0, periods_per_year = periods_per_year)
 	out_result^ = new_clone(Array_F64{_column_f64(&res_result)})
 	return .Ok
@@ -3948,6 +4144,7 @@ wotan_finance_rolling_beta :: proc "c" (
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_rolling_beta: out_result is NULL")}
 	out_result^ = nil
 	if df == nil {return _fail(.Invalid_Argument, "wotan_finance_rolling_beta: df is NULL")}
+	if !_numeric_columns(df, {string(port_col), string(bench_col)}) || window < 1 {return _fail(.Invalid_Argument, "wotan_finance_rolling_beta: port_col and bench_col must name Int or Float columns of df, window >= 1")}
 	res_result := w_finance.rolling_beta(df = &df.df, port_col = string(port_col), bench_col = string(bench_col), window = int(window))
 	out_result^ = new_clone(Array_F64{_column_f64(&res_result)})
 	return .Ok
@@ -3971,6 +4168,7 @@ wotan_finance_rolling_corr_matrix :: proc "c" (
 	if df == nil {return _fail(.Invalid_Argument, "wotan_finance_rolling_corr_matrix: df is NULL")}
 	a_cols, a_cols_ok := _strings(cols, cols_len)
 	if !a_cols_ok {return _fail(.Invalid_Argument, "wotan_finance_rolling_corr_matrix: cols is NULL or its length is negative")}
+	if !_numeric_columns(df, a_cols) || window < 0 {return _fail(.Invalid_Argument, "wotan_finance_rolling_corr_matrix: cols must name Int or Float columns of df, window >= 0")}
 	res_result := w_finance.rolling_corr_matrix(df = &df.df, cols = a_cols, window = int(window), min_periods = int(min_periods))
 	out_result^ = new_clone(Core_Dataframe{res_result})
 	return .Ok
@@ -3994,6 +4192,7 @@ wotan_finance_rolling_cov_matrix :: proc "c" (
 	if df == nil {return _fail(.Invalid_Argument, "wotan_finance_rolling_cov_matrix: df is NULL")}
 	a_cols, a_cols_ok := _strings(cols, cols_len)
 	if !a_cols_ok {return _fail(.Invalid_Argument, "wotan_finance_rolling_cov_matrix: cols is NULL or its length is negative")}
+	if !_numeric_columns(df, a_cols) || window < 0 {return _fail(.Invalid_Argument, "wotan_finance_rolling_cov_matrix: cols must name Int or Float columns of df, window >= 0")}
 	res_result := w_finance.rolling_cov_matrix(df = &df.df, cols = a_cols, window = int(window), min_periods = int(min_periods))
 	out_result^ = new_clone(Core_Dataframe{res_result})
 	return .Ok
@@ -4019,6 +4218,7 @@ wotan_finance_ewm_cov_matrix :: proc "c" (
 	if df == nil {return _fail(.Invalid_Argument, "wotan_finance_ewm_cov_matrix: df is NULL")}
 	a_cols, a_cols_ok := _strings(cols, cols_len)
 	if !a_cols_ok {return _fail(.Invalid_Argument, "wotan_finance_ewm_cov_matrix: cols is NULL or its length is negative")}
+	if !_numeric_columns(df, a_cols) || !(alpha > 0 && alpha <= 1) {return _fail(.Invalid_Argument, "wotan_finance_ewm_cov_matrix: cols must name Int or Float columns of df, 0 < alpha <= 1")}
 	res_result := w_finance.ewm_cov_matrix(df = &df.df, cols = a_cols, alpha = alpha, min_periods = int(min_periods), bias = bias != 0, adjust = adjust != 0)
 	out_result^ = new_clone(Core_Dataframe{res_result})
 	return .Ok
@@ -4043,6 +4243,7 @@ wotan_finance_plot_cumulative_returns :: proc "c" (
 	if df == nil {return _fail(.Invalid_Argument, "wotan_finance_plot_cumulative_returns: df is NULL")}
 	a_cols, a_cols_ok := _strings(cols, cols_len)
 	if !a_cols_ok {return _fail(.Invalid_Argument, "wotan_finance_plot_cumulative_returns: cols is NULL or its length is negative")}
+	if !_numeric_columns(df, a_cols) {return _fail(.Invalid_Argument, "wotan_finance_plot_cumulative_returns: cols must name Int or Float columns of df")}
 	res_result := w_finance.plot_cumulative_returns(df = &df.df, cols = a_cols, path = string(path))
 	out_result^ = 1 if res_result else 0
 	return .Ok
@@ -4064,6 +4265,7 @@ wotan_finance_plot_drawdown :: proc "c" (
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_plot_drawdown: out_result is NULL")}
 	if df == nil {return _fail(.Invalid_Argument, "wotan_finance_plot_drawdown: df is NULL")}
+	if !_numeric_columns(df, {string(col)}) {return _fail(.Invalid_Argument, "wotan_finance_plot_drawdown: col must name an Int or Float column of df")}
 	res_result := w_finance.plot_drawdown(df = &df.df, col = string(col), path = string(path))
 	out_result^ = 1 if res_result else 0
 	return .Ok
@@ -4149,6 +4351,7 @@ wotan_finance_bl_implied_returns :: proc "c" (
 	if !a_cov_ok {return _fail(.Invalid_Argument, "wotan_finance_bl_implied_returns: cov is NULL or its dimensions are negative")}
 	a_market_weights, a_market_weights_ok := _slice(market_weights, market_weights_len)
 	if !a_market_weights_ok {return _fail(.Invalid_Argument, "wotan_finance_bl_implied_returns: market_weights is NULL or its length is negative")}
+	if _tri_bad(cov_rows, cov_cols, i64(len(a_market_weights))) {return _fail(.Invalid_Argument, "wotan_finance_bl_implied_returns: cov must be n x n for the n market weights")}
 	res_result := w_finance.bl_implied_returns(cov = &a_cov, market_weights = a_market_weights, risk_aversion = risk_aversion)
 	out_result^ = new_clone(Array_F64{res_result})
 	return .Ok
@@ -4254,6 +4457,7 @@ wotan_finance_get_coupon_dates :: proc "c" (
 	if bond_bond_type < min(Finance_BondType) || bond_bond_type > max(Finance_BondType) {return _fail(.Invalid_Argument, "wotan_finance_get_coupon_dates: bond_bond_type is not a valid finance_bondtype")}
 	if bond_coupon_frequency < min(Finance_CouponFrequency) || bond_coupon_frequency > max(Finance_CouponFrequency) {return _fail(.Invalid_Argument, "wotan_finance_get_coupon_dates: bond_coupon_frequency is not a valid finance_couponfrequency")}
 	if bond_day_count < min(Finance_DayCountConvention) || bond_day_count > max(Finance_DayCountConvention) {return _fail(.Invalid_Argument, "wotan_finance_get_coupon_dates: bond_day_count is not a valid finance_daycountconvention")}
+	if _bond_bad(bond_maturity, bond_issue_date, bond_settlement_date) {return _fail(.Invalid_Argument, "wotan_finance_get_coupon_dates: needs finite bond dates and a maturity of at most 1000 years")}
 	res_result := w_finance.get_coupon_dates(bond = w_finance.Bond{face_value = bond_face_value, coupon_rate = bond_coupon_rate, maturity = bond_maturity, issue_date = bond_issue_date, settlement_date = bond_settlement_date, bond_type = w_finance.BondType(bond_bond_type), coupon_frequency = w_finance.CouponFrequency(bond_coupon_frequency), day_count = w_finance.DayCountConvention(bond_day_count)}, allocator = context.allocator)
 	out_result^ = new_clone(Array_F64{res_result})
 	return .Ok
@@ -4282,6 +4486,7 @@ wotan_finance_calculate_accrued_interest :: proc "c" (
 	if bond_bond_type < min(Finance_BondType) || bond_bond_type > max(Finance_BondType) {return _fail(.Invalid_Argument, "wotan_finance_calculate_accrued_interest: bond_bond_type is not a valid finance_bondtype")}
 	if bond_coupon_frequency < min(Finance_CouponFrequency) || bond_coupon_frequency > max(Finance_CouponFrequency) {return _fail(.Invalid_Argument, "wotan_finance_calculate_accrued_interest: bond_coupon_frequency is not a valid finance_couponfrequency")}
 	if bond_day_count < min(Finance_DayCountConvention) || bond_day_count > max(Finance_DayCountConvention) {return _fail(.Invalid_Argument, "wotan_finance_calculate_accrued_interest: bond_day_count is not a valid finance_daycountconvention")}
+	if _bond_bad(bond_maturity, bond_issue_date, bond_settlement_date) {return _fail(.Invalid_Argument, "wotan_finance_calculate_accrued_interest: needs finite bond dates and a maturity of at most 1000 years")}
 	res_result := w_finance.calculate_accrued_interest(bond = w_finance.Bond{face_value = bond_face_value, coupon_rate = bond_coupon_rate, maturity = bond_maturity, issue_date = bond_issue_date, settlement_date = bond_settlement_date, bond_type = w_finance.BondType(bond_bond_type), coupon_frequency = w_finance.CouponFrequency(bond_coupon_frequency), day_count = w_finance.DayCountConvention(bond_day_count)})
 	out_result^ = res_result
 	return .Ok
@@ -4309,7 +4514,38 @@ wotan_finance_price_bond_from_yield_curve :: proc "c" (
 	if bond_coupon_frequency < min(Finance_CouponFrequency) || bond_coupon_frequency > max(Finance_CouponFrequency) {return _fail(.Invalid_Argument, "wotan_finance_price_bond_from_yield_curve: bond_coupon_frequency is not a valid finance_couponfrequency")}
 	if bond_day_count < min(Finance_DayCountConvention) || bond_day_count > max(Finance_DayCountConvention) {return _fail(.Invalid_Argument, "wotan_finance_price_bond_from_yield_curve: bond_day_count is not a valid finance_daycountconvention")}
 	if curve == nil {return _fail(.Invalid_Argument, "wotan_finance_price_bond_from_yield_curve: curve is NULL")}
+	if _bond_bad(bond_maturity, bond_issue_date, bond_settlement_date) {return _fail(.Invalid_Argument, "wotan_finance_price_bond_from_yield_curve: needs finite bond dates and a maturity of at most 1000 years")}
 	res_result := w_finance.price_bond_from_yield_curve(bond = w_finance.Bond{face_value = bond_face_value, coupon_rate = bond_coupon_rate, maturity = bond_maturity, issue_date = bond_issue_date, settlement_date = bond_settlement_date, bond_type = w_finance.BondType(bond_bond_type), coupon_frequency = w_finance.CouponFrequency(bond_coupon_frequency), day_count = w_finance.DayCountConvention(bond_day_count)}, curve = &curve.value)
+	out_result^ = _finance_bondpriceresult(res_result)
+	return .Ok
+}
+
+// Wraps finance.price_bond_from_curve.
+@(export, link_name = "wotan_finance_price_bond_from_curve")
+wotan_finance_price_bond_from_curve :: proc "c" (
+	bond_face_value: f64,
+	bond_coupon_rate: f64,
+	bond_maturity: f64,
+	bond_issue_date: f64,
+	bond_settlement_date: f64,
+	bond_bond_type: Finance_BondType,
+	bond_coupon_frequency: Finance_CouponFrequency,
+	bond_day_count: Finance_DayCountConvention,
+	yield_curve: Finance_Discount_Fn,
+	user_data: rawptr,
+	out_result: ^Finance_BondPriceResult,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_price_bond_from_curve: out_result is NULL")}
+	if bond_bond_type < min(Finance_BondType) || bond_bond_type > max(Finance_BondType) {return _fail(.Invalid_Argument, "wotan_finance_price_bond_from_curve: bond_bond_type is not a valid finance_bondtype")}
+	if bond_coupon_frequency < min(Finance_CouponFrequency) || bond_coupon_frequency > max(Finance_CouponFrequency) {return _fail(.Invalid_Argument, "wotan_finance_price_bond_from_curve: bond_coupon_frequency is not a valid finance_couponfrequency")}
+	if bond_day_count < min(Finance_DayCountConvention) || bond_day_count > max(Finance_DayCountConvention) {return _fail(.Invalid_Argument, "wotan_finance_price_bond_from_curve: bond_day_count is not a valid finance_daycountconvention")}
+	if yield_curve == nil {return _fail(.Invalid_Argument, "wotan_finance_price_bond_from_curve: yield_curve is NULL")}
+	a_yield_curve := _Finance_Discount_Fn_Ctx{yield_curve, user_data}
+	if _bond_bad(bond_maturity, bond_issue_date, bond_settlement_date) {return _fail(.Invalid_Argument, "wotan_finance_price_bond_from_curve: needs finite bond dates and a maturity of at most 1000 years")}
+	res_result := w_finance.price_bond_from_curve(bond = w_finance.Bond{face_value = bond_face_value, coupon_rate = bond_coupon_rate, maturity = bond_maturity, issue_date = bond_issue_date, settlement_date = bond_settlement_date, bond_type = w_finance.BondType(bond_bond_type), coupon_frequency = w_finance.CouponFrequency(bond_coupon_frequency), day_count = w_finance.DayCountConvention(bond_day_count)}, yield_curve = _finance_discount_fn_tramp, user_data = &a_yield_curve)
 	out_result^ = _finance_bondpriceresult(res_result)
 	return .Ok
 }
@@ -4339,6 +4575,7 @@ wotan_finance_solve_ytm :: proc "c" (
 	if bond_bond_type < min(Finance_BondType) || bond_bond_type > max(Finance_BondType) {return _fail(.Invalid_Argument, "wotan_finance_solve_ytm: bond_bond_type is not a valid finance_bondtype")}
 	if bond_coupon_frequency < min(Finance_CouponFrequency) || bond_coupon_frequency > max(Finance_CouponFrequency) {return _fail(.Invalid_Argument, "wotan_finance_solve_ytm: bond_coupon_frequency is not a valid finance_couponfrequency")}
 	if bond_day_count < min(Finance_DayCountConvention) || bond_day_count > max(Finance_DayCountConvention) {return _fail(.Invalid_Argument, "wotan_finance_solve_ytm: bond_day_count is not a valid finance_daycountconvention")}
+	if _bond_bad(bond_maturity, bond_issue_date, bond_settlement_date) {return _fail(.Invalid_Argument, "wotan_finance_solve_ytm: needs finite bond dates and a maturity of at most 1000 years")}
 	res_result := w_finance.solve_ytm(bond = w_finance.Bond{face_value = bond_face_value, coupon_rate = bond_coupon_rate, maturity = bond_maturity, issue_date = bond_issue_date, settlement_date = bond_settlement_date, bond_type = w_finance.BondType(bond_bond_type), coupon_frequency = w_finance.CouponFrequency(bond_coupon_frequency), day_count = w_finance.DayCountConvention(bond_day_count)}, clean_price = clean_price, allocator = context.allocator)
 	out_result^ = res_result
 	return .Ok
@@ -4370,6 +4607,7 @@ wotan_finance_calculate_duration_convexity :: proc "c" (
 	if bond_bond_type < min(Finance_BondType) || bond_bond_type > max(Finance_BondType) {return _fail(.Invalid_Argument, "wotan_finance_calculate_duration_convexity: bond_bond_type is not a valid finance_bondtype")}
 	if bond_coupon_frequency < min(Finance_CouponFrequency) || bond_coupon_frequency > max(Finance_CouponFrequency) {return _fail(.Invalid_Argument, "wotan_finance_calculate_duration_convexity: bond_coupon_frequency is not a valid finance_couponfrequency")}
 	if bond_day_count < min(Finance_DayCountConvention) || bond_day_count > max(Finance_DayCountConvention) {return _fail(.Invalid_Argument, "wotan_finance_calculate_duration_convexity: bond_day_count is not a valid finance_daycountconvention")}
+	if _bond_bad(bond_maturity, bond_issue_date, bond_settlement_date) {return _fail(.Invalid_Argument, "wotan_finance_calculate_duration_convexity: needs finite bond dates and a maturity of at most 1000 years")}
 	res_modified_duration, res_convexity := w_finance.calculate_duration_convexity(bond = w_finance.Bond{face_value = bond_face_value, coupon_rate = bond_coupon_rate, maturity = bond_maturity, issue_date = bond_issue_date, settlement_date = bond_settlement_date, bond_type = w_finance.BondType(bond_bond_type), coupon_frequency = w_finance.CouponFrequency(bond_coupon_frequency), day_count = w_finance.DayCountConvention(bond_day_count)}, ytm = ytm, allocator = context.allocator)
 	out_modified_duration^ = res_modified_duration
 	out_convexity^ = res_convexity
@@ -4437,6 +4675,7 @@ wotan_finance_dated_bond_cashflows :: proc "c" (
 	if bond.payment_convention < min(Finance_BusinessDayConvention) || bond.payment_convention > max(Finance_BusinessDayConvention) {return _fail(.Invalid_Argument, "wotan_finance_dated_bond_cashflows: bond.payment_convention is out of range")}
 	a_bond.payment_convention = w_finance.BusinessDayConvention(bond.payment_convention)
 	a_bond.settlement_days = int(bond.settlement_days)
+	if _dated_bond_bad(a_bond) {return _fail(.Invalid_Argument, "wotan_finance_dated_bond_cashflows: needs a schedule of at least one period and settlement_days of 0 to 10000")}
 	res_result := w_finance.dated_bond_cashflows(bond = a_bond)
 	out_result^ = new_clone(Finance_DatedCashFlow_Array{res_result})
 	return .Ok
@@ -4467,6 +4706,7 @@ wotan_finance_dated_bond_settlement_date :: proc "c" (
 	a_bond.payment_convention = w_finance.BusinessDayConvention(bond.payment_convention)
 	a_bond.settlement_days = int(bond.settlement_days)
 	if _date_bad(trade_date) || trade_date == {} {return _fail(.Invalid_Argument, "wotan_finance_dated_bond_settlement_date: trade_date is not a valid date")}
+	if _dated_bond_bad(a_bond) {return _fail(.Invalid_Argument, "wotan_finance_dated_bond_settlement_date: needs a schedule of at least one period and settlement_days of 0 to 10000")}
 	res_result := w_finance.dated_bond_settlement_date(bond = a_bond, trade_date = _date_in(trade_date))
 	out_result^ = _date_out(res_result)
 	return .Ok
@@ -4497,6 +4737,7 @@ wotan_finance_dated_bond_accrued_interest :: proc "c" (
 	a_bond.payment_convention = w_finance.BusinessDayConvention(bond.payment_convention)
 	a_bond.settlement_days = int(bond.settlement_days)
 	if _date_bad(settlement) || settlement == {} {return _fail(.Invalid_Argument, "wotan_finance_dated_bond_accrued_interest: settlement is not a valid date")}
+	if _dated_bond_bad(a_bond) {return _fail(.Invalid_Argument, "wotan_finance_dated_bond_accrued_interest: needs a schedule of at least one period and settlement_days of 0 to 10000")}
 	res_result := w_finance.dated_bond_accrued_interest(bond = a_bond, settlement = _date_in(settlement))
 	out_result^ = res_result
 	return .Ok
@@ -4529,6 +4770,7 @@ wotan_finance_dated_bond_dirty_price :: proc "c" (
 	a_bond.payment_convention = w_finance.BusinessDayConvention(bond.payment_convention)
 	a_bond.settlement_days = int(bond.settlement_days)
 	if _date_bad(settlement) || settlement == {} {return _fail(.Invalid_Argument, "wotan_finance_dated_bond_dirty_price: settlement is not a valid date")}
+	if _dated_bond_bad(a_bond) {return _fail(.Invalid_Argument, "wotan_finance_dated_bond_dirty_price: needs a schedule of at least one period and settlement_days of 0 to 10000")}
 	res_result := w_finance.dated_bond_dirty_price(bond = a_bond, yield = yield, settlement = _date_in(settlement))
 	out_result^ = res_result
 	return .Ok
@@ -4558,6 +4800,7 @@ wotan_finance_dated_bond_clean_price :: proc "c" (
 	a_bond.payment_convention = w_finance.BusinessDayConvention(bond.payment_convention)
 	a_bond.settlement_days = int(bond.settlement_days)
 	if _date_bad(settlement) || settlement == {} {return _fail(.Invalid_Argument, "wotan_finance_dated_bond_clean_price: settlement is not a valid date")}
+	if _dated_bond_bad(a_bond) {return _fail(.Invalid_Argument, "wotan_finance_dated_bond_clean_price: needs a schedule of at least one period and settlement_days of 0 to 10000")}
 	res_result := w_finance.dated_bond_clean_price(bond = a_bond, yield = yield, settlement = _date_in(settlement))
 	out_result^ = res_result
 	return .Ok
@@ -4589,6 +4832,7 @@ wotan_finance_dated_bond_yield :: proc "c" (
 	a_bond.payment_convention = w_finance.BusinessDayConvention(bond.payment_convention)
 	a_bond.settlement_days = int(bond.settlement_days)
 	if _date_bad(settlement) || settlement == {} {return _fail(.Invalid_Argument, "wotan_finance_dated_bond_yield: settlement is not a valid date")}
+	if _dated_bond_bad(a_bond) {return _fail(.Invalid_Argument, "wotan_finance_dated_bond_yield: needs a schedule of at least one period and settlement_days of 0 to 10000")}
 	res_result := w_finance.dated_bond_yield(bond = a_bond, clean_price = clean_price, settlement = _date_in(settlement))
 	out_result^ = res_result
 	return .Ok
@@ -4622,6 +4866,7 @@ wotan_finance_dated_bond_duration_convexity :: proc "c" (
 	a_bond.payment_convention = w_finance.BusinessDayConvention(bond.payment_convention)
 	a_bond.settlement_days = int(bond.settlement_days)
 	if _date_bad(settlement) || settlement == {} {return _fail(.Invalid_Argument, "wotan_finance_dated_bond_duration_convexity: settlement is not a valid date")}
+	if _dated_bond_bad(a_bond) {return _fail(.Invalid_Argument, "wotan_finance_dated_bond_duration_convexity: needs a schedule of at least one period and settlement_days of 0 to 10000")}
 	res_modified_duration, res_convexity := w_finance.dated_bond_duration_convexity(bond = a_bond, yield = yield, settlement = _date_in(settlement))
 	out_modified_duration^ = res_modified_duration
 	out_convexity^ = res_convexity
@@ -4656,6 +4901,7 @@ wotan_finance_price_dated_bond :: proc "c" (
 	a_bond.settlement_days = int(bond.settlement_days)
 	if curve == nil {return _fail(.Invalid_Argument, "wotan_finance_price_dated_bond: curve is NULL")}
 	if _date_bad(settlement) || settlement == {} {return _fail(.Invalid_Argument, "wotan_finance_price_dated_bond: settlement is not a valid date")}
+	if _dated_bond_bad(a_bond) {return _fail(.Invalid_Argument, "wotan_finance_price_dated_bond: needs a schedule of at least one period and settlement_days of 0 to 10000")}
 	res_result := w_finance.price_dated_bond(bond = a_bond, curve = &curve.value, settlement = _date_in(settlement))
 	out_result^ = _finance_bondpriceresult(res_result)
 	return .Ok
@@ -4692,6 +4938,7 @@ wotan_finance_heston_mc_barrier_option :: proc "c" (
 	if out_delta == nil {return _fail(.Invalid_Argument, "wotan_finance_heston_mc_barrier_option: out_delta is NULL")}
 	if out_vega == nil {return _fail(.Invalid_Argument, "wotan_finance_heston_mc_barrier_option: out_vega is NULL")}
 	if opt < min(Finance_OptionType) || opt > max(Finance_OptionType) {return _fail(.Invalid_Argument, "wotan_finance_heston_mc_barrier_option: opt is not a valid finance_optiontype")}
+	if n_paths < 1 || n_steps < 1 || !_fits(n_paths, n_steps + 1, 2) {return _fail(.Invalid_Argument, "wotan_finance_heston_mc_barrier_option: needs n_paths, n_steps >= 1 and at most 2^27 path steps")}
 	res_price, res_delta, res_vega := w_finance.heston_mc_barrier_option(S_0 = S_0, K = K, T = T, r = r, barrier = barrier, is_up = is_up != 0, opt = w_finance.OptionType(opt), params = w_finance.Heston_Params{v0 = params_v0, kappa = params_kappa, theta = params_theta, sigma = params_sigma, rho = params_rho}, n_paths = int(n_paths), n_steps = int(n_steps))
 	out_price^ = res_price
 	out_delta^ = res_delta
@@ -4726,6 +4973,7 @@ wotan_finance_heston_mc_barrier_call :: proc "c" (
 	if out_price == nil {return _fail(.Invalid_Argument, "wotan_finance_heston_mc_barrier_call: out_price is NULL")}
 	if out_delta == nil {return _fail(.Invalid_Argument, "wotan_finance_heston_mc_barrier_call: out_delta is NULL")}
 	if out_vega == nil {return _fail(.Invalid_Argument, "wotan_finance_heston_mc_barrier_call: out_vega is NULL")}
+	if n_paths < 1 || n_steps < 1 || !_fits(n_paths, n_steps + 1, 2) {return _fail(.Invalid_Argument, "wotan_finance_heston_mc_barrier_call: needs n_paths, n_steps >= 1 and at most 2^27 path steps")}
 	res_price, res_delta, res_vega := w_finance.heston_mc_barrier_call(S_0 = S_0, K = K, T = T, r = r, barrier = barrier, params = w_finance.Heston_Params{v0 = params_v0, kappa = params_kappa, theta = params_theta, sigma = params_sigma, rho = params_rho}, n_paths = int(n_paths), n_steps = int(n_steps))
 	out_price^ = res_price
 	out_delta^ = res_delta
@@ -4761,6 +5009,7 @@ wotan_finance_heston_mc_asian_option :: proc "c" (
 	if out_delta == nil {return _fail(.Invalid_Argument, "wotan_finance_heston_mc_asian_option: out_delta is NULL")}
 	if out_vega == nil {return _fail(.Invalid_Argument, "wotan_finance_heston_mc_asian_option: out_vega is NULL")}
 	if opt < min(Finance_OptionType) || opt > max(Finance_OptionType) {return _fail(.Invalid_Argument, "wotan_finance_heston_mc_asian_option: opt is not a valid finance_optiontype")}
+	if n_paths < 1 || n_steps < 1 || !_fits(n_paths, n_steps + 1, 2) {return _fail(.Invalid_Argument, "wotan_finance_heston_mc_asian_option: needs n_paths, n_steps >= 1 and at most 2^27 path steps")}
 	res_price, res_delta, res_vega := w_finance.heston_mc_asian_option(S_0 = S_0, K = K, T = T, r = r, opt = w_finance.OptionType(opt), params = w_finance.Heston_Params{v0 = params_v0, kappa = params_kappa, theta = params_theta, sigma = params_sigma, rho = params_rho}, n_paths = int(n_paths), n_steps = int(n_steps))
 	out_price^ = res_price
 	out_delta^ = res_delta
@@ -4792,6 +5041,7 @@ wotan_finance_heston_mc_asian_call :: proc "c" (
 	if out_price == nil {return _fail(.Invalid_Argument, "wotan_finance_heston_mc_asian_call: out_price is NULL")}
 	if out_delta == nil {return _fail(.Invalid_Argument, "wotan_finance_heston_mc_asian_call: out_delta is NULL")}
 	if out_vega == nil {return _fail(.Invalid_Argument, "wotan_finance_heston_mc_asian_call: out_vega is NULL")}
+	if n_paths < 1 || n_steps < 1 || !_fits(n_paths, n_steps + 1, 2) {return _fail(.Invalid_Argument, "wotan_finance_heston_mc_asian_call: needs n_paths, n_steps >= 1 and at most 2^27 path steps")}
 	res_price, res_delta, res_vega := w_finance.heston_mc_asian_call(S_0 = S_0, K = K, T = T, r = r, params = w_finance.Heston_Params{v0 = params_v0, kappa = params_kappa, theta = params_theta, sigma = params_sigma, rho = params_rho}, n_paths = int(n_paths), n_steps = int(n_steps))
 	out_price^ = res_price
 	out_delta^ = res_delta
@@ -4827,6 +5077,7 @@ wotan_finance_heston_mc_lookback_option :: proc "c" (
 	if out_delta == nil {return _fail(.Invalid_Argument, "wotan_finance_heston_mc_lookback_option: out_delta is NULL")}
 	if out_vega == nil {return _fail(.Invalid_Argument, "wotan_finance_heston_mc_lookback_option: out_vega is NULL")}
 	if opt < min(Finance_OptionType) || opt > max(Finance_OptionType) {return _fail(.Invalid_Argument, "wotan_finance_heston_mc_lookback_option: opt is not a valid finance_optiontype")}
+	if n_paths < 1 || n_steps < 1 || !_fits(n_paths, n_steps + 1, 2) {return _fail(.Invalid_Argument, "wotan_finance_heston_mc_lookback_option: needs n_paths, n_steps >= 1 and at most 2^27 path steps")}
 	res_price, res_delta, res_vega := w_finance.heston_mc_lookback_option(S_0 = S_0, K = K, T = T, r = r, opt = w_finance.OptionType(opt), params = w_finance.Heston_Params{v0 = params_v0, kappa = params_kappa, theta = params_theta, sigma = params_sigma, rho = params_rho}, n_paths = int(n_paths), n_steps = int(n_steps))
 	out_price^ = res_price
 	out_delta^ = res_delta
@@ -4858,6 +5109,7 @@ wotan_finance_heston_mc_lookback_call :: proc "c" (
 	if out_price == nil {return _fail(.Invalid_Argument, "wotan_finance_heston_mc_lookback_call: out_price is NULL")}
 	if out_delta == nil {return _fail(.Invalid_Argument, "wotan_finance_heston_mc_lookback_call: out_delta is NULL")}
 	if out_vega == nil {return _fail(.Invalid_Argument, "wotan_finance_heston_mc_lookback_call: out_vega is NULL")}
+	if n_paths < 1 || n_steps < 1 || !_fits(n_paths, n_steps + 1, 2) {return _fail(.Invalid_Argument, "wotan_finance_heston_mc_lookback_call: needs n_paths, n_steps >= 1 and at most 2^27 path steps")}
 	res_price, res_delta, res_vega := w_finance.heston_mc_lookback_call(S_0 = S_0, K = K, T = T, r = r, params = w_finance.Heston_Params{v0 = params_v0, kappa = params_kappa, theta = params_theta, sigma = params_sigma, rho = params_rho}, n_paths = int(n_paths), n_steps = int(n_steps))
 	out_price^ = res_price
 	out_delta^ = res_delta
@@ -4912,6 +5164,7 @@ wotan_finance_heston_mc_basket_option :: proc "c" (
 	if out_vega1 == nil {return _fail(.Invalid_Argument, "wotan_finance_heston_mc_basket_option: out_vega1 is NULL")}
 	if out_vega2 == nil {return _fail(.Invalid_Argument, "wotan_finance_heston_mc_basket_option: out_vega2 is NULL")}
 	if opt < min(Finance_OptionType) || opt > max(Finance_OptionType) {return _fail(.Invalid_Argument, "wotan_finance_heston_mc_basket_option: opt is not a valid finance_optiontype")}
+	if n_paths < 1 || n_steps < 1 || !_fits(n_paths, n_steps + 1, 2) {return _fail(.Invalid_Argument, "wotan_finance_heston_mc_basket_option: needs n_paths, n_steps >= 1 and at most 2^27 path steps")}
 	res_price, res_delta1, res_delta2, res_vega1, res_vega2 := w_finance.heston_mc_basket_option(S1_0 = S1_0, S2_0 = S2_0, K = K, T = T, r = r, w1 = w1, w2 = w2, opt = w_finance.OptionType(opt), params1 = w_finance.Heston_Params{v0 = params1_v0, kappa = params1_kappa, theta = params1_theta, sigma = params1_sigma, rho = params1_rho}, params2 = w_finance.Heston_Params{v0 = params2_v0, kappa = params2_kappa, theta = params2_theta, sigma = params2_sigma, rho = params2_rho}, corr_12 = corr_12, n_paths = int(n_paths), n_steps = int(n_steps))
 	out_price^ = res_price
 	out_delta1^ = res_delta1
@@ -4958,6 +5211,7 @@ wotan_finance_heston_mc_basket_call :: proc "c" (
 	if out_delta2 == nil {return _fail(.Invalid_Argument, "wotan_finance_heston_mc_basket_call: out_delta2 is NULL")}
 	if out_vega1 == nil {return _fail(.Invalid_Argument, "wotan_finance_heston_mc_basket_call: out_vega1 is NULL")}
 	if out_vega2 == nil {return _fail(.Invalid_Argument, "wotan_finance_heston_mc_basket_call: out_vega2 is NULL")}
+	if n_paths < 1 || n_steps < 1 || !_fits(n_paths, n_steps + 1, 2) {return _fail(.Invalid_Argument, "wotan_finance_heston_mc_basket_call: needs n_paths, n_steps >= 1 and at most 2^27 path steps")}
 	res_price, res_delta1, res_delta2, res_vega1, res_vega2 := w_finance.heston_mc_basket_call(S1_0 = S1_0, S2_0 = S2_0, K = K, T = T, r = r, w1 = w1, w2 = w2, params1 = w_finance.Heston_Params{v0 = params1_v0, kappa = params1_kappa, theta = params1_theta, sigma = params1_sigma, rho = params1_rho}, params2 = w_finance.Heston_Params{v0 = params2_v0, kappa = params2_kappa, theta = params2_theta, sigma = params2_sigma, rho = params2_rho}, corr_12 = corr_12, n_paths = int(n_paths), n_steps = int(n_steps))
 	out_price^ = res_price
 	out_delta1^ = res_delta1
@@ -4996,6 +5250,7 @@ wotan_finance_mjd_mc_barrier_option :: proc "c" (
 	if out_delta == nil {return _fail(.Invalid_Argument, "wotan_finance_mjd_mc_barrier_option: out_delta is NULL")}
 	if out_vega == nil {return _fail(.Invalid_Argument, "wotan_finance_mjd_mc_barrier_option: out_vega is NULL")}
 	if opt < min(Finance_OptionType) || opt > max(Finance_OptionType) {return _fail(.Invalid_Argument, "wotan_finance_mjd_mc_barrier_option: opt is not a valid finance_optiontype")}
+	if n_paths < 1 || n_steps < 1 || !_fits(n_paths, n_steps + 1, 2) {return _fail(.Invalid_Argument, "wotan_finance_mjd_mc_barrier_option: needs n_paths, n_steps >= 1 and at most 2^27 path steps")}
 	res_price, res_delta, res_vega := w_finance.mjd_mc_barrier_option(S_0 = S_0, K = K, T = T, r = r, barrier = barrier, is_up = is_up != 0, opt = w_finance.OptionType(opt), params = w_finance.MJD_Params{sigma = params_sigma, lambda = params_lambda, mu_j = params_mu_j, sigma_j = params_sigma_j}, n_paths = int(n_paths), n_steps = int(n_steps))
 	out_price^ = res_price
 	out_delta^ = res_delta
@@ -5030,6 +5285,7 @@ wotan_finance_mjd_mc_asian_option :: proc "c" (
 	if out_delta == nil {return _fail(.Invalid_Argument, "wotan_finance_mjd_mc_asian_option: out_delta is NULL")}
 	if out_vega == nil {return _fail(.Invalid_Argument, "wotan_finance_mjd_mc_asian_option: out_vega is NULL")}
 	if opt < min(Finance_OptionType) || opt > max(Finance_OptionType) {return _fail(.Invalid_Argument, "wotan_finance_mjd_mc_asian_option: opt is not a valid finance_optiontype")}
+	if n_paths < 1 || n_steps < 1 || !_fits(n_paths, n_steps + 1, 2) {return _fail(.Invalid_Argument, "wotan_finance_mjd_mc_asian_option: needs n_paths, n_steps >= 1 and at most 2^27 path steps")}
 	res_price, res_delta, res_vega := w_finance.mjd_mc_asian_option(S_0 = S_0, K = K, T = T, r = r, opt = w_finance.OptionType(opt), params = w_finance.MJD_Params{sigma = params_sigma, lambda = params_lambda, mu_j = params_mu_j, sigma_j = params_sigma_j}, n_paths = int(n_paths), n_steps = int(n_steps))
 	out_price^ = res_price
 	out_delta^ = res_delta
@@ -5165,6 +5421,7 @@ wotan_finance_callable_bond_oas :: proc "c" (
 	if a_bond_msg != "" {return _fail_in(.Invalid_Argument, "wotan_finance_callable_bond_oas", a_bond_msg)}
 	if P0T_func == nil {return _fail(.Invalid_Argument, "wotan_finance_callable_bond_oas: P0T_func is NULL")}
 	a_P0T_func := _Finance_Discount_Fn_Ctx{P0T_func, user_data}
+	if n_paths < 1 || n_paths > 1 << 26 || poly_degree < 0 || poly_degree > 20 || !(a_bond.maturity > 0 && a_bond.maturity <= 1000) || a_bond.coupon_frequency > 366 || !_all_finite({a_bond.face_value, a_bond.coupon_rate, a_bond.issue_time, a, sigma, r0}) {return _fail(.Invalid_Argument, "wotan_finance_callable_bond_oas: needs 1 to 2^26 paths, poly_degree of 0 to 20, a maturity in (0, 1000] years, at most 366 coupons a year and finite inputs")}
 	res_result := w_finance.callable_bond_oas(bond = a_bond, a = a, sigma = sigma, r0 = r0, P0T_func = _finance_discount_fn_tramp, market_price = market_price, n_paths = int(n_paths), poly_degree = int(poly_degree), user_data = &a_P0T_func)
 	out_result^ = res_result
 	return .Ok
@@ -5201,6 +5458,7 @@ wotan_finance_callable_bond_lsm_hw1f :: proc "c" (
 	if a_bond_msg != "" {return _fail_in(.Invalid_Argument, "wotan_finance_callable_bond_lsm_hw1f", a_bond_msg)}
 	if P0T_func == nil {return _fail(.Invalid_Argument, "wotan_finance_callable_bond_lsm_hw1f: P0T_func is NULL")}
 	a_P0T_func := _Finance_Discount_Fn_Ctx{P0T_func, user_data}
+	if n_paths < 1 || n_paths > 1 << 26 || poly_degree < 0 || poly_degree > 20 || !(a_bond.maturity > 0 && a_bond.maturity <= 1000) || a_bond.coupon_frequency > 366 || !_all_finite({a_bond.face_value, a_bond.coupon_rate, a_bond.issue_time, a, sigma, r0}) {return _fail(.Invalid_Argument, "wotan_finance_callable_bond_lsm_hw1f: needs 1 to 2^26 paths, poly_degree of 0 to 20, a maturity in (0, 1000] years, at most 366 coupons a year and finite inputs")}
 	res_result := w_finance.callable_bond_lsm_hw1f(bond = a_bond, a = a, sigma = sigma, r0 = r0, P0T_func = _finance_discount_fn_tramp, n_paths = int(n_paths), poly_degree = int(poly_degree), user_data = &a_P0T_func)
 	out_result^ = _finance_callablebondresult(res_result)
 	return .Ok
@@ -5295,6 +5553,7 @@ wotan_finance_project_constraints :: proc "c" (
 	if !a_weights_ok {return _fail(.Invalid_Argument, "wotan_finance_project_constraints: weights is NULL or its length is negative")}
 	a_constraints, a_constraints_msg := _finance_portfolioconstraints_in(constraints)
 	if a_constraints_msg != "" {return _fail_in(.Invalid_Argument, "wotan_finance_project_constraints", a_constraints_msg)}
+	if len(a_weights) == 0 || !_all_finite(a_weights) || _constraints_bad(a_constraints, i64(len(a_weights))) {return _fail(.Invalid_Argument, "wotan_finance_project_constraints: needs finite weights, at least one, and constraints that can be met")}
 	res_result := w_finance.project_constraints(weights = a_weights, constraints = a_constraints)
 	out_result^ = new_clone(Array_F64{res_result})
 	return .Ok
@@ -5438,6 +5697,7 @@ wotan_finance_constrained_min_variance_portfolio :: proc "c" (
 	if !a_cov_ok {return _fail(.Invalid_Argument, "wotan_finance_constrained_min_variance_portfolio: cov is NULL or its dimensions are negative")}
 	a_constraints, a_constraints_msg := _finance_portfolioconstraints_in(constraints)
 	if a_constraints_msg != "" {return _fail_in(.Invalid_Argument, "wotan_finance_constrained_min_variance_portfolio", a_constraints_msg)}
+	if _sq_bad(cov_rows, cov_cols) || !_all_finite(a_cov.data) || max_iter < 0 || _constraints_bad(a_constraints, cov_rows) {return _fail(.Invalid_Argument, "wotan_finance_constrained_min_variance_portfolio: cov must be square, non-empty and finite, max_iter >= 0 and constraints that can be met")}
 	res_result := w_finance.constrained_min_variance_portfolio(cov = &a_cov, constraints = a_constraints, max_iter = int(max_iter), tol = tol)
 	out_result^ = new_clone(Array_F64{res_result})
 	return .Ok
@@ -5471,7 +5731,7 @@ wotan_finance_constrained_max_sharpe_portfolio :: proc "c" (
 	if !a_cov_ok {return _fail(.Invalid_Argument, "wotan_finance_constrained_max_sharpe_portfolio: cov is NULL or its dimensions are negative")}
 	a_constraints, a_constraints_msg := _finance_portfolioconstraints_in(constraints)
 	if a_constraints_msg != "" {return _fail_in(.Invalid_Argument, "wotan_finance_constrained_max_sharpe_portfolio", a_constraints_msg)}
-	if _tri_bad(cov_rows, cov_cols, i64(len(a_returns))) {return _fail(.Invalid_Argument, "wotan_finance_constrained_max_sharpe_portfolio: cov must be n x n for the n returns")}
+	if _tri_bad(cov_rows, cov_cols, i64(len(a_returns))) || !_all_finite(a_returns) || !_all_finite(a_cov.data) || max_iter < 0 || _constraints_bad(a_constraints, cov_rows) {return _fail(.Invalid_Argument, "wotan_finance_constrained_max_sharpe_portfolio: cov must be n x n for the n returns, all finite, max_iter >= 0 and constraints that can be met")}
 	res_result := w_finance.constrained_max_sharpe_portfolio(returns = a_returns, cov = &a_cov, rf = rf, constraints = a_constraints, max_iter = int(max_iter), tol = tol)
 	out_result^ = new_clone(Array_F64{res_result})
 	return .Ok
@@ -5506,7 +5766,7 @@ wotan_finance_constrained_mean_variance_portfolio :: proc "c" (
 	if !a_cov_ok {return _fail(.Invalid_Argument, "wotan_finance_constrained_mean_variance_portfolio: cov is NULL or its dimensions are negative")}
 	a_constraints, a_constraints_msg := _finance_portfolioconstraints_in(constraints)
 	if a_constraints_msg != "" {return _fail_in(.Invalid_Argument, "wotan_finance_constrained_mean_variance_portfolio", a_constraints_msg)}
-	if _tri_bad(cov_rows, cov_cols, i64(len(a_returns))) {return _fail(.Invalid_Argument, "wotan_finance_constrained_mean_variance_portfolio: cov must be n x n for the n returns")}
+	if _tri_bad(cov_rows, cov_cols, i64(len(a_returns))) || !_all_finite(a_returns) || !_all_finite(a_cov.data) || max_iter < 0 || _constraints_bad(a_constraints, cov_rows) {return _fail(.Invalid_Argument, "wotan_finance_constrained_mean_variance_portfolio: cov must be n x n for the n returns, all finite, max_iter >= 0 and constraints that can be met")}
 	res_result := w_finance.constrained_mean_variance_portfolio(returns = a_returns, cov = &a_cov, target_return = target_return, constraints = a_constraints, max_iter = int(max_iter), tol = tol)
 	out_result^ = new_clone(Array_F64{res_result})
 	return .Ok
@@ -5540,7 +5800,7 @@ wotan_finance_constrained_risk_aversion_portfolio :: proc "c" (
 	if !a_cov_ok {return _fail(.Invalid_Argument, "wotan_finance_constrained_risk_aversion_portfolio: cov is NULL or its dimensions are negative")}
 	a_constraints, a_constraints_msg := _finance_portfolioconstraints_in(constraints)
 	if a_constraints_msg != "" {return _fail_in(.Invalid_Argument, "wotan_finance_constrained_risk_aversion_portfolio", a_constraints_msg)}
-	if _tri_bad(cov_rows, cov_cols, i64(len(a_returns))) {return _fail(.Invalid_Argument, "wotan_finance_constrained_risk_aversion_portfolio: cov must be n x n for the n returns")}
+	if _tri_bad(cov_rows, cov_cols, i64(len(a_returns))) || !_all_finite(a_returns) || !_all_finite(a_cov.data) || max_iter < 0 || _constraints_bad(a_constraints, cov_rows) {return _fail(.Invalid_Argument, "wotan_finance_constrained_risk_aversion_portfolio: cov must be n x n for the n returns, all finite, max_iter >= 0 and constraints that can be met")}
 	res_result := w_finance.constrained_risk_aversion_portfolio(returns = a_returns, cov = &a_cov, gamma = gamma, constraints = a_constraints, max_iter = int(max_iter), tol = tol)
 	out_result^ = new_clone(Array_F64{res_result})
 	return .Ok
@@ -5566,6 +5826,7 @@ wotan_finance_enforce_constraints :: proc "c" (
 	if !a_weights_ok {return _fail(.Invalid_Argument, "wotan_finance_enforce_constraints: weights is NULL or its length is negative")}
 	a_constraints, a_constraints_msg := _finance_portfolioconstraints_in(constraints)
 	if a_constraints_msg != "" {return _fail_in(.Invalid_Argument, "wotan_finance_enforce_constraints", a_constraints_msg)}
+	if len(a_weights) == 0 || !_all_finite(a_weights) || _constraints_bad(a_constraints, i64(len(a_weights))) {return _fail(.Invalid_Argument, "wotan_finance_enforce_constraints: needs finite weights, at least one, and constraints that can be met")}
 	res_result := w_finance.enforce_constraints(weights = a_weights, constraints = a_constraints)
 	out_result^ = new_clone(Array_F64{res_result})
 	return .Ok
@@ -6016,6 +6277,7 @@ wotan_finance_price_cds :: proc "c" (
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_price_cds: out_result is NULL")}
+	if _freq_bad(maturity, payment_freq) {return _fail(.Invalid_Argument, "wotan_finance_price_cds: needs a finite maturity of at most 1000 years and payment_freq >= 1/366 years")}
 	res_result := w_finance.price_cds(notional = notional, spread = spread, maturity = maturity, params = w_finance.CDS_Params{lambda = params_lambda, recovery = params_recovery, r = params_r}, payment_freq = payment_freq)
 	out_result^ = res_result
 	return .Ok
@@ -6042,6 +6304,7 @@ wotan_finance_price_cdo_tranche_mc :: proc "c" (
 	if a_tranche_msg != "" {return _fail_in(.Invalid_Argument, "wotan_finance_price_cdo_tranche_mc", a_tranche_msg)}
 	a_params, a_params_msg := _finance_cdo_params_in(params)
 	if a_params_msg != "" {return _fail_in(.Invalid_Argument, "wotan_finance_price_cdo_tranche_mc", a_params_msg)}
+	if _cdo_bad(a_params) {return _fail(.Invalid_Argument, "wotan_finance_price_cdo_tranche_mc: needs finite params, maturity <= 1000, payment_freq of 0 or at least 1/366 years, N <= 2^24")}
 	res_tranche_pv, res_expected_loss_pct := w_finance.price_cdo_tranche_mc(tranche = a_tranche, params = a_params, spread = spread, n_paths = int(n_paths))
 	out_tranche_pv^ = res_tranche_pv
 	out_expected_loss_pct^ = res_expected_loss_pct
@@ -6089,6 +6352,7 @@ wotan_finance_price_cdo_tranche_t_copula_mc :: proc "c" (
 	if a_tranche_msg != "" {return _fail_in(.Invalid_Argument, "wotan_finance_price_cdo_tranche_t_copula_mc", a_tranche_msg)}
 	a_params, a_params_msg := _finance_cdo_params_in(params)
 	if a_params_msg != "" {return _fail_in(.Invalid_Argument, "wotan_finance_price_cdo_tranche_t_copula_mc", a_params_msg)}
+	if _cdo_bad(a_params) {return _fail(.Invalid_Argument, "wotan_finance_price_cdo_tranche_t_copula_mc: needs finite params, maturity <= 1000, payment_freq of 0 or at least 1/366 years, N <= 2^24")}
 	res_tranche_pv, res_expected_loss_pct := w_finance.price_cdo_tranche_t_copula_mc(tranche = a_tranche, params = a_params, nu = nu, spread = spread, n_paths = int(n_paths))
 	out_tranche_pv^ = res_tranche_pv
 	out_expected_loss_pct^ = res_expected_loss_pct
@@ -6139,6 +6403,7 @@ wotan_finance_bootstrap_cds_curve :: proc "c" (
 	if !a_tenors_ok {return _fail(.Invalid_Argument, "wotan_finance_bootstrap_cds_curve: tenors is NULL or its length is negative")}
 	a_market_spreads, a_market_spreads_ok := _slice(market_spreads, market_spreads_len)
 	if !a_market_spreads_ok {return _fail(.Invalid_Argument, "wotan_finance_bootstrap_cds_curve: market_spreads is NULL or its length is negative")}
+	if _tenors_bad(a_tenors, len(a_market_spreads)) || !_all_finite(a_market_spreads) || !_all_finite({recovery, r}) || !(recovery < 1) || !(payment_freq >= 1.0 / 366) {return _fail(.Invalid_Argument, "wotan_finance_bootstrap_cds_curve: needs one finite spread per tenor, at least one, positive increasing tenors, recovery < 1 and payment_freq >= 1/366 years")}
 	res_result := w_finance.bootstrap_cds_curve(tenors = a_tenors, market_spreads = a_market_spreads, recovery = recovery, r = r, payment_freq = payment_freq)
 	out_result^ = new_clone(Finance_CDS_Curve{res_result})
 	return .Ok
@@ -6161,6 +6426,8 @@ wotan_finance_price_cds_full :: proc "c" (
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_price_cds_full: out_result is NULL")}
 	if curve == nil {return _fail(.Invalid_Argument, "wotan_finance_price_cds_full: curve is NULL")}
+	if _freq_bad(maturity, payment_freq) {return _fail(.Invalid_Argument, "wotan_finance_price_cds_full: needs a finite maturity of at most 1000 years and payment_freq >= 1/366 years")}
+	if len(curve.value.tenors) == 0 {return _fail(.Invalid_Argument, "wotan_finance_price_cds_full: needs a curve with pillars")}
 	res_result := w_finance.price_cds_full(notional = notional, fixed_coupon = fixed_coupon, maturity = maturity, curve = curve.value, payment_freq = payment_freq)
 	out_result^ = _finance_cds_price_result(res_result)
 	return .Ok
@@ -6192,7 +6459,7 @@ wotan_finance_make_standard_cds :: proc "c" (
 	if tenor_unit < min(Finance_TimeUnit) || tenor_unit > max(Finance_TimeUnit) {return _fail(.Invalid_Argument, "wotan_finance_make_standard_cds: tenor_unit is not a valid finance_timeunit")}
 	if side < min(Finance_CDSSide) || side > max(Finance_CDSSide) {return _fail(.Invalid_Argument, "wotan_finance_make_standard_cds: side is not a valid finance_cdsside")}
 	if rule < min(Finance_DateGenerationRule) || rule > max(Finance_DateGenerationRule) {return _fail(.Invalid_Argument, "wotan_finance_make_standard_cds: rule is not a valid finance_dategenerationrule")}
-	if _standard_cds_bad(trade_date, tenor_n, w_finance.TimeUnit(tenor_unit), w_finance.DateGenerationRule(rule)) {return _fail(.Invalid_Argument, "wotan_finance_make_standard_cds: needs a tenor of 1 to 1200 units (at most 10000 quarterly periods) whose maturity is after the trade date")}
+	if _standard_cds_bad(trade_date, tenor_n, w_finance.TimeUnit(tenor_unit), w_finance.DateGenerationRule(rule)) || cash_settlement_days < 0 || cash_settlement_days > 10000 {return _fail(.Invalid_Argument, "wotan_finance_make_standard_cds: needs a tenor of 1 to 1200 units (at most 10000 quarterly periods) whose maturity is after the trade date, cash_settlement_days of 0 to 10000")}
 	res_result := w_finance.make_standard_cds(trade_date = _date_in(trade_date), tenor = w_finance.Period{n = int(tenor_n), unit = w_finance.TimeUnit(tenor_unit)}, coupon = coupon, notional = notional, side = w_finance.CDSSide(side), upfront = upfront, rule = w_finance.DateGenerationRule(rule), cash_settlement_days = int(cash_settlement_days))
 	out_result^ = new_clone(Finance_DatedCDS{res_result})
 	return .Ok
@@ -6256,6 +6523,7 @@ wotan_finance_bootstrap_cds_curve_dated :: proc "c" (
 	if !a_spreads_ok {return _fail(.Invalid_Argument, "wotan_finance_bootstrap_cds_curve_dated: spreads is NULL or its length is negative")}
 	if discount == nil {return _fail(.Invalid_Argument, "wotan_finance_bootstrap_cds_curve_dated: discount is NULL")}
 	if rule < min(Finance_DateGenerationRule) || rule > max(Finance_DateGenerationRule) {return _fail(.Invalid_Argument, "wotan_finance_bootstrap_cds_curve_dated: rule is not a valid finance_dategenerationrule")}
+	if _cds_quotes_bad(a_tenors, a_spreads, recovery, 0) {return _fail(.Invalid_Argument, "wotan_finance_bootstrap_cds_curve_dated: needs one finite spread per tenor, at least one, tenors of 1 to 1200 units (at most 10000 quarters) and recovery < 1")}
 	res_result := w_finance.bootstrap_cds_curve_dated(tenors = a_tenors, spreads = a_spreads, recovery = recovery, discount = &discount.value, rule = w_finance.DateGenerationRule(rule))
 	out_result^ = new_clone(Finance_CDS_Curve{res_result})
 	return .Ok
@@ -6296,6 +6564,7 @@ wotan_finance_bootstrap_cds_curve_dated_upfront :: proc "c" (
 	if !a_upfronts_ok {return _fail(.Invalid_Argument, "wotan_finance_bootstrap_cds_curve_dated_upfront: upfronts is NULL or its length is negative")}
 	if discount == nil {return _fail(.Invalid_Argument, "wotan_finance_bootstrap_cds_curve_dated_upfront: discount is NULL")}
 	if rule < min(Finance_DateGenerationRule) || rule > max(Finance_DateGenerationRule) {return _fail(.Invalid_Argument, "wotan_finance_bootstrap_cds_curve_dated_upfront: rule is not a valid finance_dategenerationrule")}
+	if _cds_quotes_bad(a_tenors, a_upfronts, recovery, upfront_settlement_days) {return _fail(.Invalid_Argument, "wotan_finance_bootstrap_cds_curve_dated_upfront: needs one finite upfront per tenor, at least one, tenors of 1 to 1200 units (at most 10000 quarters), recovery < 1 and upfront_settlement_days of 0 to 10000")}
 	res_result := w_finance.bootstrap_cds_curve_dated_upfront(tenors = a_tenors, upfronts = a_upfronts, coupon = coupon, recovery = recovery, discount = &discount.value, rule = w_finance.DateGenerationRule(rule), upfront_settlement_days = int(upfront_settlement_days))
 	out_result^ = new_clone(Finance_CDS_Curve{res_result})
 	return .Ok
@@ -6325,6 +6594,7 @@ wotan_finance_cds_upfront_from_quoted_spread :: proc "c" (
 	if tenor_unit < min(Finance_TimeUnit) || tenor_unit > max(Finance_TimeUnit) {return _fail(.Invalid_Argument, "wotan_finance_cds_upfront_from_quoted_spread: tenor_unit is not a valid finance_timeunit")}
 	if discount == nil {return _fail(.Invalid_Argument, "wotan_finance_cds_upfront_from_quoted_spread: discount is NULL")}
 	if rule < min(Finance_DateGenerationRule) || rule > max(Finance_DateGenerationRule) {return _fail(.Invalid_Argument, "wotan_finance_cds_upfront_from_quoted_spread: rule is not a valid finance_dategenerationrule")}
+	if _cds_quotes_bad({{int(tenor_n), w_finance.TimeUnit(tenor_unit)}}, {0}, recovery, 0) {return _fail(.Invalid_Argument, "wotan_finance_cds_upfront_from_quoted_spread: needs a tenor of 1 to 1200 units (at most 10000 quarters) and recovery < 1")}
 	res_result := w_finance.cds_upfront_from_quoted_spread(tenor = w_finance.Period{n = int(tenor_n), unit = w_finance.TimeUnit(tenor_unit)}, coupon = coupon, quoted_spread = quoted_spread, recovery = recovery, discount = &discount.value, rule = w_finance.DateGenerationRule(rule))
 	out_result^ = res_result
 	return .Ok
@@ -6352,6 +6622,7 @@ wotan_finance_cds_quoted_spread_from_upfront :: proc "c" (
 	if tenor_unit < min(Finance_TimeUnit) || tenor_unit > max(Finance_TimeUnit) {return _fail(.Invalid_Argument, "wotan_finance_cds_quoted_spread_from_upfront: tenor_unit is not a valid finance_timeunit")}
 	if discount == nil {return _fail(.Invalid_Argument, "wotan_finance_cds_quoted_spread_from_upfront: discount is NULL")}
 	if rule < min(Finance_DateGenerationRule) || rule > max(Finance_DateGenerationRule) {return _fail(.Invalid_Argument, "wotan_finance_cds_quoted_spread_from_upfront: rule is not a valid finance_dategenerationrule")}
+	if _cds_quotes_bad({{int(tenor_n), w_finance.TimeUnit(tenor_unit)}}, {0}, recovery, 0) {return _fail(.Invalid_Argument, "wotan_finance_cds_quoted_spread_from_upfront: needs a tenor of 1 to 1200 units (at most 10000 quarters) and recovery < 1")}
 	res_result := w_finance.cds_quoted_spread_from_upfront(tenor = w_finance.Period{n = int(tenor_n), unit = w_finance.TimeUnit(tenor_unit)}, coupon = coupon, upfront = upfront, recovery = recovery, discount = &discount.value, rule = w_finance.DateGenerationRule(rule))
 	out_result^ = res_result
 	return .Ok
@@ -6516,6 +6787,7 @@ wotan_finance_calendar_advance :: proc "c" (
 	if _date_bad(d) || d == {} {return _fail(.Invalid_Argument, "wotan_finance_calendar_advance: d is not a valid date")}
 	if unit < min(Finance_TimeUnit) || unit > max(Finance_TimeUnit) {return _fail(.Invalid_Argument, "wotan_finance_calendar_advance: unit is not a valid finance_timeunit")}
 	if bdc < min(Finance_BusinessDayConvention) || bdc > max(Finance_BusinessDayConvention) {return _fail(.Invalid_Argument, "wotan_finance_calendar_advance: bdc is not a valid finance_businessdayconvention")}
+	if !_date_steps_ok(n) {return _fail(.Invalid_Argument, "wotan_finance_calendar_advance: needs n of -100000 to 100000")}
 	res_result := w_finance.calendar_advance(cal = _set_of(cal, w_finance.Calendar), d = _date_in(d), n = int(n), unit = w_finance.TimeUnit(unit), bdc = w_finance.BusinessDayConvention(bdc), end_of_month = end_of_month != 0)
 	out_result^ = _date_out(res_result)
 	return .Ok
@@ -6540,6 +6812,7 @@ wotan_finance_calendar_advance_period :: proc "c" (
 	if _date_bad(d) || d == {} {return _fail(.Invalid_Argument, "wotan_finance_calendar_advance_period: d is not a valid date")}
 	if p_unit < min(Finance_TimeUnit) || p_unit > max(Finance_TimeUnit) {return _fail(.Invalid_Argument, "wotan_finance_calendar_advance_period: p_unit is not a valid finance_timeunit")}
 	if bdc < min(Finance_BusinessDayConvention) || bdc > max(Finance_BusinessDayConvention) {return _fail(.Invalid_Argument, "wotan_finance_calendar_advance_period: bdc is not a valid finance_businessdayconvention")}
+	if !_date_steps_ok(p_n) {return _fail(.Invalid_Argument, "wotan_finance_calendar_advance_period: needs a period of -100000 to 100000 units")}
 	res_result := w_finance.calendar_advance_period(cal = _set_of(cal, w_finance.Calendar), d = _date_in(d), p = w_finance.Period{n = int(p_n), unit = w_finance.TimeUnit(p_unit)}, bdc = w_finance.BusinessDayConvention(bdc), end_of_month = end_of_month != 0)
 	out_result^ = _date_out(res_result)
 	return .Ok
@@ -6689,6 +6962,7 @@ wotan_finance_cds_maturity_date :: proc "c" (
 	if _date_bad(trade_date) || trade_date == {} {return _fail(.Invalid_Argument, "wotan_finance_cds_maturity_date: trade_date is not a valid date")}
 	if tenor_unit < min(Finance_TimeUnit) || tenor_unit > max(Finance_TimeUnit) {return _fail(.Invalid_Argument, "wotan_finance_cds_maturity_date: tenor_unit is not a valid finance_timeunit")}
 	if rule < min(Finance_DateGenerationRule) || rule > max(Finance_DateGenerationRule) {return _fail(.Invalid_Argument, "wotan_finance_cds_maturity_date: rule is not a valid finance_dategenerationrule")}
+	if !_date_steps_ok(tenor_n) {return _fail(.Invalid_Argument, "wotan_finance_cds_maturity_date: needs a tenor of -100000 to 100000 units")}
 	res_result := w_finance.cds_maturity_date(trade_date = _date_in(trade_date), tenor = w_finance.Period{n = int(tenor_n), unit = w_finance.TimeUnit(tenor_unit)}, rule = w_finance.DateGenerationRule(rule))
 	out_result^ = _date_out(res_result)
 	return .Ok
@@ -6932,6 +7206,7 @@ wotan_finance_garch_term_structure_vol :: proc "c" (
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_garch_term_structure_vol: out_result is NULL")}
+	if horizon_days > 1 << 24 {return _fail(.Invalid_Argument, "wotan_finance_garch_term_structure_vol: needs a horizon of at most 2^24 days")}
 	res_result := w_finance.garch_term_structure_vol(omega = omega, alpha = alpha, beta = beta, current_var = current_var, horizon_days = int(horizon_days))
 	out_result^ = res_result
 	return .Ok
@@ -6960,6 +7235,7 @@ wotan_finance_garch_price_and_greeks :: proc "c" (
 	if out_price == nil {return _fail(.Invalid_Argument, "wotan_finance_garch_price_and_greeks: out_price is NULL")}
 	if out_greeks == nil {return _fail(.Invalid_Argument, "wotan_finance_garch_price_and_greeks: out_greeks is NULL")}
 	if opt < min(Finance_OptionType) || opt > max(Finance_OptionType) {return _fail(.Invalid_Argument, "wotan_finance_garch_price_and_greeks: opt is not a valid finance_optiontype")}
+	if !(T_years <= 10000) {return _fail(.Invalid_Argument, "wotan_finance_garch_price_and_greeks: needs T_years <= 10000")}
 	res_price, res_greeks := w_finance.garch_price_and_greeks(S = S, K = K, T_years = T_years, r = r, omega = omega, alpha = alpha, beta = beta, current_var = current_var, opt = w_finance.OptionType(opt))
 	out_price^ = res_price
 	out_greeks^ = _finance_greeks(res_greeks)
@@ -6989,6 +7265,7 @@ wotan_finance_monte_carlo_asian_option :: proc "c" (
 	if out_price == nil {return _fail(.Invalid_Argument, "wotan_finance_monte_carlo_asian_option: out_price is NULL")}
 	if out_delta == nil {return _fail(.Invalid_Argument, "wotan_finance_monte_carlo_asian_option: out_delta is NULL")}
 	if out_vega == nil {return _fail(.Invalid_Argument, "wotan_finance_monte_carlo_asian_option: out_vega is NULL")}
+	if n_paths < 1 || n_steps < 1 || !_fits(n_paths, n_steps + 1, 2) {return _fail(.Invalid_Argument, "wotan_finance_monte_carlo_asian_option: needs n_paths, n_steps >= 1 and at most 2^27 path steps")}
 	res_price, res_delta, res_vega := w_finance.monte_carlo_asian_option(S_0 = S_0, K = K, T = T, r = r, sigma = sigma, n_paths = int(n_paths), n_steps = int(n_steps), q = q)
 	out_price^ = res_price
 	out_delta^ = res_delta
@@ -7020,6 +7297,7 @@ wotan_finance_monte_carlo_barrier_asian_option :: proc "c" (
 	if out_price == nil {return _fail(.Invalid_Argument, "wotan_finance_monte_carlo_barrier_asian_option: out_price is NULL")}
 	if out_delta == nil {return _fail(.Invalid_Argument, "wotan_finance_monte_carlo_barrier_asian_option: out_delta is NULL")}
 	if out_vega == nil {return _fail(.Invalid_Argument, "wotan_finance_monte_carlo_barrier_asian_option: out_vega is NULL")}
+	if n_paths < 1 || n_steps < 1 || !_fits(n_paths, n_steps + 1, 2) {return _fail(.Invalid_Argument, "wotan_finance_monte_carlo_barrier_asian_option: needs n_paths, n_steps >= 1 and at most 2^27 path steps")}
 	res_price, res_delta, res_vega := w_finance.monte_carlo_barrier_asian_option(S_0 = S_0, K = K, T = T, r = r, sigma = sigma, barrier = barrier, n_paths = int(n_paths), n_steps = int(n_steps), q = q)
 	out_price^ = res_price
 	out_delta^ = res_delta
@@ -7060,6 +7338,7 @@ wotan_finance_monte_carlo_basket_option :: proc "c" (
 	if out_delta2 == nil {return _fail(.Invalid_Argument, "wotan_finance_monte_carlo_basket_option: out_delta2 is NULL")}
 	if out_vega1 == nil {return _fail(.Invalid_Argument, "wotan_finance_monte_carlo_basket_option: out_vega1 is NULL")}
 	if out_vega2 == nil {return _fail(.Invalid_Argument, "wotan_finance_monte_carlo_basket_option: out_vega2 is NULL")}
+	if n_paths < 1 || n_steps < 1 || !_fits(n_paths, n_steps + 1, 2) {return _fail(.Invalid_Argument, "wotan_finance_monte_carlo_basket_option: needs n_paths, n_steps >= 1 and at most 2^27 path steps")}
 	res_price, res_delta1, res_delta2, res_vega1, res_vega2 := w_finance.monte_carlo_basket_option(S1_0 = S1_0, S2_0 = S2_0, K = K, T = T, r = r, sigma1 = sigma1, sigma2 = sigma2, corr = corr, w1 = w1, w2 = w2, n_paths = int(n_paths), n_steps = int(n_steps), q1 = q1, q2 = q2)
 	out_price^ = res_price
 	out_delta1^ = res_delta1
@@ -7092,6 +7371,7 @@ wotan_finance_monte_carlo_lookback_call_option :: proc "c" (
 	if out_price == nil {return _fail(.Invalid_Argument, "wotan_finance_monte_carlo_lookback_call_option: out_price is NULL")}
 	if out_delta == nil {return _fail(.Invalid_Argument, "wotan_finance_monte_carlo_lookback_call_option: out_delta is NULL")}
 	if out_vega == nil {return _fail(.Invalid_Argument, "wotan_finance_monte_carlo_lookback_call_option: out_vega is NULL")}
+	if n_paths < 1 || n_steps < 1 || !_fits(n_paths, n_steps + 1, 2) {return _fail(.Invalid_Argument, "wotan_finance_monte_carlo_lookback_call_option: needs n_paths, n_steps >= 1 and at most 2^27 path steps")}
 	res_price, res_delta, res_vega := w_finance.monte_carlo_lookback_call_option(S_0 = S_0, K = K, T = T, r = r, sigma = sigma, n_paths = int(n_paths), n_steps = int(n_steps), q = q)
 	out_price^ = res_price
 	out_delta^ = res_delta
@@ -7126,6 +7406,7 @@ wotan_finance_monte_carlo_barrier_call_bs :: proc "c" (
 	if out_price == nil {return _fail(.Invalid_Argument, "wotan_finance_monte_carlo_barrier_call_bs: out_price is NULL")}
 	if out_delta == nil {return _fail(.Invalid_Argument, "wotan_finance_monte_carlo_barrier_call_bs: out_delta is NULL")}
 	if out_vega == nil {return _fail(.Invalid_Argument, "wotan_finance_monte_carlo_barrier_call_bs: out_vega is NULL")}
+	if n_paths < 1 || n_steps < 1 || !_fits(n_paths, n_steps + 1, 2) {return _fail(.Invalid_Argument, "wotan_finance_monte_carlo_barrier_call_bs: needs n_paths, n_steps >= 1 and at most 2^27 path steps")}
 	res_price, res_delta, res_vega := w_finance.monte_carlo_barrier_call_bs(S_0 = S_0, K = K, T = T, r = r, sigma = sigma, barrier = barrier, n_paths = int(n_paths), n_steps = int(n_steps), q = q)
 	out_price^ = res_price
 	out_delta^ = res_delta
@@ -7174,6 +7455,7 @@ wotan_finance_fbm_path_from_cholesky :: proc "c" (
 	out_result^ = nil
 	a_L, a_L_ok := _matrix(L, L_rows, L_cols)
 	if !a_L_ok {return _fail(.Invalid_Argument, "wotan_finance_fbm_path_from_cholesky: L is NULL or its dimensions are negative")}
+	if _sq_bad(L_rows, L_cols) {return _fail(.Invalid_Argument, "wotan_finance_fbm_path_from_cholesky: L must be square and non-empty")}
 	res_result := w_finance.fbm_path_from_cholesky(L = &a_L)
 	out_result^ = new_clone(Array_F64{res_result})
 	return .Ok
@@ -7242,6 +7524,7 @@ wotan_finance_fbm_european_call_price :: proc "c" (
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_fbm_european_call_price: out_result is NULL")}
+	if n_paths < 1 || n_paths > 1 << 26 {return _fail(.Invalid_Argument, "wotan_finance_fbm_european_call_price: needs 1 to 2^26 paths")}
 	res_result := w_finance.fbm_european_call_price(S = S, K = K, T = T, r = r, sigma = sigma, H = H, n_paths = int(n_paths))
 	out_result^ = res_result
 	return .Ok
@@ -7359,9 +7642,76 @@ wotan_finance_factor_analysis :: proc "c" (
 	out_result^ = nil
 	a_data, a_data_ok := _slices(data, data_lens, data_count)
 	if !a_data_ok {return _fail(.Invalid_Argument, "wotan_finance_factor_analysis: data, data_lens or data_count is not valid")}
-	if _return_rows_bad(a_data) {return _fail(.Invalid_Argument, "wotan_finance_factor_analysis: need at least 2 rows (observations) of equal length, no variable constant")}
+	if n_factors < 1 || _return_rows_bad(a_data) || max_iter < 1 || !_rows_finite(a_data) {return _fail(.Invalid_Argument, "wotan_finance_factor_analysis: need n_factors >= 1 and at least 2 rows (observations) of equal length, no variable constant, finite, and max_iter >= 1")}
 	res_result := w_finance.factor_analysis(data = a_data, n_factors = int(n_factors), max_iter = int(max_iter), tol = tol)
 	out_result^ = new_clone(Finance_FactorAnalysisResult{res_result})
+	return .Ok
+}
+
+// ============================================================================
+// Varimax Rotation
+// ============================================================================
+// Kaiser's varimax (stats.rotate_loadings, R's SVD algorithm): loadings[f][v]
+// in, the rotated loadings[f][v] out. With normalize (Kaiser normalisation,
+// the default of R's varimax) each variable's loadings are scaled to unit
+// length during the rotation. Iterates until the varimax criterion grows by
+// less than the factor tol or max_iter rounds. The loadings settle to about
+// sqrt(tol): the default 1e-14 stops at the rounding level of the criterion,
+// at the maximum (R's default 1e-5 can stop 1e-2 short of it in the loadings
+// when the criterion is flat).
+//
+// Wraps finance.varimax_rotation. Defaults in Odin: max_iter = 1000, tol = 1e-14, normalize = 1.
+@(export, link_name = "wotan_finance_varimax_rotation")
+wotan_finance_varimax_rotation :: proc "c" (
+	loadings: [^][^]f64,
+	loadings_lens: [^]i64,
+	loadings_count: i64,
+	max_iter: i64,
+	tol: f64,
+	normalize: i32,
+	out_result: ^^Array_Array_F64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_varimax_rotation: out_result is NULL")}
+	out_result^ = nil
+	a_loadings, a_loadings_ok := _slices(loadings, loadings_lens, loadings_count)
+	if !a_loadings_ok {return _fail(.Invalid_Argument, "wotan_finance_varimax_rotation: loadings, loadings_lens or loadings_count is not valid")}
+	if _ragged(a_loadings) || len(a_loadings[0]) == 0 {return _fail(.Invalid_Argument, "wotan_finance_varimax_rotation: needs a row per factor, each with the loadings of the same variables")}
+	res_result := w_finance.varimax_rotation(loadings = a_loadings, max_iter = int(max_iter), tol = tol, normalize = normalize != 0)
+	out_result^ = new_clone(Array_Array_F64{res_result})
+	return .Ok
+}
+
+// ============================================================================
+// Factor Scoring (SIMD Optimized)
+// ============================================================================
+// Regression (Thurstone) factor scores F = Z R⁻¹ Λ, with Z the data standardised
+// by the sample (n - 1) standard deviations and R their correlation matrix (the
+// default of psych::factor.scores and factor_analyzer). Also valid for rotated
+// loadings (put them in fa.loadings). scores[obs][f]
+//
+// Wraps finance.compute_factor_scores.
+@(export, link_name = "wotan_finance_compute_factor_scores")
+wotan_finance_compute_factor_scores :: proc "c" (
+	data: [^][^]f64,
+	data_lens: [^]i64,
+	data_count: i64,
+	fa: ^Finance_FactorAnalysisResult,
+	out_result: ^^Array_Array_F64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_compute_factor_scores: out_result is NULL")}
+	out_result^ = nil
+	a_data, a_data_ok := _slices(data, data_lens, data_count)
+	if !a_data_ok {return _fail(.Invalid_Argument, "wotan_finance_compute_factor_scores: data, data_lens or data_count is not valid")}
+	if fa == nil {return _fail(.Invalid_Argument, "wotan_finance_compute_factor_scores: fa is NULL")}
+	if _factor_scores_bad(a_data, fa) {return _fail(.Invalid_Argument, "wotan_finance_compute_factor_scores: need at least 2 rows (observations) of fa's variables, none constant, whose correlation matrix is positive definite")}
+	res_result := w_finance.compute_factor_scores(data = a_data, fa = &fa.value)
+	out_result^ = new_clone(Array_Array_F64{res_result})
 	return .Ok
 }
 
@@ -7417,7 +7767,7 @@ wotan_finance_decompose_risk :: proc "c" (
 	out_result^ = nil
 	a_returns_data, a_returns_data_ok := _slices(returns_data, returns_data_lens, returns_data_count)
 	if !a_returns_data_ok {return _fail(.Invalid_Argument, "wotan_finance_decompose_risk: returns_data, returns_data_lens or returns_data_count is not valid")}
-	if _return_rows_bad(a_returns_data) {return _fail(.Invalid_Argument, "wotan_finance_decompose_risk: need at least 2 rows (observations) of equal length, no asset constant")}
+	if _return_rows_bad(a_returns_data) || !_rows_finite(a_returns_data) || n_factors < 1 {return _fail(.Invalid_Argument, "wotan_finance_decompose_risk: need at least 2 rows (observations) of equal length, no asset constant, all finite, and n_factors >= 1")}
 	res_result := w_finance.decompose_risk(returns_data = a_returns_data, n_factors = int(n_factors))
 	out_result^ = new_clone(Finance_RiskDecomposition{res_result})
 	return .Ok
@@ -7444,8 +7794,63 @@ wotan_finance_factor_analysis_df :: proc "c" (
 	if df == nil {return _fail(.Invalid_Argument, "wotan_finance_factor_analysis_df: df is NULL")}
 	a_cols, a_cols_ok := _strings(cols, cols_len)
 	if !a_cols_ok {return _fail(.Invalid_Argument, "wotan_finance_factor_analysis_df: cols is NULL or its length is negative")}
+	if n_factors < 1 || _factor_frame_bad(df, a_cols) {return _fail(.Invalid_Argument, "wotan_finance_factor_analysis_df: need n_factors >= 1, Int, Float or Bool columns of df and at least 2 rows, no column constant")}
 	res_result := w_finance.factor_analysis_df(df = &df.df, cols = a_cols, n_factors = int(n_factors))
 	out_result^ = new_clone(Finance_FactorAnalysisResult{res_result})
+	return .Ok
+}
+
+// Wraps finance.compute_factor_scores_df.
+@(export, link_name = "wotan_finance_compute_factor_scores_df")
+wotan_finance_compute_factor_scores_df :: proc "c" (
+	df: ^Core_Dataframe,
+	cols: [^]cstring,
+	cols_len: i64,
+	fa: ^Finance_FactorAnalysisResult,
+	out_result: ^^Array_Array_F64,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_compute_factor_scores_df: out_result is NULL")}
+	out_result^ = nil
+	if df == nil {return _fail(.Invalid_Argument, "wotan_finance_compute_factor_scores_df: df is NULL")}
+	a_cols, a_cols_ok := _strings(cols, cols_len)
+	if !a_cols_ok {return _fail(.Invalid_Argument, "wotan_finance_compute_factor_scores_df: cols is NULL or its length is negative")}
+	if fa == nil {return _fail(.Invalid_Argument, "wotan_finance_compute_factor_scores_df: fa is NULL")}
+	if _factor_frame_bad(df, a_cols, fa) {return _fail(.Invalid_Argument, "wotan_finance_compute_factor_scores_df: need Int, Float or Bool columns of df, one per variable of fa, and at least 2 rows, no column constant, whose correlation matrix is positive definite")}
+	res_result := w_finance.compute_factor_scores_df(df = &df.df, cols = a_cols, fa = &fa.value)
+	out_result^ = new_clone(Array_Array_F64{res_result})
+	return .Ok
+}
+
+// Time-series factor model: per-asset OLS betas β = Σ_f⁻¹ cov(f, r), residual
+// variance var(r) - βᵀcov(f, r) with the n - 1 denominator (so the diagonal of
+// reconstructed_cov equals the sample variances), and Σ = B Σ_f Bᵀ + D
+//
+// Wraps finance.factor_model_covariance.
+@(export, link_name = "wotan_finance_factor_model_covariance")
+wotan_finance_factor_model_covariance :: proc "c" (
+	assets_data: [^][^]f64,
+	assets_data_lens: [^]i64,
+	assets_data_count: i64,
+	factors_data: [^][^]f64,
+	factors_data_lens: [^]i64,
+	factors_data_count: i64,
+	out_result: ^^Finance_FactorModelCovariance,
+) -> Status {
+	context = _context() // with the seed of wotan_set_seed
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_clear_error()
+	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_factor_model_covariance: out_result is NULL")}
+	out_result^ = nil
+	a_assets_data, a_assets_data_ok := _slices(assets_data, assets_data_lens, assets_data_count)
+	if !a_assets_data_ok {return _fail(.Invalid_Argument, "wotan_finance_factor_model_covariance: assets_data, assets_data_lens or assets_data_count is not valid")}
+	a_factors_data, a_factors_data_ok := _slices(factors_data, factors_data_lens, factors_data_count)
+	if !a_factors_data_ok {return _fail(.Invalid_Argument, "wotan_finance_factor_model_covariance: factors_data, factors_data_lens or factors_data_count is not valid")}
+	if len(a_assets_data) < 2 || len(a_factors_data) != len(a_assets_data) || _ragged(a_assets_data) || _ragged(a_factors_data) || len(a_assets_data[0]) == 0 || len(a_factors_data[0]) == 0 {return _fail(.Invalid_Argument, "wotan_finance_factor_model_covariance: needs at least 2 rows (observations) of equal length, and as many rows of factors")}
+	res_result := w_finance.factor_model_covariance(assets_data = a_assets_data, factors_data = a_factors_data)
+	out_result^ = new_clone(Finance_FactorModelCovariance{res_result})
 	return .Ok
 }
 
@@ -7884,6 +8289,7 @@ wotan_finance_fx_dnt_pde_price :: proc "c" (
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_fx_dnt_pde_price: out_result is NULL")}
+	if !_grid_ok(n_space) || !_grid_ok(n_time) {return _fail(.Invalid_Argument, "wotan_finance_fx_dnt_pde_price: needs n_space, n_time of 0 to 2^24")}
 	res_result := w_finance.fx_dnt_pde_price(S = S, L = L, U = U, T = T, r_d = r_d, r_f = r_f, sigma = sigma, n_space = int(n_space), n_time = int(n_time))
 	out_result^ = res_result
 	return .Ok
@@ -8010,6 +8416,7 @@ wotan_finance_cpi_observation :: proc "c" (
 	if index == nil {return _fail(.Invalid_Argument, "wotan_finance_cpi_observation: index is NULL")}
 	if _date_bad(d) || d == {} {return _fail(.Invalid_Argument, "wotan_finance_cpi_observation: d is not a valid date")}
 	if interp < min(Finance_CPIInterpolation) || interp > max(Finance_CPIInterpolation) {return _fail(.Invalid_Argument, "wotan_finance_cpi_observation: interp is not a valid finance_cpiinterpolation")}
+	if lag_months < 0 || lag_months > 1200 {return _fail(.Invalid_Argument, "wotan_finance_cpi_observation: needs lag_months of 0 to 1200")}
 	res_result := w_finance.cpi_observation(index = &index.value, d = _date_in(d), lag_months = int(lag_months), interp = w_finance.CPIInterpolation(interp))
 	out_result^ = res_result
 	return .Ok
@@ -8047,6 +8454,7 @@ wotan_finance_zcis_cashflows :: proc "c" (
 	if s_convention < min(Finance_BusinessDayConvention) || s_convention > max(Finance_BusinessDayConvention) {return _fail(.Invalid_Argument, "wotan_finance_zcis_cashflows: s_convention is not a valid finance_businessdayconvention")}
 	if s_day_count < min(Finance_DayCountConvention) || s_day_count > max(Finance_DayCountConvention) {return _fail(.Invalid_Argument, "wotan_finance_zcis_cashflows: s_day_count is not a valid finance_daycountconvention")}
 	if index == nil {return _fail(.Invalid_Argument, "wotan_finance_zcis_cashflows: index is NULL")}
+	if s_lag_months < 0 || s_lag_months > 1200 {return _fail(.Invalid_Argument, "wotan_finance_zcis_cashflows: needs s_lag_months of 0 to 1200")}
 	res_inflation_amount, res_fixed_amount, res_pay := w_finance.zcis_cashflows(s = w_finance.ZeroCouponInflationSwap{notional = s_notional, fixed_rate = s_fixed_rate, start = _date_in(s_start), maturity = _date_in(s_maturity), lag_months = int(s_lag_months), interpolation = w_finance.CPIInterpolation(s_interpolation), calendar = _set_of(s_calendar, w_finance.Calendar), convention = w_finance.BusinessDayConvention(s_convention), day_count = w_finance.DayCountConvention(s_day_count)}, index = &index.value)
 	out_inflation_amount^ = res_inflation_amount
 	out_fixed_amount^ = res_fixed_amount
@@ -8082,6 +8490,7 @@ wotan_finance_zcis_fair_rate :: proc "c" (
 	if s_convention < min(Finance_BusinessDayConvention) || s_convention > max(Finance_BusinessDayConvention) {return _fail(.Invalid_Argument, "wotan_finance_zcis_fair_rate: s_convention is not a valid finance_businessdayconvention")}
 	if s_day_count < min(Finance_DayCountConvention) || s_day_count > max(Finance_DayCountConvention) {return _fail(.Invalid_Argument, "wotan_finance_zcis_fair_rate: s_day_count is not a valid finance_daycountconvention")}
 	if index == nil {return _fail(.Invalid_Argument, "wotan_finance_zcis_fair_rate: index is NULL")}
+	if s_lag_months < 0 || s_lag_months > 1200 {return _fail(.Invalid_Argument, "wotan_finance_zcis_fair_rate: needs s_lag_months of 0 to 1200")}
 	res_result := w_finance.zcis_fair_rate(s = w_finance.ZeroCouponInflationSwap{notional = s_notional, fixed_rate = s_fixed_rate, start = _date_in(s_start), maturity = _date_in(s_maturity), lag_months = int(s_lag_months), interpolation = w_finance.CPIInterpolation(s_interpolation), calendar = _set_of(s_calendar, w_finance.Calendar), convention = w_finance.BusinessDayConvention(s_convention), day_count = w_finance.DayCountConvention(s_day_count)}, index = &index.value)
 	out_result^ = res_result
 	return .Ok
@@ -8117,6 +8526,7 @@ wotan_finance_zcis_npv :: proc "c" (
 	if s_day_count < min(Finance_DayCountConvention) || s_day_count > max(Finance_DayCountConvention) {return _fail(.Invalid_Argument, "wotan_finance_zcis_npv: s_day_count is not a valid finance_daycountconvention")}
 	if index == nil {return _fail(.Invalid_Argument, "wotan_finance_zcis_npv: index is NULL")}
 	if nominal == nil {return _fail(.Invalid_Argument, "wotan_finance_zcis_npv: nominal is NULL")}
+	if s_lag_months < 0 || s_lag_months > 1200 {return _fail(.Invalid_Argument, "wotan_finance_zcis_npv: needs s_lag_months of 0 to 1200")}
 	res_result := w_finance.zcis_npv(s = w_finance.ZeroCouponInflationSwap{notional = s_notional, fixed_rate = s_fixed_rate, start = _date_in(s_start), maturity = _date_in(s_maturity), lag_months = int(s_lag_months), interpolation = w_finance.CPIInterpolation(s_interpolation), calendar = _set_of(s_calendar, w_finance.Calendar), convention = w_finance.BusinessDayConvention(s_convention), day_count = w_finance.DayCountConvention(s_day_count)}, index = &index.value, nominal = &nominal.value)
 	out_result^ = res_result
 	return .Ok
@@ -8167,6 +8577,7 @@ wotan_finance_bootstrap_zero_inflation_curve :: proc "c" (
 	if _set_bad(calendar, w_finance.Calendar) {return _fail(.Invalid_Argument, "wotan_finance_bootstrap_zero_inflation_curve: calendar has bits of no wotan_finance_calendarmarket")}
 	if convention < min(Finance_BusinessDayConvention) || convention > max(Finance_BusinessDayConvention) {return _fail(.Invalid_Argument, "wotan_finance_bootstrap_zero_inflation_curve: convention is not a valid finance_businessdayconvention")}
 	if day_count < min(Finance_DayCountConvention) || day_count > max(Finance_DayCountConvention) {return _fail(.Invalid_Argument, "wotan_finance_bootstrap_zero_inflation_curve: day_count is not a valid finance_daycountconvention")}
+	if lag_months < 0 || lag_months > 1200 {return _fail(.Invalid_Argument, "wotan_finance_bootstrap_zero_inflation_curve: needs lag_months of 0 to 1200")}
 	res_result := w_finance.bootstrap_zero_inflation_curve(index = &index.value, start = _date_in(start), base_date = _date_in(base_date), quotes = a_quotes, lag_months = int(lag_months), interpolation = w_finance.CPIInterpolation(interpolation), calendar = _set_of(calendar, w_finance.Calendar), convention = w_finance.BusinessDayConvention(convention), day_count = w_finance.DayCountConvention(day_count))
 	out_result^ = new_clone(Finance_ZeroInflationCurve{res_result})
 	return .Ok
@@ -8201,6 +8612,7 @@ wotan_finance_inflation_linked_bond_cashflows :: proc "c" (
 	if b.interpolation < min(Finance_CPIInterpolation) || b.interpolation > max(Finance_CPIInterpolation) {return _fail(.Invalid_Argument, "wotan_finance_inflation_linked_bond_cashflows: b.interpolation is out of range")}
 	a_b.interpolation = w_finance.CPIInterpolation(b.interpolation)
 	if index == nil {return _fail(.Invalid_Argument, "wotan_finance_inflation_linked_bond_cashflows: index is NULL")}
+	if len(a_b.schedule.dates) < 2 || a_b.lag_months < 0 || a_b.lag_months > 1200 {return _fail(.Invalid_Argument, "wotan_finance_inflation_linked_bond_cashflows: needs a schedule of at least one period and lag_months of 0 to 1200")}
 	res_result := w_finance.inflation_linked_bond_cashflows(b = a_b, index = &index.value)
 	out_result^ = new_clone(Finance_DatedCashFlow_Array{res_result})
 	return .Ok
@@ -8239,6 +8651,7 @@ wotan_finance_inflation_linked_bond_dirty_price :: proc "c" (
 	if index == nil {return _fail(.Invalid_Argument, "wotan_finance_inflation_linked_bond_dirty_price: index is NULL")}
 	if nominal == nil {return _fail(.Invalid_Argument, "wotan_finance_inflation_linked_bond_dirty_price: nominal is NULL")}
 	if _date_bad(settlement) || settlement == {} {return _fail(.Invalid_Argument, "wotan_finance_inflation_linked_bond_dirty_price: settlement is not a valid date")}
+	if len(a_b.schedule.dates) < 2 || a_b.lag_months < 0 || a_b.lag_months > 1200 {return _fail(.Invalid_Argument, "wotan_finance_inflation_linked_bond_dirty_price: needs a schedule of at least one period and lag_months of 0 to 1200")}
 	res_result := w_finance.inflation_linked_bond_dirty_price(b = a_b, index = &index.value, nominal = &nominal.value, settlement = _date_in(settlement))
 	out_result^ = res_result
 	return .Ok
@@ -8274,6 +8687,7 @@ wotan_finance_inflation_linked_bond_index_ratio :: proc "c" (
 	a_b.interpolation = w_finance.CPIInterpolation(b.interpolation)
 	if index == nil {return _fail(.Invalid_Argument, "wotan_finance_inflation_linked_bond_index_ratio: index is NULL")}
 	if _date_bad(date) || date == {} {return _fail(.Invalid_Argument, "wotan_finance_inflation_linked_bond_index_ratio: date is not a valid date")}
+	if len(a_b.schedule.dates) < 2 || a_b.lag_months < 0 || a_b.lag_months > 1200 {return _fail(.Invalid_Argument, "wotan_finance_inflation_linked_bond_index_ratio: needs a schedule of at least one period and lag_months of 0 to 1200")}
 	res_result := w_finance.inflation_linked_bond_index_ratio(b = a_b, index = &index.value, date = _date_in(date))
 	out_result^ = res_result
 	return .Ok
@@ -8310,6 +8724,7 @@ wotan_finance_inflation_linked_bond_accrued_interest :: proc "c" (
 	a_b.interpolation = w_finance.CPIInterpolation(b.interpolation)
 	if index == nil {return _fail(.Invalid_Argument, "wotan_finance_inflation_linked_bond_accrued_interest: index is NULL")}
 	if _date_bad(settlement) || settlement == {} {return _fail(.Invalid_Argument, "wotan_finance_inflation_linked_bond_accrued_interest: settlement is not a valid date")}
+	if len(a_b.schedule.dates) < 2 || a_b.lag_months < 0 || a_b.lag_months > 1200 {return _fail(.Invalid_Argument, "wotan_finance_inflation_linked_bond_accrued_interest: needs a schedule of at least one period and lag_months of 0 to 1200")}
 	res_result := w_finance.inflation_linked_bond_accrued_interest(b = a_b, index = &index.value, settlement = _date_in(settlement))
 	out_result^ = res_result
 	return .Ok
@@ -8347,6 +8762,7 @@ wotan_finance_inflation_linked_bond_clean_price :: proc "c" (
 	if index == nil {return _fail(.Invalid_Argument, "wotan_finance_inflation_linked_bond_clean_price: index is NULL")}
 	if nominal == nil {return _fail(.Invalid_Argument, "wotan_finance_inflation_linked_bond_clean_price: nominal is NULL")}
 	if _date_bad(settlement) || settlement == {} {return _fail(.Invalid_Argument, "wotan_finance_inflation_linked_bond_clean_price: settlement is not a valid date")}
+	if len(a_b.schedule.dates) < 2 || a_b.lag_months < 0 || a_b.lag_months > 1200 {return _fail(.Invalid_Argument, "wotan_finance_inflation_linked_bond_clean_price: needs a schedule of at least one period and lag_months of 0 to 1200")}
 	res_result := w_finance.inflation_linked_bond_clean_price(b = a_b, index = &index.value, nominal = &nominal.value, settlement = _date_in(settlement))
 	out_result^ = res_result
 	return .Ok
@@ -8385,6 +8801,7 @@ wotan_finance_inflation_linked_bond_real_yield :: proc "c" (
 	a_b.interpolation = w_finance.CPIInterpolation(b.interpolation)
 	if index == nil {return _fail(.Invalid_Argument, "wotan_finance_inflation_linked_bond_real_yield: index is NULL")}
 	if _date_bad(settlement) || settlement == {} {return _fail(.Invalid_Argument, "wotan_finance_inflation_linked_bond_real_yield: settlement is not a valid date")}
+	if len(a_b.schedule.dates) < 2 || a_b.lag_months < 0 || a_b.lag_months > 1200 {return _fail(.Invalid_Argument, "wotan_finance_inflation_linked_bond_real_yield: needs a schedule of at least one period and lag_months of 0 to 1200")}
 	res_result := w_finance.inflation_linked_bond_real_yield(b = a_b, index = &index.value, clean_price = clean_price, settlement = _date_in(settlement))
 	out_result^ = res_result
 	return .Ok
@@ -8461,6 +8878,7 @@ wotan_finance_mc_generate_gbm_paths :: proc "c" (
 	out_result^ = nil
 	a_norm_data, a_norm_data_ok := _slice(norm_data, norm_data_len)
 	if !a_norm_data_ok {return _fail(.Invalid_Argument, "wotan_finance_mc_generate_gbm_paths: norm_data is NULL or its length is negative")}
+	if n_paths < 1 || n_steps < 1 || !_fits(n_paths, n_steps + 1) || i64(len(a_norm_data)) < n_paths * n_steps {return _fail(.Invalid_Argument, "wotan_finance_mc_generate_gbm_paths: needs n_paths, n_steps >= 1 and n_paths * n_steps normal draws")}
 	res_result := w_finance.mc_generate_gbm_paths(S_0 = S_0, r = r, sigma = sigma, T = T, n_paths = int(n_paths), n_steps = int(n_steps), norm_data = a_norm_data)
 	out_result^ = new_clone(Array_F64{res_result})
 	return .Ok
@@ -8489,6 +8907,7 @@ wotan_finance_mc_generate_gbm_paths_antithetic :: proc "c" (
 	out_result^ = nil
 	a_norm_data, a_norm_data_ok := _slice(norm_data, norm_data_len)
 	if !a_norm_data_ok {return _fail(.Invalid_Argument, "wotan_finance_mc_generate_gbm_paths_antithetic: norm_data is NULL or its length is negative")}
+	if n_paths < 1 || n_steps < 1 || !_fits(n_paths, n_steps + 1) || i64(len(a_norm_data)) < (n_paths + 1) / 2 * n_steps {return _fail(.Invalid_Argument, "wotan_finance_mc_generate_gbm_paths_antithetic: needs n_paths, n_steps >= 1 and (n_paths + 1) / 2 * n_steps normal draws")}
 	res_result := w_finance.mc_generate_gbm_paths_antithetic(S_0 = S_0, r = r, sigma = sigma, T = T, n_paths = int(n_paths), n_steps = int(n_steps), norm_data = a_norm_data)
 	out_result^ = new_clone(Array_F64{res_result})
 	return .Ok
@@ -8596,6 +9015,7 @@ wotan_finance_mc_generate_hw1f_paths :: proc "c" (
 	out_result^ = nil
 	a_norm_data, a_norm_data_ok := _slice(norm_data, norm_data_len)
 	if !a_norm_data_ok {return _fail(.Invalid_Argument, "wotan_finance_mc_generate_hw1f_paths: norm_data is NULL or its length is negative")}
+	if n_paths < 1 || n_steps < 1 || !_fits(n_paths, n_steps + 1) || i64(len(a_norm_data)) < n_paths * n_steps {return _fail(.Invalid_Argument, "wotan_finance_mc_generate_hw1f_paths: needs n_paths, n_steps >= 1 and n_paths * n_steps normal draws")}
 	res_result := w_finance.mc_generate_hw1f_paths(r0 = r0, T = T, params = w_finance.HW_Params{a = params_a, sigma = params_sigma}, n_paths = int(n_paths), n_steps = int(n_steps), norm_data = a_norm_data)
 	out_result^ = new_clone(Array_F64{res_result})
 	return .Ok
@@ -8769,6 +9189,7 @@ wotan_finance_mc_apply_control_variate :: proc "c" (
 	if !a_payoffs_ok {return _fail(.Invalid_Argument, "wotan_finance_mc_apply_control_variate: payoffs is NULL or its length is negative")}
 	a_control_payoffs, a_control_payoffs_ok := _slice(control_payoffs, control_payoffs_len)
 	if !a_control_payoffs_ok {return _fail(.Invalid_Argument, "wotan_finance_mc_apply_control_variate: control_payoffs is NULL or its length is negative")}
+	if n_paths < 1 || i64(min(len(a_payoffs), len(a_control_payoffs))) < n_paths {return _fail(.Invalid_Argument, "wotan_finance_mc_apply_control_variate: needs n_paths >= 1 and that many payoffs and control payoffs")}
 	res_adjusted_price, res_variance_reduction := w_finance.mc_apply_control_variate(payoffs = a_payoffs, control_payoffs = a_control_payoffs, control_analytical = control_analytical, n_paths = int(n_paths))
 	out_adjusted_price^ = res_adjusted_price
 	out_variance_reduction^ = res_variance_reduction
@@ -8788,6 +9209,7 @@ wotan_finance_mc_generate_normals :: proc "c" (
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_mc_generate_normals: out_result is NULL")}
 	out_result^ = nil
+	if !_fits(n) {return _fail(.Invalid_Argument, "wotan_finance_mc_generate_normals: needs n of 0 to 2^28")}
 	res_result := w_finance.mc_generate_normals(n = int(n))
 	out_result^ = new_clone(Array_F64{res_result})
 	return .Ok
@@ -8806,6 +9228,7 @@ wotan_finance_mc_generate_uniforms :: proc "c" (
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_mc_generate_uniforms: out_result is NULL")}
 	out_result^ = nil
+	if !_fits(n) {return _fail(.Invalid_Argument, "wotan_finance_mc_generate_uniforms: needs n of 0 to 2^28")}
 	res_result := w_finance.mc_generate_uniforms(n = int(n))
 	out_result^ = new_clone(Array_F64{res_result})
 	return .Ok
@@ -8929,6 +9352,7 @@ wotan_finance_analyze_payoff_distribution :: proc "c" (
 	if !a_payoffs_ok {return _fail(.Invalid_Argument, "wotan_finance_analyze_payoff_distribution: payoffs is NULL or its length is negative")}
 	a_probabilities, a_probabilities_ok := _slice(probabilities, probabilities_len)
 	if !a_probabilities_ok {return _fail(.Invalid_Argument, "wotan_finance_analyze_payoff_distribution: probabilities is NULL or its length is negative")}
+	if len(a_payoffs) == 0 || (a_probabilities != nil && len(a_probabilities) != len(a_payoffs)) {return _fail(.Invalid_Argument, "wotan_finance_analyze_payoff_distribution: needs at least one payoff, and one probability per payoff (or none)")}
 	res_result := w_finance.analyze_payoff_distribution(payoffs = a_payoffs, probabilities = a_probabilities)
 	out_result^ = new_clone(Finance_PayoffDistribution{res_result})
 	return .Ok
@@ -8956,6 +9380,7 @@ wotan_finance_estimate_state_price_density :: proc "c" (
 	if sdf == nil {return _fail(.Invalid_Argument, "wotan_finance_estimate_state_price_density: sdf is NULL")}
 	a_market_returns, a_market_returns_ok := _slice(market_returns, market_returns_len)
 	if !a_market_returns_ok {return _fail(.Invalid_Argument, "wotan_finance_estimate_state_price_density: market_returns is NULL or its length is negative")}
+	if _states_bad(sdf, len(a_market_returns)) || !(bandwidth > 0) || n_points < 2 {return _fail(.Invalid_Argument, "wotan_finance_estimate_state_price_density: needs at least one state, and one SDF value per state, bandwidth > 0 and n_points >= 2")}
 	res_result := w_finance.estimate_state_price_density(sdf = &sdf.value, market_returns = a_market_returns, bandwidth = bandwidth, n_points = int(n_points))
 	out_result^ = new_clone(Finance_StatePriceDensity{res_result})
 	return .Ok
@@ -8986,6 +9411,7 @@ wotan_finance_price_payoff :: proc "c" (
 	if sdf == nil {return _fail(.Invalid_Argument, "wotan_finance_price_payoff: sdf is NULL")}
 	a_probabilities, a_probabilities_ok := _slice(probabilities, probabilities_len)
 	if !a_probabilities_ok {return _fail(.Invalid_Argument, "wotan_finance_price_payoff: probabilities is NULL or its length is negative")}
+	if _states_bad(sdf, len(a_payoff), a_probabilities) {return _fail(.Invalid_Argument, "wotan_finance_price_payoff: needs at least one state, and one SDF value per state (and one probability, where given)")}
 	res_result := w_finance.price_payoff(payoff = a_payoff, sdf = &sdf.value, probabilities = a_probabilities)
 	out_result^ = new_clone(Finance_PDPMResult{res_result})
 	return .Ok
@@ -9016,6 +9442,7 @@ wotan_finance_dybvig_distributional_price :: proc "c" (
 	a_payoff, a_payoff_ok := _slice(payoff, payoff_len)
 	if !a_payoff_ok {return _fail(.Invalid_Argument, "wotan_finance_dybvig_distributional_price: payoff is NULL or its length is negative")}
 	if sdf == nil {return _fail(.Invalid_Argument, "wotan_finance_dybvig_distributional_price: sdf is NULL")}
+	if _states_bad(sdf, len(a_payoff)) {return _fail(.Invalid_Argument, "wotan_finance_dybvig_distributional_price: needs at least one state, and one SDF value per state")}
 	res_result := w_finance.dybvig_distributional_price(payoff = a_payoff, sdf = &sdf.value, n_quantiles = int(n_quantiles))
 	out_result^ = new_clone(Finance_PDPMResult{res_result})
 	return .Ok
@@ -9043,6 +9470,7 @@ wotan_finance_price_european_call :: proc "c" (
 	if sdf == nil {return _fail(.Invalid_Argument, "wotan_finance_price_european_call: sdf is NULL")}
 	a_terminal_prices, a_terminal_prices_ok := _slice(terminal_prices, terminal_prices_len)
 	if !a_terminal_prices_ok {return _fail(.Invalid_Argument, "wotan_finance_price_european_call: terminal_prices is NULL or its length is negative")}
+	if _states_bad(sdf, len(a_terminal_prices)) {return _fail(.Invalid_Argument, "wotan_finance_price_european_call: needs at least one state, and one SDF value per state")}
 	res_result := w_finance.price_european_call(strike_price = strike_price, sdf = &sdf.value, terminal_prices = a_terminal_prices)
 	out_result^ = new_clone(Finance_PDPMResult{res_result})
 	return .Ok
@@ -9067,6 +9495,7 @@ wotan_finance_price_european_put :: proc "c" (
 	if sdf == nil {return _fail(.Invalid_Argument, "wotan_finance_price_european_put: sdf is NULL")}
 	a_terminal_prices, a_terminal_prices_ok := _slice(terminal_prices, terminal_prices_len)
 	if !a_terminal_prices_ok {return _fail(.Invalid_Argument, "wotan_finance_price_european_put: terminal_prices is NULL or its length is negative")}
+	if _states_bad(sdf, len(a_terminal_prices)) {return _fail(.Invalid_Argument, "wotan_finance_price_european_put: needs at least one state, and one SDF value per state")}
 	res_result := w_finance.price_european_put(strike_price = strike_price, sdf = &sdf.value, terminal_prices = a_terminal_prices)
 	out_result^ = new_clone(Finance_PDPMResult{res_result})
 	return .Ok
@@ -9093,6 +9522,7 @@ wotan_finance_price_bull_spread :: proc "c" (
 	if sdf == nil {return _fail(.Invalid_Argument, "wotan_finance_price_bull_spread: sdf is NULL")}
 	a_terminal_prices, a_terminal_prices_ok := _slice(terminal_prices, terminal_prices_len)
 	if !a_terminal_prices_ok {return _fail(.Invalid_Argument, "wotan_finance_price_bull_spread: terminal_prices is NULL or its length is negative")}
+	if _states_bad(sdf, len(a_terminal_prices)) {return _fail(.Invalid_Argument, "wotan_finance_price_bull_spread: needs at least one state, and one SDF value per state")}
 	res_result := w_finance.price_bull_spread(strike_low = strike_low, strike_high = strike_high, sdf = &sdf.value, terminal_prices = a_terminal_prices)
 	out_result^ = new_clone(Finance_PDPMResult{res_result})
 	return .Ok
@@ -9115,6 +9545,7 @@ wotan_finance_simulate_terminal_prices :: proc "c" (
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_simulate_terminal_prices: out_result is NULL")}
 	out_result^ = nil
+	if !_fits(n_simulations) {return _fail(.Invalid_Argument, "wotan_finance_simulate_terminal_prices: needs n_simulations of 0 to 2^28")}
 	res_result := w_finance.simulate_terminal_prices(spot_price = spot_price, drift = drift, volatility = volatility, time_to_maturity = time_to_maturity, n_simulations = int(n_simulations))
 	out_result^ = new_clone(Array_F64{res_result})
 	return .Ok
@@ -9167,6 +9598,7 @@ wotan_finance_plot_pdpm_analysis :: proc "c" (
 	if sdf == nil {return _fail(.Invalid_Argument, "wotan_finance_plot_pdpm_analysis: sdf is NULL")}
 	a_market_returns, a_market_returns_ok := _slice(market_returns, market_returns_len)
 	if !a_market_returns_ok {return _fail(.Invalid_Argument, "wotan_finance_plot_pdpm_analysis: market_returns is NULL or its length is negative")}
+	if _states_bad(sdf, len(a_payoffs)) || len(a_market_returns) != len(a_payoffs) {return _fail(.Invalid_Argument, "wotan_finance_plot_pdpm_analysis: needs at least one state, and one SDF value per state and one market return")}
 	res_result := w_finance.plot_pdpm_analysis(payoffs = a_payoffs, sdf = &sdf.value, market_returns = a_market_returns, title = string(title), output_path = string(output_path))
 	out_result^ = 1 if res_result else 0
 	return .Ok
@@ -9190,6 +9622,7 @@ wotan_finance_plot_option_payoff_profile :: proc "c" (
 	a_terminal_prices, a_terminal_prices_ok := _slice(terminal_prices, terminal_prices_len)
 	if !a_terminal_prices_ok {return _fail(.Invalid_Argument, "wotan_finance_plot_option_payoff_profile: terminal_prices is NULL or its length is negative")}
 	if sdf == nil {return _fail(.Invalid_Argument, "wotan_finance_plot_option_payoff_profile: sdf is NULL")}
+	if _states_bad(sdf, len(a_terminal_prices)) {return _fail(.Invalid_Argument, "wotan_finance_plot_option_payoff_profile: needs at least one state, and one SDF value per state")}
 	res_result := w_finance.plot_option_payoff_profile(terminal_prices = a_terminal_prices, strike = strike, option_type = string(option_type), sdf = &sdf.value, output_path = string(output_path))
 	out_result^ = 1 if res_result else 0
 	return .Ok
@@ -9217,6 +9650,7 @@ wotan_finance_compare_to_black_scholes :: proc "c" (
 	if sdf == nil {return _fail(.Invalid_Argument, "wotan_finance_compare_to_black_scholes: sdf is NULL")}
 	a_terminal_prices, a_terminal_prices_ok := _slice(terminal_prices, terminal_prices_len)
 	if !a_terminal_prices_ok {return _fail(.Invalid_Argument, "wotan_finance_compare_to_black_scholes: terminal_prices is NULL or its length is negative")}
+	if _states_bad(sdf, len(a_terminal_prices)) || !(spot_price > 0 && strike > 0 && time_to_expiry > 0 && volatility > 0) {return _fail(.Invalid_Argument, "wotan_finance_compare_to_black_scholes: needs at least one state, and one SDF value per state, and a spot, strike, expiry and volatility > 0")}
 	res_result0, res_result1 := w_finance.compare_to_black_scholes(spot_price = spot_price, strike = strike, time_to_expiry = time_to_expiry, risk_free_rate = risk_free_rate, volatility = volatility, sdf = &sdf.value, terminal_prices = a_terminal_prices)
 	out_result0^ = res_result0
 	out_result1^ = res_result1
@@ -9275,6 +9709,7 @@ wotan_finance_pdpm_grid_search :: proc "c" (
 	a_market_returns, a_market_returns_ok := _slice(market_returns, market_returns_len)
 	if !a_market_returns_ok {return _fail(.Invalid_Argument, "wotan_finance_pdpm_grid_search: market_returns is NULL or its length is negative")}
 	if option_chain == nil {return _fail(.Invalid_Argument, "wotan_finance_pdpm_grid_search: option_chain is NULL")}
+	if len(a_market_returns) == 0 || option_chain.value.n_options < 1 || n_grid < 2 {return _fail(.Invalid_Argument, "wotan_finance_pdpm_grid_search: needs market returns, an option and n_grid >= 2")}
 	res_best_b, res_best_rmse := w_finance.pdpm_grid_search(mean_R = mean_R, rf_discount = rf_discount, market_returns = a_market_returns, option_chain = &option_chain.value, spot_price = spot_price, b_min = b_min, b_max = b_max, n_grid = int(n_grid), horizon = w_finance.PDPM_Horizon{returns_period = horizon_returns_period, risk_free_rate = horizon_risk_free_rate})
 	out_best_b^ = res_best_b
 	out_best_rmse^ = res_best_rmse
@@ -9307,6 +9742,7 @@ wotan_finance_pdpm_grid_search_power_utility :: proc "c" (
 	a_market_returns, a_market_returns_ok := _slice(market_returns, market_returns_len)
 	if !a_market_returns_ok {return _fail(.Invalid_Argument, "wotan_finance_pdpm_grid_search_power_utility: market_returns is NULL or its length is negative")}
 	if option_chain == nil {return _fail(.Invalid_Argument, "wotan_finance_pdpm_grid_search_power_utility: option_chain is NULL")}
+	if len(a_market_returns) == 0 || option_chain.value.n_options < 1 || n_grid < 2 {return _fail(.Invalid_Argument, "wotan_finance_pdpm_grid_search_power_utility: needs market returns, an option and n_grid >= 2")}
 	res_best_gamma, res_best_rmse := w_finance.pdpm_grid_search_power_utility(rf_discount = rf_discount, market_returns = a_market_returns, option_chain = &option_chain.value, spot_price = spot_price, gamma_min = gamma_min, gamma_max = gamma_max, n_grid = int(n_grid), horizon = w_finance.PDPM_Horizon{returns_period = horizon_returns_period, risk_free_rate = horizon_risk_free_rate})
 	out_best_gamma^ = res_best_gamma
 	out_best_rmse^ = res_best_rmse
@@ -9343,6 +9779,7 @@ wotan_finance_pdpm_grid_search_quadratic :: proc "c" (
 	a_market_returns, a_market_returns_ok := _slice(market_returns, market_returns_len)
 	if !a_market_returns_ok {return _fail(.Invalid_Argument, "wotan_finance_pdpm_grid_search_quadratic: market_returns is NULL or its length is negative")}
 	if option_chain == nil {return _fail(.Invalid_Argument, "wotan_finance_pdpm_grid_search_quadratic: option_chain is NULL")}
+	if len(a_market_returns) == 0 || option_chain.value.n_options < 1 || n_grid < 2 {return _fail(.Invalid_Argument, "wotan_finance_pdpm_grid_search_quadratic: needs market returns, an option and n_grid >= 2")}
 	res_best_b, res_best_c, res_best_rmse := w_finance.pdpm_grid_search_quadratic(mean_R = mean_R, mean_R2 = mean_R2, rf_discount = rf_discount, market_returns = a_market_returns, option_chain = &option_chain.value, spot_price = spot_price, b_range = b_range, c_range = c_range, n_grid = int(n_grid), horizon = w_finance.PDPM_Horizon{returns_period = horizon_returns_period, risk_free_rate = horizon_risk_free_rate})
 	out_best_b^ = res_best_b
 	out_best_c^ = res_best_c
@@ -9376,6 +9813,7 @@ wotan_finance_pdpm_grid_search_exponential :: proc "c" (
 	a_market_returns, a_market_returns_ok := _slice(market_returns, market_returns_len)
 	if !a_market_returns_ok {return _fail(.Invalid_Argument, "wotan_finance_pdpm_grid_search_exponential: market_returns is NULL or its length is negative")}
 	if option_chain == nil {return _fail(.Invalid_Argument, "wotan_finance_pdpm_grid_search_exponential: option_chain is NULL")}
+	if len(a_market_returns) == 0 || option_chain.value.n_options < 1 || n_grid < 2 {return _fail(.Invalid_Argument, "wotan_finance_pdpm_grid_search_exponential: needs market returns, an option and n_grid >= 2")}
 	res_best_gamma, res_best_rmse := w_finance.pdpm_grid_search_exponential(rf_discount = rf_discount, market_returns = a_market_returns, option_chain = &option_chain.value, spot_price = spot_price, gamma_min = gamma_min, gamma_max = gamma_max, n_grid = int(n_grid), horizon = w_finance.PDPM_Horizon{returns_period = horizon_returns_period, risk_free_rate = horizon_risk_free_rate})
 	out_best_gamma^ = res_best_gamma
 	out_best_rmse^ = res_best_rmse
@@ -9410,6 +9848,7 @@ wotan_finance_pdpm_grid_search_multifactor_2d :: proc "c" (
 	a_factors, a_factors_ok := _slices(factors, factors_lens, factors_count)
 	if !a_factors_ok {return _fail(.Invalid_Argument, "wotan_finance_pdpm_grid_search_multifactor_2d: factors, factors_lens or factors_count is not valid")}
 	if option_chain == nil {return _fail(.Invalid_Argument, "wotan_finance_pdpm_grid_search_multifactor_2d: option_chain is NULL")}
+	if len(a_factors) != 2 || _ragged(a_factors) || len(a_factors[0]) == 0 || option_chain.value.n_options < 1 || n_grid < 2 {return _fail(.Invalid_Argument, "wotan_finance_pdpm_grid_search_multifactor_2d: needs 2 factors of one length, an option and n_grid >= 2")}
 	res_best_weights, res_best_rmse := w_finance.pdpm_grid_search_multifactor_2d(factors = a_factors, rf_discount = rf_discount, option_chain = &option_chain.value, spot_price = spot_price, range1 = range1, range2 = range2, n_grid = int(n_grid), horizon = w_finance.PDPM_Horizon{returns_period = horizon_returns_period, risk_free_rate = horizon_risk_free_rate})
 	out_best_weights^ = new_clone(Array_F64{res_best_weights})
 	out_best_rmse^ = res_best_rmse
@@ -9433,6 +9872,7 @@ wotan_finance_calculate_momentum :: proc "c" (
 	out_result^ = nil
 	a_returns, a_returns_ok := _slice(returns, returns_len)
 	if !a_returns_ok {return _fail(.Invalid_Argument, "wotan_finance_calculate_momentum: returns is NULL or its length is negative")}
+	if window < 0 {return _fail(.Invalid_Argument, "wotan_finance_calculate_momentum: needs window >= 0")}
 	res_result := w_finance.calculate_momentum(returns = a_returns, window = int(window))
 	out_result^ = new_clone(Array_F64{res_result})
 	return .Ok
@@ -9455,6 +9895,7 @@ wotan_finance_calculate_macro_factor :: proc "c" (
 	out_result^ = nil
 	a_returns, a_returns_ok := _slice(returns, returns_len)
 	if !a_returns_ok {return _fail(.Invalid_Argument, "wotan_finance_calculate_macro_factor: returns is NULL or its length is negative")}
+	if window < 1 {return _fail(.Invalid_Argument, "wotan_finance_calculate_macro_factor: needs window >= 1")}
 	res_result := w_finance.calculate_macro_factor(returns = a_returns, window = int(window))
 	out_result^ = new_clone(Array_F64{res_result})
 	return .Ok
@@ -9487,6 +9928,7 @@ wotan_finance_pdpm_grid_search_multifactor_4d :: proc "c" (
 	a_factors, a_factors_ok := _slices(factors, factors_lens, factors_count)
 	if !a_factors_ok {return _fail(.Invalid_Argument, "wotan_finance_pdpm_grid_search_multifactor_4d: factors, factors_lens or factors_count is not valid")}
 	if option_chain == nil {return _fail(.Invalid_Argument, "wotan_finance_pdpm_grid_search_multifactor_4d: option_chain is NULL")}
+	if len(a_factors) != 4 || _ragged(a_factors) || len(a_factors[0]) == 0 || option_chain.value.n_options < 1 || n_grid < 2 {return _fail(.Invalid_Argument, "wotan_finance_pdpm_grid_search_multifactor_4d: needs 4 factors of one length, an option and n_grid >= 2")}
 	res_best_weights, res_best_rmse := w_finance.pdpm_grid_search_multifactor_4d(factors = a_factors, rf_discount = rf_discount, option_chain = &option_chain.value, spot_price = spot_price, range = range, n_grid = int(n_grid), horizon = w_finance.PDPM_Horizon{returns_period = horizon_returns_period, risk_free_rate = horizon_risk_free_rate})
 	out_best_weights^ = new_clone(Array_F64{res_best_weights})
 	out_best_rmse^ = res_best_rmse
@@ -9763,6 +10205,7 @@ wotan_finance_puttable_bond_oas :: proc "c" (
 	if a_bond_msg != "" {return _fail_in(.Invalid_Argument, "wotan_finance_puttable_bond_oas", a_bond_msg)}
 	if P0T_func == nil {return _fail(.Invalid_Argument, "wotan_finance_puttable_bond_oas: P0T_func is NULL")}
 	a_P0T_func := _Finance_Discount_Fn_Ctx{P0T_func, user_data}
+	if n_paths < 1 || n_paths > 1 << 26 || poly_degree < 0 || poly_degree > 20 || !(a_bond.maturity > 0 && a_bond.maturity <= 1000) || a_bond.coupon_frequency > 366 || !_all_finite({a_bond.face_value, a_bond.coupon_rate, a_bond.issue_time, a, sigma, r0}) {return _fail(.Invalid_Argument, "wotan_finance_puttable_bond_oas: needs 1 to 2^26 paths, poly_degree of 0 to 20, a maturity in (0, 1000] years, at most 366 coupons a year and finite inputs")}
 	res_result := w_finance.puttable_bond_oas(bond = a_bond, a = a, sigma = sigma, r0 = r0, P0T_func = _finance_discount_fn_tramp, market_price = market_price, n_paths = int(n_paths), poly_degree = int(poly_degree), user_data = &a_P0T_func)
 	out_result^ = res_result
 	return .Ok
@@ -9795,6 +10238,7 @@ wotan_finance_puttable_bond_lsm_hw1f :: proc "c" (
 	if a_bond_msg != "" {return _fail_in(.Invalid_Argument, "wotan_finance_puttable_bond_lsm_hw1f", a_bond_msg)}
 	if P0T_func == nil {return _fail(.Invalid_Argument, "wotan_finance_puttable_bond_lsm_hw1f: P0T_func is NULL")}
 	a_P0T_func := _Finance_Discount_Fn_Ctx{P0T_func, user_data}
+	if n_paths < 1 || n_paths > 1 << 26 || poly_degree < 0 || poly_degree > 20 || !(a_bond.maturity > 0 && a_bond.maturity <= 1000) || a_bond.coupon_frequency > 366 || !_all_finite({a_bond.face_value, a_bond.coupon_rate, a_bond.issue_time, a, sigma, r0}) {return _fail(.Invalid_Argument, "wotan_finance_puttable_bond_lsm_hw1f: needs 1 to 2^26 paths, poly_degree of 0 to 20, a maturity in (0, 1000] years, at most 366 coupons a year and finite inputs")}
 	res_result := w_finance.puttable_bond_lsm_hw1f(bond = a_bond, a = a, sigma = sigma, r0 = r0, P0T_func = _finance_discount_fn_tramp, n_paths = int(n_paths), poly_degree = int(poly_degree), user_data = &a_P0T_func)
 	out_result^ = _finance_puttablebondresult(res_result)
 	return .Ok
@@ -9873,6 +10317,7 @@ wotan_finance_make_brownian_bridge :: proc "c" (
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_make_brownian_bridge: out_result is NULL")}
 	out_result^ = nil
+	if n_steps < 1 || n_steps > 1 << 24 {return _fail(.Invalid_Argument, "wotan_finance_make_brownian_bridge: needs 1 to 2^24 steps")}
 	res_result := w_finance.make_brownian_bridge(n_steps = int(n_steps))
 	out_result^ = new_clone(Finance_BrownianBridge{res_result})
 	return .Ok
@@ -9918,6 +10363,7 @@ wotan_finance_brownian_bridge_transform :: proc "c" (
 	if !a_z_ok {return _fail(.Invalid_Argument, "wotan_finance_brownian_bridge_transform: z is NULL or its length is negative")}
 	a_out, a_out_ok := _slice(out, out_len)
 	if !a_out_ok {return _fail(.Invalid_Argument, "wotan_finance_brownian_bridge_transform: out is NULL or its length is negative")}
+	if len(a_z) != b.value.size || len(a_out) != b.value.size {return _fail(.Invalid_Argument, "wotan_finance_brownian_bridge_transform: z and out need one value per step of the bridge")}
 	w_finance.brownian_bridge_transform(b = &b.value, z = a_z, out = a_out)
 	return .Ok
 }
@@ -10162,6 +10608,7 @@ wotan_finance_var_monte_carlo :: proc "c" (
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_var_monte_carlo: out_result is NULL")}
 	a_returns, a_returns_ok := _slice(returns, returns_len)
 	if !a_returns_ok {return _fail(.Invalid_Argument, "wotan_finance_var_monte_carlo: returns is NULL or its length is negative")}
+	if !_fits(n_simulations) {return _fail(.Invalid_Argument, "wotan_finance_var_monte_carlo: needs n_simulations of 0 to 2^28")}
 	res_result := w_finance.var_monte_carlo(returns = a_returns, confidence = confidence, n_simulations = int(n_simulations), horizon = int(horizon))
 	out_result^ = res_result
 	return .Ok
@@ -10237,6 +10684,7 @@ wotan_finance_value_at_risk :: proc "c" (
 	a_returns, a_returns_ok := _slice(returns, returns_len)
 	if !a_returns_ok {return _fail(.Invalid_Argument, "wotan_finance_value_at_risk: returns is NULL or its length is negative")}
 	if method < min(Finance_VaRMethod) || method > max(Finance_VaRMethod) {return _fail(.Invalid_Argument, "wotan_finance_value_at_risk: method is not a valid finance_varmethod")}
+	if !_fits(n_simulations) {return _fail(.Invalid_Argument, "wotan_finance_value_at_risk: needs n_simulations of 0 to 2^28")}
 	res_result := w_finance.value_at_risk(returns = a_returns, confidence = confidence, method = w_finance.VaRMethod(method), n_simulations = int(n_simulations), horizon = int(horizon))
 	out_result^ = res_result
 	return .Ok
@@ -10415,6 +10863,7 @@ wotan_finance_historical_volatility_rolling :: proc "c" (
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_historical_volatility_rolling: out_result is NULL")}
 	out_result^ = nil
 	if df == nil {return _fail(.Invalid_Argument, "wotan_finance_historical_volatility_rolling: df is NULL")}
+	if !_numeric_columns(df, {string(returns_col)}) || window < 0 {return _fail(.Invalid_Argument, "wotan_finance_historical_volatility_rolling: returns_col must name an Int or Float column of df, window >= 0")}
 	res_result := w_finance.historical_volatility_rolling(df = &df.df, returns_col = string(returns_col), window = int(window), min_periods = int(min_periods), periods_per_year = periods_per_year)
 	out_result^ = new_clone(Array_F64{_column_f64(&res_result)})
 	return .Ok
@@ -10440,6 +10889,7 @@ wotan_finance_ewma_volatility_df :: proc "c" (
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_ewma_volatility_df: out_result is NULL")}
 	out_result^ = nil
 	if df == nil {return _fail(.Invalid_Argument, "wotan_finance_ewma_volatility_df: df is NULL")}
+	if !_numeric_columns(df, {string(returns_col)}) || !(alpha > 0 && alpha <= 1) {return _fail(.Invalid_Argument, "wotan_finance_ewma_volatility_df: returns_col must name an Int or Float column of df, 0 < alpha <= 1")}
 	res_result := w_finance.ewma_volatility_df(df = &df.df, returns_col = string(returns_col), alpha = alpha, min_periods = int(min_periods), bias = bias != 0, periods_per_year = periods_per_year)
 	out_result^ = new_clone(Array_F64{_column_f64(&res_result)})
 	return .Ok
@@ -10633,6 +11083,7 @@ wotan_finance_rolling_correlation_df :: proc "c" (
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_rolling_correlation_df: out_result is NULL")}
 	out_result^ = nil
 	if df == nil {return _fail(.Invalid_Argument, "wotan_finance_rolling_correlation_df: df is NULL")}
+	if !_numeric_columns(df, {string(returns_col), string(benchmark_col)}) || window < 0 {return _fail(.Invalid_Argument, "wotan_finance_rolling_correlation_df: returns_col and benchmark_col must name Int or Float columns of df, window >= 0")}
 	res_result := w_finance.rolling_correlation_df(df = &df.df, returns_col = string(returns_col), benchmark_col = string(benchmark_col), window = int(window), min_periods = int(min_periods))
 	out_result^ = new_clone(Array_F64{_column_f64(&res_result)})
 	return .Ok
@@ -10654,6 +11105,7 @@ wotan_finance_rolling_beta_df :: proc "c" (
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_rolling_beta_df: out_result is NULL")}
 	out_result^ = nil
 	if df == nil {return _fail(.Invalid_Argument, "wotan_finance_rolling_beta_df: df is NULL")}
+	if !_numeric_columns(df, {string(returns_col), string(benchmark_col)}) || window < 0 {return _fail(.Invalid_Argument, "wotan_finance_rolling_beta_df: returns_col and benchmark_col must name Int or Float columns of df, window >= 0")}
 	res_result := w_finance.rolling_beta_df(df = &df.df, returns_col = string(returns_col), benchmark_col = string(benchmark_col), window = int(window), min_periods = int(min_periods))
 	out_result^ = new_clone(Array_F64{_column_f64(&res_result)})
 	return .Ok
@@ -10846,6 +11298,7 @@ wotan_finance_risk_metrics_from_df :: proc "c" (
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_risk_metrics_from_df: out_result is NULL")}
 	if df == nil {return _fail(.Invalid_Argument, "wotan_finance_risk_metrics_from_df: df is NULL")}
+	if !_numeric_columns(df, {string(column_name)}) || (string(benchmark_column) != "" && !_numeric_columns(df, {string(benchmark_column)})) {return _fail(.Invalid_Argument, "wotan_finance_risk_metrics_from_df: column_name (and benchmark_column, where given) must name an Int or Float column of df")}
 	res_result := w_finance.risk_metrics_from_df(df = &df.df, column_name = string(column_name), benchmark_column = string(benchmark_column), risk_free_rate = risk_free_rate)
 	out_result^ = _finance_riskmetrics(res_result)
 	return .Ok
@@ -10868,6 +11321,7 @@ wotan_finance_rolling_risk_metrics_df :: proc "c" (
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_rolling_risk_metrics_df: out_result is NULL")}
 	out_result^ = nil
 	if df == nil {return _fail(.Invalid_Argument, "wotan_finance_rolling_risk_metrics_df: df is NULL")}
+	if !_numeric_columns(df, {string(returns_col)}) || (string(benchmark_col) != "" && !_numeric_columns(df, {string(benchmark_col)})) || window < 0 {return _fail(.Invalid_Argument, "wotan_finance_rolling_risk_metrics_df: returns_col (and benchmark_col, where given) must name an Int or Float column of df, window >= 0")}
 	res_result := w_finance.rolling_risk_metrics_df(df = &df.df, returns_col = string(returns_col), benchmark_col = string(benchmark_col), window = int(window), min_periods = int(min_periods), risk_free_rate = risk_free_rate)
 	out_result^ = new_clone(Core_Dataframe{res_result})
 	return .Ok
@@ -11339,7 +11793,7 @@ wotan_finance_min_cvar_portfolio :: proc "c" (
 	if !a_returns_data_ok {return _fail(.Invalid_Argument, "wotan_finance_min_cvar_portfolio: returns_data is NULL or its dimensions are negative")}
 	a_constraints, a_constraints_msg := _finance_portfolioconstraints_in(constraints)
 	if a_constraints_msg != "" {return _fail_in(.Invalid_Argument, "wotan_finance_min_cvar_portfolio", a_constraints_msg)}
-	if !(confidence > 0 && confidence < 1) {return _fail(.Invalid_Argument, "wotan_finance_min_cvar_portfolio: confidence must be in (0, 1)")}
+	if !(confidence > 0 && confidence < 1) || returns_data_rows < 1 || returns_data_cols < 1 || !_all_finite(a_returns_data.data) || max_iter < 0 || _constraints_bad(a_constraints, returns_data_cols) {return _fail(.Invalid_Argument, "wotan_finance_min_cvar_portfolio: confidence must be in (0, 1), returns_data finite with at least one row and column, max_iter >= 0 and constraints that can be met")}
 	res_result := w_finance.min_cvar_portfolio(returns_data = &a_returns_data, constraints = a_constraints, confidence = confidence, max_iter = int(max_iter), tol = tol)
 	out_result^ = new_clone(Array_F64{res_result})
 	return .Ok
@@ -11404,6 +11858,7 @@ wotan_finance_risk_parity_portfolio :: proc "c" (
 	if a_constraints_msg != "" {return _fail_in(.Invalid_Argument, "wotan_finance_risk_parity_portfolio", a_constraints_msg)}
 	a_budgets, a_budgets_ok := _slice(budgets, budgets_len)
 	if !a_budgets_ok {return _fail(.Invalid_Argument, "wotan_finance_risk_parity_portfolio: budgets is NULL or its length is negative")}
+	if _cov_diag_bad(a_cov_matrix) || (budgets_len != 0 && budgets_len != cov_matrix_rows) || _budgets_bad(a_budgets) || max_iter < 0 || _constraints_bad(a_constraints, cov_matrix_rows) {return _fail(.Invalid_Argument, "wotan_finance_risk_parity_portfolio: cov_matrix must be square and finite with positive variances, budgets one value >= 0 per asset (or none), not all 0, max_iter >= 0 and constraints that can be met")}
 	res_result := w_finance.risk_parity_portfolio(cov_matrix = &a_cov_matrix, constraints = a_constraints, max_iter = int(max_iter), tol = tol, budgets = a_budgets)
 	out_result^ = new_clone(Array_F64{res_result})
 	return .Ok
@@ -11448,6 +11903,7 @@ wotan_finance_price_swap :: proc "c" (
 	a_swap, a_swap_msg := _finance_interestrateswap_in(swap)
 	if a_swap_msg != "" {return _fail_in(.Invalid_Argument, "wotan_finance_price_swap", a_swap_msg)}
 	if curve == nil {return _fail(.Invalid_Argument, "wotan_finance_price_swap: curve is NULL")}
+	if _irs_bad(a_swap) {return _fail(.Invalid_Argument, "wotan_finance_price_swap: needs finite dates, a maturity of at most 1000 years after the effective date and payment frequencies >= 1/366 years")}
 	res_result := w_finance.price_swap(swap = a_swap, curve = &curve.value)
 	out_result^ = _finance_swapvaluationresult(res_result)
 	return .Ok
@@ -11494,6 +11950,7 @@ wotan_finance_swap_spot_date :: proc "c" (
 	a_conv.lockout_days = int(conv.lockout_days)
 	a_conv.observation_shift = conv.observation_shift != 0
 	if _date_bad(trade_date) || trade_date == {} {return _fail(.Invalid_Argument, "wotan_finance_swap_spot_date: trade_date is not a valid date")}
+	if _swap_conv_bad(a_conv) {return _fail(.Invalid_Argument, "wotan_finance_swap_spot_date: needs convention tenors of at least 1 and lags of 0 to 10000")}
 	res_result := w_finance.swap_spot_date(conv = a_conv, trade_date = _date_in(trade_date))
 	out_result^ = _date_out(res_result)
 	return .Ok
@@ -11543,6 +12000,7 @@ wotan_finance_swap_maturity_date :: proc "c" (
 	a_conv.observation_shift = conv.observation_shift != 0
 	if _date_bad(start) || start == {} {return _fail(.Invalid_Argument, "wotan_finance_swap_maturity_date: start is not a valid date")}
 	if tenor_unit < min(Finance_TimeUnit) || tenor_unit > max(Finance_TimeUnit) {return _fail(.Invalid_Argument, "wotan_finance_swap_maturity_date: tenor_unit is not a valid finance_timeunit")}
+	if !_date_steps_ok(tenor_n) {return _fail(.Invalid_Argument, "wotan_finance_swap_maturity_date: needs a tenor of -100000 to 100000 units")}
 	res_result := w_finance.swap_maturity_date(conv = a_conv, start = _date_in(start), tenor = w_finance.Period{n = int(tenor_n), unit = w_finance.TimeUnit(tenor_unit)})
 	out_result^ = _date_out(res_result)
 	return .Ok
@@ -11598,7 +12056,7 @@ wotan_finance_make_dated_swap :: proc "c" (
 	if _date_bad(start) || start == {} {return _fail(.Invalid_Argument, "wotan_finance_make_dated_swap: start is not a valid date")}
 	if tenor_unit < min(Finance_TimeUnit) || tenor_unit > max(Finance_TimeUnit) {return _fail(.Invalid_Argument, "wotan_finance_make_dated_swap: tenor_unit is not a valid finance_timeunit")}
 	if direction < min(Finance_SwapDirection) || direction > max(Finance_SwapDirection) {return _fail(.Invalid_Argument, "wotan_finance_make_dated_swap: direction is not a valid finance_swapdirection")}
-	if _swap_conv_bad(a_conv) || _swap_tenor_bad(tenor_n, w_finance.TimeUnit(tenor_unit), a_conv) {return _fail(.Invalid_Argument, "wotan_finance_make_dated_swap: needs tenors of at least 1 (the swap's at most 1200), lags >= 0 and at most 10000 periods per leg")}
+	if _swap_conv_bad(a_conv) || _swap_tenor_bad(tenor_n, w_finance.TimeUnit(tenor_unit), a_conv) {return _fail(.Invalid_Argument, "wotan_finance_make_dated_swap: needs tenors of at least 1 (the swap's at most 1200), lags of 0 to 10000 and at most 10000 periods per leg")}
 	res_result := w_finance.make_dated_swap(conv = a_conv, start = _date_in(start), tenor = w_finance.Period{n = int(tenor_n), unit = w_finance.TimeUnit(tenor_unit)}, fixed_rate = fixed_rate, notional = notional, direction = w_finance.SwapDirection(direction), float_spread = float_spread)
 	out_result^ = new_clone(Finance_DatedSwap{res_result})
 	return .Ok
@@ -11664,6 +12122,7 @@ wotan_finance_compute_par_swap_rate :: proc "c" (
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_compute_par_swap_rate: out_result is NULL")}
 	if curve == nil {return _fail(.Invalid_Argument, "wotan_finance_compute_par_swap_rate: curve is NULL")}
 	if day_count < min(Finance_DayCountConvention) || day_count > max(Finance_DayCountConvention) {return _fail(.Invalid_Argument, "wotan_finance_compute_par_swap_rate: day_count is not a valid finance_daycountconvention")}
+	if _freq_bad(maturity, payment_frequency) {return _fail(.Invalid_Argument, "wotan_finance_compute_par_swap_rate: needs a finite maturity of at most 1000 years and payment_frequency >= 1/366 years")}
 	res_result := w_finance.compute_par_swap_rate(maturity = maturity, curve = &curve.value, payment_frequency = payment_frequency, day_count = w_finance.DayCountConvention(day_count))
 	out_result^ = res_result
 	return .Ok
@@ -11685,6 +12144,7 @@ wotan_finance_compute_swap_pv01 :: proc "c" (
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_compute_swap_pv01: out_result is NULL")}
 	if curve == nil {return _fail(.Invalid_Argument, "wotan_finance_compute_swap_pv01: curve is NULL")}
 	if day_count < min(Finance_DayCountConvention) || day_count > max(Finance_DayCountConvention) {return _fail(.Invalid_Argument, "wotan_finance_compute_swap_pv01: day_count is not a valid finance_daycountconvention")}
+	if _freq_bad(maturity, payment_frequency) {return _fail(.Invalid_Argument, "wotan_finance_compute_swap_pv01: needs a finite maturity of at most 1000 years and payment_frequency >= 1/366 years")}
 	res_result := w_finance.compute_swap_pv01(maturity = maturity, notional = notional, curve = &curve.value, payment_frequency = payment_frequency, day_count = w_finance.DayCountConvention(day_count))
 	out_result^ = res_result
 	return .Ok
@@ -11709,6 +12169,7 @@ wotan_finance_compute_swap_duration :: proc "c" (
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_compute_swap_duration: out_result is NULL")}
 	if curve == nil {return _fail(.Invalid_Argument, "wotan_finance_compute_swap_duration: curve is NULL")}
 	if day_count < min(Finance_DayCountConvention) || day_count > max(Finance_DayCountConvention) {return _fail(.Invalid_Argument, "wotan_finance_compute_swap_duration: day_count is not a valid finance_daycountconvention")}
+	if _freq_bad(maturity, payment_frequency) {return _fail(.Invalid_Argument, "wotan_finance_compute_swap_duration: needs a finite maturity of at most 1000 years and payment_frequency >= 1/366 years")}
 	res_result := w_finance.compute_swap_duration(maturity = maturity, curve = &curve.value, payment_frequency = payment_frequency, day_count = w_finance.DayCountConvention(day_count))
 	out_result^ = res_result
 	return .Ok
@@ -11777,6 +12238,7 @@ wotan_finance_variance_swap_fair_variance :: proc "c" (
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_variance_swap_fair_variance: out_result is NULL")}
 	if price == nil {return _fail(.Invalid_Argument, "wotan_finance_variance_swap_fair_variance: price is NULL")}
 	a_price := _Finance_OptionPriceFn_Ctx{price, data}
+	if n_panels < 1 || !_grid_ok(n_panels) {return _fail(.Invalid_Argument, "wotan_finance_variance_swap_fair_variance: needs n_panels of 1 to 2^24")}
 	res_result := w_finance.variance_swap_fair_variance(S = S, T = T, r = r, q = q, price = _finance_optionpricefn_tramp, data = &a_price, n_panels = int(n_panels))
 	out_result^ = res_result
 	return .Ok
@@ -11864,6 +12326,7 @@ wotan_finance_heston_fair_variance :: proc "c" (
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_heston_fair_variance: out_result is NULL")}
+	if _heston_bad(T, p_v0, p_kappa, p_theta, p_sigma, p_rho) {return _fail(.Invalid_Argument, "wotan_finance_heston_fair_variance: needs 0 < T <= 1000 and finite parameters, v0, theta >= 0 and not both 0, kappa, sigma >= 0")}
 	res_result := w_finance.heston_fair_variance(T = T, p = w_finance.Heston_Params{v0 = p_v0, kappa = p_kappa, theta = p_theta, sigma = p_sigma, rho = p_rho})
 	out_result^ = res_result
 	return .Ok
@@ -11918,6 +12381,7 @@ wotan_finance_heston_fair_volatility :: proc "c" (
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_heston_fair_volatility: out_result is NULL")}
+	if _heston_bad(T, p_v0, p_kappa, p_theta, p_sigma, p_rho) {return _fail(.Invalid_Argument, "wotan_finance_heston_fair_volatility: needs 0 < T <= 1000 and finite parameters, v0, theta >= 0 and not both 0, kappa, sigma >= 0")}
 	res_result := w_finance.heston_fair_volatility(T = T, p = w_finance.Heston_Params{v0 = p_v0, kappa = p_kappa, theta = p_theta, sigma = p_sigma, rho = p_rho})
 	out_result^ = res_result
 	return .Ok
@@ -12264,6 +12728,7 @@ wotan_finance_heston_price :: proc "c" (
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_finance_heston_price: out_result is NULL")}
 	if opt < min(Finance_OptionType) || opt > max(Finance_OptionType) {return _fail(.Invalid_Argument, "wotan_finance_heston_price: opt is not a valid finance_optiontype")}
+	if n_points < 1 || !_grid_ok(n_points) {return _fail(.Invalid_Argument, "wotan_finance_heston_price: needs n_points of 1 to 2^24")}
 	res_result := w_finance.heston_price(S = S, K = K, T = T, r = r, params = w_finance.Heston_Params{v0 = params_v0, kappa = params_kappa, theta = params_theta, sigma = params_sigma, rho = params_rho}, opt = w_finance.OptionType(opt), n_points = int(n_points), q = q)
 	out_result^ = res_result
 	return .Ok
@@ -12383,6 +12848,7 @@ wotan_finance_bootstrap_yield_curve_from_swaps :: proc "c" (
 	a_par_swap_rates, a_par_swap_rates_ok := _slice(par_swap_rates, par_swap_rates_len)
 	if !a_par_swap_rates_ok {return _fail(.Invalid_Argument, "wotan_finance_bootstrap_yield_curve_from_swaps: par_swap_rates is NULL or its length is negative")}
 	if day_count < min(Finance_DayCountConvention) || day_count > max(Finance_DayCountConvention) {return _fail(.Invalid_Argument, "wotan_finance_bootstrap_yield_curve_from_swaps: day_count is not a valid finance_daycountconvention")}
+	if _tenors_bad(a_tenors, len(a_par_swap_rates)) || !(payment_frequency >= 1.0 / 366) {return _fail(.Invalid_Argument, "wotan_finance_bootstrap_yield_curve_from_swaps: needs one rate per tenor, at least one, positive increasing tenors and payment_frequency >= 1/366 years")}
 	res_result := w_finance.bootstrap_yield_curve_from_swaps(tenors = a_tenors, par_swap_rates = a_par_swap_rates, payment_frequency = payment_frequency, day_count = w_finance.DayCountConvention(day_count))
 	out_result^ = new_clone(Finance_YieldCurve{res_result})
 	return .Ok
@@ -12456,7 +12922,7 @@ wotan_finance_bootstrap_yield_curve_dated :: proc "c" (
 	a_conv.lockout_days = int(conv.lockout_days)
 	a_conv.observation_shift = conv.observation_shift != 0
 	if interpolation < min(Finance_CurveInterpolation) || interpolation > max(Finance_CurveInterpolation) {return _fail(.Invalid_Argument, "wotan_finance_bootstrap_yield_curve_dated: interpolation is not a valid finance_curveinterpolation")}
-	if _dated_bootstrap_bad(a_quotes, a_conv) {return _fail(.Invalid_Argument, "wotan_finance_bootstrap_yield_curve_dated: needs quote tenors of 1 to 1200 units (at most 10000 periods per leg), convention tenors of at least 1 and lags >= 0")}
+	if _dated_bootstrap_bad(a_quotes, a_conv) {return _fail(.Invalid_Argument, "wotan_finance_bootstrap_yield_curve_dated: needs quote tenors of 1 to 1200 units (at most 10000 periods per leg), convention tenors of at least 1 and lags of 0 to 10000")}
 	res_result := w_finance.bootstrap_yield_curve_dated(reference_date = _date_in(reference_date), quotes = a_quotes, conv = a_conv, discount = nil if discount == nil else &discount.value, interpolation = w_finance.CurveInterpolation(interpolation))
 	out_result^ = new_clone(Finance_YieldCurve{res_result})
 	return .Ok

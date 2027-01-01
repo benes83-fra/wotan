@@ -2,10 +2,10 @@
 
 `capi` turns Wotan into a shared library with a C interface, `wotan.dll` (`wotan.so`, `wotan.dylib`), described by one header, [`capi/wotan.h`](../capi/wotan.h). Every language that can call C can use it: C and C++ directly, Python through `ctypes` (or cffi), Rust through `extern "C"`, Java through the Foreign Function & Memory API, and others such as C#, Go, Julia and R in the same way.
 
-The header declares 5098 functions:
+The header declares 5160 functions:
 
 - **The `stats` package, generated from its source:** 672 procedures of `stats`; the rest are hand-written (below), so all of it is available. They cover distributions, hypothesis tests, ANOVA, GLMs, survival analysis, mixed models, multivariate methods, smoothing, meta-analysis, power analysis and more. A fitted model is a *handle*, read through generated functions and freed with its `_free`; there are 65 kinds, from `wotan_stats_glm_result` to `wotan_stats_cox_result`.
-- **The `finance` and `analytics` packages, generated the same way:** 357 procedures of `finance` (dates, calendars, schedules and day counts, dated and inflation-linked bonds, CPI fixings and zero inflation curves, option pricing and Greeks, implied volatility, Heston and SABR calibration to a volatility surface, Heston and Merton prices of a strike grid by COS, local and rough volatility, Monte Carlo paths, bonds, variance swaps, Value at Risk, factor models, portfolio measures, mean-variance, constrained, minimum-CVaR and Black-Litterman portfolios, yield, CDS and inflation curves, copula fits, dated bonds, swaps and CDS, Sobol sequences) and 126 of `analytics` (the autocorrelations of a DataFrame column, returns, stationarity, unit-root and cointegration tests, the HP filter, seasonal and STL decompositions, Holt-Winters, GARCH, Kalman filtering, ARIMA, SARIMA and ARIMAX fits and forecasts, regime-switching GARCH, PCA, VAR fits, regression diagnostics, rolling covariance matrices of a DataFrame, the covariance matrix and PCA transforms of nested arrays; hand-written: rolling and exponentially weighted aggregations of DataFrame columns, PCAs at every row, VAR impulse responses and GARCH error quantiles, [Rolling windows over a DataFrame](#rolling-windows-over-a-dataframe)). Section 12 says what is left out.
+- **The `finance` and `analytics` packages, generated the same way:** 363 procedures of `finance` (dates, calendars, schedules and day counts, dated and inflation-linked bonds, CPI fixings and zero inflation curves, option pricing and Greeks, implied volatility, Heston and SABR calibration to a volatility surface, Heston and Merton prices of a strike grid by COS, local and rough volatility, Monte Carlo paths, bonds, variance swaps, Value at Risk, factor models, portfolio measures, mean-variance, constrained, minimum-CVaR and Black-Litterman portfolios, yield, CDS and inflation curves, copula fits, dated bonds, swaps and CDS, Sobol sequences; hand-written: backtests, calibrated stochastic discount factors, the efficient frontier, portfolios under an objective of your own, prices from callbacks and as tensors, convertible bonds, CDS indices, [Calibration, portfolios and differentiable prices](#calibration-portfolios-and-differentiable-prices-from-c)) and 126 of `analytics` (the autocorrelations of a DataFrame column, returns, stationarity, unit-root and cointegration tests, the HP filter, seasonal and STL decompositions, Holt-Winters, GARCH, Kalman filtering, ARIMA, SARIMA and ARIMAX fits and forecasts, regime-switching GARCH, PCA, VAR fits, regression diagnostics, rolling covariance matrices of a DataFrame, the covariance matrix and PCA transforms of nested arrays; hand-written: rolling and exponentially weighted aggregations of DataFrame columns, PCAs at every row, VAR impulse responses and GARCH error quantiles, [Rolling windows over a DataFrame](#rolling-windows-over-a-dataframe)). Section 12 says what is left out.
 - **The `bayes` package, generated the same way:** 162 procedures: conjugate updates, predictives and HDIs of the `stats` distributions, Bayesian change points (`bocpd`, `bayes_changepoints`), model fits (Bayesian GARCH and ARMA, Gaussian processes, dynamic linear models, multivariate regression, meta-analysis), Laplace approximations, variational inference and bridge sampling of a log density you write, posterior diagnostics (R-hat, ESS, MCSE, HDI), PSIS-LOO and WAIC, Bayesian meta-analysis, Bayes factors (t-tests, correlations, proportions, contingency tables, regressions), Bayesian linear regression and model averaging, the Kalman machinery of dynamic linear models, Gaussian-process prediction, power-scaling sensitivity, and the predictions, LOO and saved files of a fitted GLM.
 - **The `linalg` package, generated the same way:** 88 procedures: matrix inverses, LU, QR and Cholesky factorizations and solves (also in place on factors you keep), symmetric and general eigenvalues, the SVD and pseudo-inverse, condition numbers, covariance and correlation matrices, products and Kronecker products, products accumulated into a matrix, and the SIMD vector kernels (sums, products, `axpy`, activations and their derivatives). A matrix goes in as a row-major array with its numbers of rows and columns, and comes back as a `wotan_matrix_f64`.
 - **The `optimize` package, generated the same way:** 39 procedures: L-BFGS, Nelder-Mead, Newton's method, least squares and calibration of a function you write, scalar root finding and minimisation, the assignment problem, the stateful optimizers (SGD, Adam, RMSProp, L-BFGS) as handles, single SGD, Adam and RMSProp steps on arrays you keep, a Hessian from a gradient you write, and learning-rate schedules.
@@ -458,6 +458,148 @@ first fill: bar 63, buy 75.6 SPY at 412.17
 ```
 
 The first rebalancing with a full lookback falls on bar 63, the third after bar 60.
+
+### Calibration, portfolios and differentiable prices from C
+
+The parts of `finance` that take functions, tensors or option chains work as follows:
+- **Stochastic discount factors.** `wotan_finance_optionchain_new` makes an option chain from arrays. Six `wotan_finance_calibrate_sdf_*` functions fit a discount factor to its prices: linear, power utility, quadratic, exponential, and with two or four factors. Each returns the discount factor as a handle and a `wotan_finance_sdf_calibration` with the pricing errors. `converged` 0 means the optimum lies at the edge of the search range. Two-factor discount factors also have charts (`wotan_finance_plot_sdf_surface_2d`, `_plot_sdf_vs_returns`).
+- **Portfolios.** `wotan_finance_portfolio_metrics` and `_portfolio_metrics_with_cvar` summarise given weights. `wotan_finance_efficient_frontier` returns a handle with one portfolio per point. `wotan_finance_constrained_minimize` minimises a function of yours over the portfolios that your limits allow.
+- **Limits nobody can meet** are refused when the bounds on the weights cannot add up to 1, or when a single group's limits are out of reach. Several overlapping groups can still contradict each other; the weights returned then break a group limit, so check them.
+- **Prices from callbacks.** `wotan_finance_cos_option_prices` prices a strike grid from a characteristic function, `wotan_finance_mc_compute_crn_delta_gamma` and `_crn_vega` give the Greeks of a Monte Carlo pricer, and `wotan_finance_price_payoff_continuous` prices a payoff on a state-price density.
+- **Differentiable prices.** `wotan_finance_black_scholes_price` and the Hull-White and G2++ caplet and floorlet prices take and return tensors, so gradients reach their inputs ([Tensors](#tensors-gradients-from-c)).
+- **Instruments.** `wotan_finance_price_convertible_bond` values convertible bonds, with calls, puts and cash dividends. `wotan_finance_create_payer_swap` fills in a swap for `wotan_finance_price_swap`. `wotan_finance_datedswap_set_current_fixing` and `_set_overnight_fixings` give a seasoned swap its past fixings. `wotan_finance_price_cds_index_intrinsic` values an index from its constituents' curves.
+
+The example recovers the risk aversion behind Black-Scholes prices, which is (drift − rate) / volatility², then uses the frontier, an objective with limits, and option deltas from back-propagation.
+
+```c
+#include <math.h>
+#include <stdio.h>
+#include "wotan.h"
+
+#define N 2000 /* states of the market */
+#define K 7    /* options */
+#define A 3    /* assets */
+
+/* variance plus a pull towards equal weights */
+static const double COV[A * A] = {0.0100, 0.0030, 0.0010,
+                                  0.0030, 0.0400, 0.0120,
+                                  0.0010, 0.0120, 0.0900};
+
+static double objective(const double *w, int64_t n, void *user) {
+    double pull = *(double *)user, f = 0;
+    for (int64_t i = 0; i < n; i++) {
+        for (int64_t j = 0; j < n; j++) f += w[i] * COV[i * n + j] * w[j];
+        f += pull * (w[i] - 1.0 / n) * (w[i] - 1.0 / n);
+    }
+    return f;
+}
+
+static void gradient(const double *w, int64_t n, double *g, void *user) {
+    double pull = *(double *)user;
+    for (int64_t i = 0; i < n; i++) {
+        g[i] = 2 * pull * (w[i] - 1.0 / n);
+        for (int64_t j = 0; j < n; j++) g[i] += 2 * COV[i * n + j] * w[j];
+    }
+}
+
+int main(void) {
+    /* 1. the discount factor behind option prices: one-year returns of a stock
+       with drift 7% and volatility 20%, and Black-Scholes calls at a rate of 2% */
+    static double returns[N];
+    double strikes[K], years[K], vols[K], prices[K];
+    wotan_finance_optiontype types[K];
+    for (int i = 0; i < N; i++) {
+        double z;
+        wotan_finance_norm_inv((i + 0.5) / N, &z);
+        returns[i] = exp(0.07 - 0.5 * 0.04 + 0.2 * z) - 1;
+    }
+    for (int k = 0; k < K; k++) {
+        strikes[k] = 85 + 5 * k;
+        years[k] = 1;
+        vols[k] = 0.2;
+        types[k] = WOTAN_FINANCE_OPTIONTYPE_CALL;
+        wotan_finance_black_scholes_call(100, strikes[k], 1, 0.02, 0.2, &prices[k]);
+    }
+    wotan_finance_optionchain *chain;
+    wotan_finance_optionchain_new(strikes, years, vols, prices, types, K, &chain);
+    wotan_finance_stochasticdiscountfactor *sdf;
+    wotan_finance_sdf_calibration fit;
+    if (wotan_finance_calibrate_sdf_power_utility(returns, N, 0.02, chain, 100, 1, &sdf, &fit) != WOTAN_STATUS_OK) {
+        printf("%s\n", wotan_last_error());
+        return 1;
+    }
+    int64_t np;
+    const double *p = wotan_finance_stochasticdiscountfactor_get_parameters(sdf, &np);
+    printf("risk aversion %.3f (theory %.3f), rmse %.4f, largest error %.4f\n",
+           p[0], (0.07 - 0.02) / 0.04, fit.rmse, fit.max_error);
+    wotan_finance_stochasticdiscountfactor_free(sdf);
+    wotan_finance_optionchain_free(chain);
+
+    /* 2. the efficient frontier of three assets */
+    double mu[A] = {0.03, 0.06, 0.09};
+    wotan_finance_frontier *front;
+    wotan_finance_efficient_frontier(mu, A, COV, 0.02, 4, &front);
+    for (int64_t i = 0; i < wotan_finance_efficient_frontier_count(front); i++) {
+        wotan_finance_portfolio_summary s;
+        wotan_finance_efficient_frontier_get(front, i, &s);
+        const double *w = wotan_finance_efficient_frontier_get_weights(front, i, NULL);
+        printf("return %.4f  volatility %.4f  Sharpe %.3f  weights %6.3f %6.3f %6.3f\n",
+               s.expected_return, s.volatility, s.sharpe_ratio, w[0], w[1], w[2]);
+    }
+    wotan_finance_efficient_frontier_free(front);
+
+    /* 3. an objective of your own under limits: long only, at most 50% each */
+    wotan_finance_portfolioconstraints limits;
+    wotan_finance_portfolioconstraints_init(&limits);
+    limits.no_short_selling = 1;
+    limits.max_weight = 0.5;
+    double pull = 0.02;
+    wotan_array_f64 *best;
+    wotan_finance_constrained_minimize(A, objective, gradient, &pull, &limits, NULL, 10000, 1e-12, &best);
+    const double *w = wotan_array_f64_data(best, NULL);
+    printf("own objective: %.4f %.4f %.4f\n", w[0], w[1], w[2]);
+    wotan_array_f64_free(best);
+
+    limits.max_weight = 0.3; /* three assets reach 90% at most */
+    if (wotan_finance_constrained_minimize(A, objective, gradient, &pull, &limits, NULL, 10000, 1e-12, &best) != WOTAN_STATUS_OK)
+        printf("refused: %s\n", wotan_last_error());
+
+    /* 4. option prices with gradients: the deltas of three calls in one pass */
+    double spot[3] = {90, 100, 110}, strike[3] = {100, 100, 100}, T[3] = {1, 1, 1};
+    double rate[3] = {0.02, 0.02, 0.02}, sigma[3] = {0.2, 0.2, 0.2}, price[3], delta[3];
+    wotan_tensor *tS, *tK, *tT, *tr, *ts, *out, *sum;
+    wotan_tensor_new(spot, 3, 3, 1, 1, &tS); /* requires_grad = 1 */
+    wotan_tensor_new(strike, 3, 3, 1, 0, &tK);
+    wotan_tensor_new(T, 3, 3, 1, 0, &tT);
+    wotan_tensor_new(rate, 3, 3, 1, 0, &tr);
+    wotan_tensor_new(sigma, 3, 3, 1, 0, &ts);
+    wotan_finance_black_scholes_price(tS, tK, tT, tr, ts, WOTAN_FINANCE_OPTIONTYPE_CALL, &out);
+    wotan_tensor_values(out, price, 3);
+    wotan_tensor_sum(out, &sum);
+    wotan_tensor_backward(sum);
+    wotan_tensor_grad(tS, delta, 3);
+    for (int i = 0; i < 3; i++) printf("spot %3.0f  price %7.4f  delta %.4f\n", spot[i], price[i], delta[i]);
+    wotan_tensor_free_graph(&sum, 1);
+    wotan_tensor_free(tS); wotan_tensor_free(tK); wotan_tensor_free(tT);
+    wotan_tensor_free(tr); wotan_tensor_free(ts);
+    return 0;
+}
+```
+
+```
+risk aversion 1.249 (theory 1.250), rmse 0.0019, largest error 0.0028
+return 0.0380  volatility 0.0920  Sharpe 0.196  weights  0.801  0.131  0.068
+return 0.0553  volatility 0.1227  Sharpe 0.288  weights  0.423  0.309  0.268
+return 0.0727  volatility 0.1866  Sharpe 0.282  weights  0.046  0.486  0.468
+return 0.0900  volatility 0.2603  Sharpe 0.269  weights -0.332  0.663  0.668
+own objective: 0.5000 0.3288 0.1712
+refused: wotan_finance_constrained_minimize: no portfolio meets the constraints, or one of them is not finite
+spot  90  price  4.1476  delta 0.3719
+spot 100  price  8.9160  delta 0.5793
+spot 110  price 15.6088  delta 0.7507
+```
+
+With shorting allowed, the frontier's last point is 33% short in the first asset. The cap of 50% binds in the third part. The `wotan_finance_sdf_calibration` errors come from the grid of the search and from 2000 states standing for a continuous distribution.
 
 ### Bayesian models as callbacks from C
 
@@ -3040,9 +3182,9 @@ The generator fails with a message when two declarations would get the same C na
 ## 12. Limits
 
 - **Platforms.** Built and tested on Windows x64 only. Linux and macOS builds should need only the output name, but have not been tried.
-- **Coverage.** All of `stats` but its frees, 373 of `finance`'s 435 (357 generated, 16 hand-written), 126 of `analytics`'s 206 (114 generated, 12 hand-written), all of `bayes` but its frees and `laplace_normal` (162 generated, 95 hand-written), 88 of `linalg`'s 112, 39 of `optimize`'s 50, 186 of `ml`'s 274 (156 generated, 30 hand-written) and all of `behavioral_finance` but its frees and one internal objective (82 generated, 5 hand-written), 243 of `ml_finance`'s 286 (151 generated, 92 hand-written) and all of `plot` but its frees and `png_write_chunk` (35 generated, 30 hand-written); `-- -list` names the rest.
+- **Coverage.** All of `stats` but its frees, all of `finance` but its frees and three procedures (363 generated, the rest hand-written), 126 of `analytics`'s 206 (114 generated, 12 hand-written), all of `bayes` but its frees and `laplace_normal` (162 generated, 95 hand-written), 88 of `linalg`'s 112, 39 of `optimize`'s 50, 186 of `ml`'s 274 (156 generated, 30 hand-written) and all of `behavioral_finance` but its frees and one internal objective (82 generated, 5 hand-written), 243 of `ml_finance`'s 286 (151 generated, 92 hand-written) and all of `plot` but its frees and `png_write_chunk` (35 generated, 30 hand-written); `-- -list` names the rest.
 
-  In `finance`, most of those left out work on the portfolio and context of a backtest (maps; C runs backtests through its own strategies, [Backtests from C](#backtests-from-c)), take tensors, plots or procedures, or return a struct without a free procedure (`PortfolioMetrics`, `InterestRateSwap`, a calibrated SDF, which holds a handle). In `analytics`, they are mostly the Kalman filters of a fixed-size state and the extended and unscented ones (generic in Odin; the scalar Kalman filters are wrapped), the per-type procedures that `rolling_apply` dispatches to, the aggregator constructors (`make_ewm_*`: fill a `wotan_core_aggregator` instead) and the objectives of the ARIMA and GARCH optimizers.
+  In `finance`, three procedures are left out. Two work on maps: `context_get_prices` (read the prices one symbol at a time with `wotan_finance_context_get_price`) and `portfolio_update`. The third, `discount_fn_yield_curve`, adapts a curve to an Odin callback; the C functions take a `wotan_finance_rate_curve`. In `analytics`, they are mostly the Kalman filters of a fixed-size state and the extended and unscented ones (generic in Odin; the scalar Kalman filters are wrapped), the per-type procedures that `rolling_apply` dispatches to, the aggregator constructors (`make_ewm_*`: fill a `wotan_core_aggregator` instead) and the objectives of the ARIMA and GARCH optimizers.
 
   In `bayes`, `laplace_normal` is left out: it returns the mode and covariance that the Laplace result has accessors for.
 
@@ -3241,6 +3383,11 @@ The generator fails with a message when two declarations would get the same C na
 | `wotan_core_date`, `wotan_finance_is_business_day(cal, d, &ok)`, `_calendar_adjust` / `_advance`, `_year_fraction`, `_make_schedule`, `_bootstrap_yield_curve_dated` | dates, calendars, dated curves |
 | `wotan_finance_rate_curve{kind, rate, curve, fn, user_data}` | the initial curve of the Hull-White and G2++ pricers |
 | `wotan_finance_backtest_run(df, symbols, n, strategy, user, capital, commission, slippage, rf, intrabar, &r)`, `_backtest_portfolio_run`, `wotan_finance_context_*`, `_backtest_result_get_summary` / `_get_fill` | backtests |
+| `wotan_finance_optionchain_new`, `_calibrate_sdf_linear` / `_power_utility` / `_quadratic` / `_exponential` / `_multifactor_2d` / `_4d(..., &sdf, &fit)`, `_plot_sdf_surface_2d` | stochastic discount factors ([Calibration, portfolios and differentiable prices](#calibration-portfolios-and-differentiable-prices-from-c)) |
+| `wotan_finance_portfolio_metrics`, `_efficient_frontier(mu, n, cov, rf, points, &h)` / `_get` / `_get_weights`, `_constrained_minimize(n, f, grad, user, &limits, init, max_iter, tol, &w)` | portfolios |
+| `wotan_finance_cos_option_prices(cf, user, strikes, n, ...)`, `_mc_compute_crn_delta_gamma`, `_price_payoff_continuous` | prices from callbacks |
+| `wotan_finance_black_scholes_price(S, K, T, r, sigma, type, &prices)`, `_hull_white_caplet_price_tensor`, `_hull_white_2f_caplet_price_tensor` | option prices as tensors |
+| `wotan_finance_price_convertible_bond`, `_price_cds_index_intrinsic`, `_create_payer_swap`, `_datedswap_set_current_fixing` / `_set_overnight_fixings` | convertibles, CDS indices, swaps |
 | `wotan_finance_cpi_index_new` / `_set_curve` / `_free`, `_bootstrap_zero_inflation_curve`, `_dated_bond_*`, `_inflation_linked_bond_*` | inflation and dated bonds |
 | `wotan_bayes_smc_model_new(&callbacks, &m)` / `_glm_smc_model`, `wotan_bayes_smc(m, dim, &options, &r)`, `_loo_moment_match`, `_powerscale_*_model`, `_sbc`, `_kfold` | Bayesian models as callbacks |
 | `wotan_analytics_rolling_apply_many(&win, aggs, n, &df)`, `_rolling_apply`, `_ewm_*_column`, `_rolling_pca`, `_ewm_pca`, `_var_irf` | rolling windows over a DataFrame, PCAs per row, impulse responses ([Rolling windows over a DataFrame](#rolling-windows-over-a-dataframe)) |

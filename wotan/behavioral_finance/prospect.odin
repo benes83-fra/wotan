@@ -249,6 +249,8 @@ _cpt_aggregated_premium :: proc(c: ^_CPT_Cells) -> f64 {
 	if glo >= 0 {return 0}
 	ghi := g(c, hi, writer)
 	for ghi < 0 {
+		// no premium makes up for the position (losses that count as gains, lambda < 0)
+		if hi > max(f64) / 2 {return math.nan_f64()}
 		lo, glo = hi, ghi
 		hi *= 2
 		ghi = g(c, hi, writer)

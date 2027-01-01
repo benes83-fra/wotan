@@ -57,7 +57,8 @@ PayoffDistribution :: struct {
 	max_payoff:    f64,
 }
 
-// Frees the payoffs and probabilities of analyze_payoff_distribution
+// Frees the payoffs and probabilities of analyze_payoff_distribution (copies of
+// what it was given)
 payoff_distribution_free :: proc(d: ^PayoffDistribution, allocator := context.allocator) {
 	delete(d.payoffs, allocator)
 	delete(d.probabilities, allocator)
@@ -318,8 +319,8 @@ analyze_payoff_distribution :: proc(
 		max_payoff = max(max_payoff, x)
 	}
 	return PayoffDistribution {
-		payoffs = payoffs,
-		probabilities = probabilities,
+		payoffs = slice.clone(payoffs, allocator),
+		probabilities = slice.clone(probabilities, allocator) if probabilities != nil else nil,
 		n_states = n,
 		mean = mean,
 		variance = m2,
@@ -1045,15 +1046,29 @@ free_option_chain :: proc(chain: ^OptionChain, allocator: mem.Allocator = contex
 // SDF Calibration to Market Prices
 // ============================================================================
 
+// Free sdf with free_stochastic_discount_factor
 CalibrationResult :: struct {
 	sdf:          StochasticDiscountFactor,
-	rmse:         f64,
-	max_error:    f64,
+	rmse:         f64, // of the option prices
+	max_error:    f64, // largest absolute pricing error of an option
 	n_iterations: int,
 	converged:    bool,
 }
 
-// Objective function: sum of squared pricing errors
+// Option k of the chain as a chain of its own (views): the square root of a
+// calibration loss on it is the absolute pricing error of that option
+@(private = "file")
+_one_option :: proc(c: ^OptionChain, k: int) -> OptionChain {
+	return {
+		strikes = c.strikes[k:][:1],
+		expiries = c.expiries[k:][:1] if len(c.expiries) > k else nil,
+		implied_vols = c.implied_vols[k:][:1] if len(c.implied_vols) > k else nil,
+		market_prices = c.market_prices[k:][:1],
+		option_types = c.option_types[k:][:1],
+		n_options = 1,
+	}
+}
+
 // Objective function: sum of squared pricing errors
 // Enforces E[M] = 1/(1+rf) by expressing 'a' as a function of 'b'
 _calibration_loss :: proc(
@@ -1163,6 +1178,7 @@ calibrate_sdf_linear :: proc(
 	tolerance: f64 = 1e-6,
 	allocator: mem.Allocator = context.allocator,
 	returns_period: f64 = 0.0, // years per return; > 0 prices each option at its own expiry (see PDPM_Horizon)
+	verbose: bool = true, // print the progress
 ) -> CalibrationResult {
 	n := len(market_returns)
 	gross_returns := make([]f64, n, context.temp_allocator)
@@ -1180,7 +1196,7 @@ calibrate_sdf_linear :: proc(
 
 	// Use grid search instead of gradient descent
 	b_lo, b_hi := -10.0, 0.0
-	fmt.println("Running PDPM grid search...")
+	if verbose {fmt.println("Running PDPM grid search...")}
 	best_b, best_rmse := pdpm_grid_search(
 		mean_R,
 		rf_discount,
@@ -1196,20 +1212,38 @@ calibrate_sdf_linear :: proc(
 
 	best_a := rf_discount - best_b * mean_R
 
-	fmt.printf(
-		"Grid search complete: RMSE = %.6f, a = %.4f, b = %.4f\n",
-		best_rmse,
-		best_a,
-		best_b,
-	)
+	if verbose {
+		fmt.printf(
+			"Grid search complete: RMSE = %.6f, a = %.4f, b = %.4f\n",
+			best_rmse,
+			best_a,
+			best_b,
+		)
+	}
 
 	// Construct final SDF
 	final_sdf := _construct_sdf_from_params(best_a, best_b, rf_discount, market_returns, allocator)
 
+	max_error := 0.0
+	for k in 0 ..< option_chain.n_options {
+		sub := _one_option(option_chain, k)
+		loss := _calibration_loss(
+			best_b,
+			mean_R,
+			rf_discount,
+			market_returns,
+			&sub,
+			spot_price,
+			allocator,
+			horizon,
+		)
+		max_error = max(max_error, math.sqrt(loss))
+	}
+
 	return CalibrationResult {
 		sdf          = final_sdf,
 		rmse         = best_rmse,
-		max_error    = 0.0,
+		max_error    = max_error,
 		n_iterations = 200, // 100 coarse + 100 fine
 		converged    = best_rmse < tolerance || _grid_interior(best_b, b_lo, b_hi),
 	}
@@ -1700,12 +1734,13 @@ calibrate_sdf_power_utility :: proc(
 	spot_price: f64,
 	allocator: mem.Allocator = context.allocator,
 	returns_period: f64 = 0.0, // years per return; > 0 prices each option at its own expiry (see PDPM_Horizon)
+	verbose: bool = true, // print the progress
 ) -> CalibrationResult {
 	rf_discount := _period_discount(risk_free_rate, returns_period)
 	horizon := PDPM_Horizon{returns_period, risk_free_rate}
 	gamma_lo, gamma_hi := 0.5, 10.0
 
-	fmt.println("Running Power Utility SDF grid search...")
+	if verbose {fmt.println("Running Power Utility SDF grid search...")}
 	best_gamma, best_rmse := pdpm_grid_search_power_utility(
 		rf_discount,
 		market_returns,
@@ -1719,11 +1754,13 @@ calibrate_sdf_power_utility :: proc(
 	)
 	beta := _power_utility_beta(best_gamma, rf_discount, market_returns)
 
-	fmt.printf(
-		"Power Utility calibration complete: γ = %.4f, RMSE = %.6f\n",
-		best_gamma,
-		best_rmse,
-	)
+	if verbose {
+		fmt.printf(
+			"Power Utility calibration complete: γ = %.4f, RMSE = %.6f\n",
+			best_gamma,
+			best_rmse,
+		)
+	}
 
 	// Construct final SDF
 	n := len(market_returns)
@@ -1763,10 +1800,25 @@ calibrate_sdf_power_utility :: proc(
 		variance        = variance,
 	}
 
+	max_error := 0.0
+	for k in 0 ..< option_chain.n_options {
+		sub := _one_option(option_chain, k)
+		loss := _calibration_loss_power_utility(
+			best_gamma,
+			rf_discount,
+			market_returns,
+			&sub,
+			spot_price,
+			allocator,
+			horizon,
+		)
+		max_error = max(max_error, math.sqrt(loss))
+	}
+
 	return CalibrationResult {
 		sdf = final_sdf,
 		rmse = best_rmse,
-		max_error = 0.0,
+		max_error = max_error,
 		n_iterations = 200,
 		converged = _grid_interior(best_gamma, gamma_lo, gamma_hi),
 	}
@@ -1974,6 +2026,7 @@ calibrate_sdf_quadratic :: proc(
 	spot_price: f64,
 	allocator: mem.Allocator = context.allocator,
 	returns_period: f64 = 0.0, // years per return; > 0 prices each option at its own expiry (see PDPM_Horizon)
+	verbose: bool = true, // print the progress
 ) -> CalibrationResult {
 	n := len(market_returns)
 	gross_returns := make([]f64, n, context.temp_allocator)
@@ -1995,7 +2048,7 @@ calibrate_sdf_quadratic :: proc(
 	horizon := PDPM_Horizon{returns_period, risk_free_rate}
 	b_range, c_range := 20.0, 10.0
 
-	fmt.println("Running Quadratic SDF 2D grid search...")
+	if verbose {fmt.println("Running Quadratic SDF 2D grid search...")}
 	best_b, best_c, best_rmse := pdpm_grid_search_quadratic(
 		mean_R,
 		mean_R2,
@@ -2012,13 +2065,15 @@ calibrate_sdf_quadratic :: proc(
 
 	best_a := rf_discount - best_b * mean_R - best_c * mean_R2
 
-	fmt.printf(
-		"Quadratic SDF calibration complete: a = %.4f, b = %.4f, c = %.4f, RMSE = %.6f\n",
-		best_a,
-		best_b,
-		best_c,
-		best_rmse,
-	)
+	if verbose {
+		fmt.printf(
+			"Quadratic SDF calibration complete: a = %.4f, b = %.4f, c = %.4f, RMSE = %.6f\n",
+			best_a,
+			best_b,
+			best_c,
+			best_rmse,
+		)
+	}
 
 	// Construct final SDF
 	values := make([]f64, n, allocator)
@@ -2053,10 +2108,28 @@ calibrate_sdf_quadratic :: proc(
 		variance        = variance,
 	}
 
+	max_error := 0.0
+	for k in 0 ..< option_chain.n_options {
+		sub := _one_option(option_chain, k)
+		loss := _calibration_loss_quadratic(
+			best_b,
+			best_c,
+			mean_R,
+			mean_R2,
+			rf_discount,
+			market_returns,
+			&sub,
+			spot_price,
+			allocator,
+			horizon,
+		)
+		max_error = max(max_error, math.sqrt(loss))
+	}
+
 	return CalibrationResult {
 		sdf          = final_sdf,
 		rmse         = best_rmse,
-		max_error    = 0.0,
+		max_error    = max_error,
 		n_iterations = 800, // 20*20 coarse + 20*20 fine
 		converged    = _grid_interior(
 			best_b,
@@ -2256,13 +2329,14 @@ calibrate_sdf_exponential :: proc(
 	spot_price: f64,
 	allocator: mem.Allocator = context.allocator,
 	returns_period: f64 = 0.0, // years per return; > 0 prices each option at its own expiry (see PDPM_Horizon)
+	verbose: bool = true, // print the progress
 ) -> CalibrationResult {
 	rf_discount := _period_discount(risk_free_rate, returns_period)
 	horizon := PDPM_Horizon{returns_period, risk_free_rate}
 	n := len(market_returns)
 
 	gamma_lo, gamma_hi := -5.0, 5.0
-	fmt.println("Running Exponential SDF grid search...")
+	if verbose {fmt.println("Running Exponential SDF grid search...")}
 	best_gamma, best_rmse := pdpm_grid_search_exponential(
 		rf_discount,
 		market_returns,
@@ -2275,11 +2349,13 @@ calibrate_sdf_exponential :: proc(
 		horizon,
 	)
 
-	fmt.printf(
-		"Exponential SDF calibration complete: γ = %.4f, RMSE = %.6f\n",
-		best_gamma,
-		best_rmse,
-	)
+	if verbose {
+		fmt.printf(
+			"Exponential SDF calibration complete: γ = %.4f, RMSE = %.6f\n",
+			best_gamma,
+			best_rmse,
+		)
+	}
 
 	// Construct final SDF
 	gross_returns := make([]f64, n, context.temp_allocator)
@@ -2322,10 +2398,25 @@ calibrate_sdf_exponential :: proc(
 		variance        = variance,
 	}
 
+	max_error := 0.0
+	for k in 0 ..< option_chain.n_options {
+		sub := _one_option(option_chain, k)
+		loss := _calibration_loss_exponential(
+			best_gamma,
+			rf_discount,
+			market_returns,
+			&sub,
+			spot_price,
+			allocator,
+			horizon,
+		)
+		max_error = max(max_error, math.sqrt(loss))
+	}
+
 	return CalibrationResult {
 		sdf = final_sdf,
 		rmse = best_rmse,
-		max_error = 0.0,
+		max_error = max_error,
 		n_iterations = 200,
 		converged = _grid_interior(best_gamma, gamma_lo, gamma_hi),
 	}
@@ -2561,6 +2652,7 @@ calibrate_sdf_multifactor_2d :: proc(
 	spot_price: f64,
 	allocator: mem.Allocator = context.allocator,
 	returns_period: f64 = 0.0, // years per return; > 0 prices each option at its own expiry (see PDPM_Horizon)
+	verbose: bool = true, // print the progress
 ) -> CalibrationResult {
 	n := len(market_returns)
 	rf_discount := _period_discount(risk_free_rate, returns_period)
@@ -2572,7 +2664,7 @@ calibrate_sdf_multifactor_2d :: proc(
 	factors[1] = volatility_proxy
 
 	range1, range2 := 5.0, 5.0
-	fmt.println("Running 2-Factor Exponential SDF grid search...")
+	if verbose {fmt.println("Running 2-Factor Exponential SDF grid search...")}
 	best_weights, best_rmse := pdpm_grid_search_multifactor_2d(
 		factors,
 		rf_discount,
@@ -2584,11 +2676,14 @@ calibrate_sdf_multifactor_2d :: proc(
 		allocator,
 		horizon,
 	)
+	defer delete(best_weights, allocator)
 
-	fmt.printf("2-Factor Exponential SDF calibration complete:\n")
-	fmt.printf("  Market beta (b1): %.4f\n", best_weights[0])
-	fmt.printf("  Vol beta (b2): %.4f\n", best_weights[1])
-	fmt.printf("  RMSE: $%.6f\n", best_rmse)
+	if verbose {
+		fmt.printf("2-Factor Exponential SDF calibration complete:\n")
+		fmt.printf("  Market beta (b1): %.4f\n", best_weights[0])
+		fmt.printf("  Vol beta (b2): %.4f\n", best_weights[1])
+		fmt.printf("  RMSE: $%.6f\n", best_rmse)
+	}
 
 	// Construct final SDF
 	weighted_factors := make([]f64, n, context.temp_allocator)
@@ -2642,13 +2737,26 @@ calibrate_sdf_multifactor_2d :: proc(
 		variance        = variance,
 	}
 
-	// Clean up
+	max_error := 0.0
+	for k in 0 ..< option_chain.n_options {
+		sub := _one_option(option_chain, k)
+		loss := _calibration_loss_multifactor(
+			best_weights,
+			factors,
+			rf_discount,
+			&sub,
+			spot_price,
+			allocator,
+			horizon,
+		)
+		max_error = max(max_error, math.sqrt(loss))
+	}
 	delete(factors, allocator)
 
 	return CalibrationResult {
 		sdf          = final_sdf,
 		rmse         = best_rmse,
-		max_error    = 0.0,
+		max_error    = max_error,
 		n_iterations = 800, // 20*20 coarse + 20*20 fine
 		converged    = _grid_interior(
 			best_weights[0],
@@ -2939,6 +3047,7 @@ calibrate_sdf_multifactor_4d :: proc(
 	spot_price: f64,
 	allocator: mem.Allocator = context.allocator,
 	returns_period: f64 = 0.0, // years per return; > 0 prices each option at its own expiry (see PDPM_Horizon)
+	verbose: bool = true, // print the progress
 ) -> CalibrationResult {
 	n := len(market_returns)
 	rf_discount := _period_discount(risk_free_rate, returns_period)
@@ -2951,7 +3060,7 @@ calibrate_sdf_multifactor_4d :: proc(
 	factors[2] = momentum_factor
 	factors[3] = macro_factor
 
-	fmt.println("Running 4-Factor Exponential SDF grid search...")
+	if verbose {fmt.println("Running 4-Factor Exponential SDF grid search...")}
 	fmt.println("Note: This will take longer due to 4D optimization")
 
 	weight_range := 5.0
@@ -2965,13 +3074,16 @@ calibrate_sdf_multifactor_4d :: proc(
 		allocator,
 		horizon,
 	)
+	defer delete(best_weights, allocator)
 
-	fmt.printf("4-Factor Exponential SDF calibration complete:\n")
-	fmt.printf("  Market beta (b1): %.4f\n", best_weights[0])
-	fmt.printf("  Vol beta (b2): %.4f\n", best_weights[1])
-	fmt.printf("  Momentum beta (b3): %.4f\n", best_weights[2])
-	fmt.printf("  Macro beta (b4): %.4f\n", best_weights[3])
-	fmt.printf("  RMSE: $%.6f\n", best_rmse)
+	if verbose {
+		fmt.printf("4-Factor Exponential SDF calibration complete:\n")
+		fmt.printf("  Market beta (b1): %.4f\n", best_weights[0])
+		fmt.printf("  Vol beta (b2): %.4f\n", best_weights[1])
+		fmt.printf("  Momentum beta (b3): %.4f\n", best_weights[2])
+		fmt.printf("  Macro beta (b4): %.4f\n", best_weights[3])
+		fmt.printf("  RMSE: $%.6f\n", best_rmse)
+	}
 
 	// Construct final SDF
 	weighted_factors := make([]f64, n, context.temp_allocator)
@@ -3030,12 +3142,26 @@ calibrate_sdf_multifactor_4d :: proc(
 		variance        = variance,
 	}
 
+	max_error := 0.0
+	for k in 0 ..< option_chain.n_options {
+		sub := _one_option(option_chain, k)
+		loss := _calibration_loss_multifactor_4d(
+			best_weights,
+			factors,
+			rf_discount,
+			&sub,
+			spot_price,
+			allocator,
+			horizon,
+		)
+		max_error = max(max_error, math.sqrt(loss))
+	}
 	delete(factors, allocator)
 
 	return CalibrationResult {
 		sdf          = final_sdf,
 		rmse         = best_rmse,
-		max_error    = 0.0,
+		max_error    = max_error,
 		n_iterations = 20000, // 10^4 coarse + 10^4 fine
 		converged    = _grid_interior(
 			best_weights[0],
@@ -3047,18 +3173,30 @@ calibrate_sdf_multifactor_4d :: proc(
 // SDF Surface Visualization (Using Your Plot Package)
 // ============================================================================
 
-// Generate SDF surface data as a 2D heatmap
+// The two charts below draw M ∝ exp(b1 R_mkt + b2 R_vol), the SDF of
+// calibrate_sdf_multifactor_2d
+@(private = "file")
+_plot_two_factors :: proc(c: ^CalibrationResult, market_returns, volatility_proxy: []f64) -> bool {
+	return(
+		c.sdf.model_type == .Exponential_Utility &&
+		len(c.sdf.parameters) == 2 &&
+		len(market_returns) > 0 &&
+		len(volatility_proxy) >= len(market_returns) \
+	)
+}
+
+// Heatmap of the SDF of calibrate_sdf_multifactor_2d over the market return
+// (±10%) and the volatility factor (±5%); the returns are those it was fitted
+// to. False for another model or when the file cannot be written.
 plot_sdf_surface_2d :: proc(
 	calibration: ^CalibrationResult,
 	market_returns: []f64,
 	volatility_proxy: []f64,
 	output_path: string,
 	allocator: mem.Allocator = context.allocator,
+	verbose: bool = true, // print where the chart went
 ) -> bool {
-	if len(calibration.sdf.parameters) < 2 {
-		fmt.println("Error: Need at least 2 parameters for 2D surface")
-		return false
-	}
+	if !_plot_two_factors(calibration, market_returns, volatility_proxy) {return false}
 
 	// Create a grid of factor values
 	grid_size := 20
@@ -3140,7 +3278,7 @@ plot_sdf_surface_2d :: proc(
 		allocator,
 	)
 
-	if ok {
+	if ok && verbose {
 		fmt.printf("SDF surface plot saved to: %s\n", output_path)
 		fmt.printf("SDF range: %.4f to %.4f\n", min_sdf, max_sdf)
 	}
@@ -3148,16 +3286,19 @@ plot_sdf_surface_2d :: proc(
 	return ok
 }
 
-// Plot SDF values against market returns (1D slice)
+// The values of the SDF of calibrate_sdf_multifactor_2d against the market
+// returns it was fitted to. False for another model or when the file cannot be
+// written.
 plot_sdf_vs_returns :: proc(
 	calibration: ^CalibrationResult,
 	market_returns: []f64,
 	volatility_proxy: []f64,
 	output_path: string,
 	allocator: mem.Allocator = context.allocator,
+	verbose: bool = true, // print where the chart went
 ) -> bool {
 	n := len(market_returns)
-	if n == 0 {return false}
+	if n == 0 || !_plot_two_factors(calibration, market_returns, volatility_proxy) {return false}
 
 	// Calculate SDF values for each historical state
 	sdf_values := make([]f64, n, allocator)
@@ -3192,18 +3333,15 @@ plot_sdf_vs_returns :: proc(
 		delete(sorted_sdf, allocator)
 	}
 
-	copy(sorted_returns, market_returns)
-	copy(sorted_sdf, sdf_values)
-
-	// Simple bubble sort (replace with quicksort for large n)
-	for i in 0 ..< n - 1 {
-		for j in 0 ..< n - i - 1 {
-			if sorted_returns[j] > sorted_returns[j + 1] {
-				sorted_returns[j], sorted_returns[j + 1] = sorted_returns[j + 1], sorted_returns[j]
-				sorted_sdf[j], sorted_sdf[j + 1] = sorted_sdf[j + 1], sorted_sdf[j]
-			}
-		}
-	}
+	order := make([]int, n, allocator)
+	defer delete(order, allocator)
+	for i in 0 ..< n {order[i] = i}
+	rets := market_returns
+	slice.sort_by_with_data(order, proc(a, b: int, ud: rawptr) -> bool {
+			r := (^[]f64)(ud)^
+			return r[a] < r[b] || (r[a] == r[b] && a < b)
+		}, &rets)
+	for k, i in order {sorted_returns[i], sorted_sdf[i] = market_returns[k], sdf_values[k]}
 
 	// Create plot
 	lines := []p.LineData {
@@ -3224,7 +3362,7 @@ plot_sdf_vs_returns :: proc(
 
 	ok := p.multi_line_png(lines, output_path, config, allocator)
 
-	if ok {
+	if ok && verbose {
 		fmt.printf("SDF vs Returns plot saved to: %s\n", output_path)
 	}
 

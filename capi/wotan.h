@@ -21222,6 +21222,21 @@ typedef struct wotan_finance_interestrateswap {
 /* Sets the options to their defaults (zero) and struct_size. */
 WOTAN_API void wotan_finance_interestrateswap_init(wotan_finance_interestrateswap *out);
 
+/* A handle: read it with the wotan_finance_capfloorstripresult_get_... functions, free it with wotan_finance_capfloorstripresult_free. */
+typedef struct wotan_finance_capfloorstripresult wotan_finance_capfloorstripresult;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_finance_capfloorstripresult_free(wotan_finance_capfloorstripresult *h);
+
+WOTAN_API double wotan_finance_capfloorstripresult_get_total_price(wotan_finance_capfloorstripresult *h);
+
+WOTAN_API double wotan_finance_capfloorstripresult_get_strike(wotan_finance_capfloorstripresult *h);
+
+WOTAN_API int32_t wotan_finance_capfloorstripresult_get_is_cap(wotan_finance_capfloorstripresult *h);
+
+/* Price of each individual caplet/floorlet */
+WOTAN_API const double *wotan_finance_capfloorstripresult_get_leg_prices(wotan_finance_capfloorstripresult *h, int64_t *out_len);
+
 /*
  * RiskDecomp holds the breakdown of portfolio risk into individual asset contributions.
  * A handle: read it with the wotan_finance_riskdecomp_get_... functions, free it with wotan_finance_riskdecomp_free.
@@ -21446,6 +21461,34 @@ WOTAN_API const double *wotan_finance_riskdecomposition_get_total_variance(wotan
 WOTAN_API int64_t wotan_finance_riskdecomposition_count_factor_exposure(wotan_finance_riskdecomposition *h);
 
 WOTAN_API const double *wotan_finance_riskdecomposition_get_factor_exposure(wotan_finance_riskdecomposition *h, int64_t i, int64_t *out_len);
+
+/* A handle: read it with the wotan_finance_factormodelcovariance_get_... functions, free it with wotan_finance_factormodelcovariance_free. */
+typedef struct wotan_finance_factormodelcovariance wotan_finance_factormodelcovariance;
+
+/* Frees the handle (NULL is ignored). */
+WOTAN_API void wotan_finance_factormodelcovariance_free(wotan_finance_factormodelcovariance *h);
+
+/* The number of elements of factor_cov. */
+WOTAN_API int64_t wotan_finance_factormodelcovariance_count_factor_cov(wotan_finance_factormodelcovariance *h);
+
+WOTAN_API const double *wotan_finance_factormodelcovariance_get_factor_cov(wotan_finance_factormodelcovariance *h, int64_t i, int64_t *out_len);
+
+/* The number of elements of betas. */
+WOTAN_API int64_t wotan_finance_factormodelcovariance_count_betas(wotan_finance_factormodelcovariance *h);
+
+WOTAN_API const double *wotan_finance_factormodelcovariance_get_betas(wotan_finance_factormodelcovariance *h, int64_t i, int64_t *out_len);
+
+WOTAN_API const double *wotan_finance_factormodelcovariance_get_idiosyncratic_var(wotan_finance_factormodelcovariance *h, int64_t *out_len);
+
+/* The number of elements of reconstructed_cov. */
+WOTAN_API int64_t wotan_finance_factormodelcovariance_count_reconstructed_cov(wotan_finance_factormodelcovariance *h);
+
+WOTAN_API const double *wotan_finance_factormodelcovariance_get_reconstructed_cov(wotan_finance_factormodelcovariance *h, int64_t i, int64_t *out_len);
+
+/* The number of elements of sample_cov. */
+WOTAN_API int64_t wotan_finance_factormodelcovariance_count_sample_cov(wotan_finance_factormodelcovariance *h);
+
+WOTAN_API const double *wotan_finance_factormodelcovariance_get_sample_cov(wotan_finance_factormodelcovariance *h, int64_t i, int64_t *out_len);
 
 /* A handle: read it with the wotan_finance_defaultprobresult_get_... functions, free it with wotan_finance_defaultprobresult_free. */
 typedef struct wotan_finance_defaultprobresult wotan_finance_defaultprobresult;
@@ -22049,6 +22092,26 @@ WOTAN_API wotan_status wotan_finance_hw_mc_swaption_option(
     double *out_vega);
 
 /*
+ * Price a whole strip of caplets or floorlets analytically using HW 1F fitted
+ * to `curve`
+ *
+ * Wraps finance.hw_price_cap_floor_strip.
+ */
+WOTAN_API wotan_status wotan_finance_hw_price_cap_floor_strip(
+    const wotan_finance_rate_curve *curve,
+    double K,
+    const double *T_start,
+    int64_t T_start_len,
+    const double *T_end,
+    int64_t T_end_len,
+    const double *delta,
+    int64_t delta_len,
+    double params_a,
+    double params_sigma,
+    int32_t is_cap,
+    wotan_finance_capfloorstripresult **out_result);
+
+/*
  * ============================================================================
  * CRR Binomial Tree for American Options
  * ============================================================================
@@ -22572,6 +22635,20 @@ WOTAN_API wotan_status wotan_finance_price_bond_from_yield_curve(
     wotan_finance_couponfrequency bond_coupon_frequency,
     wotan_finance_daycountconvention bond_day_count,
     wotan_finance_yieldcurve *curve,
+    wotan_finance_bondpriceresult *out_result);
+
+/* Wraps finance.price_bond_from_curve. */
+WOTAN_API wotan_status wotan_finance_price_bond_from_curve(
+    double bond_face_value,
+    double bond_coupon_rate,
+    double bond_maturity,
+    double bond_issue_date,
+    double bond_settlement_date,
+    wotan_finance_bondtype bond_bond_type,
+    wotan_finance_couponfrequency bond_coupon_frequency,
+    wotan_finance_daycountconvention bond_day_count,
+    wotan_finance_discount_fn yield_curve,
+    void *user_data,
     wotan_finance_bondpriceresult *out_result);
 
 /*
@@ -24165,6 +24242,48 @@ WOTAN_API wotan_status wotan_finance_factor_analysis(
 
 /*
  * ============================================================================
+ * Varimax Rotation
+ * ============================================================================
+ * Kaiser's varimax (stats.rotate_loadings, R's SVD algorithm): loadings[f][v]
+ * in, the rotated loadings[f][v] out. With normalize (Kaiser normalisation,
+ * the default of R's varimax) each variable's loadings are scaled to unit
+ * length during the rotation. Iterates until the varimax criterion grows by
+ * less than the factor tol or max_iter rounds. The loadings settle to about
+ * sqrt(tol): the default 1e-14 stops at the rounding level of the criterion,
+ * at the maximum (R's default 1e-5 can stop 1e-2 short of it in the loadings
+ * when the criterion is flat).
+ *
+ * Wraps finance.varimax_rotation. Defaults in Odin: max_iter = 1000, tol = 1e-14, normalize = 1.
+ */
+WOTAN_API wotan_status wotan_finance_varimax_rotation(
+    const double * const *loadings,
+    const int64_t *loadings_lens,
+    int64_t loadings_count,
+    int64_t max_iter,
+    double tol,
+    int32_t normalize,
+    wotan_array_array_f64 **out_result);
+
+/*
+ * ============================================================================
+ * Factor Scoring (SIMD Optimized)
+ * ============================================================================
+ * Regression (Thurstone) factor scores F = Z R⁻¹ Λ, with Z the data standardised
+ * by the sample (n - 1) standard deviations and R their correlation matrix (the
+ * default of psych::factor.scores and factor_analyzer). Also valid for rotated
+ * loadings (put them in fa.loadings). scores[obs][f]
+ *
+ * Wraps finance.compute_factor_scores.
+ */
+WOTAN_API wotan_status wotan_finance_compute_factor_scores(
+    const double * const *data,
+    const int64_t *data_lens,
+    int64_t data_count,
+    wotan_finance_factoranalysisresult *fa,
+    wotan_array_array_f64 **out_result);
+
+/*
+ * ============================================================================
  * Market Factor Extraction (SIMD Optimized)
  * ============================================================================
  * First principal component of the correlation matrix: scores of the
@@ -24208,6 +24327,30 @@ WOTAN_API wotan_status wotan_finance_factor_analysis_df(
     int64_t cols_len,
     int64_t n_factors,
     wotan_finance_factoranalysisresult **out_result);
+
+/* Wraps finance.compute_factor_scores_df. */
+WOTAN_API wotan_status wotan_finance_compute_factor_scores_df(
+    wotan_core_dataframe *df,
+    const char * const *cols,
+    int64_t cols_len,
+    wotan_finance_factoranalysisresult *fa,
+    wotan_array_array_f64 **out_result);
+
+/*
+ * Time-series factor model: per-asset OLS betas β = Σ_f⁻¹ cov(f, r), residual
+ * variance var(r) - βᵀcov(f, r) with the n - 1 denominator (so the diagonal of
+ * reconstructed_cov equals the sample variances), and Σ = B Σ_f Bᵀ + D
+ *
+ * Wraps finance.factor_model_covariance.
+ */
+WOTAN_API wotan_status wotan_finance_factor_model_covariance(
+    const double * const *assets_data,
+    const int64_t *assets_data_lens,
+    int64_t assets_data_count,
+    const double * const *factors_data,
+    const int64_t *factors_data_lens,
+    int64_t factors_data_count,
+    wotan_finance_factormodelcovariance **out_result);
 
 /*
  * Heston European prices by COS for strikes sharing S, T and r
@@ -38403,6 +38546,577 @@ WOTAN_API wotan_status wotan_finance_portfolio_min_variance(
     int64_t lookback,
     double *out_weights,
     int64_t out_len);
+
+/* ---- finance_extra ---- */
+
+/*
+ * An option chain from arrays of n values each (copied): strikes, expiries in
+ * years, implied volatilities (NULL: zeros), market prices and option types.
+ * Free it with wotan_finance_optionchain_free.
+ */
+WOTAN_API wotan_status wotan_finance_optionchain_new(
+    const double *strikes,
+    const double *expiries,
+    const double *implied_vols,
+    const double *market_prices,
+    const wotan_finance_optiontype *option_types,
+    int64_t n,
+    wotan_finance_optionchain **out);
+
+/* How well a calibrated stochastic discount factor prices the options */
+typedef struct wotan_finance_sdf_calibration {
+    double rmse; /* of the option prices */
+    double max_error; /* largest absolute pricing error of an option */
+    int64_t n_iterations; /* points of the grid search */
+    int32_t converged; /* 1: the optimum lies inside the search range */
+} wotan_finance_sdf_calibration;
+
+/*
+ * Fits M = a + b R (R = 1 + the market return) to the option prices, with a
+ * set by E[M] = the risk-free discount: a grid search of b over [-10, 0].
+ * Parameters of the result: a, b. tolerance: an rmse below it also counts as
+ * converged (1e-6 in Odin). returns_period 0: one period for every option;
+ * above 0: the years per return, and each option is priced at its own expiry
+ * with risk_free_rate per year (continuous). Free out_sdf with
+ * wotan_finance_stochasticdiscountfactor_free.
+ */
+WOTAN_API wotan_status wotan_finance_calibrate_sdf_linear(
+    const double *market_returns,
+    int64_t market_returns_len,
+    double risk_free_rate,
+    wotan_finance_optionchain *option_chain,
+    double spot_price,
+    double tolerance,
+    double returns_period,
+    wotan_finance_stochasticdiscountfactor **out_sdf,
+    wotan_finance_sdf_calibration *out);
+
+/*
+ * Fits M = beta R^-gamma, gamma in [0.5, 10]. Parameters: gamma, beta.
+ * Arguments and results as in wotan_finance_calibrate_sdf_linear.
+ */
+WOTAN_API wotan_status wotan_finance_calibrate_sdf_power_utility(
+    const double *market_returns,
+    int64_t market_returns_len,
+    double risk_free_rate,
+    wotan_finance_optionchain *option_chain,
+    double spot_price,
+    double returns_period,
+    wotan_finance_stochasticdiscountfactor **out_sdf,
+    wotan_finance_sdf_calibration *out);
+
+/*
+ * Fits M = a + b R + c R^2, b in [-20, 20] and c in [-10, 10]. Parameters: a,
+ * b, c. Arguments and results as in wotan_finance_calibrate_sdf_linear.
+ */
+WOTAN_API wotan_status wotan_finance_calibrate_sdf_quadratic(
+    const double *market_returns,
+    int64_t market_returns_len,
+    double risk_free_rate,
+    wotan_finance_optionchain *option_chain,
+    double spot_price,
+    double returns_period,
+    wotan_finance_stochasticdiscountfactor **out_sdf,
+    wotan_finance_sdf_calibration *out);
+
+/*
+ * Fits M proportional to exp(-gamma R), gamma in [-5, 5]. Parameter: gamma.
+ * Arguments and results as in wotan_finance_calibrate_sdf_linear.
+ */
+WOTAN_API wotan_status wotan_finance_calibrate_sdf_exponential(
+    const double *market_returns,
+    int64_t market_returns_len,
+    double risk_free_rate,
+    wotan_finance_optionchain *option_chain,
+    double spot_price,
+    double returns_period,
+    wotan_finance_stochasticdiscountfactor **out_sdf,
+    wotan_finance_sdf_calibration *out);
+
+/*
+ * Fits M proportional to exp(b1 market + b2 volatility), both in [-5, 5]; the
+ * n returns and n values of the volatility factor belong together.
+ * Parameters: b1, b2. Arguments and results as in
+ * wotan_finance_calibrate_sdf_linear.
+ */
+WOTAN_API wotan_status wotan_finance_calibrate_sdf_multifactor_2d(
+    const double *market_returns,
+    const double *volatility_proxy,
+    int64_t n,
+    double risk_free_rate,
+    wotan_finance_optionchain *option_chain,
+    double spot_price,
+    double returns_period,
+    wotan_finance_stochasticdiscountfactor **out_sdf,
+    wotan_finance_sdf_calibration *out);
+
+/*
+ * Fits M proportional to exp(b1 market + b2 volatility + b3 momentum + b4
+ * macro), each in [-5, 5], from n values of every factor. Parameters: b1 to
+ * b4. The grid has 20000 points, each pricing every option on every return.
+ * Arguments and results as in wotan_finance_calibrate_sdf_linear.
+ */
+WOTAN_API wotan_status wotan_finance_calibrate_sdf_multifactor_4d(
+    const double *market_returns,
+    const double *volatility_proxy,
+    const double *momentum_factor,
+    const double *macro_factor,
+    int64_t n,
+    double risk_free_rate,
+    wotan_finance_optionchain *option_chain,
+    double spot_price,
+    double returns_period,
+    wotan_finance_stochasticdiscountfactor **out_sdf,
+    wotan_finance_sdf_calibration *out);
+
+/*
+ * Heatmap (PNG) of a two-factor SDF over the market return (-10% to 10%) and
+ * the volatility factor (-5% to 5%); sdf comes from
+ * wotan_finance_calibrate_sdf_multifactor_2d, the n returns and factor values
+ * are those it was fitted to
+ */
+WOTAN_API wotan_status wotan_finance_plot_sdf_surface_2d(
+    wotan_finance_stochasticdiscountfactor *sdf,
+    const double *market_returns,
+    const double *volatility_proxy,
+    int64_t n,
+    const char *output_path);
+
+/*
+ * Chart (PNG) of a two-factor SDF's values against the market returns;
+ * arguments as in wotan_finance_plot_sdf_surface_2d
+ */
+WOTAN_API wotan_status wotan_finance_plot_sdf_vs_returns(
+    wotan_finance_stochasticdiscountfactor *sdf,
+    const double *market_returns,
+    const double *volatility_proxy,
+    int64_t n,
+    const char *output_path);
+
+/*
+ * A payoff as a function of the state (wotan_finance_price_payoff_continuous)
+ * or a price as a function of the spot (wotan_finance_mc_compute_crn_delta_gamma)
+ */
+typedef double (*wotan_finance_value_fn)(double x, void *user_data);
+
+/* A price as a function of the spot and the volatility */
+typedef double (*wotan_finance_price_vol_fn)(double S, double sigma, void *user_data);
+
+/*
+ * The price of a payoff, a function of the state, on a state-price density
+ * (trapezoidal rule)
+ */
+WOTAN_API wotan_status wotan_finance_price_payoff_continuous(
+    wotan_finance_value_fn payoff,
+    void *user_data,
+    wotan_finance_statepricedensity *spd,
+    wotan_finance_pdpmresult **out);
+
+/*
+ * Delta and gamma of a Monte Carlo price by central differences of 1% of S_0;
+ * price must use the same random numbers in every call
+ */
+WOTAN_API wotan_status wotan_finance_mc_compute_crn_delta_gamma(
+    double S_0,
+    wotan_finance_value_fn price,
+    void *user_data,
+    double *out_delta,
+    double *out_gamma);
+
+/*
+ * Vega (per unit of volatility) of a Monte Carlo price by a central
+ * difference of 1% of sigma (at least 0.001); price must use the same random
+ * numbers in every call
+ */
+WOTAN_API wotan_status wotan_finance_mc_compute_crn_vega(
+    double S_0,
+    double sigma,
+    wotan_finance_price_vol_fn price,
+    void *user_data,
+    double *out_vega);
+
+/*
+ * E[exp(iu ln S_T)] under the pricing measure, written to out_phi; called with
+ * complex u in the strip -1 <= Im(u) <= 0 and a little beyond
+ */
+typedef void (*wotan_finance_characteristic_fn)(wotan_complex u, void *user_data, wotan_complex *out_phi);
+
+/*
+ * European option prices under any model with a characteristic function, by the
+ * COS method: one price per strike into out_prices. discount: the discount
+ * factor to expiry. In Odin L = 20 (half-width of the range in standard
+ * deviations), min_terms = 64 and max_terms = 65536 (at most 2^22 here).
+ */
+WOTAN_API wotan_status wotan_finance_cos_option_prices(
+    wotan_finance_characteristic_fn cf,
+    void *user_data,
+    const double *strikes,
+    int64_t strikes_len,
+    double discount,
+    wotan_finance_optiontype opt,
+    double L,
+    int64_t min_terms,
+    int64_t max_terms,
+    double *out_prices);
+
+/* An objective of n portfolio weights */
+typedef double (*wotan_finance_objective_fn)(const double *weights, int64_t n, void *user_data);
+
+/* Its gradient, written to out_grad (n values) */
+typedef void (*wotan_finance_gradient_fn)(const double *weights, int64_t n, double *out_grad, void *user_data);
+
+/*
+ * The n weights that minimise f over the portfolios the constraints allow (NULL:
+ * only fully invested), from init (NULL: equal weights). Scale f and its
+ * gradient to about 1: tol (1e-12 in Odin) applies to the projected gradient
+ * step; max_iter is 10000 in Odin. The global minimum for a convex f, else a
+ * stationary point near init.
+ */
+WOTAN_API wotan_status wotan_finance_constrained_minimize(
+    int64_t n,
+    wotan_finance_objective_fn f,
+    wotan_finance_gradient_fn grad,
+    void *user_data,
+    const wotan_finance_portfolioconstraints *constraints,
+    const double *init,
+    int64_t max_iter,
+    double tol,
+    wotan_array_f64 **out_weights);
+
+/*
+ * Black-Scholes prices of a batch of options: the five tensors have the same
+ * rows and columns. Gradients reach every input that requires them; free the
+ * prices with wotan_tensor_free_graph.
+ */
+WOTAN_API wotan_status wotan_finance_black_scholes_price(
+    wotan_tensor *S,
+    wotan_tensor *K,
+    wotan_tensor *T,
+    wotan_tensor *r,
+    wotan_tensor *sigma,
+    wotan_finance_optiontype opt,
+    wotan_tensor **out);
+
+/*
+ * (a + b + sqrt((a - b)^2 + 1e-6)) / 2: a maximum with a gradient everywhere,
+ * of two tensors of the same rows and columns
+ */
+WOTAN_API wotan_status wotan_finance_tensor_smooth_max(wotan_tensor *a, wotan_tensor *b, wotan_tensor **out);
+
+/*
+ * Hull-White caplet prices (notional 1), one per row: the start and end of the
+ * accrual period, the simple forward rate F over it, the strike K and the
+ * discount factor P to T_end, each n x 1. Needs a > 0. Free the prices with
+ * wotan_tensor_free_graph.
+ */
+WOTAN_API wotan_status wotan_finance_hull_white_caplet_price_tensor(
+    double a,
+    double sigma,
+    wotan_tensor *T_start,
+    wotan_tensor *T_end,
+    wotan_tensor *F,
+    wotan_tensor *K,
+    wotan_tensor *P,
+    wotan_tensor **out);
+
+/*
+ * Hull-White floorlet prices; arguments as in
+ * wotan_finance_hull_white_caplet_price_tensor
+ */
+WOTAN_API wotan_status wotan_finance_hull_white_floorlet_price_tensor(
+    double a,
+    double sigma,
+    wotan_tensor *T_start,
+    wotan_tensor *T_end,
+    wotan_tensor *F,
+    wotan_tensor *K,
+    wotan_tensor *P,
+    wotan_tensor **out);
+
+/*
+ * Caplet prices under the two-factor Hull-White model (G2++), a and b above 0;
+ * tensors as in wotan_finance_hull_white_caplet_price_tensor
+ */
+WOTAN_API wotan_status wotan_finance_hull_white_2f_caplet_price_tensor(
+    const wotan_finance_hw2_params *params,
+    wotan_tensor *T_start,
+    wotan_tensor *T_end,
+    wotan_tensor *F,
+    wotan_tensor *K,
+    wotan_tensor *P,
+    wotan_tensor **out);
+
+/* Expected return, volatility and Sharpe ratio of a portfolio */
+typedef struct wotan_finance_portfolio_summary {
+    double expected_return;
+    double volatility;
+    double sharpe_ratio; /* 0 for a volatility of 0 */
+} wotan_finance_portfolio_summary;
+
+/* The same with the historical CVaR (positive losses) */
+typedef struct wotan_finance_portfolio_cvar_summary {
+    double expected_return;
+    double volatility;
+    double sharpe_ratio;
+    double cvar_95;
+    double cvar_99;
+} wotan_finance_portfolio_cvar_summary;
+
+/*
+ * The metrics of n weights with n expected returns and their n x n covariance
+ * matrix (row-major)
+ */
+WOTAN_API wotan_status wotan_finance_portfolio_metrics(
+    const double *weights,
+    const double *expected_returns,
+    int64_t n,
+    const double *cov_matrix,
+    double risk_free_rate,
+    wotan_finance_portfolio_summary *out);
+
+/*
+ * wotan_finance_portfolio_metrics with the CVaR of the portfolio over the
+ * observed returns (returns_data: periods x n, row-major)
+ */
+WOTAN_API wotan_status wotan_finance_portfolio_metrics_with_cvar(
+    const double *weights,
+    const double *expected_returns,
+    int64_t n,
+    const double *returns_data,
+    int64_t periods,
+    const double *cov_matrix,
+    double risk_free_rate,
+    wotan_finance_portfolio_cvar_summary *out);
+
+/*
+ * An efficient frontier: read its points with the functions below, free it
+ * with wotan_finance_efficient_frontier_free
+ */
+typedef struct wotan_finance_frontier wotan_finance_frontier;
+
+/*
+ * The efficient frontier (shorting allowed) of n assets at n_points target
+ * returns, from the minimum-variance portfolio's up to the highest expected
+ * return (20 in Odin); cov_matrix is n x n, row-major and positive definite
+ */
+WOTAN_API wotan_status wotan_finance_efficient_frontier(
+    const double *expected_returns,
+    int64_t n,
+    const double *cov_matrix,
+    double risk_free_rate,
+    int64_t n_points,
+    wotan_finance_frontier **out);
+
+/* The number of points */
+WOTAN_API int64_t wotan_finance_efficient_frontier_count(wotan_finance_frontier *h);
+
+/* Point i: its expected return, volatility and Sharpe ratio */
+WOTAN_API wotan_status wotan_finance_efficient_frontier_get(
+    wotan_finance_frontier *h,
+    int64_t i,
+    wotan_finance_portfolio_summary *out);
+
+/*
+ * The weights of point i, valid until the frontier is freed (NULL: no such
+ * point)
+ */
+WOTAN_API const double *wotan_finance_efficient_frontier_get_weights(wotan_finance_frontier *h, int64_t i, int64_t *out_len);
+
+/* Frees a frontier (NULL is ignored) */
+WOTAN_API void wotan_finance_efficient_frontier_free(wotan_finance_frontier *h);
+
+/*
+ * Replaces the loadings of a factor analysis, for example by those of
+ * wotan_finance_varimax_rotation, so that wotan_finance_compute_factor_scores
+ * scores the rotated factors: n_factors rows of the same lengths as before
+ * (copied)
+ */
+WOTAN_API wotan_status wotan_finance_factoranalysisresult_set_loadings(
+    wotan_finance_factoranalysisresult *fa,
+    const double * const *loadings,
+    const int64_t *loadings_lens,
+    int64_t loadings_count);
+
+/*
+ * The value of a backtest's portfolio at the current bar's prices: its cash
+ * and positions (negative when short)
+ */
+WOTAN_API wotan_status wotan_finance_context_total_value(wotan_finance_strategy_context *c, double *out);
+
+/*
+ * Fills out with a spot-starting swap paying fixed_rate (maturity and
+ * payment_frequency in years; 0.25 and ACT/360 in Odin), for
+ * wotan_finance_price_swap
+ */
+WOTAN_API wotan_status wotan_finance_create_payer_swap(
+    double notional,
+    double fixed_rate,
+    double maturity,
+    double payment_frequency,
+    wotan_finance_daycountconvention day_count,
+    wotan_finance_interestrateswap *out);
+
+/*
+ * Fills out with a spot-starting swap receiving fixed_rate; arguments as in
+ * wotan_finance_create_payer_swap
+ */
+WOTAN_API wotan_status wotan_finance_create_receiver_swap(
+    double notional,
+    double fixed_rate,
+    double maturity,
+    double payment_frequency,
+    wotan_finance_daycountconvention day_count,
+    wotan_finance_interestrateswap *out);
+
+/*
+ * Gives a seasoned dated swap the rate of its floating coupon in progress
+ * (has_rate 0: none), already set on the curves' reference date: the fixing of
+ * a term rate, or for an overnight leg the rate compounded so far. Without it
+ * such a swap's value is NaN.
+ */
+WOTAN_API wotan_status wotan_finance_datedswap_set_current_fixing(wotan_finance_datedswap *swap, int32_t has_rate, double rate);
+
+/*
+ * Gives a seasoned dated swap the past daily fixings of its overnight index
+ * (copied, in any order; n 0: none): its overnight coupon in progress is then
+ * compounded day by day, and the rate of
+ * wotan_finance_datedswap_set_current_fixing is not used
+ */
+WOTAN_API wotan_status wotan_finance_datedswap_set_overnight_fixings(
+    wotan_finance_datedswap *swap,
+    const wotan_finance_overnight_fixing *fixings,
+    int64_t n);
+
+/*
+ * Intrinsic value of a CDS index position: the index contract valued name by
+ * name on the n constituents' hazard curves with notional times weight, and
+ * summed. Leave defaulted names out; the weights of the others then add up to
+ * the index factor.
+ */
+WOTAN_API wotan_status wotan_finance_price_cds_index_intrinsic(
+    wotan_finance_datedcds *index,
+    wotan_finance_cds_curve * const *constituents,
+    const double *weights,
+    int64_t n,
+    wotan_finance_yieldcurve *discount,
+    wotan_finance_datedcdsresult *out);
+
+/* The side that may act on a date of a convertible's callability */
+typedef int32_t wotan_finance_convertible_call_type;
+enum {
+    WOTAN_FINANCE_CONVERTIBLE_CALL_TYPE_CALL = 0,
+    WOTAN_FINANCE_CONVERTIBLE_CALL_TYPE_PUT = 1,
+};
+
+typedef struct wotan_finance_convertible_callability {
+    wotan_core_date date;
+    wotan_finance_convertible_call_type type;
+    double price; /* per face */
+    int32_t clean; /* 1: the price excludes accrued interest */
+    double trigger; /* soft call: only if the share price is at least trigger * face / ratio; 0 = hard call */
+} wotan_finance_convertible_callability;
+
+/* A bond convertible into conversion_ratio shares between two dates */
+typedef struct wotan_finance_convertible_bond {
+    wotan_finance_datedbond bond;
+    double conversion_ratio;
+    wotan_core_date conversion_start;
+    wotan_core_date conversion_end;
+    const wotan_finance_convertible_callability *callability; /* NULL: none */
+    int64_t callability_len;
+} wotan_finance_convertible_bond;
+
+typedef struct wotan_finance_cash_dividend {
+    wotan_core_date date;
+    double amount;
+} wotan_finance_cash_dividend;
+
+/* The share and the rates, constant to maturity */
+typedef struct wotan_finance_convertible_market {
+    double spot;
+    double rate; /* continuously compounded, ACT/365F */
+    double dividend; /* continuous dividend yield */
+    double volatility;
+    double credit_spread;
+    const wotan_finance_cash_dividend *dividends; /* NULL: none */
+    int64_t dividends_len;
+} wotan_finance_convertible_market;
+
+/*
+ * The value (dirty price) of a convertible bond on a date, on a
+ * Tsiveriotis-Fernandes tree of n_steps steps (801 in Odin, at most 20000)
+ */
+WOTAN_API wotan_status wotan_finance_price_convertible_bond(
+    const wotan_finance_convertible_bond *bond,
+    wotan_core_date valuation,
+    const wotan_finance_convertible_market *market,
+    int64_t n_steps,
+    double *out_price);
+
+/*
+ * VaR and expected shortfall (positive losses) at confidence p from a fit of
+ * wotan_finance_evt_fit; valid in the tail, (1 - p) n_total <= n_exceedances.
+ * NaN for a fit without exceedances.
+ */
+WOTAN_API wotan_status wotan_finance_evt_var_es(
+    const wotan_finance_evt_result *evt,
+    double p,
+    double *out_var,
+    double *out_es);
+
+/*
+ * The number of fits of a wotan_finance_garch_out_of_sample run: the training
+ * fit and one per refit
+ */
+WOTAN_API int64_t wotan_finance_garch_outofsample_count_segments(wotan_finance_garch_outofsample *h);
+
+/*
+ * Segment i: out_start, the first return its fit forecasts, and out_mu, the
+ * mean of the returns before it
+ */
+WOTAN_API wotan_status wotan_finance_garch_outofsample_get_segment(
+    wotan_finance_garch_outofsample *h,
+    int64_t i,
+    int64_t *out_start,
+    double *out_mu);
+
+/*
+ * The GARCH fit of segment i (NULL: no such segment). It belongs to h: read it
+ * with the wotan_analytics_garch_result_ functions, do not free it.
+ */
+WOTAN_API struct wotan_analytics_garch_result *wotan_finance_garch_outofsample_get_segment_fit(wotan_finance_garch_outofsample *h, int64_t i);
+
+/*
+ * The segment whose fit forecasts return t (0 for the training returns; -1
+ * when t is not a return of the run)
+ */
+WOTAN_API int64_t wotan_finance_garch_out_of_sample_segment(wotan_finance_garch_outofsample *h, int64_t t);
+
+/*
+ * The RMSE of the implied volatilities of SABR parameters against market
+ * quotes: what wotan_finance_calibrate_sabr minimises
+ */
+WOTAN_API wotan_status wotan_finance_sabr_objective_fn(
+    const wotan_finance_sabr_params *params,
+    const wotan_finance_volsurfacepoint *market_data,
+    int64_t market_data_len,
+    double S,
+    double r,
+    double *out_rmse);
+
+/*
+ * The RMSE of Heston call prices against the Black-Scholes prices of the
+ * quoted volatilities, plus feller_weight times the violation of 2 kappa theta
+ * > sigma^2 (0: no penalty)
+ */
+WOTAN_API wotan_status wotan_finance_heston_objective_fn(
+    const wotan_finance_heston_params *params,
+    const wotan_finance_volsurfacepoint *market_data,
+    int64_t market_data_len,
+    double S,
+    double r,
+    double feller_weight,
+    double *out_rmse);
 
 /* ---- importer ---- */
 

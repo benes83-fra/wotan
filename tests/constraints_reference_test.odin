@@ -8,6 +8,7 @@ import l "../wotan/linalg"
 import "core:fmt"
 import "core:math"
 import "core:mem"
+import "core:time"
 
 @(private = "file")
 CS_N :: 8
@@ -694,6 +695,73 @@ constraints_reference_test :: proc(allocator: mem.Allocator) {
 		delete(lin, allocator)
 		delete(p0, allocator)
 		delete(p1, allocator)
+	}
+
+	// limits that contradict each other: each pair of three assets holds at most
+	// 30%, so the sum is at most 45%. The optimizers and projections end at once
+	// with weights that keep the bounds and the budget
+	{
+		pairs := []fin.GroupLimit {
+			{asset_indices = []int{0, 1}, max_weight = 0.3},
+			{asset_indices = []int{1, 2}, max_weight = 0.3},
+			{asset_indices = []int{0, 2}, max_weight = 0.3},
+		}
+		S3 := l.matrix_new(f64, 3, 3)
+		defer l.matrix_free(&S3)
+		copy(S3.data, []f64{0.04, 0.01, 0, 0.01, 0.09, 0.02, 0, 0.02, 0.06})
+		mu3 := []f64{0.08, 0.05, 0.03}
+		ok := true
+		start := time.now()
+		for held in ([]bool{false, true}) {
+			c := fin.PortfolioConstraints {
+				no_short_selling   = true,
+				min_weight         = 0.1 if held else 0,
+				min_weight_if_held = held,
+				group_limits       = pairs,
+			}
+			ws := [][]f64 {
+				fin.project_constraints([]f64{0.5, 0.2, 0.3}, c, allocator),
+				fin.constrained_min_variance_portfolio(&S3, c, allocator),
+				fin.constrained_max_sharpe_portfolio(mu3, &S3, 0.01, c, allocator),
+				fin.constrained_mean_variance_portfolio(mu3, &S3, 0.06, c, allocator),
+				fin.constrained_risk_aversion_portfolio(mu3, &S3, 3, c, allocator),
+			}
+			for w in ws {
+				ok &&= abs(w[0] + w[1] + w[2] - 1) < 1e-12 && min(w[0], w[1], w[2]) >= 0
+				delete(w, allocator)
+			}
+		}
+		// limits that just touch (each pair exactly 2/3) still have a solution
+		for &g in pairs {g.max_weight = 2.0 / 3.0}
+		w := fin.constrained_min_variance_portfolio(&S3, {no_short_selling = true, group_limits = pairs}, allocator)
+		touch := max(abs(w[0] - 1.0 / 3), abs(w[1] - 1.0 / 3), abs(w[2] - 1.0 / 3))
+		delete(w, allocator)
+		secs := time.duration_seconds(time.since(start))
+		expect(&passed, &total, ok && touch < 1e-8 && secs < 10, fmt.tprintf("group limits no portfolio meets: every optimizer and projection ends with a budget of 1 within the bounds (%.2f s for 11 calls); limits that just touch give 1/3 each (%.1e)", secs, touch))
+	}
+
+	// a target return out of reach of the bounds: the nearest attainable return,
+	// with the assets that tie there shared by the objective
+	{
+		D := l.matrix_new(f64, 3, 3)
+		defer l.matrix_free(&D)
+		D.data[0], D.data[4], D.data[8] = 0.04, 0.09, 0.01
+		tie := fin.constrained_mean_variance_portfolio([]f64{0.08, 0.08, 0.03}, &D, 0.2, {no_short_selling = true}, allocator)
+		e1 := max(abs(tie[0] - 9.0 / 13), abs(tie[1] - 4.0 / 13), abs(tie[2]))
+		delete(tie, allocator)
+		// short sales without a limit: four assets at the cap, the rest short
+		E := l.matrix_new(f64, 5, 5)
+		defer l.matrix_free(&E)
+		for i in 0 ..< 5 {E.data[6 * i] = 0.04}
+		mu5 := []f64{-0.0085, 0.0488, 0.0958, -0.0093, 0.0033}
+		e2, e3 := 0.0, 0.0
+		up := fin.constrained_mean_variance_portfolio(mu5, &E, 0.3, {max_weight = 0.5}, allocator)
+		for x, i in up {e2 = max(e2, abs(x - (-1 if i == 3 else 0.5)))}
+		delete(up, allocator)
+		down := fin.constrained_mean_variance_portfolio(mu5, &E, -0.3, {max_weight = 0.5}, allocator)
+		for x, i in down {e3 = max(e3, abs(x - (-1 if i == 2 else 0.5)))}
+		delete(down, allocator)
+		expect(&passed, &total, max(e1, e2, e3) < 1e-9, fmt.tprintf("target returns above and below what the bounds allow end at the extreme portfolio (max weight error %.1e, %.1e; a tie split by variance %.1e)", e2, e3, e1))
 	}
 
 	fmt.printf("Constraints summary: %d/%d passed\n", passed, total)

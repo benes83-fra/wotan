@@ -355,6 +355,19 @@ prospect_reference_test :: proc(allocator: mem.Allocator) {
 		),
 	)
 
+	// with lambda < 0 a loss counts as a gain, so the holder pays any premium: NaN at
+	// once, not a bracket that grows for ever
+	{
+		nans := 0
+		for la in ([]f64{-2.25, -0.1}) {
+			p := bfin.TK92_PARAMS
+			p.lambda = la
+			x := bfin.prospect_theory_price(100, 90, 1, 0.01, 0.05, 0.2, p, .Call, .Holder)
+			if math.is_nan(x) {nans += 1}
+		}
+		expect(&passed, &total, nans == 2, "lambda < 0 has no holder's price: NaN, and the search ends")
+	}
+
 	fmt.printf("Prospect theory reference checks: %d/%d passed\n", passed, total)
 	record_failures(total - passed)
 }

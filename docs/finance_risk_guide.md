@@ -598,7 +598,9 @@ The fitting procedures are:
 - the multifactor versions `calibrate_sdf_multifactor_2d` and `…_4d`, with `calculate_momentum` and `calculate_macro_factor`;
 - the `pdpm_grid_search_…` procedures.
 
-`pdpm_horizon_returns` builds returns over each option's horizon. The plotting procedures are `plot_pdpm_analysis`, `plot_option_payoff_profile`, `plot_sdf_surface_2d` and `plot_sdf_vs_returns`. `pdpm_reference_test` and `pdpm_test` exercise them.
+The calibrations return a `CalibrationResult` with the SDF, `rmse`, `max_error` (the largest absolute pricing error of an option), `n_iterations` and `converged`. They print their progress; pass `verbose = false` to silence them.
+
+`pdpm_horizon_returns` builds returns over each option's horizon. The plotting procedures are `plot_pdpm_analysis`, `plot_option_payoff_profile`, `plot_sdf_surface_2d` and `plot_sdf_vs_returns`. The last two chart a two-factor SDF with the returns and factor values it was fitted to, and return false for any other. `pdpm_reference_test` and `pdpm_test` exercise them.
 
 ## 8. Market data
 

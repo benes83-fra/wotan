@@ -250,7 +250,7 @@ QuantLib, given the same historical fixings, gives the same NPVs and leg values.
 Hull-White one-factor (`HW_Params{a, sigma}`) is fitted to the initial curve, here the flat curve e^(−r0 t).
 
 **Closed forms.** A caplet on [T_s, T_e] is (1 + δK) puts on the bond P(T_s, T_e), with strike 1/(1 + δK). In a Gaussian model it has a Black-type formula on ln P. The procedures:
-- `hw_price_cap_floor_strip(curve, K, T_start, T_end, delta, params, is_cap)` prices a strip. It returns `total_price` and `leg_prices`; free the latter.
+- `hw_price_cap_floor_strip(curve, K, T_start, T_end, delta, params, is_cap)` prices a strip. It returns `total_price` and `leg_prices`; `cap_floor_strip_free` frees it.
 - `hull_white_caplet_price_tensor` and `hull_white_floorlet_price_tensor(a, sigma, T_start, T_end, F, K, P, allocator)` take n × 1 tensors: forward rates F, strikes K and discount factors P(0, T_e). They price on any curve you supply F and P from, and give sensitivities by automatic differentiation. Free the result with `tensor_free_graph`.
 
 **Monte Carlo.** `hw_mc_cap_option`, `hw_mc_floor_option` and `hw_mc_swaption_option` return the price and two Greeks on common random numbers:
@@ -273,9 +273,9 @@ Ts := []f64{1, 2, 3, 4}
 Te := []f64{2, 3, 4, 5}
 d := []f64{1, 1, 1, 1}
 cap := fin.hw_price_cap_floor_strip(r0, 0.032, Ts, Te, d, hw, true)
-defer delete(cap.leg_prices)
+defer fin.cap_floor_strip_free(&cap)
 flr := fin.hw_price_cap_floor_strip(r0, 0.032, Ts, Te, d, hw, false)
-defer delete(flr.leg_prices)
+defer fin.cap_floor_strip_free(&flr)
 fmt.printf("cap %.12f  caplets %.10f\n", cap.total_price, cap.leg_prices)
 fmt.printf("floor %.12f  floorlets %.10f\n", flr.total_price, flr.leg_prices)
 swap := 0.0
@@ -421,7 +421,7 @@ g2 := fin.HW2_Params{a = 0.15, b = 0.02, sigma = 0.008, eta = 0.006, rho = -0.4}
 Ts, Te, d := []f64{1, 2, 3, 4, 5}, []f64{2, 3, 4, 5, 6}, []f64{1, 1, 1, 1, 1}
 
 strip := fin.hw_price_cap_floor_strip(&curve, 0.045, Ts, Te, d, hw, true)
-defer delete(strip.leg_prices)
+defer fin.cap_floor_strip_free(&strip)
 p, dr, _ := fin.hw_mc_cap_option(&curve, 0.045, Ts, Te, d, 5, hw, 200000)
 fmt.printf("5Y cap at 4.5%%: analytic %.6f  MC %.6f  d/dshift %.4f\n", strip.total_price, p, dr)
 

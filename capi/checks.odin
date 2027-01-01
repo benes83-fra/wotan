@@ -72,6 +72,38 @@ _return_rows_bad :: proc "contextless" (rows: [][]f64) -> bool {
 	return false
 }
 
+// columns factor analysis can read: at least 2 rows, no column constant, and
+// with fa also what the scores need
+@(private)
+_factor_frame_bad :: proc(h: ^Core_Dataframe, cols: []string, fa: ^Finance_FactorAnalysisResult = nil) -> bool {
+	if len(cols) == 0 || !_numeric_columns(h, cols, bools = true) {return true}
+	data := ana.extract_numeric_matrix(&h.df, cols, context.temp_allocator)
+	return _return_rows_bad(data) || (fa != nil && _factor_scores_bad(data, fa))
+}
+
+// data compute_factor_scores cannot score: rows that are not fa's variables, a
+// constant variable or a singular correlation matrix
+@(private)
+_factor_scores_bad :: proc(data: [][]f64, fa: ^Finance_FactorAnalysisResult) -> bool {
+	if _return_rows_bad(data) || len(fa.value.loadings) != fa.value.n_factors {return true}
+	p := len(data[0])
+	for row in fa.value.loadings {if len(row) != p {return true}}
+	// the correlation matrix as compute_factor_scores sums it
+	R := la.matrix_new(f64, p, p, context.temp_allocator)
+	for row in fin._standardize_data(data, context.temp_allocator) {
+		for i in 0 ..< p {
+			for j in 0 ..= i {R.data[i * p + j] += row[i] * row[j]}
+		}
+	}
+	for i in 0 ..< p {
+		for j in 0 ..= i {
+			v := R.data[i * p + j] / f64(len(data) - 1)
+			R.data[i * p + j], R.data[j * p + i] = v, v
+		}
+	}
+	return _spd_bad(R)
+}
+
 // a local-volatility grid: at least 2 x 2, the arrays as long as the counts say
 @(private)
 _lv_bad :: proc "contextless" (lv: fin.LocalVolSurface) -> bool {
@@ -887,7 +919,7 @@ _standard_cds_bad :: proc(trade: Core_Date, tenor_n: i64, unit: fin.TimeUnit, ru
 // swap conventions the library cannot build schedules with
 @(private)
 _swap_conv_bad :: proc "contextless" (c: fin.SwapConventions) -> bool {
-	return c.fixed_tenor.n < 1 || c.float_tenor.n < 1 || c.settlement_days < 0 || c.payment_lag < 0 || c.fixing_days < 0 || c.lookback_days < 0 || c.lockout_days < 0
+	return c.fixed_tenor.n < 1 || c.float_tenor.n < 1 || u64(c.settlement_days) > 10000 || u64(c.payment_lag) > 10000 || u64(c.fixing_days) > 10000 || u64(c.lookback_days) > 10000 || u64(c.lockout_days) > 10000
 }
 
 // a swap of tenor (n, unit) whose schedules would exceed SCHEDULE_MAX_PERIODS
@@ -969,4 +1001,156 @@ _mvreg_design_bad :: proc(f: ^bay.Bayes_Mvreg, d: ^bay.Mvreg_Design) -> bool {
 	for p, k in m.p {if d.x[k if len(d.x) > 1 else 0].p != p {return true}}
 	for t in m.terms {if len(d.group_labels[t.user_term]) != t.n_groups {return true}}
 	return false
+}
+
+// the series of baker_wurgler_sentiment: one length, at least a month
+@(private)
+_bw_bad :: proc "contextless" (d: bf.BW_Sentiment_Data) -> bool {
+	n := len(d.cefd)
+	for x in ([?][]f64{d.nipo, d.ripo, d.pdnd, d.s, d.indpro, d.consdur, d.consnon, d.consserv, d.employ, d.cpi, d.recess}) {if len(x) != n {return true}}
+	return n == 0
+}
+
+// the quotes of the prospect-theory calibrations
+@(private)
+_prospect_quotes_bad :: proc "contextless" (quotes: []fin.VolSurfacePoint, types: []fin.OptionType, setup: bf.Prospect_Calibration_Setup, S, r: f64) -> bool {
+	if len(quotes) == 0 || (types != nil && len(types) != len(quotes)) || setup.n_points < 0 || setup.n_points == 1 || !(S > 0) || !_all_finite({S, r}) {return true}
+	for q in quotes {if !(q.strike > 0 && q.expiry > 0) || !_all_finite({q.strike, q.expiry}) {return true}}
+	return false
+}
+
+// a phi whose impulse response the Hong-Stein moments cannot sum: not finite,
+// or stationary with a root so close to 1 that it needs over 1e7 periods
+@(private)
+_hs_phi_bad :: proc(phi: f64, j: i64) -> bool {
+	if !_all_finite({phi}) {return true}
+	r := bf.hong_stein_ar_radius(phi, int(j))
+	return r > 1 - 1e-6 && r < 1
+}
+
+// positive, increasing tenors, n of them, at least one and at most 1000 years
+@(private)
+_tenors_bad :: proc "contextless" (tenors: []f64, n: int) -> bool {
+	if len(tenors) == 0 || len(tenors) != n {return true}
+	prev := 0.0
+	for t in tenors {
+		if !(t > prev && t <= 1000) {return true}
+		prev = t
+	}
+	return false
+}
+
+// n states without an SDF value each (or, where given, a probability each)
+@(private)
+_states_bad :: proc "contextless" (sdf: ^Finance_StochasticDiscountFactor, n: int, probabilities: []f64 = nil) -> bool {
+	return n == 0 || len(sdf.value.values) != n || (probabilities != nil && len(probabilities) != n)
+}
+
+@(private)
+_rows_finite :: proc "contextless" (rows: [][]f64) -> bool {
+	for r in rows {if !_all_finite(r) {return false}}
+	return true
+}
+
+// a covariance matrix whose variances are not all positive
+@(private)
+_cov_diag_bad :: proc "contextless" (cov: la.Matrix(f64)) -> bool {
+	if cov.rows < 1 || cov.rows != cov.cols || !_all_finite(cov.data) {return true}
+	for i in 0 ..< cov.rows {if !(cov.data[i * cov.cols + i] > 0) {return true}}
+	return false
+}
+
+@(private)
+_budgets_bad :: proc "contextless" (b: []f64) -> bool {
+	total := 0.0
+	for x in b {
+		if !(x >= 0) {return true}
+		total += x
+	}
+	return len(b) > 0 && !(total > 0 && total <= max(f64))
+}
+
+// constraints on n weights that are not finite, or that no portfolio meets:
+// bounds on the weights that cannot add up to the budget of 1, a group with an
+// asset twice, or one whose limits the bounds and the budget put out of reach. The library would return weights that break the limits.
+@(private)
+_constraints_bad :: proc(c: fin.PortfolioConstraints, n: i64) -> bool {
+	if n < 1 || !_all_finite({c.max_weight, c.min_weight}) {return true}
+	EPS :: 1e-9
+	lo, hi := math.inf_f64(-1), math.inf_f64(1)
+	if c.no_short_selling || c.min_weight_if_held {lo = 0}
+	if c.min_weight > 0 && !c.min_weight_if_held {lo = c.min_weight}
+	if c.max_weight > 0 {hi = c.max_weight}
+	times :: proc "contextless" (k: int, x: f64) -> f64 {return 0 if k == 0 else f64(k) * x}
+	if lo > hi || times(int(n), lo) > 1 + EPS || times(int(n), hi) < 1 - EPS {return true}
+	if c.min_weight_if_held && c.min_weight > 0 {
+		// the most assets that fit at the least weight must reach the budget
+		k := min(f64(n), math.floor(1 / c.min_weight + EPS))
+		if k < 1 || k * hi < 1 - EPS {return true}
+	}
+	if len(c.group_limits) == 0 {return false}
+	seen := make([]int, n, context.temp_allocator)
+	for g, j in c.group_limits {
+		if !_all_finite({g.max_weight, g.min_weight}) {return true}
+		k := 0
+		for i in g.asset_indices {
+			if i < 0 || i64(i) >= n {continue}
+			if seen[i] == j + 1 {return true}
+			seen[i] = j + 1
+			k += 1
+		}
+		// the sums the bounds and the budget allow the group
+		a := max(times(k, lo), 1 - times(int(n) - k, hi))
+		b := min(times(k, hi), 1 - times(int(n) - k, lo))
+		if g.max_weight > 0 {b = min(b, g.max_weight)}
+		if g.min_weight != 0 {a = max(a, g.min_weight)}
+		if a > b + EPS {return true}
+	}
+	return false
+}
+
+@(private)
+_grid_ok :: proc "contextless" (n: i64) -> bool {return n >= 0 && n <= 1 << 24}
+
+@(private)
+_bond_bad :: proc "contextless" (maturity, issue, settlement: f64) -> bool {
+	return !_all_finite({maturity, issue, settlement}) || maturity > 1000
+}
+
+@(private)
+_heston_bad :: proc "contextless" (T, v0, kappa, theta, sigma, rho: f64) -> bool {
+	return !_all_finite({v0, kappa, theta, sigma, rho}) || !(T > 0 && T <= 1000) || !(v0 >= 0 && theta >= 0 && v0 + theta > 0) || !(kappa >= 0 && sigma >= 0)
+}
+
+@(private)
+_cdo_bad :: proc "contextless" (p: fin.CDO_Params) -> bool {
+	for n in p.names {if !_all_finite({n.notional, n.lambda, n.recovery, n.rho}) {return true}}
+	return !_all_finite({p.lambda, p.recovery, p.r, p.rho, p.maturity, p.payment_freq}) || p.maturity > 1000 || (p.payment_freq > 0 && p.payment_freq < 1.0 / 366) || p.N > 1 << 24
+}
+
+@(private)
+_freq_bad :: proc "contextless" (maturity, freq: f64) -> bool {
+	return !_all_finite({maturity, freq}) || maturity > 1000 || !(freq >= 1.0 / 366)
+}
+
+@(private)
+_irs_bad :: proc "contextless" (s: fin.InterestRateSwap) -> bool {
+	return !_all_finite({s.effective_date}) || _freq_bad(s.maturity - s.effective_date, s.payer_leg.payment_frequency) || _freq_bad(s.maturity, s.receiver_leg.payment_frequency)
+}
+
+// steps of a calendar or a tenor whose dates stay representable
+@(private)
+_date_steps_ok :: proc "contextless" (n: i64) -> bool {return n >= -100_000 && n <= 100_000}
+
+// the quotes of the dated CDS bootstraps
+@(private)
+_cds_quotes_bad :: proc "contextless" (tenors: []fin.Period, quotes: []f64, recovery: f64, settlement: i64) -> bool {
+	if len(tenors) == 0 || len(tenors) != len(quotes) || !_all_finite(quotes) || !(recovery < 1 && recovery > -max(f64)) || settlement < 0 || settlement > 10000 {return true}
+	for t in tenors {if t.n < 1 || t.n > 1200 || _span_periods(_period_days(i64(t.n), t.unit), 3, .Months) > SCHEDULE_MAX_PERIODS {return true}}
+	return false
+}
+
+@(private)
+_dated_bond_bad :: proc "contextless" (b: fin.DatedBond) -> bool {
+	return len(b.schedule.dates) < 2 || b.settlement_days < 0 || b.settlement_days > 10000
 }

@@ -474,7 +474,7 @@ factor_analysis_df :: proc(
 	allocator: mem.Allocator = context.allocator,
 ) -> FactorAnalysisResult {
 	data := ana.extract_numeric_matrix(df, cols, allocator)
-	defer ana.destroy_matrix(data)
+	defer ana.destroy_matrix(data, allocator)
 	return factor_analysis(data, n_factors, allocator = allocator)
 }
 
@@ -485,7 +485,7 @@ compute_factor_scores_df :: proc(
 	allocator: mem.Allocator = context.allocator,
 ) -> [][]f64 {
 	data := ana.extract_numeric_matrix(df, cols, allocator)
-	defer ana.destroy_matrix(data)
+	defer ana.destroy_matrix(data, allocator)
 	return compute_factor_scores(data, fa, allocator)
 }
 
@@ -643,7 +643,10 @@ factor_model_covariance :: proc(
 	}
 }
 
-destroy_factor_model_covariance :: proc(fm: ^FactorModelCovariance, allocator: mem.Allocator) {
+destroy_factor_model_covariance :: proc(
+	fm: ^FactorModelCovariance,
+	allocator: mem.Allocator = context.allocator,
+) {
 	for row in fm.factor_cov {delete(row, allocator)}
 	delete(fm.factor_cov, allocator)
 

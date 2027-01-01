@@ -161,7 +161,8 @@ _asset_bounds :: proc(c: PortfolioConstraints, relaxed: bool) -> (lo, hi: f64) {
 // Box, budget and target: w_i = clamp(v_i - θ - φ μ_i, lo, hi), θ and φ by nested
 // bisection (μᵀw is monotone in φ). Group limits are added with Dykstra's
 // alternating projections, that set last so the result meets the budget, bounds
-// and target exactly
+// and target exactly. False when no portfolio meets the bounds and the group
+// limits: v is then a compromise that meets the bounds, budget and target only
 @(private = "file")
 _project_feasible :: proc(
 	v: []f64,
@@ -169,9 +170,9 @@ _project_feasible :: proc(
 	mu: []f64,
 	target: f64,
 	nb: ^_Bounds = nil,
-) {
+) -> bool {
 	n := len(v)
-	if n == 0 {return}
+	if n == 0 {return true}
 	slo, shi := _asset_bounds(c, false)
 	lo := make([]f64, n, context.temp_allocator)
 	hi := make([]f64, n, context.temp_allocator)
@@ -181,10 +182,13 @@ _project_feasible :: proc(
 		if nb != nil {lo[i], hi[i] = nb.lo[i], nb.hi[i]}
 	}
 
+	lo_sum, hi_sum := 0.0, 0.0
+	for i in 0 ..< n {lo_sum += lo[i]; hi_sum += hi[i]}
+	box_ok := lo_sum <= 1.0 + 1e-9 && hi_sum >= 1.0 - 1e-9
 	m := len(c.group_limits)
-	if m == 0 {
+	if m == 0 || !box_ok {
 		_project_box_budget_target(v, lo, hi, mu, target)
-		return
+		return box_ok
 	}
 	n_sets := m
 
@@ -199,7 +203,10 @@ _project_feasible :: proc(
 	// many sweeps while the increments still drift towards the projection
 	scale := 1.0
 	for x in v {scale = math.max(scale, math.abs(x))}
-	for _ in 0 ..< 20_000 {
+	shifts := make([]f64, m, context.temp_allocator)
+	defer delete(shifts, context.temp_allocator)
+	check := 64 // sweeps before the next feasibility check
+	for sweep in 1 ..= 20_000 {
 		copy(prev, v)
 		copy(inc_prev, inc)
 		for k in 0 ..< n_sets {
@@ -216,6 +223,7 @@ _project_feasible :: proc(
 			shift := 0.0
 			if s > gmax {shift = (s - gmax) / f64(max(cnt, 1))}
 			if s < gmin {shift = (s - gmin) / f64(max(cnt, 1))}
+			shifts[k] = shift
 			if shift != 0.0 && cnt > 0 {
 				for idx in g.asset_indices {
 					if idx >= 0 && idx < n {v[idx] -= shift}
@@ -232,18 +240,129 @@ _project_feasible :: proc(
 		for i in 0 ..< n {change = math.max(change, math.abs(v[i] - prev[i]))}
 		for q, i in inc {inc_change = math.max(inc_change, math.abs(q - inc_prev[i]))}
 		if change <= 1e-15 && inc_change <= 1e-15 * scale {break}
+		if sweep == check {
+			if _groups_infeasible(shifts, c, lo, hi, mu, target) {return false}
+			check *= 2
+		}
 	}
+	return true
+}
+
+// Whether the Dykstra increments λ_k 1_g of the group limits prove that no
+// portfolio meets them: one that did would have
+// Σ_k λ_k Σ_{i∈g_k} w_i ≤ R = Σ_k (λ_k max_k or, for λ_k < 0, λ_k min_k), so the
+// limits are out of reach when the left side exceeds R for every w within the
+// bounds, budget and target. Its minimum there is bounded from below by the dual
+// function of the target's multiplier φ, which is concave. On limits that
+// contradict each other the increments grow until this holds.
+@(private = "file")
+_groups_infeasible :: proc(
+	lambda: []f64,
+	c: PortfolioConstraints,
+	lo, hi, mu: []f64,
+	target: f64,
+) -> bool {
+	n := len(lo)
+	cost := make([]f64, 2 * n, context.temp_allocator)
+	defer delete(cost, context.temp_allocator)
+	tilted := cost[n:]
+	R, size := 0.0, 0.0
+	for g, k in c.group_limits {
+		if lambda[k] == 0 {continue}
+		R += lambda[k] * (g.max_weight if lambda[k] > 0 else g.min_weight)
+		size += math.abs(lambda[k])
+		for i in g.asset_indices {if i >= 0 && i < n {cost[i] += lambda[k]}}
+	}
+	if size == 0 {return false}
+	span := 1.0
+	for i in 0 ..< n {
+		for b in ([2]f64{lo[i], hi[i]}) {
+			if math.abs(b) < _NO_BOUND {span = math.max(span, math.abs(b))} else {span = _NO_BOUND}
+		}
+	}
+	tol := 1e-9 + 1e-15 * f64(n) * span
+
+	if mu == nil {
+		least, _ := _min_over_box(cost[:n], nil, lo, hi)
+		return least > R + tol * size
+	}
+	// the projection moves a target out of reach of the bounds to the nearest
+	// return they allow
+	for i in 0 ..< n {tilted[i] = -mu[i]}
+	least, _ := _min_over_box(mu, nil, lo, hi)
+	most, _ := _min_over_box(tilted, nil, lo, hi)
+	t := math.clamp(target, least, -most)
+	mu_max := 0.0
+	for x in mu {mu_max = math.max(mu_max, math.abs(x))}
+	if mu_max == 0 {return false}
+
+	// bisection on the slope μᵀw(φ) − t
+	a, b := math.inf_f64(-1), math.inf_f64(1)
+	phi, step := 0.0, size / mu_max
+	for _ in 0 ..< 120 {
+		for i in 0 ..< n {tilted[i] = cost[i] + phi * mu[i]}
+		value, ret := _min_over_box(tilted, mu, lo, hi)
+		if value - phi * t > R + tol * (size + math.abs(phi) * mu_max) {return true}
+		if ret > t {a = phi} else if ret < t {b = phi} else {break}
+		if math.is_inf(b) {
+			phi += step
+			step *= 2
+		} else if math.is_inf(a) {
+			phi -= step
+			step *= 2
+		} else {
+			mid := 0.5 * (a + b)
+			if mid <= a || mid >= b {break}
+			phi = mid
+		}
+	}
+	return false
+}
+
+// Bounds beyond this count as this in the feasibility check
+@(private = "file")
+_NO_BOUND :: 1e6
+
+// min costᵀw over lo ≤ w ≤ hi, Σw = 1 (the cheapest assets filled first), and
+// muᵀw at the minimum
+@(private = "file")
+_min_over_box :: proc(cost, mu, lo, hi: []f64) -> (least, ret: f64) {
+	n := len(cost)
+	Item :: struct {
+		cost: f64,
+		i:    int,
+	}
+	order := make([]Item, n, context.temp_allocator)
+	defer delete(order, context.temp_allocator)
+	left := 1.0
+	for x, i in cost {
+		order[i] = {x, i}
+		left -= math.max(lo[i], -_NO_BOUND)
+	}
+	slice.sort_by(order, proc(a, b: Item) -> bool {
+		return a.cost < b.cost || (a.cost == b.cost && a.i < b.i)
+	})
+	for it in order {
+		l := math.max(lo[it.i], -_NO_BOUND)
+		w := l + math.clamp(left, 0.0, math.min(hi[it.i], _NO_BOUND) - l)
+		left -= w - l
+		least += it.cost * w
+		if mu != nil {ret += mu[it.i] * w}
+	}
+	return
 }
 
 // w_i = clamp(v_i - θ - φ μ_i, lo, hi) with Σw = 1 and μᵀw = target (φ = 0
 // without mu). μᵀw(φ) is non-increasing in φ, so φ is found by bisection. A
-// target outside the attainable range ends at the nearest attainable return
+// target outside the attainable range ends at the nearest attainable return: the
+// projection onto the portfolios with the least or the largest return
 @(private = "file")
 _project_box_budget_target :: proc(v: []f64, lo, hi: []f64, mu: []f64, target: f64) {
 	if mu == nil {
 		_project_box_budget(v, lo, hi)
 		return
 	}
+	if _project_extreme_return(v, lo, hi, mu, target, 1) || _project_extreme_return(v, lo, hi, mu, target, -1) {return}
 	orig := slice.clone(v, context.temp_allocator)
 	defer delete(orig, context.temp_allocator)
 	at :: proc(v, orig, mu: []f64, phi: f64, lo, hi: []f64) -> f64 {
@@ -271,28 +390,94 @@ _project_box_budget_target :: proc(v: []f64, lo, hi: []f64, mu: []f64, target: f
 	at(v, orig, mu, 0.5 * (a + b), lo, hi)
 }
 
-// w_i = clamp(v_i - θ, lo_i, hi_i) with Σw = 1
+// If target is not above the least return (side = 1) or not below the largest
+// (side = -1) the bounds and the budget allow: v becomes the nearest portfolio
+// with that return. False, v unchanged, if it is inside or there is no extreme.
+// That portfolio holds the assets on the good side of some return at their best
+// bound, the others at the opposite one; only assets that tie there share the
+// rest of the budget
 @(private = "file")
-_project_box_budget :: proc(v: []f64, lo, hi: []f64) {
+_project_extreme_return :: proc(v, lo, hi, mu: []f64, target, side: f64) -> bool {
 	n := len(v)
-	excess :: proc(v: []f64, theta: f64, lo, hi: []f64) -> f64 {
+	// the sum of a side's bounds, infinite when one of them is not set
+	bound :: proc(x: f64) -> f64 {return math.inf_f64(1) if x >= math.F64_MAX else math.inf_f64(-1) if x <= -math.F64_MAX else x}
+	order := make([]int, n, context.temp_allocator)
+	defer delete(order, context.temp_allocator)
+	for &k, i in order {k = i}
+	Key :: struct {
+		mu:   []f64,
+		side: f64,
+	}
+	key := Key{mu, side}
+	slice.sort_by_with_data(order, proc(a, b: int, user: rawptr) -> bool {
+			k := (^Key)(user)
+			x, y := k.side * k.mu[a], k.side * k.mu[b]
+			return x < y || (x == y && a < b)
+		}, &key)
+	rest := make([]f64, n + 1, context.temp_allocator) // Σ lo of order[i:]
+	defer delete(rest, context.temp_allocator)
+	for i := n - 1; i >= 0; i -= 1 {rest[i] = rest[i + 1] + bound(lo[order[i]])}
+
+	held := 0.0 // Σ hi of the assets before the tie
+	for i := 0; i < n; {
+		j := i
+		tie_lo, tie_hi := 0.0, 0.0
+		for j < n && mu[order[j]] == mu[order[i]] {
+			tie_lo += bound(lo[order[j]])
+			tie_hi += bound(hi[order[j]])
+			j += 1
+		}
+		if math.is_inf(held) {return false}
+		if math.is_inf(rest[j]) || held + tie_hi + rest[j] < 1.0 && j < n {
+			held += tie_hi
+			i = j
+			continue
+		}
+		least, size := 0.0, 0.0
+		budget := 1.0 - held - rest[j]
+		for k, q in order {
+			x := hi[k] if q < i else lo[k]
+			if q >= i && q < j {continue}
+			least += mu[k] * x
+			size += math.abs(mu[k] * x)
+		}
+		least += mu[order[i]] * budget
+		size += math.abs(mu[order[i]] * budget)
+		if side * (target - least) > 1e-15 * size {return false}
+		for k, q in order {if q < i {v[k] = hi[k]} else if q >= j {v[k] = lo[k]}}
+		tie := make([]f64, 3 * (j - i), context.temp_allocator)
+		defer delete(tie, context.temp_allocator)
+		m := j - i
+		for k, q in order[i:j] {tie[q], tie[m + q], tie[2 * m + q] = v[k], lo[k], hi[k]}
+		_project_box_budget(tie[:m], tie[m:2 * m], tie[2 * m:], budget)
+		for k, q in order[i:j] {v[k] = tie[q]}
+		return true
+	}
+	return false
+}
+
+// w_i = clamp(v_i - θ, lo_i, hi_i) with Σw = total
+@(private = "file")
+_project_box_budget :: proc(v: []f64, lo, hi: []f64, total := 1.0) {
+	n := len(v)
+	excess :: proc(v: []f64, theta: f64, lo, hi: []f64, total: f64) -> f64 {
 		s := 0.0
 		for x, i in v {s += math.clamp(x - theta, lo[i], hi[i])}
-		return s - 1.0
+		return s - total
 	}
 	// bracket the root of the decreasing excess(θ), starting from the unclamped θ
 	mean := 0.0
 	for x in v {mean += x}
-	a := (mean - 1.0) / f64(n)
+	a := (mean - total) / f64(n)
 	b := a
 	step := 1.0
-	for excess(v, a, lo, hi) < 0 && step < 1e300 {a -= step; step *= 2}
+	for excess(v, a, lo, hi, total) < 0 && step < 1e300 {a -= step; step *= 2}
 	step = 1.0
-	for excess(v, b, lo, hi) > 0 && step < 1e300 {b += step; step *= 2}
+	for excess(v, b, lo, hi, total) > 0 && step < 1e300 {b += step; step *= 2}
 	for _ in 0 ..< 200 {
 		mid := 0.5 * (a + b)
 		if mid <= a || mid >= b {break}
-		if excess(v, mid, lo, hi) > 0 {a = mid} else {b = mid}
+		if excess(v, mid, lo, hi, total) > 0 {a = mid} else {b = mid}
 	}
 	theta := 0.5 * (a + b)
 	for &x, i in v {x = math.clamp(x - theta, lo[i], hi[i])}
@@ -600,7 +785,8 @@ _spg_relaxed :: proc(
 		buf[0:n], buf[n:2 * n], buf[2 * n:3 * n], buf[3 * n:4 * n], buf[4 * n:5 * n]
 
 	for i in 0 ..< n {w[i] = init[i] if init != nil else 1.0 / f64(n)}
-	_project_feasible(w, c, target_mu, target, nb)
+	// no portfolio meets the constraints: nothing to minimize over
+	if !_project_feasible(w, c, target_mu, target, nb) {return w}
 	f := _obj_value(o, w)
 	_obj_grad(o, w, g)
 	history: [MEMORY]f64

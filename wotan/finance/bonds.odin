@@ -251,7 +251,7 @@ price_bond_from_yield_curve :: proc(
 
 price_bond_from_curve :: proc(
 	bond: Bond,
-	yield_curve: proc(t: f64, user_data: rawptr) -> f64,
+	yield_curve: Discount_Fn,
 	user_data: rawptr,
 	allocator: mem.Allocator = context.allocator,
 ) -> BondPriceResult {

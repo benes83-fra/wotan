@@ -51,6 +51,7 @@ pdpm_test :: proc(allocator: mem.Allocator) {
 	// 4. Payoff Distribution Analysis
 	fmt.println("\n--- Payoff Distribution Analysis ---")
 	dist := fin.analyze_payoff_distribution(terminal_prices, nil, allocator)
+	defer fin.payoff_distribution_free(&dist, allocator)
 	fmt.printf("Terminal Price Distribution:\n")
 	fmt.printf("  Mean:    %.2f\n", dist.mean)
 	fmt.printf("  Std Dev: %.2f\n", math.sqrt(dist.variance))
@@ -219,6 +220,7 @@ pdpm2_test :: proc(allocator: mem.Allocator) {
 	}
 
 	dist := fin.analyze_payoff_distribution(payoffs, nil, allocator)
+	defer fin.payoff_distribution_free(&dist, allocator)
 
 	fmt.printf("Payoff Distribution Metrics:\n")
 	fmt.printf("  Mean: %.4f\n", dist.mean)

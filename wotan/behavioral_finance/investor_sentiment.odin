@@ -36,7 +36,7 @@ import "core:mem"
 // x[t - k] (NaN for t < k)
 lag_series :: proc(x: []f64, k: int, allocator := context.allocator) -> []f64 {
 	out := make([]f64, len(x), allocator)
-	for t in 0 ..< len(x) {out[t] = x[t - k] if t >= k && t - k < len(x) else math.nan_f64()}
+	for t in 0 ..< len(x) {out[t] = x[t - k] if t >= k && k > t - len(x) else math.nan_f64()}
 	return out
 }
 

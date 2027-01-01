@@ -170,7 +170,7 @@ wotan_behavioral_finance_calibrate_prospect_theory :: proc "c" (
 	if out == nil {return _fail(.Invalid_Argument, fn + ": out is NULL")}
 	md, types, st, status := _bf_calibration_in(fn, market_data, market_data_len, S, setup, opt_types, opt_types_len)
 	if status != .Ok {return status}
-	if !(sigma > 0) {return _fail(.Invalid_Argument, fn + ": needs sigma > 0")}
+	if !(sigma > 0) || !_all_finite({mu, sigma}) || _prospect_quotes_bad(md, types, st, S, r) {return _fail(.Invalid_Argument, fn + ": needs finite S, r, mu, sigma with S, sigma > 0, strikes and expiries > 0 and n_points of 0 or at least 2")}
 	out^ = _bf_calibration_out(bf.calibrate_prospect_theory(md, S, r, mu, sigma, st, types))
 	return .Ok
 }
@@ -196,6 +196,7 @@ wotan_behavioral_finance_calibrate_behavioral_heston :: proc "c" (
 	if out == nil {return _fail(.Invalid_Argument, fn + ": out is NULL")}
 	md, types, st, status := _bf_calibration_in(fn, market_data, market_data_len, S, setup, opt_types, opt_types_len)
 	if status != .Ok {return status}
+	if !(v0 >= 0 && theta >= 0 && v0 + theta > 0) || !_all_finite({v0, kappa, theta, sigma, rho}) || _prospect_quotes_bad(md, types, st, S, r) {return _fail(.Invalid_Argument, fn + ": needs finite parameters with S > 0, v0 and theta >= 0 and not both 0, strikes and expiries > 0 and n_points of 0 or at least 2")}
 	hp := fin.Heston_Params{v0, kappa, theta, sigma, rho}
 	out^ = _bf_calibration_out(bf.calibrate_behavioral_heston(md, S, r, hp, st, types))
 	return .Ok
@@ -230,6 +231,7 @@ wotan_behavioral_finance_prospect_portfolio_optimize :: proc "c" (
 		c, msg = _finance_portfolioconstraints_in(constraints)
 		if msg != "" {return _fail_in(.Invalid_Argument, fn, msg)}
 	}
+	if !_all_finite(R.data) || !_all_finite({reference}) || _constraints_bad(c, returns_data_cols) {return _fail(.Invalid_Argument, fn + ": needs finite returns and constraints that can be met")}
 	out_weights^ = new_clone(Array_F64{bf.prospect_portfolio_optimize(&R, p, reference, c)})
 	return .Ok
 }

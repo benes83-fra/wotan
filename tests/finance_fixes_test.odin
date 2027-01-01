@@ -1175,6 +1175,32 @@ finance_fixes_test :: proc(allocator: mem.Allocator) {
 		}
 		report("portfolio_total_value sums the positions in symbol order (bit-reproducible equity curves)", ok, &passed, &total)
 	}
+	// factor analysis of a frame with an allocator that is not the context's: the
+	// numeric matrix was freed with the wrong one
+	{
+		track: mem.Tracking_Allocator
+		mem.tracking_allocator_init(&track, allocator)
+		defer mem.tracking_allocator_destroy(&track)
+		other := mem.tracking_allocator(&track)
+		df := w.dataframe_new()
+		defer w.destroy_dataframe(&df)
+		names := [3]string{"a", "b", "c"}
+		cols: [3]w.Column
+		for n, k in names {cols[k] = w.column_new(n, .Float, 40)}
+		for i in 0 ..< 40 {
+			z := math.sin(f64(i) * 1.7)
+			for &col, k in cols {w.append_float(&col, z * f64(k + 1) + 0.3 * math.cos(f64(i * (k + 2)) * 0.9))}
+		}
+		for col in cols {w.add_column(&df, col)}
+		df.rows = 40
+		fa := fin.factor_analysis_df(&df, names[:], 1, other)
+		scores := fin.compute_factor_scores_df(&df, names[:], &fa, other)
+		ok := len(scores) == 40 && len(fa.loadings) == 1 && len(track.bad_free_array) == 0
+		for r in scores {delete(r, other)}
+		delete(scores, other)
+		fin.factor_analysis_free(&fa, other)
+		report("factor_analysis_df and compute_factor_scores_df allocate and free with the allocator given", ok && len(track.allocation_map) == 0 && len(track.bad_free_array) == 0, &passed, &total)
+	}
 	fmt.printf("finance regression tests: %d/%d passed\n", passed, total)
 	record_failures(total - passed)
 }

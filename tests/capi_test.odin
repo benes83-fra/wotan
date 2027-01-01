@@ -7737,6 +7737,725 @@ capi_test :: proc(allocator: mem.Allocator) {
 		step(&ok, c.wotan_plot_nice_ticks(0, 1, 1 << 40, &ticks, &tstep) == .Invalid_Argument && c.wotan_plot_format_ticks(raw_data(wt_), 2, 0, &list) == .Invalid_Argument && c.wotan_plot_zlib_compress(nil, -1, &z) == .Invalid_Argument && c.wotan_plot_png_filter_rows(&digits[0], 9, 3, 2, 1, &filt) == .Invalid_Argument, "too many ticks, a step of 0, a negative length, a size that does not fit")
 		expect(&passed, &total, ok, "the drawing layer from C: a chart of bars, a dashed line with a gap, a disc and a legend built step by step gives the pixels, layout, ticks, labels and PNG bytes of the same calls in Odin; text, glyphs, categories, offsets, coverage and CRC-32's check value agree; PNG rows inflate back; axes outlive their image and keep their texts; tick arrays stay valid; far coordinates and huge sizes return at once; wrong sizes, styles and NULL are refused")
 	}
+
+	// 42. the rest of finance from C: calibrated stochastic discount factors
+	// and their charts, prices from callbacks, differentiable prices, portfolio
+	// summaries, factor models, seasoned swaps, a CDS index, convertible bonds
+	// and the fits of a rolling GARCH model, against the same calls in Odin
+	{
+		ok := true
+		check :: proc(ok: ^bool, s: c.Status, what: string) {
+			if s != .Ok {
+				fmt.println("  failed:", what, string(c.wotan_last_error()))
+				ok^ = false
+			}
+		}
+		step :: proc(ok: ^bool, cond: bool, what: string) {
+			if !cond {
+				fmt.println("  differs:", what)
+				ok^ = false
+			}
+		}
+		refused :: proc(ok: ^bool, s: c.Status, what: string) {
+			if s != .Invalid_Argument {
+				fmt.println("  accepted:", what)
+				ok^ = false
+			}
+		}
+		arr :: proc(p: [^]f64, n: i64) -> []f64 {return p[:n]}
+		rows_are :: proc(h: ^c.Array_Array_F64, want: [][]f64) -> bool {
+			if h == nil || len(h.rows) != len(want) {return false}
+			for r, i in want {if !slice.equal(h.rows[i], r) {return false}}
+			return true
+		}
+		ptrs :: proc(rows: [][]f64) -> ([dynamic][^]f64, [dynamic]i64) {
+			p := make([dynamic][^]f64, context.temp_allocator)
+			n := make([dynamic]i64, context.temp_allocator)
+			for r in rows {append(&p, raw_data(r)); append(&n, i64(len(r)))}
+			return p, n
+		}
+
+		// option prices under a known two-factor discount factor
+		N :: 150
+		rets, vol, mom, mac: [N]f64
+		for i in 0 ..< N {
+			z := math.sin(f64(i) * 1.7) * 1.3
+			rets[i] = 0.01 + 0.05 * z
+			vol[i] = z * z - 0.8
+			mom[i] = 0.3 * math.cos(f64(i) * 0.9)
+			mac[i] = 0.2 * math.sin(f64(i) * 0.31)
+		}
+		M :: 6
+		strikes, expiries, ivs, prices: [M]f64
+		types: [M]c.Finance_OptionType
+		for k in 0 ..< M {
+			strikes[k] = 94 + 3 * f64(k)
+			expiries[k] = 0.5 if k < 3 else 1
+			ivs[k] = 0.2
+			types[k] = .Call if k % 2 == 0 else .Put
+			for i in 0 ..< N {
+				ST := 100 * (1 + rets[i])
+				prices[k] += 0.97 * math.exp(0.8 * rets[i] - 0.1 * vol[i]) * max(ST - strikes[k] if k % 2 == 0 else strikes[k] - ST, 0) / N
+			}
+		}
+		prices[5] += 0.4 // an option no model fits
+		chain: ^c.Finance_OptionChain
+		check(&ok, c.wotan_finance_optionchain_new(&strikes[0], &expiries[0], &ivs[0], &prices[0], &types[0], M, &chain), "chain")
+		names := [M]string{"call", "put", "call", "put", "call", "put"}
+		own := fin.OptionChain{strikes[:], expiries[:], ivs[:], prices[:], names[:], M}
+		step(&ok, slice.equal(chain.value.strikes, strikes[:]) && slice.equal(chain.value.expiries, expiries[:]) && slice.equal(chain.value.implied_vols, ivs[:]) && slice.equal(chain.value.market_prices, prices[:]) && slice.equal(chain.value.option_types, names[:]), "the chain")
+		same_fit :: proc(h: ^^c.Finance_StochasticDiscountFactor, got: c.Finance_Sdf_Calibration, want: fin.CalibrationResult) -> bool { // and frees both
+			want := want
+			defer {
+				c.wotan_finance_stochasticdiscountfactor_free(h^)
+				h^ = nil
+				fin.free_stochastic_discount_factor(&want.sdf)
+			}
+			if h^ == nil {return false}
+			a, b := h^.value, want.sdf
+			return slice.equal(a.values, b.values) && slice.equal(a.parameters, b.parameters) && a.model_type == b.model_type && a.risk_aversion == b.risk_aversion && a.discount_factor == b.discount_factor && a.mean == b.mean && a.variance == b.variance && got == {want.rmse, want.max_error, i64(want.n_iterations), 1 if want.converged else 0} && got.rmse > 0 && got.max_error >= got.rmse && got.max_error <= got.rmse * math.sqrt(f64(M)) * (1 + 1e-12)
+		}
+		sdf: ^c.Finance_StochasticDiscountFactor
+		cal: c.Finance_Sdf_Calibration
+		R := &rets[0]
+		for period in ([]f64{0, 1.0 / 12}) {
+			rf := 0.03
+			check(&ok, c.wotan_finance_calibrate_sdf_linear(R, N, rf, chain, 100, 1e-6, period, &sdf, &cal), "linear")
+			step(&ok, same_fit(&sdf, cal, fin.calibrate_sdf_linear(rets[:], rf, &own, 100, returns_period = period, verbose = false)), "linear")
+			check(&ok, c.wotan_finance_calibrate_sdf_power_utility(R, N, rf, chain, 100, period, &sdf, &cal), "power utility")
+			step(&ok, same_fit(&sdf, cal, fin.calibrate_sdf_power_utility(rets[:], rf, &own, 100, returns_period = period, verbose = false)), "power utility")
+			check(&ok, c.wotan_finance_calibrate_sdf_quadratic(R, N, rf, chain, 100, period, &sdf, &cal), "quadratic")
+			step(&ok, same_fit(&sdf, cal, fin.calibrate_sdf_quadratic(rets[:], rf, &own, 100, returns_period = period, verbose = false)), "quadratic")
+			check(&ok, c.wotan_finance_calibrate_sdf_exponential(R, N, rf, chain, 100, period, &sdf, &cal), "exponential")
+			step(&ok, same_fit(&sdf, cal, fin.calibrate_sdf_exponential(rets[:], rf, &own, 100, returns_period = period, verbose = false)), "exponential")
+			check(&ok, c.wotan_finance_calibrate_sdf_multifactor_2d(R, &vol[0], N, rf, chain, 100, period, &sdf, &cal), "two factors")
+			step(&ok, same_fit(&sdf, cal, fin.calibrate_sdf_multifactor_2d(rets[:], vol[:], rf, &own, 100, returns_period = period, verbose = false)), "two factors")
+		}
+		check(&ok, c.wotan_finance_calibrate_sdf_linear(R, N, 0.03, chain, 100, 1e9, 0, &sdf, &cal), "tolerance")
+		step(&ok, cal.converged == 1, "the tolerance")
+		c.wotan_finance_stochasticdiscountfactor_free(sdf)
+		// four factors on few states: 20000 grid points
+		check(&ok, c.wotan_finance_calibrate_sdf_multifactor_4d(R, &vol[0], &mom[0], &mac[0], 30, 0.03, chain, 100, 0, &sdf, &cal), "four factors")
+		step(&ok, same_fit(&sdf, cal, fin.calibrate_sdf_multifactor_4d(rets[:30], vol[:30], mom[:30], mac[:30], 0.03, &own, 100, verbose = false)), "four factors")
+		// refusals
+		refused(&ok, c.wotan_finance_calibrate_sdf_linear(R, 1, 0.03, chain, 100, 1e-6, 0, &sdf, &cal), "one return")
+		refused(&ok, c.wotan_finance_calibrate_sdf_exponential(R, N, 0.03, nil, 100, 0, &sdf, &cal), "no chain")
+		refused(&ok, c.wotan_finance_calibrate_sdf_exponential(R, N, 0.03, chain, 0, 0, &sdf, &cal), "no spot")
+		rets[3], rets[4] = -1, rets[3]
+		refused(&ok, c.wotan_finance_calibrate_sdf_power_utility(R, N, 0.03, chain, 100, 0, &sdf, &cal), "a return of -1")
+		rets[3] = rets[4]
+		chain.value.option_types[1] = ""
+		refused(&ok, c.wotan_finance_calibrate_sdf_quadratic(R, N, 0.03, chain, 100, 0, &sdf, &cal), "an option of no type")
+		chain.value.option_types[1] = "put"
+		step(&ok, sdf == nil, "a refusal leaves out_sdf NULL")
+		// charts
+		check(&ok, c.wotan_finance_calibrate_sdf_multifactor_2d(R, &vol[0], N, 0.03, chain, 100, 0, &sdf, &cal), "two factors")
+		two := fin.CalibrationResult{sdf = sdf.value}
+		same_file :: proc(a, b: string) -> bool {
+			x, e1 := os.read_entire_file(a, context.temp_allocator)
+			y, e2 := os.read_entire_file(b, context.temp_allocator)
+			return e1 == nil && e2 == nil && len(x) > 1000 && slice.equal(x, y)
+		}
+		check(&ok, c.wotan_finance_plot_sdf_surface_2d(sdf, R, &vol[0], N, "demo_files/capi_sdf.png"), "surface chart")
+		step(&ok, fin.plot_sdf_surface_2d(&two, rets[:], vol[:], "demo_files/capi_sdf_odin.png", verbose = false) && same_file("demo_files/capi_sdf.png", "demo_files/capi_sdf_odin.png"), "surface chart")
+		check(&ok, c.wotan_finance_plot_sdf_vs_returns(sdf, R, &vol[0], N, "demo_files/capi_sdf.png"), "chart against the returns")
+		step(&ok, fin.plot_sdf_vs_returns(&two, rets[:], vol[:], "demo_files/capi_sdf_odin.png", verbose = false) && same_file("demo_files/capi_sdf.png", "demo_files/capi_sdf_odin.png"), "chart against the returns")
+		step(&ok, c.wotan_finance_plot_sdf_vs_returns(sdf, R, &vol[0], N, "demo_files/no/such/dir.png") == .Failed, "an unwritable file")
+		c.wotan_finance_stochasticdiscountfactor_free(sdf)
+		check(&ok, c.wotan_finance_sdf_power_utility(R, N, 2, 0.99, &sdf), "another sdf")
+		refused(&ok, c.wotan_finance_plot_sdf_surface_2d(sdf, R, &vol[0], N, "demo_files/capi_sdf.png"), "a chart of another model")
+		c.wotan_finance_optionchain_free(chain)
+
+		// callbacks
+		gross: [N]f64
+		for r, i in rets {gross[i] = 1 + r}
+		c.wotan_finance_stochasticdiscountfactor_free(sdf)
+		check(&ok, c.wotan_finance_sdf_power_utility(&gross[0], N, 2, 0.99, &sdf), "sdf")
+		spd: ^c.Finance_StatePriceDensity
+		check(&ok, c.wotan_finance_estimate_state_price_density(sdf, R, N, 0.01, 60, &spd), "state prices")
+		pd: ^c.Finance_PDPMResult
+		strike := 0.98
+		check(&ok, c.wotan_finance_price_payoff_continuous(proc "c" (x: f64, user: rawptr) -> f64 {return max(1 + x - (^f64)(user)^, 0)}, &strike, spd, &pd), "payoff")
+		wpd := fin.price_payoff_continuous(proc(x: f64) -> f64 {return max(1 + x - 0.98, 0)}, &spd.value)
+		step(&ok, pd.value.price == wpd.price && pd.value.price > 0 && pd.value.expected_payoff == wpd.expected_payoff && pd.value.risk_premium == wpd.risk_premium && pd.value.certainty_equivalent == wpd.certainty_equivalent && slice.equal(pd.value.state_prices, wpd.state_prices), "payoff")
+		fin.free_pdpm_result(&wpd)
+		c.wotan_finance_pdpmresult_free(pd)
+		c.wotan_finance_statepricedensity_free(spd)
+		c.wotan_finance_stochasticdiscountfactor_free(sdf)
+		dl, gm, vg: f64
+		k3 := 3.0
+		check(&ok, c.wotan_finance_mc_compute_crn_delta_gamma(50, proc "c" (x: f64, user: rawptr) -> f64 {return (^f64)(user)^ * x * x}, &k3, &dl, &gm), "crn")
+		check(&ok, c.wotan_finance_mc_compute_crn_vega(50, 0.2, proc "c" (S, v: f64, user: rawptr) -> f64 {return (^f64)(user)^ * S * v}, &k3, &vg), "crn vega")
+		step(&ok, abs(dl - 300) < 1e-9 && abs(gm - 6) < 1e-8 && abs(vg - 150) < 1e-9, "crn greeks of 3 S^2 and 3 S v")
+		Heston_Cf :: struct {
+			p: fin.Heston_Params,
+			n: int, // calls
+		}
+		hp := Heston_Cf{p = {0.04, 1.5, 0.05, 0.5, -0.6}}
+		ks := [3]f64{80, 100, 125}
+		got, want: [3]f64
+		cf :: proc "c" (u: c.Complex, user: rawptr, out: ^c.Complex) {
+			context = runtime.default_context()
+			h := (^Heston_Cf)(user)
+			h.n += 1
+			z := fin.heston_char_func(complex(u.re, u.im), 100, 0.02, 0.75, h.p)
+			out^ = {real(z), imag(z)}
+		}
+		for side in c.Finance_OptionType {
+			check(&ok, c.wotan_finance_cos_option_prices(cf, &hp, &ks[0], 3, math.exp(-0.015), side, 20, 64, 65536, &got[0]), "cos")
+			fin.heston_prices_cos(100, ks[:], 0.75, 0.02, hp.p, fin.OptionType(side), want[:])
+			for i in 0 ..< 3 {step(&ok, abs(got[i] - want[i]) < 1e-9 && got[i] > 0.1, "Heston by its characteristic function")}
+		}
+		step(&ok, hp.n > 128, "the characteristic function is called")
+		refused(&ok, c.wotan_finance_cos_option_prices(cf, &hp, &ks[0], 3, 1, .Call, 20, 64, 1 << 40, &got[0]), "2^40 terms")
+		refused(&ok, c.wotan_finance_cos_option_prices(cf, &hp, &ks[0], 3, 1, c.Finance_OptionType(7), 20, 64, 1024, &got[0]), "option type 7")
+		target := [3]f64{0.7, 0.5, -0.3}
+		dist_f :: proc "c" (x: [^]f64, n: i64, user: rawptr) -> f64 {
+			t := (^[3]f64)(user)
+			s := 0.0
+			for i in 0 ..< n {s += (x[i] - t[i]) * (x[i] - t[i])}
+			return s
+		}
+		dist_g :: proc "c" (x: [^]f64, n: i64, g: [^]f64, user: rawptr) {
+			t := (^[3]f64)(user)
+			for i in 0 ..< n {g[i] = 2 * (x[i] - t[i])}
+		}
+		lim: c.Finance_PortfolioConstraints
+		c.wotan_finance_portfolioconstraints_init(&lim)
+		lim.no_short_selling = 1
+		wts: ^c.Array_F64
+		check(&ok, c.wotan_finance_constrained_minimize(3, dist_f, dist_g, &target, &lim, nil, 10000, 1e-12, &wts), "minimize")
+		step(&ok, abs(wts.data[0] - 0.6) < 1e-9 && abs(wts.data[1] - 0.4) < 1e-9 && wts.data[2] == 0, "the nearest long-only portfolio")
+		c.wotan_array_f64_free(wts)
+		start := [3]f64{1, 0, 0}
+		check(&ok, c.wotan_finance_constrained_minimize(3, dist_f, dist_g, &target, nil, &start[0], 0, 1e-12, &wts), "minimize")
+		step(&ok, slice.equal(wts.data, start[:]), "no iterations: the start")
+		c.wotan_array_f64_free(wts)
+		wts = nil
+		lim.max_weight = 0.3
+		refused(&ok, c.wotan_finance_constrained_minimize(3, dist_f, dist_g, &target, &lim, nil, 100, 1e-12, &wts), "three caps of 30% for an objective")
+		refused(&ok, c.wotan_finance_constrained_minimize(0, dist_f, dist_g, &target, nil, nil, 100, 1e-12, &wts), "no weights")
+		start[1] = math.nan_f64()
+		refused(&ok, c.wotan_finance_constrained_minimize(3, dist_f, dist_g, &target, nil, &start[0], 100, 1e-12, &wts), "a NaN start")
+		flat := c.Finance_BondPriceResult{}
+		rate := 0.04
+		check(&ok, c.wotan_finance_price_bond_from_curve(100, 0.05, 5, 0, 0.3, .Fixed, .SemiAnnual, .ACT_365, proc "c" (t: f64, user: rawptr) -> f64 {return math.exp(-(^f64)(user)^ * t)}, &rate, &flat), "bond from a curve")
+		wflat := fin.price_bond_from_curve(fin.Bond{100, 0.05, 5, 0, 0.3, .Fixed, .SemiAnnual, .ACT_365}, proc(t: f64, user: rawptr) -> f64 {return math.exp(-(^f64)(user)^ * t)}, &rate)
+		step(&ok, flat.dirty_price == wflat.dirty_price && flat.clean_price == wflat.clean_price && flat.yield_to_maturity == wflat.yield_to_maturity && flat.dirty_price > 50, "bond from a curve")
+
+		// differentiable prices: the same values and gradients as in Odin
+		leaf :: proc(v: ^[3]f64, grad: i32) -> ^c.Tensor {
+			h: ^c.Tensor
+			c.wotan_tensor_new(&v[0], 3, 3, 1, grad, &h)
+			return h
+		}
+		graph :: proc(ok: ^bool, in_: ^[5][3]f64, what: string, f: proc(t: [5]^c.Tensor, odin_: bool) -> ^c.Tensor) {
+			vals, grads: [2][5][3]f64
+			for side in 0 ..< 2 {
+				t: [5]^c.Tensor
+				for i in 0 ..< 5 {t[i] = leaf(&in_[i], 1)}
+				out := f(t, side == 1)
+				if out == nil {step(ok, false, what); return}
+				copy(vals[side][0][:], out.value.data.data)
+				c.wotan_tensor_backward(out)
+				for i in 0 ..< 5 {if g := t[i].value.grad.data; len(g) == 3 {copy(grads[side][i][:], g)}}
+				c.wotan_tensor_free_graph(&out, 1)
+				for h in t {c.wotan_tensor_free(h)}
+			}
+			step(ok, vals[0] == vals[1] && grads[0] == grads[1] && vals[0][0][0] > 0 && grads[0][0] != {}, what)
+		}
+		tt :: proc(h: ^c.Tensor) -> ^wt.Tensor {return (^wt.Tensor)(h)}
+		bs_in := [5][3]f64{{100, 100, 90}, {95, 105, 100}, {0.5, 1, 2}, {0.03, 0.02, 0.01}, {0.2, 0.3, 0.25}}
+		graph(&ok, &bs_in, "Black-Scholes calls", proc(t: [5]^c.Tensor, odin_: bool) -> (out: ^c.Tensor) {
+			if odin_ {return (^c.Tensor)(fin.black_scholes_price(tt(t[0]), tt(t[1]), tt(t[2]), tt(t[3]), tt(t[4]), .Call, runtime.heap_allocator()))}
+			c.wotan_finance_black_scholes_price(t[0], t[1], t[2], t[3], t[4], .Call, &out)
+			return
+		})
+		graph(&ok, &bs_in, "Black-Scholes puts", proc(t: [5]^c.Tensor, odin_: bool) -> (out: ^c.Tensor) {
+			if odin_ {return (^c.Tensor)(fin.black_scholes_price(tt(t[0]), tt(t[1]), tt(t[2]), tt(t[3]), tt(t[4]), .Put, runtime.heap_allocator()))}
+			c.wotan_finance_black_scholes_price(t[0], t[1], t[2], t[3], t[4], .Put, &out)
+			return
+		})
+		graph(&ok, &bs_in, "smooth maximum", proc(t: [5]^c.Tensor, odin_: bool) -> (out: ^c.Tensor) {
+			if odin_ {return (^c.Tensor)(fin.tensor_smooth_max(tt(t[0]), tt(t[1]), runtime.heap_allocator()))}
+			c.wotan_finance_tensor_smooth_max(t[0], t[1], &out)
+			return
+		})
+		hw_in := [5][3]f64{{0.5, 1, 2}, {1, 1.5, 2.5}, {0.03, 0.035, 0.04}, {0.03, 0.03, 0.045}, {0.97, 0.95, 0.9}}
+		graph(&ok, &hw_in, "Hull-White caplets", proc(t: [5]^c.Tensor, odin_: bool) -> (out: ^c.Tensor) {
+			if odin_ {return (^c.Tensor)(fin.hull_white_caplet_price_tensor(0.1, 0.01, tt(t[0]), tt(t[1]), tt(t[2]), tt(t[3]), tt(t[4]), runtime.heap_allocator()))}
+			c.wotan_finance_hull_white_caplet_price_tensor(0.1, 0.01, t[0], t[1], t[2], t[3], t[4], &out)
+			return
+		})
+		graph(&ok, &hw_in, "Hull-White floorlets", proc(t: [5]^c.Tensor, odin_: bool) -> (out: ^c.Tensor) {
+			if odin_ {return (^c.Tensor)(fin.hull_white_floorlet_price_tensor(0.1, 0.01, tt(t[0]), tt(t[1]), tt(t[2]), tt(t[3]), tt(t[4]), runtime.heap_allocator()))}
+			c.wotan_finance_hull_white_floorlet_price_tensor(0.1, 0.01, t[0], t[1], t[2], t[3], t[4], &out)
+			return
+		})
+		graph(&ok, &hw_in, "two-factor caplets", proc(t: [5]^c.Tensor, odin_: bool) -> (out: ^c.Tensor) {
+			p := c.Finance_HW2_Params{0.1, 0.3, 0.01, 0.008, -0.5}
+			if odin_ {return (^c.Tensor)(fin.hull_white_2f_caplet_price_tensor({p.a, p.b, p.sigma, p.eta, p.rho}, tt(t[0]), tt(t[1]), tt(t[2]), tt(t[3]), tt(t[4]), runtime.heap_allocator()))}
+			c.wotan_finance_hull_white_2f_caplet_price_tensor(&p, t[0], t[1], t[2], t[3], t[4], &out)
+			return
+		})
+		{
+			a, b, row, out: ^c.Tensor
+			a, b = leaf(&bs_in[0], 0), leaf(&bs_in[1], 0)
+			no_mr := c.Finance_HW2_Params{0, 0.3, 0.01, 0.008, -0.5}
+			refused(&ok, c.wotan_finance_hull_white_2f_caplet_price_tensor(&no_mr, a, a, a, b, b, &out), "no mean reversion")
+			c.wotan_tensor_new(&bs_in[0][0], 3, 1, 3, 0, &row)
+			refused(&ok, c.wotan_finance_tensor_smooth_max(a, row, &out), "tensors of different shapes")
+			refused(&ok, c.wotan_finance_hull_white_caplet_price_tensor(0.1, 0.01, row, row, row, row, row, &out), "rows instead of columns")
+			check(&ok, c.wotan_finance_tensor_smooth_max(a, b, &out), "without gradients")
+			c.wotan_tensor_free_graph(&out, 1)
+			for h in ([]^c.Tensor{a, b, row}) {c.wotan_tensor_free(h)}
+		}
+
+		// portfolios
+		mu := [3]f64{0.08, 0.05, 0.11}
+		cov := [9]f64{0.04, 0.006, 0.01, 0.006, 0.02, 0.004, 0.01, 0.004, 0.09}
+		cm := la.Matrix(f64){data = cov[:], rows = 3, cols = 3}
+		ws := [3]f64{0.5, 0.3, 0.2}
+		hist: [60]f64
+		for &x, i in hist {x = 0.02 * math.sin(f64(i) * 2.3) - 0.003 * f64(i % 3)}
+		hm := la.Matrix(f64){data = hist[:], rows = 20, cols = 3}
+		pm: c.Finance_Portfolio_Summary
+		pc: c.Finance_Portfolio_Cvar_Summary
+		check(&ok, c.wotan_finance_portfolio_metrics(&ws[0], &mu[0], 3, &cov[0], 0.02, &pm), "metrics")
+		check(&ok, c.wotan_finance_portfolio_metrics_with_cvar(&ws[0], &mu[0], 3, &hist[0], 20, &cov[0], 0.02, &pc), "metrics with cvar")
+		wm := fin.portfolio_metrics(ws[:], mu[:], &cm, 0.02)
+		wv := fin.portfolio_metrics_with_cvar(ws[:], mu[:], &hm, &cm, 0.02)
+		step(&ok, pm == {wm.expected_return, wm.volatility, wm.sharpe_ratio} && pc == {wv.expected_return, wv.volatility, wv.sharpe_ratio, wv.cvar_95, wv.cvar_99} && pc.cvar_99 > 0 && pm.sharpe_ratio > 0, "portfolio metrics")
+		fr: ^c.Finance_Frontier
+		check(&ok, c.wotan_finance_efficient_frontier(&mu[0], 3, &cov[0], 0.02, 7, &fr), "frontier")
+		wfr := fin.efficient_frontier(mu[:], &cm, 0.02, 7)
+		step(&ok, c.wotan_finance_efficient_frontier_count(fr) == 7, "frontier points")
+		for p, i in wfr {
+			n: i64
+			check(&ok, c.wotan_finance_efficient_frontier_get(fr, i64(i), &pm), "frontier point")
+			g := c.wotan_finance_efficient_frontier_get_weights(fr, i64(i), &n)
+			step(&ok, pm == {p.expected_return, p.volatility, p.sharpe_ratio} && slice.equal(arr(g, n), p.weights), "frontier")
+		}
+		refused(&ok, c.wotan_finance_efficient_frontier_get(fr, 7, &pm), "point 7 of 7")
+		fin.efficient_frontier_free(wfr)
+		c.wotan_finance_efficient_frontier_free(fr)
+		cov[8] = -1
+		refused(&ok, c.wotan_finance_efficient_frontier(&mu[0], 3, &cov[0], 0.02, 0, &fr), "a frontier of no points")
+		refused(&ok, c.wotan_finance_efficient_frontier(&mu[0], 3, &cov[0], 0.02, 7, &fr), "an indefinite covariance matrix")
+
+		// factor analysis, rotation, scores and the covariance of a factor model
+		OBS, VARS :: 40, 5
+		data := make([][]f64, OBS, context.temp_allocator)
+		facs := make([][]f64, OBS, context.temp_allocator)
+		for i in 0 ..< OBS {
+			data[i] = make([]f64, VARS, context.temp_allocator)
+			facs[i] = make([]f64, 2, context.temp_allocator)
+			facs[i][0], facs[i][1] = math.sin(f64(i) * 1.1), math.cos(f64(i) * 2.3)
+			for j in 0 ..< VARS {data[i][j] = facs[i][0] * (1 - 0.2 * f64(j)) + facs[i][1] * 0.25 * f64(j) + 0.3 * math.sin(f64(i * (j + 3)) * 0.77)}
+		}
+		dp, dn := ptrs(data)
+		fp, fnn := ptrs(facs)
+		fa: ^c.Finance_FactorAnalysisResult
+		rot, scores: ^c.Array_Array_F64
+		check(&ok, c.wotan_finance_factor_analysis(&dp[0], &dn[0], OBS, 2, 1000, 1e-9, &fa), "factor analysis")
+		lp, ln := ptrs(fa.value.loadings)
+		check(&ok, c.wotan_finance_varimax_rotation(&lp[0], &ln[0], 2, 1000, 1e-14, 1, &rot), "varimax")
+		wrot := fin.varimax_rotation(fa.value.loadings, allocator = context.temp_allocator)
+		step(&ok, rows_are(rot, wrot) && !slice.equal(wrot[0], fa.value.loadings[0]), "varimax")
+		check(&ok, c.wotan_finance_compute_factor_scores(&dp[0], &dn[0], OBS, fa, &scores), "scores")
+		step(&ok, rows_are(scores, fin.compute_factor_scores(data, &fa.value, context.temp_allocator)), "scores")
+		first := scores.rows[0][0]
+		c.wotan_array_array_f64_free(scores)
+		rp, rn := ptrs(rot.rows)
+		check(&ok, c.wotan_finance_factoranalysisresult_set_loadings(fa, &rp[0], &rn[0], 2), "set loadings")
+		refused(&ok, c.wotan_finance_factoranalysisresult_set_loadings(fa, &rp[0], &rn[0], 1), "one row of loadings")
+		check(&ok, c.wotan_finance_compute_factor_scores(&dp[0], &dn[0], OBS, fa, &scores), "rotated scores")
+		step(&ok, rows_are(scores, fin.compute_factor_scores(data, &fa.value, context.temp_allocator)) && scores.rows[0][0] != first, "rotated scores")
+		c.wotan_array_array_f64_free(scores)
+		c.wotan_array_array_f64_free(rot)
+		for row in data {row[4] = row[0] + row[1]}
+		refused(&ok, c.wotan_finance_compute_factor_scores(&dp[0], &dn[0], OBS, fa, &scores), "a singular correlation matrix")
+		df: ^c.Core_Dataframe
+		c.wotan_core_dataframe_new(&df)
+		cols := [3]cstring{"a", "b", "c"}
+		texts := [1]cstring{"t"}
+		{
+			buf: [3][OBS]f64
+			words: [OBS]cstring
+			for i in 0 ..< OBS {
+				words[i] = "w"
+				for j in 0 ..< 3 {buf[j][i] = data[i][j]}
+			}
+			for j in 0 ..< 3 {c.wotan_core_dataframe_add_f64(df, cols[j], &buf[j][0], OBS)}
+			c.wotan_core_dataframe_add_string(df, "t", &words[0], OBS)
+		}
+		fd: ^c.Finance_FactorAnalysisResult
+		check(&ok, c.wotan_finance_factor_analysis_df(df, &cols[0], 3, 1, &fd), "factor analysis of columns")
+		check(&ok, c.wotan_finance_compute_factor_scores_df(df, &cols[0], 3, fd, &scores), "scores of columns")
+		names3 := [3]string{"a", "b", "c"}
+		step(&ok, rows_are(scores, fin.compute_factor_scores_df(&df.df, names3[:], &fd.value, context.temp_allocator)), "scores of columns")
+		c.wotan_array_array_f64_free(scores)
+		refused(&ok, c.wotan_finance_compute_factor_scores_df(df, &cols[0], 2, fd, &scores), "scores of too few columns")
+		c.wotan_finance_factoranalysisresult_free(fd)
+		refused(&ok, c.wotan_finance_factor_analysis_df(df, &texts[0], 1, 1, &fd), "a text column")
+		texts[0] = "missing"
+		refused(&ok, c.wotan_finance_factor_analysis_df(df, &texts[0], 1, 1, &fd), "a missing column")
+		c.wotan_core_dataframe_free(df)
+		c.wotan_finance_factoranalysisresult_free(fa)
+		fmc: ^c.Finance_FactorModelCovariance
+		check(&ok, c.wotan_finance_factor_model_covariance(&dp[0], &dn[0], OBS, &fp[0], &fnn[0], OBS, &fmc), "factor model")
+		wfm := fin.factor_model_covariance(data, facs, context.temp_allocator)
+		step(&ok, slice.equal(fmc.value.idiosyncratic_var, wfm.idiosyncratic_var) && c.wotan_finance_factormodelcovariance_count_betas(fmc) == VARS, "factor model")
+		for i in 0 ..< VARS {
+			n: i64
+			g := c.wotan_finance_factormodelcovariance_get_reconstructed_cov(fmc, i64(i), &n)
+			step(&ok, slice.equal(arr(g, n), wfm.reconstructed_cov[i]), "reconstructed covariance")
+			g = c.wotan_finance_factormodelcovariance_get_betas(fmc, i64(i), &n)
+			step(&ok, slice.equal(arr(g, n), wfm.betas[i]), "betas")
+		}
+		c.wotan_finance_factormodelcovariance_free(fmc)
+		refused(&ok, c.wotan_finance_factor_model_covariance(&dp[0], &dn[0], OBS, &fp[0], &fnn[0], OBS - 1, &fmc), "fewer rows of factors")
+
+		// rates: swaps, a cap strip, seasoned overnight swaps
+		today := wc.Date{2026, 11, 11}
+		tenors := [5]f64{0.5, 1, 2, 3, 5}
+		zeros := [5]f64{0.0195, 0.021, 0.0225, 0.0235, 0.025}
+		yc := c.Finance_YieldCurve{value = {reference_date = today, tenors = tenors[:], zero_rates = zeros[:], interpolation = .LinearZero}}
+		irs: c.Finance_InterestRateSwap
+		sv: c.Finance_SwapValuationResult
+		for payer in ([]bool{true, false}) {
+			s := fin.create_payer_swap(1e6, 0.03, 4, 0.5, .ACT_365) if payer else fin.create_receiver_swap(1e6, 0.03, 4, 0.5, .ACT_365)
+			check(&ok, c.wotan_finance_create_payer_swap(1e6, 0.03, 4, 0.5, .ACT_365, &irs) if payer else c.wotan_finance_create_receiver_swap(1e6, 0.03, 4, 0.5, .ACT_365, &irs), "create swap")
+			check(&ok, c.wotan_finance_price_swap(&irs, &yc, &sv), "price swap")
+			v := fin.price_swap(s, &yc.value)
+			step(&ok, sv.npv == v.npv && sv.pv_fixed_leg == v.pv_fixed_leg && (sv.npv < 0) == payer && irs.direction == (.Payer if payer else .Receiver), "swap")
+		}
+		refused(&ok, c.wotan_finance_create_payer_swap(1e6, 0.03, 4, 0.5, c.Finance_DayCountConvention(99), &irs), "day count 99")
+		rc := c.Finance_Rate_Curve{kind = .Yield_Curve, curve = &yc}
+		Ts, Te, dd := [3]f64{0.5, 1, 1.5}, [3]f64{1, 1.5, 2}, [3]f64{0.5, 0.5, 0.5}
+		strip: ^c.Finance_CapFloorStripResult
+		check(&ok, c.wotan_finance_hw_price_cap_floor_strip(&rc, 0.022, &Ts[0], 3, &Te[0], 3, &dd[0], 3, 0.1, 0.01, 1, &strip), "cap strip")
+		wstrip := fin.hw_price_cap_floor_strip(&yc.value, 0.022, Ts[:], Te[:], dd[:], {0.1, 0.01}, true)
+		step(&ok, strip.value.total_price == wstrip.total_price && slice.equal(strip.value.leg_prices, wstrip.leg_prices) && wstrip.total_price > 0, "cap strip")
+		fin.cap_floor_strip_free(&wstrip)
+		c.wotan_finance_capfloorstripresult_free(strip)
+		refused(&ok, c.wotan_finance_hw_price_cap_floor_strip(&rc, 0.022, &Ts[0], 3, &Te[0], 2, &dd[0], 3, 0.1, 0.01, 1, &strip), "two ends of three")
+		conv := c.Finance_SwapConventions {
+			calendar = 1 << u32(c.Finance_CalendarMarket.TARGET), settlement_days = 2,
+			fixed_tenor = {1, .Years}, fixed_convention = .ModifiedFollowing, fixed_day_count = .ACT_360,
+			float_tenor = {1, .Years}, float_convention = .ModifiedFollowing, float_day_count = .ACT_360, payment_lag = 1,
+		}
+		wconv := fin.SwapConventions {
+			calendar = {.TARGET}, settlement_days = 2,
+			fixed_tenor = {1, .Years}, fixed_convention = .ModifiedFollowing, fixed_day_count = .ACT_360,
+			float_tenor = {1, .Years}, float_convention = .ModifiedFollowing, float_day_count = .ACT_360, payment_lag = 1,
+		}
+		sw: ^c.Finance_DatedSwap
+		check(&ok, c.wotan_finance_make_dated_swap(&conv, {2026, 3, 2}, 3, .Years, 0.02, 1e7, .Payer, 0.001, &sw), "dated swap")
+		wsw := fin.make_dated_swap(wconv, {2026, 3, 2}, {3, .Years}, 0.02, 1e7, .Payer, 0.001)
+		check(&ok, c.wotan_finance_price_dated_swap(sw, &yc, nil, &sv), "no fixing")
+		step(&ok, math.is_nan(sv.npv), "a seasoned swap without a fixing is NaN")
+		check(&ok, c.wotan_finance_datedswap_set_current_fixing(sw, 1, 0.0191), "current fixing")
+		check(&ok, c.wotan_finance_price_dated_swap(sw, &yc, nil, &sv), "with a fixing")
+		wsw.current_fixing = 0.0191
+		one := sv.npv
+		step(&ok, one == fin.price_dated_swap(wsw, &yc.value).npv, "a seasoned swap with its fixing")
+		cfix := make([dynamic]c.Finance_Overnight_Fixing, context.temp_allocator)
+		ofix := make([dynamic]fin.Overnight_Fixing, context.temp_allocator)
+		for d := (wc.Date{2026, 2, 27}); wc.date_less(d, today); d = fin.calendar_advance({.TARGET}, d, 1, .Days) {
+			r := 0.019 + 0.001 * math.sin(f64(len(cfix)))
+			append(&cfix, c.Finance_Overnight_Fixing{{d.year, d.month, d.day}, r})
+			append(&ofix, fin.Overnight_Fixing{d, r})
+		}
+		for _ in 0 ..< 2 { // replacing them frees the first ones
+			check(&ok, c.wotan_finance_datedswap_set_overnight_fixings(sw, &cfix[0], i64(len(cfix))), "fixings")
+		}
+		cfix[0].rate = 9 // copied
+		check(&ok, c.wotan_finance_price_dated_swap(sw, &yc, nil, &sv), "with daily fixings")
+		wsw.overnight_fixings = ofix[:]
+		step(&ok, sv.npv == fin.price_dated_swap(wsw, &yc.value).npv && sv.npv != one, "a seasoned swap with daily fixings")
+		cfix[0].date = {2026, 2, 30}
+		refused(&ok, c.wotan_finance_datedswap_set_overnight_fixings(sw, &cfix[0], 3), "February 30")
+		check(&ok, c.wotan_finance_datedswap_set_overnight_fixings(sw, nil, 0), "no fixings")
+		check(&ok, c.wotan_finance_price_dated_swap(sw, &yc, nil, &sv), "back to the fixing")
+		step(&ok, sv.npv == one, "back to the fixing")
+		check(&ok, c.wotan_finance_datedswap_set_overnight_fixings(sw, &cfix[1], 5), "fixings freed with the swap")
+		c.wotan_finance_datedswap_free(sw)
+		fin.free_dated_swap(&wsw)
+
+		// a CDS index
+		per := [2]c.Finance_Period{{3, .Years}, {5, .Years}}
+		names2: [3]^c.Finance_CDS_Curve
+		olds: [3]^fin.CDS_Curve
+		for &h, i in names2 {
+			sp := [2]f64{0.008 + 0.004 * f64(i), 0.01 + 0.005 * f64(i)}
+			check(&ok, c.wotan_finance_bootstrap_cds_curve_dated(&per[0], 2, &sp[0], 2, 0.4, &yc, .CDS2015, &h), "hazard curve")
+			olds[i] = &h.value
+		}
+		idx: ^c.Finance_DatedCDS
+		check(&ok, c.wotan_finance_make_standard_cds({2026, 11, 11}, 5, .Years, 0.01, 1e7, .Buyer, 0.01, .CDS2015, 3, &idx), "index")
+		w3 := [3]f64{0.3, 0.3, 0.3}
+		ir: c.Finance_DatedCDSResult
+		check(&ok, c.wotan_finance_price_cds_index_intrinsic(idx, &names2[0], &w3[0], 3, &yc, &ir), "index")
+		wir := fin.price_cds_index_intrinsic(idx.value, olds[:], w3[:], &yc.value)
+		step(&ok, ir.npv == wir.npv && ir.fair_spread == wir.fair_spread && ir.fair_upfront == wir.fair_upfront && ir.risky_annuity == wir.risky_annuity && ir.npv != 0, "index")
+		keep := names2[1]
+		names2[1] = nil
+		refused(&ok, c.wotan_finance_price_cds_index_intrinsic(idx, &names2[0], &w3[0], 3, &yc, &ir), "a NULL constituent")
+		names2[1] = keep
+		for h in names2 {c.wotan_finance_cds_curve_free(h)}
+		c.wotan_finance_datedcds_free(idx)
+
+		// a convertible bond with a soft call, a put and a dividend
+		sch: ^c.Finance_Schedule
+		check(&ok, c.wotan_finance_make_schedule({2025, 3, 15}, {2030, 3, 15}, 6, .Months, 1 << u32(c.Finance_CalendarMarket.TARGET), .Following, .Following, .Backward, 0, {}, {}, &sch), "schedule")
+		calls := [2]c.Finance_Convertible_Callability{{{2028, 3, 15}, .Call, 102, 1, 1.3}, {{2028, 9, 15}, .Put, 99, 0, 0}}
+		divs := [1]c.Finance_Cash_Dividend{{{2027, 5, 3}, 0.7}}
+		cb := c.Finance_Convertible_Bond{{100, 0.025, sch, .ACT_ACT_ICMA, .Following, 0}, 3.5, {2026, 11, 20}, {2030, 3, 15}, &calls[0], 2}
+		mk := c.Finance_Convertible_Market{27, 0.03, 0.01, 0.3, 0.02, &divs[0], 1}
+		value: f64
+		check(&ok, c.wotan_finance_price_convertible_bond(&cb, {2026, 11, 11}, &mk, 301, &value), "convertible")
+		ocb := fin.ConvertibleBond{{100, 0.025, sch.value, .ACT_ACT_ICMA, .Following, 0}, 3.5, {2026, 11, 20}, {2030, 3, 15}, {{{2028, 3, 15}, .Call, 102, true, 1.3}, {{2028, 9, 15}, .Put, 99, false, 0}}}
+		omk := fin.ConvertibleMarket{27, 0.03, 0.01, 0.3, 0.02, {{{2027, 5, 3}, 0.7}}}
+		step(&ok, value == fin.price_convertible_bond(ocb, {2026, 11, 11}, omk, 301) && value > 94.5, "convertible")
+		for k in 0 ..< 3 { // every part changes the value
+			other: f64
+			cb.callability_len, mk.dividends_len = 2, 1
+			switch k {
+			case 0: cb.callability_len = 1
+			case 1: cb.callability_len = 0
+			case 2: mk.dividends_len = 0
+			}
+			check(&ok, c.wotan_finance_price_convertible_bond(&cb, {2026, 11, 11}, &mk, 301, &other), "convertible")
+			step(&ok, other != value, "the calls and dividends count")
+		}
+		refused(&ok, c.wotan_finance_price_convertible_bond(&cb, {2030, 3, 15}, &mk, 301, &value), "a matured convertible")
+		refused(&ok, c.wotan_finance_price_convertible_bond(&cb, {2026, 11, 11}, &mk, 0, &value), "no steps")
+		refused(&ok, c.wotan_finance_price_convertible_bond(&cb, {2026, 2, 30}, &mk, 301, &value), "February 30")
+		c.wotan_finance_schedule_free(sch)
+
+		// risk: EVT levels and the fits of a rolling GARCH model
+		ret: [400]f64
+		for &x, i in ret {x = 0.01 * math.sin(f64(i) * f64(i) * 0.37) * (1 + 0.6 * math.sin(f64(i) / 15)) - 0.02 * (1 if i % 37 == 0 else 0) * math.cos(f64(i))}
+		ev: c.Finance_EVT_Result
+		check(&ok, c.wotan_finance_evt_fit(&ret[0], 400, 0.9, &ev), "evt")
+		v1, e1: f64
+		check(&ok, c.wotan_finance_evt_var_es(&ev, 0.995, &v1, &e1), "evt level")
+		oev := fin.evt_fit(ret[:], 0.9)
+		v2, e2 := fin.evt_var_es(&oev, 0.995)
+		step(&ok, v1 == v2 && e1 == e2 && e1 > v1 && v1 > 0, "evt level")
+		refused(&ok, c.wotan_finance_evt_var_es(&ev, 1, &v1, &e1), "confidence 1")
+		go: ^c.Finance_GARCH_OutOfSample
+		check(&ok, c.wotan_finance_garch_out_of_sample(&ret[0], 400, 250, .GARCH, 1, 1, 60, &go), "garch")
+		step(&ok, c.wotan_finance_garch_outofsample_count_segments(go) == 3 && c.wotan_finance_garch_out_of_sample_segment(go, 249) == 0 && c.wotan_finance_garch_out_of_sample_segment(go, 310) == 1 && c.wotan_finance_garch_out_of_sample_segment(go, 399) == 2 && c.wotan_finance_garch_out_of_sample_segment(go, 400) == -1, "segments")
+		for seg, i in go.value.segments {
+			at: i64
+			m: f64
+			check(&ok, c.wotan_finance_garch_outofsample_get_segment(go, i64(i), &at, &m), "segment")
+			n: i64
+			fit := c.wotan_finance_garch_outofsample_get_segment_fit(go, i64(i))
+			cv := c.wotan_analytics_garch_result_get_conditional_var(fit, &n)
+			step(&ok, at == i64(250 + 60 * i) && m == seg.mu && n == at && raw_data(seg.fit.conditional_var) == cv && c.wotan_analytics_garch_result_get_log_likelihood(fit) == seg.fit.log_likelihood, "segment")
+		}
+		step(&ok, c.wotan_finance_garch_outofsample_get_segment_fit(go, 3) == nil, "no fourth segment")
+		c.wotan_finance_garch_outofsample_free(go)
+
+		// the calibrations' objectives
+		pts: [4]c.Finance_VolSurfacePoint
+		ops: [4]fin.VolSurfacePoint
+		for i in 0 ..< 4 {
+			pts[i] = {90 + 7 * f64(i), 0.5 + 0.5 * f64(i / 2), 0.25 - 0.01 * f64(i), 0}
+			ops[i] = {pts[i].strike, pts[i].expiry, pts[i].implied_vol, 0}
+		}
+		sb := c.Finance_SABR_Params{1.2, 0.7, -0.3, 0.4}
+		hs := c.Finance_Heston_Params{0.05, 1, 0.05, 0.6, -0.5}
+		o1, o2, o3: f64
+		check(&ok, c.wotan_finance_sabr_objective_fn(&sb, &pts[0], 4, 100, 0.02, &o1), "sabr objective")
+		check(&ok, c.wotan_finance_heston_objective_fn(&hs, &pts[0], 4, 100, 0.02, 0, &o2), "heston objective")
+		check(&ok, c.wotan_finance_heston_objective_fn(&hs, &pts[0], 4, 100, 0.02, 10, &o3), "feller penalty")
+		sctx := fin.SABR_CalibrationContext{market_data = ops[:], S = 100, r = 0.02}
+		hctx := fin.Heston_CalibrationContext{market_data = ops[:], S = 100, r = 0.02}
+		step(&ok, o1 == fin.sabr_objective_fn({1.2, 0.7, -0.3, 0.4}, &sctx) && o2 == fin.heston_objective_fn({0.05, 1, 0.05, 0.6, -0.5}, &hctx) && abs(o3 - o2 - 2.6) < 1e-12 && o1 > 0, "objectives")
+
+		// the portfolio's value inside a backtest
+		{
+			bt: ^c.Core_Dataframe
+			c.wotan_core_dataframe_new(&bt)
+			px: [30]f64
+			for &x, i in px {x = 100 + f64(i)}
+			c.wotan_core_dataframe_add_f64(bt, "A", &px[0], 30)
+			sym := [1]cstring{"A"}
+			res: ^c.Finance_Backtest_Result
+			State :: struct {
+				value: [30]f64,
+				n:     int,
+				fine:  bool,
+			}
+			state := State{fine = true}
+			check(&ok, c.wotan_finance_backtest_run(bt, &sym[0], 1, proc "c" (ctx: ^c.Finance_Strategy_Context, user: rawptr) {
+				s := (^State)(user)
+				id: i64
+				os_: c.Finance_Order_Status
+				if s.n == 2 {c.wotan_finance_context_submit_order(ctx, "A", .Buy, 10, .Market, 0, 0, &id, &os_)}
+				v, cash, q, a: f64
+				if c.wotan_finance_context_total_value(ctx, &v) != .Ok {s.fine = false}
+				c.wotan_finance_context_cash(ctx, &cash)
+				c.wotan_finance_context_position(ctx, "A", &q, &a)
+				if abs(v - (cash + q * (100 + f64(s.n)))) > 1e-9 {s.fine = false}
+				s.value[s.n] = v
+				s.n += 1
+			}, &state, 1e5, 0.001, 0.0005, 0.02, 0, &res), "backtest")
+			n: i64
+			eq := c.wotan_finance_backtest_result_get_equity_curve(res, &n)
+			step(&ok, state.fine && state.n == 30 && slice.equal(arr(eq, n), state.value[:]) && state.value[29] > state.value[3], "the value is the equity curve")
+			c.wotan_finance_backtest_result_free(res)
+			c.wotan_core_dataframe_free(bt)
+			v: f64
+			refused(&ok, c.wotan_finance_context_total_value(nil, &v), "no context")
+		}
+		// inputs the library would read past, or never finish on
+		{
+			sdf: ^c.Finance_StochasticDiscountFactor
+			cal: c.Finance_Sdf_Calibration
+			ch: ^c.Finance_OptionChain
+			check(&ok, c.wotan_finance_optionchain_new(&strikes[0], &expiries[0], &ivs[0], &prices[0], &types[0], M, &ch), "chain")
+			bad_p := prices
+			bad_p[2] = math.nan_f64()
+			none: ^c.Finance_OptionChain
+			refused(&ok, c.wotan_finance_optionchain_new(&strikes[0], &expiries[0], &ivs[0], &prices[0], &types[0], 0, &none), "an empty chain")
+			refused(&ok, c.wotan_finance_optionchain_new(&strikes[0], &expiries[0], &ivs[0], nil, &types[0], M, &none), "no prices in a chain")
+			check(&ok, c.wotan_finance_optionchain_new(&strikes[0], &expiries[0], &ivs[0], &bad_p[0], &types[0], M, &none), "a NaN price")
+			refused(&ok, c.wotan_finance_calibrate_sdf_exponential(&rets[0], N, 0.03, none, 100, 0, &sdf, &cal), "a NaN price in a calibration")
+			c.wotan_finance_optionchain_free(none)
+			check(&ok, c.wotan_finance_calibrate_sdf_exponential(&rets[0], N, 0.03, ch, 100, 0, &sdf, &cal), "an SDF of N states")
+			pr: ^c.Finance_PDPMResult
+			half: [N]f64
+			for &x in half {x = 1.0 / N}
+			check(&ok, c.wotan_finance_price_payoff(&rets[0], N, sdf, &half[0], N, &pr), "N states")
+			c.wotan_finance_pdpmresult_free(pr)
+			pr = nil
+			refused(&ok, c.wotan_finance_price_payoff(&rets[0], N - 1, sdf, nil, 0, &pr), "fewer payoffs than states")
+			refused(&ok, c.wotan_finance_price_payoff(&rets[0], N, sdf, &half[0], 3, &pr), "3 probabilities")
+			refused(&ok, c.wotan_finance_price_european_call(100, sdf, &rets[0], 0, &pr), "no prices")
+			refused(&ok, c.wotan_finance_price_bull_spread(95, 105, sdf, &rets[0], 7, &pr), "7 prices")
+			refused(&ok, c.wotan_finance_dybvig_distributional_price(&rets[0], 9, sdf, 10, &pr), "9 payoffs")
+			step(&ok, pr == nil, "no result of a refused call")
+			spd: ^c.Finance_StatePriceDensity
+			refused(&ok, c.wotan_finance_estimate_state_price_density(sdf, &rets[0], N, 0.01, 1, &spd), "one point")
+			refused(&ok, c.wotan_finance_estimate_state_price_density(sdf, &rets[0], N, 0, 50, &spd), "no bandwidth")
+			b32: i32
+			refused(&ok, c.wotan_finance_plot_pdpm_analysis(&rets[0], N, sdf, &rets[0], 5, "t", "demo_files/never", &b32), "5 returns")
+			w: ^c.Array_F64
+			rm: f64
+			fp, fl := ptrs([][]f64{rets[:], vol[:]})
+			refused(&ok, c.wotan_finance_pdpm_grid_search_multifactor_2d(&fp[0], &fl[0], 1, 0.97, ch, 100, 5, 5, 5, 0, 0, &w, &rm), "one factor")
+			c.wotan_finance_stochasticdiscountfactor_free(sdf)
+			c.wotan_finance_optionchain_free(ch)
+
+			// the distribution has its own copies: the caller's arrays stay usable
+			pay := [3]f64{1, 2, 4}
+			pd: ^c.Finance_PayoffDistribution
+			check(&ok, c.wotan_finance_analyze_payoff_distribution(&pay[0], 3, nil, 0, &pd), "payoffs")
+			pay[0] = 9
+			pn: i64
+			own := c.wotan_finance_payoffdistribution_get_payoffs(pd, &pn)
+			step(&ok, pn == 3 && own[0] == 1, "own copies of the payoffs")
+			c.wotan_finance_payoffdistribution_free(pd)
+			step(&ok, pay == {9, 2, 4}, "the caller's payoffs")
+			pd = nil
+			refused(&ok, c.wotan_finance_analyze_payoff_distribution(&pay[0], 3, &pay[0], 2, &pd), "2 probabilities")
+
+			// frames
+			f: ^c.Core_Dataframe
+			check(&ok, c.wotan_core_dataframe_new(&f), "frame")
+			txt := [4]cstring{"a", "b", "c", "d"}
+			check(&ok, c.wotan_core_dataframe_add_f64(f, "x", &rets[0], 4), "x")
+			check(&ok, c.wotan_core_dataframe_add_string(f, "t", &txt[0], 4), "t")
+			col: ^c.Core_Dataframe
+			cn := [2]cstring{"x", "t"}
+			refused(&ok, c.wotan_finance_rolling_corr_matrix(f, &cn[0], 2, 3, 1, &col), "a text column")
+			refused(&ok, c.wotan_finance_ewm_cov_matrix(f, &cn[0], 1, 1.5, 1, 0, 1, &col), "alpha 1.5")
+			refused(&ok, c.wotan_finance_rolling_risk_metrics_df(f, "nope", "", 3, 1, 0, &col), "a missing column")
+			refused(&ok, c.wotan_finance_plot_drawdown(f, "t", "demo_files/never.png", &b32), "a chart of text")
+			c.wotan_core_dataframe_free(f)
+
+			// curves, bonds and credit
+			t3, r3 := [3]f64{1, 2, 3}, [3]f64{0.03, 0.03, 0.03}
+			down := [3]f64{2, 1, 3}
+			yc: ^c.Finance_YieldCurve
+			refused(&ok, c.wotan_finance_bootstrap_yield_curve_from_swaps(&down[0], 3, &r3[0], 3, 0.25, .ACT_360, &yc), "tenors that fall")
+			refused(&ok, c.wotan_finance_bootstrap_yield_curve_from_swaps(&t3[0], 3, &r3[0], 3, 1e-9, .ACT_360, &yc), "payments every 30 ms")
+			check(&ok, c.wotan_finance_bootstrap_yield_curve_from_swaps(&t3[0], 3, &r3[0], 3, 0.25, .ACT_360, &yc), "curve")
+			v: f64
+			refused(&ok, c.wotan_finance_compute_par_swap_rate(1e9, yc, 0.25, .ACT_360, &v), "a billion years")
+			c.wotan_finance_yieldcurve_free(yc)
+			cc: ^c.Finance_CDS_Curve
+			refused(&ok, c.wotan_finance_bootstrap_cds_curve(&t3[0], 3, &r3[0], 2, 0.4, 0.02, 0.25, &cc), "2 spreads for 3 tenors")
+			d: c.Core_Date
+			today := c.Core_Date{year = 2026, month = 3, day = 2}
+			refused(&ok, c.wotan_finance_calendar_advance(1, today, min(i64), .Days, .Following, 0, &d), "a step of min(i64)")
+			refused(&ok, c.wotan_finance_heston_fair_volatility(1, 0, 1, 0, 0.3, -0.5, &v), "no variance")
+
+			// Monte Carlo, trees and grids
+			paths: ^c.Array_F64
+			refused(&ok, c.wotan_finance_mc_generate_gbm_paths(100, 0.02, 0.2, 1, 10, 20, &rets[0], N, &paths), "too few draws")
+			refused(&ok, c.wotan_finance_mc_generate_gbm_paths(100, 0.02, 0.2, 1, 1 << 40, 1 << 40, &rets[0], N, &paths), "paths that overflow")
+			lsm: c.Finance_LSM_Result
+			refused(&ok, c.wotan_finance_lsm_american_call(100, 100, 1, 0.02, 0.2, 100, 10, 5, -1, 0, &lsm), "degree -1")
+			fd: c.Finance_FiniteDifferenceResult
+			refused(&ok, c.wotan_finance_fd_american_put(100, 100, 1, 0.02, 0.2, min(i64), 10, 0, &fd), "a grid of min(i64)")
+
+			// portfolios
+			cov := [9]f64{0.04, 0.01, 0, 0.01, 0.09, 0.02, 0, 0.02, 0.06}
+			nan := cov
+			nan[4] = math.nan_f64()
+			i01 := [3]i64{0, 1, 2}
+			g := [2]c.Finance_GroupLimit{{struct_size = size_of(c.Finance_GroupLimit), asset_indices = &i01[0], asset_indices_len = 2, max_weight = 0.3}, {struct_size = size_of(c.Finance_GroupLimit), asset_indices = &i01[2], asset_indices_len = 1, max_weight = 0.3}}
+			k: c.Finance_PortfolioConstraints
+			c.wotan_finance_portfolioconstraints_init(&k)
+			k.no_short_selling, k.group_limits, k.group_limits_len = 1, &g[0], 2
+			check(&ok, c.wotan_finance_constrained_min_variance_portfolio(&cov[0], 3, 3, &k, 1000, 1e-10, &w), "limits that contradict each other end")
+			c.wotan_array_f64_free(w)
+			w = nil
+			k.group_limits_len = 1
+			k.max_weight = 0.4
+			refused(&ok, c.wotan_finance_constrained_min_variance_portfolio(&cov[0], 3, 3, &k, 1000, 1e-10, &w), "a group limit the cap rules out")
+			refused(&ok, c.wotan_finance_enforce_constraints(&t3[0], 3, &k, &w), "the same for a projection")
+			k.group_limits_len = 0
+			k.max_weight = 0.3
+			refused(&ok, c.wotan_finance_constrained_min_variance_portfolio(&cov[0], 3, 3, &k, 1000, 1e-10, &w), "three caps of 30%")
+			k.max_weight, k.min_weight, k.min_weight_if_held = 0.45, 0.4, 1
+			refused(&ok, c.wotan_finance_enforce_constraints(&t3[0], 3, &k, &w), "two holdings of at most 45%")
+			k.min_weight = 0.3
+			check(&ok, c.wotan_finance_enforce_constraints(&t3[0], 3, &k, &w), "holdings of 30% to 45%")
+			c.wotan_array_f64_free(w)
+			k.max_weight, k.min_weight, k.min_weight_if_held = 1.0 / 3.0, 0, 0
+			check(&ok, c.wotan_finance_enforce_constraints(&t3[0], 3, &k, &w), "three caps of a third")
+			step(&ok, abs(arr(c.wotan_array_f64_data(w, nil), 3)[1] - 1.0 / 3.0) < 1e-12, "caps of a third leave one portfolio")
+			c.wotan_array_f64_free(w)
+			w = nil
+			refused(&ok, c.wotan_finance_constrained_min_variance_portfolio(&nan[0], 3, 3, nil, 1000, 1e-10, &w), "a NaN")
+			refused(&ok, c.wotan_finance_risk_parity_portfolio(&cov[0], 3, 3, nil, 100, 1e-10, &t3[0], 2, &w), "2 budgets")
+			refused(&ok, c.wotan_finance_bl_implied_returns(&cov[0], 3, 3, &t3[0], 2, 2, &w), "2 market weights")
+
+			// behavioral finance
+			refused(&ok, c.wotan_behavioral_finance_hong_stein_impulse(0.1, 3, 2, 1, 1, -1, &w), "n = -1")
+			refused(&ok, c.wotan_behavioral_finance_prospect_theory_price(100, 90, 1, 0.01, 0.05, 0.2, 0, 0.88, 2.25, 0.61, 0.69, .Tversky_Kahneman, .Call, .Writer, .Aggregated, 500, &v), "alpha = 0")
+			grid: ^c.Behavioral_Finance_Prospect_Precomputed
+			check(&ok, c.wotan_behavioral_finance_prospect_lognormal_grid(100, 90, 1, 0.05, 0.2, 500, &grid), "a grid of outcomes")
+			refused(&ok, c.wotan_behavioral_finance_prospect_price_precomputed(grid, 90, 1, 0.01, 0.88, 0.88, -2.25, 0.61, 0.69, .Tversky_Kahneman, .Call, .Holder, .Aggregated, &v), "lambda < 0")
+			check(&ok, c.wotan_behavioral_finance_prospect_price_precomputed(grid, 90, 1, 0.01, 0.88, 0.88, 2.25, 0.61, 0.69, .Tversky_Kahneman, .Call, .Holder, .Aggregated, &v), "a holder's price")
+			c.wotan_behavioral_finance_prospect_precomputed_free(grid)
+			refused(&ok, c.wotan_behavioral_finance_hong_stein_equilibrium(3, 2, 1, 1, 0, &v), "step 0")
+			out3: [3]f64
+			inf := [3]f64{1, math.inf_f64(1), 2}
+			refused(&ok, c.wotan_behavioral_finance_salience_weights(&inf[0], 3, &t3[0], 3, &out3[0], 3, 0.1, 0.7), "an infinite return")
+			check(&ok, c.wotan_behavioral_finance_lag_series(&t3[0], 3, min(i64), &w), "a lag of min(i64)")
+			step(&ok, w != nil && math.is_nan(w.data[0]) && math.is_nan(w.data[2]), "values out of range are NaN")
+			c.wotan_array_f64_free(w)
+		}
+		expect(&passed, &total, ok, "the rest of finance from C: the six calibrations of a stochastic discount factor (one period and by expiry) and the charts of the two-factor one are the library's, as are payoffs, bonds and COS prices from C callbacks, constrained portfolios for a C objective, differentiable Black-Scholes and Hull-White prices with their gradients, portfolio metrics, the efficient frontier, factor rotation, scores and covariances, swaps with fixings, a CDS index, a convertible with calls and dividends, EVT levels, the segments of a rolling GARCH fit and a portfolio's value inside a backtest; missing columns, singular matrices and mismatched sizes are refused")
+	}
 	fmt.printf("capi: %d/%d passed\n", passed, total)
 }
 

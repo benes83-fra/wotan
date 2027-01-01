@@ -195,6 +195,15 @@ EfficientFrontierPoint :: struct {
 	weights:         []f64, // Allocated with the frontier's allocator
 }
 
+// Frees a frontier of efficient_frontier
+efficient_frontier_free :: proc(
+	frontier: []EfficientFrontierPoint,
+	allocator: mem.Allocator = context.allocator,
+) {
+	for p in frontier {delete(p.weights, allocator)}
+	delete(frontier, allocator)
+}
+
 // Efficient frontier (min w'Σw s.t. w'μ = t, w'1 = 1, shorting allowed) at
 // n_points target returns from the minimum-variance portfolio's return up to the
 // highest single-asset expected return; returns below the minimum-variance one
