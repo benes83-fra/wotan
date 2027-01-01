@@ -15821,7 +15821,13 @@ WOTAN_API wotan_status wotan_analytics_arima_unconstrain_params(
     double sigma2,
     wotan_array_f64 **out_x);
 
-/* Wraps analytics.arima_fit. */
+/*
+ * Exact Gaussian MLE of ARIMA(p, d, q) without a constant. For a series
+ * that is constant after differencing (0 if p = 0) there is no maximum: the
+ * coefficients are 0, loglik, aic and bic NaN and converged is false.
+ *
+ * Wraps analytics.arima_fit.
+ */
 WOTAN_API wotan_status wotan_analytics_arima_fit(
     const double *y,
     int64_t y_len,
@@ -16022,7 +16028,13 @@ WOTAN_API wotan_status wotan_analytics_seasonal_inverse_difference(
     int64_t s,
     wotan_array_f64 **out_result);
 
-/* Wraps analytics.arimax_fit. X: X_rows x X_cols values, row-major. */
+/*
+ * Exact Gaussian MLE of a regression with ARIMA(p, d, q) errors. When X explains y
+ * without an error the likelihood has no maximum: beta is the least-squares fit, the
+ * ARMA coefficients are 0, loglik, aic and bic NaN and converged is false.
+ *
+ * Wraps analytics.arimax_fit. X: X_rows x X_cols values, row-major.
+ */
 WOTAN_API wotan_status wotan_analytics_arimax_fit(
     const double *y,
     int64_t y_len,
@@ -16840,7 +16852,8 @@ WOTAN_API wotan_status wotan_analytics_sarima_auto_with_tests(
 /*
  * Exact-Gaussian MLE of SARIMA(p,d,q)(P,D,Q)_s with stationary / invertible
  * polynomials (statsmodels SARIMAX / ARIMA with trend = 'n'). AIC/BIC count sigma2 and
- * use n = len(y) - d - D*s.
+ * use n = len(y) - d - D*s. A series without noise has no maximum:
+ * see arima_fit.
  *
  * Wraps analytics.sarima_fit.
  */

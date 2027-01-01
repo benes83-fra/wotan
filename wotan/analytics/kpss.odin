@@ -164,8 +164,8 @@ kpss_long_run_variance :: proc(u: []f64, lag: int) -> f64 {
 	s := s0
 
 	// add weighted autocovariances
-	for k in 1 ..= lag {
-		w := 1.0 - f64(k) / f64(lag + 1)
+	for k in 1 ..= min(lag, T - 1) { // none beyond T - 1
+		w := 1.0 - f64(k) / (f64(lag) + 1)
 		cov := 0.0
 		for t in k ..< T {
 			cov += u[t] * u[t - k]

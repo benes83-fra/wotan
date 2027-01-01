@@ -342,7 +342,8 @@ sarima_free :: proc(fit: ^SarimaFitResult, allocator := context.allocator) {
 }
 // Exact-Gaussian MLE of SARIMA(p,d,q)(P,D,Q)_s with stationary / invertible
 // polynomials (statsmodels SARIMAX / ARIMA with trend = 'n'). AIC/BIC count sigma2 and
-// use n = len(y) - d - D*s.
+// use n = len(y) - d - D*s. A series without noise has no maximum:
+// see arima_fit.
 sarima_fit :: proc(
 	y: []f64,
 	p, d, q: int,
@@ -382,6 +383,20 @@ sarima_fit :: proc(
 	mean2 /= f64(max(len(y2), 1))
 	for v in y2 {var2 += (v - mean2) * (v - mean2)}
 	var2 /= f64(max(len(y2) - 1, 1))
+	if p == 0 && P == 0 && _arima_no_noise(var2, y) {var2 += mean2 * mean2} // see arima_fit
+	if len(y2) > 1 && _arima_no_noise(var2, y) {
+		nan := math.nan_f64()
+		return {
+			phi = make([]f64, max(p, 0), allocator),
+			theta = make([]f64, max(q, 0), allocator),
+			Phi = make([]f64, max(P, 0), allocator),
+			Theta = make([]f64, max(Q, 0), allocator),
+			sigma2 = var2,
+			loglik = nan,
+			aic = nan,
+			bic = nan,
+		}
+	}
 	log_sig2_0 := math.ln_f64(var2) if var2 > 0.0 else 0.0
 
 	starts := [][4]f64 {

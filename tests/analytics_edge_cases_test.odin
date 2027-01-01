@@ -2,9 +2,11 @@ package tests
 
 import ts "../wotan/analytics"
 import w "../wotan/core"
+import l "../wotan/linalg"
 import "core:fmt"
 import "core:math"
 import "core:mem"
+import "core:time"
 
 // Analytics edge cases that used to crash (bounds panics, Cholesky panics,
 // use-after-free, double free). Each check only has to return sensibly:
@@ -13,6 +15,7 @@ import "core:mem"
 // - differencing / forecasting series shorter than the differencing order
 // - GARCH on too-short input, forecasting from empty residuals, volatility-model cleanup
 // - PCA on an empty covariance and inverse transform from truncated scores
+// - lags far beyond the series; ARIMA and Holt-Winters fits of a series without noise
 // - rolling Count / bool Mean / quantile outside [0,1] / no aggregators / EWM_Std
 
 analytics_edge_cases_test :: proc(allocator: mem.Allocator) {
@@ -191,6 +194,63 @@ analytics_edge_cases_test :: proc(allocator: mem.Allocator) {
 	)
 	defer w.destroy_dataframe(&many)
 	expect(&passed, &total, many.rows == 5, "rolling_apply_many with Mean + EWM_Std")
+
+	// lags beyond the series add nothing, and end
+	{
+		u := []f64{0.3, -0.2, 0.5, -0.1, 0.4, 0.2, -0.6, 0.1}
+		T := len(u)
+		// each weight is 1 in the limit of many lags: s0 + 2 sum of autocovariances
+		want := 0.0
+		for a in 0 ..< T {for b in 0 ..< T {want += u[a] * u[b]}}
+		want /= f64(T)
+		got := ts.kpss_long_run_variance(u, max(int))
+		walk := make([]f64, 60, allocator)
+		for &v, i in walk {v = f64(i) + math.sin(f64(i) * 1.3)}
+		pp := ts.phillips_perron_test(walk, max(int), .None) // residuals with a constant sum to 0: no variance left
+		expect(
+			&passed,
+			&total,
+			abs(got - want) < 1e-15 && ts.kpss_long_run_variance(u, 1 << 40) > 0 && pp.statistic - pp.statistic == 0,
+			"KPSS long-run variance and Phillips-Perron with max(int) lags",
+		)
+	}
+
+	// no noise left: the ARIMA likelihood has no maximum, Holt-Winters fits exactly
+	{
+		start := time.tick_now()
+		flat := make([]f64, 60, allocator)
+		ramp := make([]f64, 60, allocator)
+		X := l.matrix_new(f64, 60, 1, allocator)
+		for i in 0 ..< 60 {
+			flat[i] = 5
+			ramp[i] = 0.1 * f64(i)
+			X.data[i] = math.sin(f64(i))
+		}
+		a := ts.arima_fit(flat, 2, 0, 1, allocator)
+		b := ts.arima_fit(ramp, 1, 1, 1, allocator)
+		s := ts.sarima_fit(ramp, 1, 0, 1, 1, 1, 1, 4, allocator)
+		x := ts.arimax_fit(X.data, &X, 1, 0, 1, allocator)
+		ok := !a.converged && !b.converged && !s.converged && !x.converged
+		ok &&= math.is_nan(a.loglik) && math.is_nan(b.aic) && math.is_nan(s.bic) && math.is_nan(x.loglik)
+		ok &&= len(a.phi) == 2 && len(a.theta) == 1 && len(s.Phi) == 1 && abs(x.beta[0] - 1) < 1e-12
+		expect(&passed, &total, ok, "ARIMA, SARIMA and ARIMAX of a series without noise: not converged, NaN likelihood")
+		// without AR terms a constant is the noise of the model: sigma2 is its square
+		m := ts.arima_fit(flat, 0, 0, 0, allocator)
+		dr := ts.sarima_fit(ramp, 0, 1, 0, 0, 0, 0, 0, allocator)
+		ma := ts.arima_fit(flat, 0, 0, 2, allocator)
+		ok = m.converged && dr.converged && abs(m.sigma2 - 25) < 1e-6 && abs(dr.sigma2 - 0.01) < 1e-9
+		ok &&= abs(m.loglik + 30 * (math.ln(f64(2 * math.PI * 25)) + 1)) < 1e-8 && ma.loglik > m.loglik + 10
+		expect(&passed, &total, ok, "ARIMA(0,d,q) of a constant or a ramp keeps its maximum")
+		worst := 0.0
+		for y in ([][]f64{flat, ramp[1:]}) {
+			for season in ([]ts.HWSeasonal{.Additive, .Multiplicative}) {
+				h := ts.holt_winters_fit(y, {trend = .Additive, damped = season == .Additive, seasonal = season, period = 4}, allocator)
+				if y[0] == y[1] || season == .Multiplicative {worst = max(worst, h.sse)}
+			}
+		}
+		secs := time.duration_seconds(time.tick_since(start))
+		expect(&passed, &total, worst < 1e-20 && secs < 10, fmt.tprintf("Holt-Winters fits them exactly (SSE %.0e), all in %.1f s", worst, secs))
+	}
 
 	fmt.printf("Analytics edge cases summary: %d/%d passed\n", passed, total)
 	record_failures(total - passed)

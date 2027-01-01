@@ -494,6 +494,18 @@ _arima_nm_fit :: proc(
 	return
 }
 
+// Is a variance left after differencing (or after a regression) only the rounding
+// error of y? The likelihood then grows without bound as sigma2 -> 0: there is
+// nothing to fit
+_arima_no_noise :: proc(variance: f64, y: []f64) -> bool {
+	s := 0.0
+	for v in y {s += v * v}
+	return variance <= 1e-28 * s / f64(max(len(y), 1))
+}
+
+// Exact Gaussian MLE of ARIMA(p, d, q) without a constant. For a series
+// that is constant after differencing (0 if p = 0) there is no maximum: the
+// coefficients are 0, loglik, aic and bic NaN and converged is false.
 arima_fit :: proc(y: []f64, p, d, q: int, allocator := context.allocator) -> ArimaFitResult {
 	ctx := ArimaObjectiveCtx {
 		y         = y,
@@ -514,6 +526,18 @@ arima_fit :: proc(y: []f64, p, d, q: int, allocator := context.allocator) -> Ari
 	for v in y_eff {var_eff += (v - mean_eff) * (v - mean_eff)}
 	var_eff /= f64(max(n_eff - 1, 1))
 	if d > 0 {delete(y_eff, context.temp_allocator)}
+	if p == 0 && _arima_no_noise(var_eff, y) {var_eff += mean_eff * mean_eff} // no AR term reproduces a constant: it is the noise
+	if n_eff > 1 && _arima_no_noise(var_eff, y) {
+		nan := math.nan_f64()
+		return {
+			phi = make([]f64, max(p, 0), allocator),
+			theta = make([]f64, max(q, 0), allocator),
+			sigma2 = var_eff,
+			loglik = nan,
+			aic = nan,
+			bic = nan,
+		}
+	}
 	log_sig2_0 := math.ln_f64(var_eff) if var_eff > 0.0 else 0.0
 
 	// Deterministic starts: first-lag (phi_1, theta_1), higher lags 0

@@ -41,7 +41,7 @@ _numeric_columns :: proc(h: ^Core_Dataframe, cols: []string, bools := false) -> 
 @(private)
 _arch_lags_bad :: proc "contextless" (n: int, nlags: i64) -> bool {
 	q := int(nlags) if nlags >= 0 else min(10, n / 5)
-	return q < 1 || n - q <= q + 1
+	return q < 1 || q >= n || n - q <= q + 1
 }
 
 // n_series series of equal length, row-major
@@ -134,7 +134,7 @@ _glm_new_bad :: proc(f: ^bay.Bayes_Glm, n_x, n_zi, n_smooth, n_aux: int) -> bool
 // observations than the regressors (the series and the trend terms) plus 2
 @(private)
 _eg_bad :: proc "contextless" (y0: []f64, y1: [][]f64, trend: Analytics_CointTrend) -> bool {
-	if len(y1) < 1 {return true}
+	if len(y1) < 1 || len(y1) > 11 {return true} // critical values up to 12 variables
 	for s in y1 {if len(s) != len(y0) {return true}}
 	return len(y0) <= len(y1) + int(trend) + 2
 }
@@ -143,7 +143,7 @@ _eg_bad :: proc "contextless" (y0: []f64, y1: [][]f64, trend: Analytics_CointTre
 // multiplicative model)
 @(private)
 _decompose_bad :: proc "contextless" (x: []f64, period: i64, multiplicative: bool) -> bool {
-	if period < 2 || i64(len(x)) < 2 * period {return true}
+	if period < 2 || i64(len(x)) / 2 < period {return true}
 	for v in x {if !(v - v == 0) || (multiplicative && !(v > 0)) {return true}}
 	return false
 }
@@ -151,8 +151,8 @@ _decompose_bad :: proc "contextless" (x: []f64, period: i64, multiplicative: boo
 // stl_decompose: two full periods; the window lengths given (> 0) odd and >= 3
 @(private)
 _stl_bad :: proc "contextless" (n: int, period, seasonal, trend, low_pass: i64) -> bool {
-	if period < 2 || i64(n) < 2 * period {return true}
-	for w in ([3]i64{seasonal, trend, low_pass}) {if w > 0 && (w < 3 || w % 2 == 0) {return true}}
+	if period < 2 || i64(n) / 2 < period {return true}
+	for w in ([3]i64{seasonal, trend, low_pass}) {if w > 1 << 24 || (w > 0 && (w < 3 || w % 2 == 0)) {return true}}
 	return false
 }
 
@@ -163,7 +163,7 @@ _hw_bad :: proc "contextless" (y: []f64, trend: Analytics_HWTrend, damped: i32, 
 	if damped != 0 && trend == .None {return true}
 	if seasonal != .None && period < 2 {return true}
 	m := period if seasonal != .None else 0
-	if i64(len(y)) < max(2 * m, 4) {return true}
+	if len(y) < 4 || i64(len(y)) / 2 < m {return true}
 	if seasonal == .Multiplicative {for v in y {if !(v > 0) {return true}}}
 	return false
 }
@@ -205,7 +205,7 @@ _spd_bad :: proc(m: la.Matrix(f64)) -> bool {
 @(private)
 _arimax_bad :: proc(y: []f64, X: la.Matrix(f64), p, d, q: i64) -> bool {
 	n, k := len(y), X.cols
-	if X.rows != n || k < 1 || p < 0 || d < 0 || q < 0 || d >= i64(n) {return true}
+	if X.rows != n || k < 1 || p < 0 || d < 0 || q < 0 || d >= i64(n) || p >= i64(n) || q >= i64(n) {return true}
 	if i64(n) - d <= p + q + i64(k) + 2 {return true}
 	c := ana._arima_diff_poly(int(d), 0, 0, context.temp_allocator)
 	m := len(c) - 1
@@ -268,7 +268,7 @@ _bl_bad :: proc(cov, P: la.Matrix(f64), prior, Q: []f64, tau: f64, omega: la.Mat
 @(private)
 _bg_bad :: proc "contextless" (n: int, exog_rows, exog_cols, nlags: i64) -> bool {
 	q := nlags if nlags >= 0 else i64(min(10, n / 5))
-	return q < 1 || exog_rows != i64(n) || i64(n) <= exog_cols + 1 + q
+	return q < 1 || q >= i64(n) || exog_rows != i64(n) || i64(n) <= exog_cols + 1 + q
 }
 
 // VAR(p) with k variables: k >= 1, p >= 0 and more than 1 + k p observations
@@ -1153,4 +1153,28 @@ _cds_quotes_bad :: proc "contextless" (tenors: []fin.Period, quotes: []f64, reco
 @(private)
 _dated_bond_bad :: proc "contextless" (b: fin.DatedBond) -> bool {
 	return len(b.schedule.dates) < 2 || b.settlement_days < 0 || b.settlement_days > 10000
+}
+
+
+// any count negative or over 2^24
+@(private)
+_count_bad :: proc "contextless" (counts: ..i64) -> bool {
+	for c in counts {if c < 0 || c > 1 << 24 {return true}}
+	return false
+}
+
+// orders of a SARIMA(p,d,q)(P,D,Q)_s model the library cannot build: negative,
+// d over 10000, more than 2^20 values lost to differencing, or more than 2000
+// states (their covariance has the square of that)
+@(private)
+_arma_orders_bad :: proc "contextless" (p, d, q, P, D, Q, s: i64) -> bool {
+	if _count_bad(p, d, q, P, D, Q, s) || d > 10000 || D > 10000 {return true}
+	return d + D * s > 1 << 20 || max(p + P * s, q + Q * s + 1) > 2000
+}
+
+// variables of a causality test: none, or one twice
+@(private)
+_causality_bad :: proc "contextless" (v: []i64) -> bool {
+	for a, i in v {for b in v[:i] {if a == b {return true}}}
+	return len(v) == 0
 }

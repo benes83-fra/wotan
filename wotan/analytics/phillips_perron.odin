@@ -62,7 +62,7 @@ phillips_perron_test :: proc(
 	for j in 1 ..= min(L, n - 1) {
 		g := 0.0
 		for t in j ..< n {g += u[t] * u[t - j]}
-		lam2 += 2 * (1 - f64(j) / f64(L + 1)) * g / nf
+		lam2 += 2 * (1 - f64(j) / (f64(L) + 1)) * g / nf
 	}
 	s2 := ssr / f64(n - k)
 	rho := fit.beta[0]

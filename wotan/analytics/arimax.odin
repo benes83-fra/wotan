@@ -31,6 +31,9 @@ ArimaxFitResult :: struct {
 	converged: bool,
 }
 
+// Exact Gaussian MLE of a regression with ARIMA(p, d, q) errors. When X explains y
+// without an error the likelihood has no maximum: beta is the least-squares fit, the
+// ARMA coefficients are 0, loglik, aic and bic NaN and converged is false.
 arimax_fit :: proc(
 	y: []f64,
 	X: ^l.Matrix(f64),
@@ -54,6 +57,19 @@ arimax_fit :: proc(
 	var0 := 0.0
 	for r in resid0 {var0 += r * r}
 	var0 /= f64(max(len(resid0) - k, 1))
+	if _arima_no_noise(var0, y) { 	// X explains y exactly: no maximum
+		res := ArimaxFitResult {
+			phi    = make([]f64, p, allocator),
+			theta  = make([]f64, q, allocator),
+			beta   = make([]f64, k, allocator),
+			sigma2 = var0,
+			loglik = math.nan_f64(),
+			aic    = math.nan_f64(),
+			bic    = math.nan_f64(),
+		}
+		copy(res.beta, beta0)
+		return res
+	}
 	log_sig2_0 := math.ln_f64(var0) if var0 > 0 else 0
 
 	starts := [][4]f64 {

@@ -1685,6 +1685,7 @@ wotan_analytics_matrix_inverse :: proc "c" (
 	out_result^ = nil
 	a_A, a_A_ok := _slice(A, A_len)
 	if !a_A_ok {return _fail(.Invalid_Argument, "wotan_analytics_matrix_inverse: A is NULL or its length is negative")}
+	if k < 1 || k > 10000 || i64(len(a_A)) != k * k {return _fail(.Invalid_Argument, "wotan_analytics_matrix_inverse: A needs k * k values, k >= 1")}
 	res_result := w_analytics.matrix_inverse(A = a_A, k = int(k))
 	out_result^ = new_clone(Array_F64{res_result})
 	return .Ok
@@ -1910,6 +1911,7 @@ wotan_analytics_arima_state_space :: proc "c" (
 	if !a_phi_ok {return _fail(.Invalid_Argument, "wotan_analytics_arima_state_space: phi is NULL or its length is negative")}
 	a_theta, a_theta_ok := _slice(theta, theta_len)
 	if !a_theta_ok {return _fail(.Invalid_Argument, "wotan_analytics_arima_state_space: theta is NULL or its length is negative")}
+	if _arma_orders_bad(i64(len(a_phi)), 0, i64(len(a_theta)), 0, 0, 0, 0) {return _fail(.Invalid_Argument, "wotan_analytics_arima_state_space: needs at most 2000 states")}
 	res_F, res_Q, res_P0, res_H, res_R, res_x0, res_N := w_analytics.arima_state_space(phi = a_phi, theta = a_theta, d = int(d), sigma2 = sigma2)
 	out_F^ = new_clone(Array_F64{res_F})
 	out_Q^ = new_clone(Array_F64{res_Q})
@@ -1989,6 +1991,7 @@ wotan_analytics_inverse_difference :: proc "c" (
 	if !a_diff_ok {return _fail(.Invalid_Argument, "wotan_analytics_inverse_difference: diff is NULL or its length is negative")}
 	a_history, a_history_ok := _slice(history, history_len)
 	if !a_history_ok {return _fail(.Invalid_Argument, "wotan_analytics_inverse_difference: history is NULL or its length is negative")}
+	if d > 10000 {return _fail(.Invalid_Argument, "wotan_analytics_inverse_difference: d must be at most 10000")}
 	res_result := w_analytics.inverse_difference(diff = a_diff, history = a_history, d = int(d))
 	out_result^ = new_clone(Array_F64{res_result})
 	return .Ok
@@ -2020,6 +2023,7 @@ wotan_analytics_arima_loglik :: proc "c" (
 	if !a_phi_ok {return _fail(.Invalid_Argument, "wotan_analytics_arima_loglik: phi is NULL or its length is negative")}
 	a_theta, a_theta_ok := _slice(theta, theta_len)
 	if !a_theta_ok {return _fail(.Invalid_Argument, "wotan_analytics_arima_loglik: theta is NULL or its length is negative")}
+	if _arma_orders_bad(i64(len(a_phi)), 0, i64(len(a_theta)), 0, 0, 0, 0) {return _fail(.Invalid_Argument, "wotan_analytics_arima_loglik: needs at most 2000 states")}
 	res_result := w_analytics.arima_loglik(y = a_y, phi = a_phi, theta = a_theta, d = int(d), sigma2 = sigma2)
 	out_result^ = res_result
 	return .Ok
@@ -2054,6 +2058,10 @@ wotan_analytics_arima_unconstrain_params :: proc "c" (
 	return .Ok
 }
 
+// Exact Gaussian MLE of ARIMA(p, d, q) without a constant. For a series
+// that is constant after differencing (0 if p = 0) there is no maximum: the
+// coefficients are 0, loglik, aic and bic NaN and converged is false.
+//
 // Wraps analytics.arima_fit.
 @(export, link_name = "wotan_analytics_arima_fit")
 wotan_analytics_arima_fit :: proc "c" (
@@ -2071,6 +2079,7 @@ wotan_analytics_arima_fit :: proc "c" (
 	out_result^ = nil
 	a_y, a_y_ok := _slice(y, y_len)
 	if !a_y_ok {return _fail(.Invalid_Argument, "wotan_analytics_arima_fit: y is NULL or its length is negative")}
+	if _arma_orders_bad(p, d, q, 0, 0, 0, 0) {return _fail(.Invalid_Argument, "wotan_analytics_arima_fit: needs orders >= 0 (at most 10000 differences, 2^20 in a season, 2000 states)")}
 	res_result := w_analytics.arima_fit(y = a_y, p = int(p), d = int(d), q = int(q))
 	out_result^ = new_clone(Analytics_ArimaFitResult{res_result})
 	return .Ok
@@ -2101,6 +2110,7 @@ wotan_analytics_arima_forecast :: proc "c" (
 	a_y, a_y_ok := _slice(y, y_len)
 	if !a_y_ok {return _fail(.Invalid_Argument, "wotan_analytics_arima_forecast: y is NULL or its length is negative")}
 	if fit == nil {return _fail(.Invalid_Argument, "wotan_analytics_arima_forecast: fit is NULL")}
+	if _count_bad(d, h) || d > 10000 {return _fail(.Invalid_Argument, "wotan_analytics_arima_forecast: needs 0 <= d <= 10000 and 0 <= h <= 2^24")}
 	res_result := w_analytics.arima_forecast(y = a_y, fit = fit.value, p = int(p), d = int(d), q = int(q), h = int(h), alpha = alpha)
 	out_result^ = new_clone(Analytics_ArimaForecastResult{res_result})
 	return .Ok
@@ -2189,6 +2199,7 @@ wotan_analytics_arma_pq_fundamental_state_space :: proc "c" (
 	if !a_phi_ok {return _fail(.Invalid_Argument, "wotan_analytics_arma_pq_fundamental_state_space: phi is NULL or its length is negative")}
 	a_theta, a_theta_ok := _slice(theta, theta_len)
 	if !a_theta_ok {return _fail(.Invalid_Argument, "wotan_analytics_arma_pq_fundamental_state_space: theta is NULL or its length is negative")}
+	if _arma_orders_bad(i64(len(a_phi)), 0, i64(len(a_theta)), 0, 0, 0, 0) {return _fail(.Invalid_Argument, "wotan_analytics_arma_pq_fundamental_state_space: needs at most 2000 states")}
 	res_F, res_Q, res_P0, res_H, res_R, res_x0, res_N := w_analytics.arma_pq_fundamental_state_space(phi = a_phi, theta = a_theta, sigma2 = sigma2)
 	out_F^ = new_clone(Array_F64{res_F})
 	out_Q^ = new_clone(Array_F64{res_Q})
@@ -2226,6 +2237,7 @@ wotan_analytics_arma22_simulate :: proc "c" (
 	if !a_phi_ok {return _fail(.Invalid_Argument, "wotan_analytics_arma22_simulate: phi is NULL or its length is negative")}
 	a_theta, a_theta_ok := _slice(theta, theta_len)
 	if !a_theta_ok {return _fail(.Invalid_Argument, "wotan_analytics_arma22_simulate: theta is NULL or its length is negative")}
+	if _arma_orders_bad(i64(len(a_phi)), 0, i64(len(a_theta)), 0, 0, 0, 0) || _count_bad(T) {return _fail(.Invalid_Argument, "wotan_analytics_arma22_simulate: needs at most 2000 states and 0 <= T <= 2^24")}
 	res_result := w_analytics.arma22_simulate(phi = a_phi, theta = a_theta, sigma2 = sigma2, T = int(T), allocator = context.allocator)
 	out_result^ = new_clone(Array_F64{res_result})
 	return .Ok
@@ -2252,6 +2264,7 @@ wotan_analytics_simulate_arima_pdq :: proc "c" (
 	if !a_phi_ok {return _fail(.Invalid_Argument, "wotan_analytics_simulate_arima_pdq: phi is NULL or its length is negative")}
 	a_theta, a_theta_ok := _slice(theta, theta_len)
 	if !a_theta_ok {return _fail(.Invalid_Argument, "wotan_analytics_simulate_arima_pdq: theta is NULL or its length is negative")}
+	if _arma_orders_bad(i64(len(a_phi)), d, i64(len(a_theta)), 0, 0, 0, 0) || _count_bad(T) {return _fail(.Invalid_Argument, "wotan_analytics_simulate_arima_pdq: needs orders >= 0 (at most 10000 differences, 2^20 in a season, 2000 states) and 0 <= T <= 2^24")}
 	res_result := w_analytics.simulate_arima_pdq(phi = a_phi, d = int(d), theta = a_theta, sigma2 = sigma2, T = int(T), allocator = context.allocator)
 	out_result^ = new_clone(Array_F64{res_result})
 	return .Ok
@@ -2280,6 +2293,7 @@ wotan_analytics_arima_auto :: proc "c" (
 	out_result^ = nil
 	a_y, a_y_ok := _slice(y, y_len)
 	if !a_y_ok {return _fail(.Invalid_Argument, "wotan_analytics_arima_auto: y is NULL or its length is negative")}
+	if _arma_orders_bad(max_p, max_d, max_q, 0, 0, 0, 0) {return _fail(.Invalid_Argument, "wotan_analytics_arima_auto: needs maximum orders >= 0 (at most 10000 differences, 2^20 in a season, 2000 states)")}
 	res_result := w_analytics.arima_auto(y = a_y, max_p = int(max_p), max_d = int(max_d), max_q = int(max_q), criterion = string(criterion))
 	out_result^ = new_clone(Analytics_ArimaAutoResult{res_result})
 	return .Ok
@@ -2320,6 +2334,7 @@ wotan_analytics_arima_auto_with_tests :: proc "c" (
 	out_result^ = nil
 	a_y, a_y_ok := _slice(y, y_len)
 	if !a_y_ok {return _fail(.Invalid_Argument, "wotan_analytics_arima_auto_with_tests: y is NULL or its length is negative")}
+	if _arma_orders_bad(max_p, 0, max_q, 0, 0, 0, 0) {return _fail(.Invalid_Argument, "wotan_analytics_arima_auto_with_tests: needs maximum orders >= 0 (at most 10000 differences, 2^20 in a season, 2000 states)")}
 	res_result := w_analytics.arima_auto_with_tests(y = a_y, max_p = int(max_p), max_q = int(max_q), criterion = string(criterion))
 	out_result^ = new_clone(Analytics_ArimaAutoResult{res_result})
 	return .Ok
@@ -2342,6 +2357,7 @@ wotan_analytics_df_arima_auto_with_tests :: proc "c" (
 	out_result^ = nil
 	a_y, a_y_ok := _slice(y, y_len)
 	if !a_y_ok {return _fail(.Invalid_Argument, "wotan_analytics_df_arima_auto_with_tests: y is NULL or its length is negative")}
+	if _arma_orders_bad(max_p, 0, max_q, 0, 0, 0, 0) {return _fail(.Invalid_Argument, "wotan_analytics_df_arima_auto_with_tests: needs maximum orders >= 0 (at most 10000 differences, 2^20 in a season, 2000 states)")}
 	res_result := w_analytics.df_arima_auto_with_tests(y = a_y, max_p = int(max_p), max_q = int(max_q), criterion = string(criterion))
 	out_result^ = new_clone(Core_Dataframe{res_result})
 	return .Ok
@@ -2380,6 +2396,7 @@ wotan_analytics_sarima_expand_to_arma :: proc "c" (
 	if !a_theta_ok {return _fail(.Invalid_Argument, "wotan_analytics_sarima_expand_to_arma: theta is NULL or its length is negative")}
 	a_Theta, a_Theta_ok := _slice(Theta, Theta_len)
 	if !a_Theta_ok {return _fail(.Invalid_Argument, "wotan_analytics_sarima_expand_to_arma: Theta is NULL or its length is negative")}
+	if _arma_orders_bad(i64(len(a_phi)), 0, i64(len(a_theta)), i64(len(a_Phi)), 0, i64(len(a_Theta)), s) {return _fail(.Invalid_Argument, "wotan_analytics_sarima_expand_to_arma: needs s >= 0 and at most 2000 states")}
 	res_ar, res_ma := w_analytics.sarima_expand_to_arma(phi = a_phi, Phi = a_Phi, theta = a_theta, Theta = a_Theta, s = int(s))
 	out_ar^ = new_clone(Array_F64{res_ar})
 	out_ma^ = new_clone(Array_F64{res_ma})
@@ -2434,6 +2451,7 @@ wotan_analytics_sarima_state_space :: proc "c" (
 	if !a_Phi_ok {return _fail(.Invalid_Argument, "wotan_analytics_sarima_state_space: Phi is NULL or its length is negative")}
 	a_Theta, a_Theta_ok := _slice(Theta, Theta_len)
 	if !a_Theta_ok {return _fail(.Invalid_Argument, "wotan_analytics_sarima_state_space: Theta is NULL or its length is negative")}
+	if _arma_orders_bad(i64(len(a_phi)), 0, i64(len(a_theta)), i64(len(a_Phi)), 0, i64(len(a_Theta)), s) {return _fail(.Invalid_Argument, "wotan_analytics_sarima_state_space: needs s >= 0 and at most 2000 states")}
 	res_F, res_Q, res_P0, res_H, res_R, res_x0, res_N := w_analytics.sarima_state_space(phi = a_phi, theta = a_theta, Phi = a_Phi, Theta = a_Theta, s = int(s), sigma2 = sigma2)
 	out_F^ = new_clone(Array_F64{res_F})
 	out_Q^ = new_clone(Array_F64{res_Q})
@@ -2485,6 +2503,7 @@ wotan_analytics_seasonal_difference_with_history :: proc "c" (
 	out_history^ = nil
 	a_series, a_series_ok := _slice(series, series_len)
 	if !a_series_ok {return _fail(.Invalid_Argument, "wotan_analytics_seasonal_difference_with_history: series is NULL or its length is negative")}
+	if _arma_orders_bad(0, 0, 0, 0, D, 0, s) {return _fail(.Invalid_Argument, "wotan_analytics_seasonal_difference_with_history: needs D and s >= 0, at most 10000 and 2^20 in all")}
 	res_diff, res_history := w_analytics.seasonal_difference_with_history(series = a_series, D = int(D), s = int(s))
 	out_diff^ = new_clone(Array_F64{res_diff})
 	out_history^ = new_clone(Array_F64{res_history})
@@ -2511,11 +2530,16 @@ wotan_analytics_seasonal_inverse_difference :: proc "c" (
 	if !a_diff_ok {return _fail(.Invalid_Argument, "wotan_analytics_seasonal_inverse_difference: diff is NULL or its length is negative")}
 	a_history, a_history_ok := _slice(history, history_len)
 	if !a_history_ok {return _fail(.Invalid_Argument, "wotan_analytics_seasonal_inverse_difference: history is NULL or its length is negative")}
+	if _arma_orders_bad(0, 0, 0, 0, D, 0, s) {return _fail(.Invalid_Argument, "wotan_analytics_seasonal_inverse_difference: needs D and s >= 0, at most 10000 and 2^20 in all")}
 	res_result := w_analytics.seasonal_inverse_difference(diff = a_diff, history = a_history, D = int(D), s = int(s))
 	out_result^ = new_clone(Array_F64{res_result})
 	return .Ok
 }
 
+// Exact Gaussian MLE of a regression with ARIMA(p, d, q) errors. When X explains y
+// without an error the likelihood has no maximum: beta is the least-squares fit, the
+// ARMA coefficients are 0, loglik, aic and bic NaN and converged is false.
+//
 // Wraps analytics.arimax_fit. X: X_rows x X_cols values, row-major.
 @(export, link_name = "wotan_analytics_arimax_fit")
 wotan_analytics_arimax_fit :: proc "c" (
@@ -2576,6 +2600,7 @@ wotan_analytics_arimax_forecast :: proc "c" (
 	if fit == nil {return _fail(.Invalid_Argument, "wotan_analytics_arimax_forecast: fit is NULL")}
 	a_X_future, a_X_future_ok := _matrix(X_future, X_future_rows, X_future_cols)
 	if !a_X_future_ok {return _fail(.Invalid_Argument, "wotan_analytics_arimax_forecast: X_future is NULL or its dimensions are negative")}
+	if i64(a_X.rows) != i64(len(a_y)) || a_X_future.cols != a_X.cols || len(fit.value.beta) != a_X.cols || _count_bad(d) || d > 10000 {return _fail(.Invalid_Argument, "wotan_analytics_arimax_forecast: X needs one row per observation and the columns of the fit, X_future the same columns, 0 <= d <= 10000")}
 	res_result := w_analytics.arimax_forecast(y = a_y, X = &a_X, fit = fit.value, d = int(d), X_future = &a_X_future, alpha = alpha)
 	out_result^ = new_clone(Analytics_ArimaForecastResult{res_result})
 	return .Ok
@@ -2636,6 +2661,7 @@ wotan_analytics_acf :: proc "c" (
 	out_result^ = nil
 	a_y, a_y_ok := _slice(y, y_len)
 	if !a_y_ok {return _fail(.Invalid_Argument, "wotan_analytics_acf: y is NULL or its length is negative")}
+	if max_lag > 1 << 24 {return _fail(.Invalid_Argument, "wotan_analytics_acf: max_lag must be at most 2^24")}
 	res_result := w_analytics.acf(y = a_y, max_lag = int(max_lag))
 	out_result^ = new_clone(Array_F64{res_result})
 	return .Ok
@@ -2656,6 +2682,7 @@ wotan_analytics_pacf :: proc "c" (
 	out_result^ = nil
 	a_y, a_y_ok := _slice(y, y_len)
 	if !a_y_ok {return _fail(.Invalid_Argument, "wotan_analytics_pacf: y is NULL or its length is negative")}
+	if max_lag > 1 << 14 {return _fail(.Invalid_Argument, "wotan_analytics_pacf: max_lag must be at most 2^14")}
 	res_result := w_analytics.pacf(y = a_y, max_lag = int(max_lag))
 	out_result^ = new_clone(Array_F64{res_result})
 	return .Ok
@@ -2675,6 +2702,7 @@ wotan_analytics_df_acf :: proc "c" (
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_analytics_df_acf: out_result is NULL")}
 	out_result^ = nil
 	if df == nil {return _fail(.Invalid_Argument, "wotan_analytics_df_acf: df is NULL")}
+	if !_numeric_columns(df, {string(col)}) || max_lag > 1 << 24 {return _fail(.Invalid_Argument, "wotan_analytics_df_acf: col must name an Int or Float column of df, max_lag at most 2^24")}
 	res_result := w_analytics.df_acf(df = &df.df, col = string(col), max_lag = int(max_lag))
 	out_result^ = new_clone(Array_F64{_column_f64(&res_result)})
 	return .Ok
@@ -2694,6 +2722,7 @@ wotan_analytics_df_pacf :: proc "c" (
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_analytics_df_pacf: out_result is NULL")}
 	out_result^ = nil
 	if df == nil {return _fail(.Invalid_Argument, "wotan_analytics_df_pacf: df is NULL")}
+	if !_numeric_columns(df, {string(col)}) || max_lag > 1 << 14 {return _fail(.Invalid_Argument, "wotan_analytics_df_pacf: col must name an Int or Float column of df, max_lag at most 2^14")}
 	res_result := w_analytics.df_pacf(df = &df.df, col = string(col), max_lag = int(max_lag))
 	out_result^ = new_clone(Array_F64{_column_f64(&res_result)})
 	return .Ok
@@ -2771,7 +2800,7 @@ wotan_analytics_engle_granger :: proc "c" (
 	a_y1, a_y1_ok := _slices(y1, y1_lens, y1_count)
 	if !a_y1_ok {return _fail(.Invalid_Argument, "wotan_analytics_engle_granger: y1, y1_lens or y1_count is not valid")}
 	if trend < min(Analytics_CointTrend) || trend > max(Analytics_CointTrend) {return _fail(.Invalid_Argument, "wotan_analytics_engle_granger: trend is not a valid analytics_cointtrend")}
-	if _eg_bad(a_y0, a_y1, trend) {return _fail(.Invalid_Argument, "wotan_analytics_engle_granger: y1 needs at least one series, each as long as y0, and y0 more values than the regressors plus 2")}
+	if _eg_bad(a_y0, a_y1, trend) {return _fail(.Invalid_Argument, "wotan_analytics_engle_granger: y1 needs at least one series, at most 11, each as long as y0, and y0 more values than the regressors plus 2")}
 	res_result := w_analytics.engle_granger(y0 = a_y0, y1 = a_y1, trend = w_analytics.CointTrend(trend), max_lags = int(max_lags))
 	out_result^ = new_clone(Analytics_EngleGrangerResult{res_result})
 	return .Ok
@@ -2800,7 +2829,7 @@ wotan_analytics_hp_filter :: proc "c" (
 	out_trend^ = nil
 	a_x, a_x_ok := _slice(x, x_len)
 	if !a_x_ok {return _fail(.Invalid_Argument, "wotan_analytics_hp_filter: x is NULL or its length is negative")}
-	if len(a_x) < 3 {return _fail(.Invalid_Argument, "wotan_analytics_hp_filter: need at least 3 observations")}
+	if len(a_x) < 3 || !(lambda >= 0 && lambda <= max(f64)) {return _fail(.Invalid_Argument, "wotan_analytics_hp_filter: need at least 3 observations, and a finite lambda >= 0")}
 	res_cycle, res_trend := w_analytics.hp_filter(x = a_x, lambda = lambda)
 	out_cycle^ = new_clone(Array_F64{res_cycle})
 	out_trend^ = new_clone(Array_F64{res_trend})
@@ -2865,7 +2894,7 @@ wotan_analytics_stl_decompose :: proc "c" (
 	out_result^ = nil
 	a_x, a_x_ok := _slice(x, x_len)
 	if !a_x_ok {return _fail(.Invalid_Argument, "wotan_analytics_stl_decompose: x is NULL or its length is negative")}
-	if _stl_bad(len(a_x), params_period, params_seasonal, params_trend, params_low_pass) {return _fail(.Invalid_Argument, "wotan_analytics_stl_decompose: needs period >= 2, two full periods, and odd windows >= 3 where given")}
+	if _stl_bad(len(a_x), params_period, params_seasonal, params_trend, params_low_pass) || _count_bad(params_seasonal_jump, params_trend_jump, params_low_pass_jump, params_inner_iter, params_outer_iter) {return _fail(.Invalid_Argument, "wotan_analytics_stl_decompose: needs period >= 2, two full periods, and odd windows >= 3 where given, jumps and iterations >= 0")}
 	res_result := w_analytics.stl_decompose(x = a_x, params = w_analytics.STLParams{period = int(params_period), seasonal = int(params_seasonal), trend = int(params_trend), low_pass = int(params_low_pass), seasonal_deg = int(params_seasonal_deg), trend_deg = int(params_trend_deg), low_pass_deg = int(params_low_pass_deg), robust = params_robust != 0, seasonal_jump = int(params_seasonal_jump), trend_jump = int(params_trend_jump), low_pass_jump = int(params_low_pass_jump), inner_iter = int(params_inner_iter), outer_iter = int(params_outer_iter), degrees_set = params_degrees_set != 0})
 	out_result^ = new_clone(Analytics_DecomposeResult{res_result})
 	return .Ok
@@ -2897,7 +2926,7 @@ wotan_analytics_garch_fit :: proc "c" (
 	a_residuals, a_residuals_ok := _slice(residuals, residuals_len)
 	if !a_residuals_ok {return _fail(.Invalid_Argument, "wotan_analytics_garch_fit: residuals is NULL or its length is negative")}
 	if model_type < min(Analytics_GARCH_Model_Type) || model_type > max(Analytics_GARCH_Model_Type) {return _fail(.Invalid_Argument, "wotan_analytics_garch_fit: model_type is not a valid analytics_garch_model_type")}
-	if p < 0 || q < 0 || p + q < 1 {return _fail(.Invalid_Argument, "wotan_analytics_garch_fit: needs p, q >= 0 and p + q >= 1")}
+	if p < 0 || q < 0 || p + q < 1 || max_iter > 1 << 20 {return _fail(.Invalid_Argument, "wotan_analytics_garch_fit: needs p, q >= 0 and p + q >= 1, max_iter at most 2^20")}
 	res_result := w_analytics.garch_fit(residuals = a_residuals, model_type = w_analytics.GARCH_Model_Type(model_type), p = int(p), q = int(q), max_iter = int(max_iter), tolerance = tolerance, verbose = verbose != 0)
 	out_result^ = new_clone(Analytics_GARCH_Result{res_result})
 	return .Ok
@@ -2934,6 +2963,7 @@ wotan_analytics_garch_fit_spec :: proc "c" (
 	if !a_residuals_ok {return _fail(.Invalid_Argument, "wotan_analytics_garch_fit_spec: residuals is NULL or its length is negative")}
 	if spec_variance < min(Analytics_GARCH_Variance) || spec_variance > max(Analytics_GARCH_Variance) {return _fail(.Invalid_Argument, "wotan_analytics_garch_fit_spec: spec_variance is not a valid analytics_garch_variance")}
 	if spec_dist < min(Analytics_GARCH_Dist) || spec_dist > max(Analytics_GARCH_Dist) {return _fail(.Invalid_Argument, "wotan_analytics_garch_fit_spec: spec_dist is not a valid analytics_garch_dist")}
+	if max_iter > 1 << 20 {return _fail(.Invalid_Argument, "wotan_analytics_garch_fit_spec: max_iter must be at most 2^20")}
 	res_result := w_analytics.garch_fit_spec(residuals = a_residuals, spec = w_analytics.GARCH_Spec{variance = w_analytics.GARCH_Variance(spec_variance), dist = w_analytics.GARCH_Dist(spec_dist), p = int(spec_p), q = int(spec_q)}, max_iter = int(max_iter), tolerance = tolerance, verbose = verbose != 0)
 	out_result^ = new_clone(Analytics_GARCH_Result{res_result})
 	return .Ok
@@ -2961,6 +2991,7 @@ wotan_analytics_garch_forecast :: proc "c" (
 	if result == nil {return _fail(.Invalid_Argument, "wotan_analytics_garch_forecast: result is NULL")}
 	a_residuals, a_residuals_ok := _slice(residuals, residuals_len)
 	if !a_residuals_ok {return _fail(.Invalid_Argument, "wotan_analytics_garch_forecast: residuals is NULL or its length is negative")}
+	if len(a_residuals) > len(result.value.conditional_var) || horizon > 1 << 24 {return _fail(.Invalid_Argument, "wotan_analytics_garch_forecast: needs at most as many residuals as the fit had, horizon at most 2^24")}
 	res_result := w_analytics.garch_forecast(result = &result.value, residuals = a_residuals, horizon = int(horizon))
 	out_result^ = _analytics_garch_forecast_result(res_result)
 	return .Ok
@@ -3039,7 +3070,7 @@ wotan_analytics_holt_winters_filter :: proc "c" (
 	if spec_seasonal < min(Analytics_HWSeasonal) || spec_seasonal > max(Analytics_HWSeasonal) {return _fail(.Invalid_Argument, "wotan_analytics_holt_winters_filter: spec_seasonal is not a valid analytics_hwseasonal")}
 	a_params, a_params_msg := _analytics_holtwintersparams_in(params)
 	if a_params_msg != "" {return _fail_in(.Invalid_Argument, "wotan_analytics_holt_winters_filter", a_params_msg)}
-	if _hw_bad(a_y, spec_trend, spec_damped, spec_seasonal, spec_period) {return _fail(.Invalid_Argument, "wotan_analytics_holt_winters_filter: needs two full seasons (at least 4 values), period >= 2 for a season, a trend to damp, positive values for multiplicative seasonality")}
+	if _hw_bad(a_y, spec_trend, spec_damped, spec_seasonal, spec_period) || (spec_seasonal != .None && i64(len(a_params.season0)) != spec_period) {return _fail(.Invalid_Argument, "wotan_analytics_holt_winters_filter: needs two full seasons (at least 4 values), period >= 2 for a season, a trend to damp, positive values for multiplicative seasonality, one initial seasonal state per period")}
 	res_result := w_analytics.holt_winters_filter(y = a_y, spec = w_analytics.HoltWintersSpec{trend = w_analytics.HWTrend(spec_trend), damped = spec_damped != 0, seasonal = w_analytics.HWSeasonal(spec_seasonal), period = int(spec_period)}, params = a_params)
 	out_result^ = new_clone(Analytics_HoltWintersResult{res_result})
 	return .Ok
@@ -3088,6 +3119,7 @@ wotan_analytics_holt_winters_forecast :: proc "c" (
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_analytics_holt_winters_forecast: out_result is NULL")}
 	out_result^ = nil
 	if res == nil {return _fail(.Invalid_Argument, "wotan_analytics_holt_winters_forecast: res is NULL")}
+	if h > 1 << 24 {return _fail(.Invalid_Argument, "wotan_analytics_holt_winters_forecast: h must be at most 2^24")}
 	res_result := w_analytics.holt_winters_forecast(res = &res.value, h = int(h))
 	out_result^ = new_clone(Array_F64{res_result})
 	return .Ok
@@ -3761,6 +3793,7 @@ wotan_analytics_pca_from_cov :: proc "c" (
 	out_result^ = nil
 	a_cov, a_cov_ok := _slices(cov, cov_lens, cov_count)
 	if !a_cov_ok {return _fail(.Invalid_Argument, "wotan_analytics_pca_from_cov: cov, cov_lens or cov_count is not valid")}
+	if _uneven(a_cov) {return _fail(.Invalid_Argument, "wotan_analytics_pca_from_cov: all rows of cov must have the same length")}
 	res_result := w_analytics.pca_from_cov(cov = a_cov)
 	out_result^ = new_clone(Analytics_PCAResult{res_result})
 	return .Ok
@@ -4165,6 +4198,7 @@ wotan_analytics_sarima_inverse_difference :: proc "c" (
 	if !a_hist_ns_ok {return _fail(.Invalid_Argument, "wotan_analytics_sarima_inverse_difference: hist_ns is NULL or its length is negative")}
 	a_hist_s, a_hist_s_ok := _slice(hist_s, hist_s_len)
 	if !a_hist_s_ok {return _fail(.Invalid_Argument, "wotan_analytics_sarima_inverse_difference: hist_s is NULL or its length is negative")}
+	if _arma_orders_bad(0, d, 0, 0, D, 0, s) {return _fail(.Invalid_Argument, "wotan_analytics_sarima_inverse_difference: needs orders >= 0 (at most 10000 differences, 2^20 in a season, 2000 states)")}
 	res_result := w_analytics.sarima_inverse_difference(diff = a_diff, hist_ns = a_hist_ns, hist_s = a_hist_s, d = int(d), D = int(D), s = int(s))
 	out_result^ = new_clone(Array_F64{res_result})
 	return .Ok
@@ -4211,6 +4245,7 @@ wotan_analytics_sarima_forecast :: proc "c" (
 	if !a_Phi_ok {return _fail(.Invalid_Argument, "wotan_analytics_sarima_forecast: Phi is NULL or its length is negative")}
 	a_Theta, a_Theta_ok := _slice(Theta, Theta_len)
 	if !a_Theta_ok {return _fail(.Invalid_Argument, "wotan_analytics_sarima_forecast: Theta is NULL or its length is negative")}
+	if _arma_orders_bad(i64(len(a_phi)), d, i64(len(a_theta)), i64(len(a_Phi)), D, i64(len(a_Theta)), s) || _count_bad(h) {return _fail(.Invalid_Argument, "wotan_analytics_sarima_forecast: needs orders >= 0 (at most 10000 differences, 2^20 in a season, 2000 states) and 0 <= h <= 2^24")}
 	res_result := w_analytics.sarima_forecast(y = a_y, phi = a_phi, theta = a_theta, Phi = a_Phi, Theta = a_Theta, d = int(d), D = int(D), s = int(s), h = int(h), sigma2 = sigma2, alpha = alpha)
 	out_result^ = new_clone(Analytics_SarimaForecastResult{res_result})
 	return .Ok
@@ -4247,6 +4282,7 @@ wotan_analytics_simulate_sarima_pdqPDQ :: proc "c" (
 	if !a_Phi_ok {return _fail(.Invalid_Argument, "wotan_analytics_simulate_sarima_pdqPDQ: Phi is NULL or its length is negative")}
 	a_Theta, a_Theta_ok := _slice(Theta, Theta_len)
 	if !a_Theta_ok {return _fail(.Invalid_Argument, "wotan_analytics_simulate_sarima_pdqPDQ: Theta is NULL or its length is negative")}
+	if _arma_orders_bad(i64(len(a_phi)), d, i64(len(a_theta)), i64(len(a_Phi)), D, i64(len(a_Theta)), s) || _count_bad(T) {return _fail(.Invalid_Argument, "wotan_analytics_simulate_sarima_pdqPDQ: needs orders >= 0 (at most 10000 differences, 2^20 in a season, 2000 states) and 0 <= T <= 2^24")}
 	res_result := w_analytics.simulate_sarima_pdqPDQ(phi = a_phi, d = int(d), theta = a_theta, Phi = a_Phi, D = int(D), Theta = a_Theta, s = int(s), sigma2 = sigma2, T = int(T), allocator = context.allocator)
 	out_result^ = new_clone(Array_F64{res_result})
 	return .Ok
@@ -4278,6 +4314,7 @@ wotan_analytics_sarima_auto_with_tests :: proc "c" (
 	out_result^ = nil
 	a_y, a_y_ok := _slice(y, y_len)
 	if !a_y_ok {return _fail(.Invalid_Argument, "wotan_analytics_sarima_auto_with_tests: y is NULL or its length is negative")}
+	if _arma_orders_bad(max_p, max_d, max_q, max_P, max_D, max_Q, s) {return _fail(.Invalid_Argument, "wotan_analytics_sarima_auto_with_tests: needs maximum orders >= 0 (at most 10000 differences, 2^20 in a season, 2000 states)")}
 	res_result := w_analytics.sarima_auto_with_tests(y = a_y, max_p = int(max_p), max_d = int(max_d), max_q = int(max_q), max_P = int(max_P), max_D = int(max_D), max_Q = int(max_Q), s = int(s), criterion = string(criterion))
 	out_result^ = new_clone(Analytics_SarimaAutoResult{res_result})
 	return .Ok
@@ -4285,7 +4322,8 @@ wotan_analytics_sarima_auto_with_tests :: proc "c" (
 
 // Exact-Gaussian MLE of SARIMA(p,d,q)(P,D,Q)_s with stationary / invertible
 // polynomials (statsmodels SARIMAX / ARIMA with trend = 'n'). AIC/BIC count sigma2 and
-// use n = len(y) - d - D*s.
+// use n = len(y) - d - D*s. A series without noise has no maximum:
+// see arima_fit.
 //
 // Wraps analytics.sarima_fit.
 @(export, link_name = "wotan_analytics_sarima_fit")
@@ -4308,6 +4346,7 @@ wotan_analytics_sarima_fit :: proc "c" (
 	out_result^ = nil
 	a_y, a_y_ok := _slice(y, y_len)
 	if !a_y_ok {return _fail(.Invalid_Argument, "wotan_analytics_sarima_fit: y is NULL or its length is negative")}
+	if _arma_orders_bad(p, d, q, P, D, Q, s) {return _fail(.Invalid_Argument, "wotan_analytics_sarima_fit: needs orders >= 0 (at most 10000 differences, 2^20 in a season, 2000 states)")}
 	res_result := w_analytics.sarima_fit(y = a_y, p = int(p), d = int(d), q = int(q), P = int(P), D = int(D), Q = int(Q), s = int(s))
 	out_result^ = new_clone(Analytics_SarimaFitResult{res_result})
 	return .Ok
@@ -4352,6 +4391,7 @@ wotan_analytics_sarima_innovations :: proc "c" (
 	if !a_Phi_ok {return _fail(.Invalid_Argument, "wotan_analytics_sarima_innovations: Phi is NULL or its length is negative")}
 	a_Theta, a_Theta_ok := _slice(Theta, Theta_len)
 	if !a_Theta_ok {return _fail(.Invalid_Argument, "wotan_analytics_sarima_innovations: Theta is NULL or its length is negative")}
+	if _arma_orders_bad(i64(len(a_phi)), d, i64(len(a_theta)), i64(len(a_Phi)), D, i64(len(a_Theta)), s) {return _fail(.Invalid_Argument, "wotan_analytics_sarima_innovations: needs orders >= 0 (at most 10000 differences, 2^20 in a season, 2000 states)")}
 	res_result := w_analytics.sarima_innovations(y = a_y, phi = a_phi, theta = a_theta, Phi = a_Phi, Theta = a_Theta, d = int(d), D = int(D), s = int(s), sigma2 = sigma2)
 	out_result^ = new_clone(Array_F64{res_result})
 	return .Ok
@@ -4392,6 +4432,7 @@ wotan_analytics_sarima_residual_diagnostics :: proc "c" (
 	if !a_Phi_ok {return _fail(.Invalid_Argument, "wotan_analytics_sarima_residual_diagnostics: Phi is NULL or its length is negative")}
 	a_Theta, a_Theta_ok := _slice(Theta, Theta_len)
 	if !a_Theta_ok {return _fail(.Invalid_Argument, "wotan_analytics_sarima_residual_diagnostics: Theta is NULL or its length is negative")}
+	if _arma_orders_bad(i64(len(a_phi)), d, i64(len(a_theta)), i64(len(a_Phi)), D, i64(len(a_Theta)), s) || max_lag > 1 << 14 {return _fail(.Invalid_Argument, "wotan_analytics_sarima_residual_diagnostics: needs orders >= 0 (at most 10000 differences, 2^20 in a season, 2000 states) and max_lag at most 2^14")}
 	res_result := w_analytics.sarima_residual_diagnostics(y = a_y, phi = a_phi, theta = a_theta, Phi = a_Phi, Theta = a_Theta, d = int(d), D = int(D), s = int(s), sigma2 = sigma2, max_lag = int(max_lag))
 	out_result^ = new_clone(Analytics_SarimaDiagResult{res_result})
 	return .Ok
@@ -4432,6 +4473,7 @@ wotan_analytics_df_sarima_residual_diagnostics :: proc "c" (
 	if !a_Phi_ok {return _fail(.Invalid_Argument, "wotan_analytics_df_sarima_residual_diagnostics: Phi is NULL or its length is negative")}
 	a_Theta, a_Theta_ok := _slice(Theta, Theta_len)
 	if !a_Theta_ok {return _fail(.Invalid_Argument, "wotan_analytics_df_sarima_residual_diagnostics: Theta is NULL or its length is negative")}
+	if _arma_orders_bad(i64(len(a_phi)), d, i64(len(a_theta)), i64(len(a_Phi)), D, i64(len(a_Theta)), s) || max_lag > 1 << 14 {return _fail(.Invalid_Argument, "wotan_analytics_df_sarima_residual_diagnostics: needs orders >= 0 (at most 10000 differences, 2^20 in a season, 2000 states) and max_lag at most 2^14")}
 	res_result := w_analytics.df_sarima_residual_diagnostics(y = a_y, phi = a_phi, theta = a_theta, Phi = a_Phi, Theta = a_Theta, d = int(d), D = int(D), s = int(s), sigma2 = sigma2, max_lag = int(max_lag))
 	out_result^ = new_clone(Core_Dataframe{res_result})
 	return .Ok
@@ -4473,6 +4515,7 @@ wotan_analytics_sarima_residuals :: proc "c" (
 	if !a_Phi_ok {return _fail(.Invalid_Argument, "wotan_analytics_sarima_residuals: Phi is NULL or its length is negative")}
 	a_Theta, a_Theta_ok := _slice(Theta, Theta_len)
 	if !a_Theta_ok {return _fail(.Invalid_Argument, "wotan_analytics_sarima_residuals: Theta is NULL or its length is negative")}
+	if _arma_orders_bad(i64(len(a_phi)), d, i64(len(a_theta)), i64(len(a_Phi)), D, i64(len(a_Theta)), s) {return _fail(.Invalid_Argument, "wotan_analytics_sarima_residuals: needs orders >= 0 (at most 10000 differences, 2^20 in a season, 2000 states)")}
 	res_result := w_analytics.sarima_residuals(y = a_y, phi = a_phi, theta = a_theta, Phi = a_Phi, Theta = a_Theta, d = int(d), D = int(D), s = int(s), sigma2 = sigma2)
 	out_result^ = new_clone(Array_F64{res_result})
 	return .Ok
@@ -4557,6 +4600,7 @@ wotan_analytics_df_residual_diagnostics :: proc "c" (
 	out_result^ = nil
 	a_residuals, a_residuals_ok := _slice(residuals, residuals_len)
 	if !a_residuals_ok {return _fail(.Invalid_Argument, "wotan_analytics_df_residual_diagnostics: residuals is NULL or its length is negative")}
+	if max_lag > 1 << 14 {return _fail(.Invalid_Argument, "wotan_analytics_df_residual_diagnostics: max_lag must be at most 2^14")}
 	res_result := w_analytics.df_residual_diagnostics(residuals = a_residuals, max_lag = int(max_lag), dof_adj = int(dof_adj))
 	out_result^ = new_clone(Core_Dataframe{res_result})
 	return .Ok
@@ -4581,6 +4625,7 @@ wotan_analytics_df_residual_acf :: proc "c" (
 	out_result^ = nil
 	a_residuals, a_residuals_ok := _slice(residuals, residuals_len)
 	if !a_residuals_ok {return _fail(.Invalid_Argument, "wotan_analytics_df_residual_acf: residuals is NULL or its length is negative")}
+	if max_lag > 1 << 24 {return _fail(.Invalid_Argument, "wotan_analytics_df_residual_acf: max_lag must be at most 2^24")}
 	res_result := w_analytics.df_residual_acf(residuals = a_residuals, max_lag = int(max_lag))
 	out_result^ = new_clone(Core_Dataframe{res_result})
 	return .Ok
@@ -4605,6 +4650,7 @@ wotan_analytics_df_residual_pacf :: proc "c" (
 	out_result^ = nil
 	a_residuals, a_residuals_ok := _slice(residuals, residuals_len)
 	if !a_residuals_ok {return _fail(.Invalid_Argument, "wotan_analytics_df_residual_pacf: residuals is NULL or its length is negative")}
+	if max_lag > 1 << 14 {return _fail(.Invalid_Argument, "wotan_analytics_df_residual_pacf: max_lag must be at most 2^14")}
 	res_result := w_analytics.df_residual_pacf(residuals = a_residuals, max_lag = int(max_lag))
 	out_result^ = new_clone(Core_Dataframe{res_result})
 	return .Ok
@@ -4629,6 +4675,7 @@ wotan_analytics_df_residuals :: proc "c" (
 	a_y, a_y_ok := _slice(y, y_len)
 	if !a_y_ok {return _fail(.Invalid_Argument, "wotan_analytics_df_residuals: y is NULL or its length is negative")}
 	if fit == nil {return _fail(.Invalid_Argument, "wotan_analytics_df_residuals: fit is NULL")}
+	if _count_bad(d) {return _fail(.Invalid_Argument, "wotan_analytics_df_residuals: needs 0 <= d <= 2^24")}
 	res_result := w_analytics.df_residuals(y = a_y, fit = fit.value, p = int(p), d = int(d), q = int(q))
 	out_result^ = new_clone(Core_Dataframe{res_result})
 	return .Ok
@@ -4695,6 +4742,7 @@ wotan_analytics_var_forecast :: proc "c" (
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_analytics_var_forecast: out_result is NULL")}
 	out_result^ = nil
 	if res == nil {return _fail(.Invalid_Argument, "wotan_analytics_var_forecast: res is NULL")}
+	if _count_bad(steps) || steps * i64(res.value.k) > 1 << 26 {return _fail(.Invalid_Argument, "wotan_analytics_var_forecast: needs steps >= 0, at most 2^26 values in all")}
 	res_result := w_analytics.var_forecast(res = &res.value, steps = int(steps))
 	out_result^ = new_clone(Matrix_F64{res_result})
 	return .Ok
@@ -4724,6 +4772,7 @@ wotan_analytics_var_forecast_interval :: proc "c" (
 	if out_upper == nil {return _fail(.Invalid_Argument, "wotan_analytics_var_forecast_interval: out_upper is NULL")}
 	out_upper^ = nil
 	if res == nil {return _fail(.Invalid_Argument, "wotan_analytics_var_forecast_interval: res is NULL")}
+	if _count_bad(steps) || steps * i64(res.value.k) * i64(res.value.k) > 1 << 26 {return _fail(.Invalid_Argument, "wotan_analytics_var_forecast_interval: needs steps >= 0, at most 2^26 values in all")}
 	res_point, res_lower, res_upper := w_analytics.var_forecast_interval(res = &res.value, steps = int(steps), alpha = alpha)
 	out_point^ = new_clone(Matrix_F64{res_point})
 	out_lower^ = new_clone(Matrix_F64{res_lower})
@@ -4774,6 +4823,7 @@ wotan_analytics_var_test_causality :: proc "c" (
 	a_causing, a_causing_ok := _slice(causing, causing_len)
 	if !a_causing_ok {return _fail(.Invalid_Argument, "wotan_analytics_var_test_causality: causing is NULL or its length is negative")}
 	if kind < min(Analytics_VARCausalityKind) || kind > max(Analytics_VARCausalityKind) {return _fail(.Invalid_Argument, "wotan_analytics_var_test_causality: kind is not a valid analytics_varcausalitykind")}
+	if res.value.p < 1 || _causality_bad(a_caused) || _causality_bad(a_causing) || _idx_bad(transmute([]int)a_caused, i64(res.value.k)) || _idx_bad(transmute([]int)a_causing, i64(res.value.k)) {return _fail(.Invalid_Argument, "wotan_analytics_var_test_causality: needs a fit with lags, and caused and causing to name variables of it, each once")}
 	res_result := w_analytics.var_test_causality(res = &res.value, caused = transmute([]int)a_caused, causing = transmute([]int)a_causing, kind = w_analytics.VARCausalityKind(kind))
 	out_result^ = _analytics_varcausalityresult(res_result)
 	return .Ok
@@ -4821,6 +4871,7 @@ wotan_analytics_create_rolling_volatility :: proc "c" (
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_analytics_create_rolling_volatility: out_result is NULL")}
 	out_result^ = nil
 	if df == nil {return _fail(.Invalid_Argument, "wotan_analytics_create_rolling_volatility: df is NULL")}
+	if !_numeric_columns(df, {string(column)}) || window < 1 {return _fail(.Invalid_Argument, "wotan_analytics_create_rolling_volatility: column must name an Int or Float column of df, window >= 1")}
 	res_result := w_analytics.create_rolling_volatility(df = &df.df, column = string(column), window = int(window))
 	out_result^ = new_clone(Analytics_VolatilityModel{res_result})
 	return .Ok
@@ -4846,6 +4897,7 @@ wotan_analytics_create_ewma_volatility :: proc "c" (
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_analytics_create_ewma_volatility: out_result is NULL")}
 	out_result^ = nil
 	if df == nil {return _fail(.Invalid_Argument, "wotan_analytics_create_ewma_volatility: df is NULL")}
+	if !_numeric_columns(df, {string(column)}) || !(alpha > 0 && alpha <= 1) {return _fail(.Invalid_Argument, "wotan_analytics_create_ewma_volatility: column must name an Int or Float column of df, 0 < alpha <= 1")}
 	res_result := w_analytics.create_ewma_volatility(df = &df.df, column = string(column), alpha = alpha, min_periods = int(min_periods))
 	out_result^ = new_clone(Analytics_VolatilityModel{res_result})
 	return .Ok

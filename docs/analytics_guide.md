@@ -550,7 +550,7 @@ loglik at (0.85, 0.5, 1): -112.3322
 
 The estimates are close to the true φ = 0.85 and θ = 0.5, and the residuals show no autocorrelation left.
 
-- **The fit** returns an `ArimaFitResult` with `phi`, `theta`, `sigma2`, `loglik`, `aic`, `bic` and `converged`. AIC and BIC count σ² as a parameter and use the number of observations after differencing, as statsmodels does. There is no free procedure: delete `phi` and `theta`.
+- **The fit** returns an `ArimaFitResult` with `phi`, `theta`, `sigma2`, `loglik`, `aic`, `bic` and `converged`. AIC and BIC count σ² as a parameter and use the number of observations after differencing, as statsmodels does. There is no free procedure: delete `phi` and `theta`. For a series that is constant after differencing (with `p = 0`: zero after differencing) the likelihood has no maximum, as it grows without bound when σ² → 0. The coefficients are then 0, `loglik`, `aic` and `bic` are NaN and `converged` is false.
 - **The forecast** gives exactly `h` values on the original scale of `y`, with (1 − `alpha`) prediction intervals, as statsmodels' `get_forecast(h).conf_int(alpha)`. Pass the same `p, d, q` you fitted.
 - **Residuals.** `sarima_residuals` with empty seasonal parts returns the one-step-ahead innovations of the (differenced) series, one per differenced observation. `df_residuals(y, fit, p, d, q)` returns them, with their variances, as a DataFrame.
 - **`arima_loglik(y, phi, theta, d, sigma2)`** evaluates the exact log-likelihood at parameters you choose. When you compare it with statsmodels near a unit root, or with nearly cancelling AR and MA roots, set `model.ssm.tolerance = 0` first. By default statsmodels' Kalman filter stops updating the state covariance once it looks converged, and its `llf` can then be off by 1e-4 or more.
@@ -687,7 +687,7 @@ beta [1.9491, 1.4761]  phi 0.5072  sigma2 0.0971
 [3.2406, 3.3611, 3.4104]
 ```
 
-The true values are β = (2, 1.5), φ = 0.6 and σ² = 0.09. `arimax_forecast` needs the future regressors, one row per step. With `d > 0` a constant column vanishes after differencing and is rejected; use a time trend column for a drift instead.
+The true values are β = (2, 1.5), φ = 0.6 and σ² = 0.09. `arimax_forecast` needs the future regressors, one row per step. With `d > 0` a constant column vanishes after differencing and is rejected; use a time trend column for a drift instead. When `X` explains `y` without any error, there is nothing left for the ARMA part: `beta` is the least-squares fit, the ARMA coefficients are 0, the likelihood and the criteria are NaN and `converged` is false.
 
 ## 11. GARCH and volatility
 

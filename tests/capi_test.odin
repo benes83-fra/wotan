@@ -8456,6 +8456,182 @@ capi_test :: proc(allocator: mem.Allocator) {
 		}
 		expect(&passed, &total, ok, "the rest of finance from C: the six calibrations of a stochastic discount factor (one period and by expiry) and the charts of the two-factor one are the library's, as are payoffs, bonds and COS prices from C callbacks, constrained portfolios for a C objective, differentiable Black-Scholes and Hull-White prices with their gradients, portfolio metrics, the efficient frontier, factor rotation, scores and covariances, swaps with fixings, a CDS index, a convertible with calls and dividends, EVT levels, the segments of a rolling GARCH fit and a portfolio's value inside a backtest; missing columns, singular matrices and mismatched sizes are refused")
 	}
+
+	// 43. analytics with arguments no series supports, found by calling every
+	// function with random arguments: sizes that would exhaust the memory or
+	// overflow, missing columns and dimensions that do not match are refused,
+	// the nearest sensible calls work, and series without noise are answered
+	{
+		ok := true
+		check :: proc(ok: ^bool, s: c.Status, what: string) {
+			if s != .Ok {
+				fmt.println("  failed:", what, string(c.wotan_last_error()))
+				ok^ = false
+			}
+		}
+		step :: proc(ok: ^bool, cond: bool, what: string) {
+			if !cond {
+				fmt.println("  differs:", what)
+				ok^ = false
+			}
+		}
+		refused :: proc(ok: ^bool, s: c.Status, what: string) {
+			if s != .Invalid_Argument {
+				fmt.println("  accepted:", what)
+				ok^ = false
+			}
+		}
+		BIG :: i64(1) << 62
+		N :: 48
+		y, flat, x2: [N]f64
+		for i in 0 ..< N {
+			y[i] = 10 + 0.2 * f64(i) + 3 * math.sin(f64(i) * math.PI / 2) + math.cos(f64(i) * 7.1)
+			flat[i] = 5
+			x2[i] = math.sin(f64(i))
+		}
+		a1 := [1]f64{0.5}
+		arr, arr2: ^c.Array_F64
+
+		// lags, steps and differences: huge ones are refused, those past the end are not
+		refused(&ok, c.wotan_analytics_acf(&y[0], N, BIG, &arr), "acf lag")
+		refused(&ok, c.wotan_analytics_pacf(&y[0], N, 1 << 15, &arr), "pacf lag")
+		check(&ok, c.wotan_analytics_acf(&y[0], N, 5, &arr), "acf")
+		step(&ok, arr != nil && len(arr.data) == 6, "acf length")
+		c.wotan_array_f64_free(arr)
+		refused(&ok, c.wotan_analytics_inverse_difference(&y[0], N, &y[0], 1, BIG, &arr), "inverse_difference")
+		refused(&ok, c.wotan_analytics_seasonal_difference_with_history(&y[0], N, 1 << 40, 1 << 40, &arr, &arr2), "seasonal difference")
+		refused(&ok, c.wotan_analytics_seasonal_difference_with_history(&y[0], N, -1, 4, &arr, &arr2), "negative D")
+		check(&ok, c.wotan_analytics_seasonal_difference_with_history(&y[0], N, 1, 4, &arr, &arr2), "seasonal difference")
+		step(&ok, arr.data[0] == y[4] - y[0] && len(arr.data) == N - 4, "seasonal difference")
+		c.wotan_array_f64_free(arr)
+		c.wotan_array_f64_free(arr2)
+		refused(&ok, c.wotan_analytics_simulate_arima_pdq(&a1[0], 1, 0, &a1[0], 1, 1, BIG, &arr), "simulated length")
+		refused(&ok, c.wotan_analytics_simulate_arima_pdq(&a1[0], 1, -1, &a1[0], 1, 1, 10, &arr), "negative d")
+		check(&ok, c.wotan_analytics_simulate_arima_pdq(&a1[0], 1, 1, &a1[0], 1, 1, 10, &arr), "simulate")
+		c.wotan_array_f64_free(arr)
+		pp: c.Analytics_PPResult
+		check(&ok, c.wotan_analytics_phillips_perron_test(&y[0], N, 1 << 40, .Constant, .Tau, &pp), "many lags")
+		kp: [6]f64
+		check(&ok, c.wotan_analytics_kpss_test(&y[0], N, .Level, BIG, &kp[0], &kp[1], &kp[2], &kp[3], &kp[4], &kp[5]), "kpss with many lags")
+
+		// ARIMA family
+		fit: ^c.Analytics_ArimaFitResult
+		refused(&ok, c.wotan_analytics_arima_fit(&y[0], N, 2001, 0, 0, &fit), "arima p")
+		refused(&ok, c.wotan_analytics_arima_fit(&y[0], N, -1, 0, 0, &fit), "arima p < 0")
+		auto: ^c.Analytics_ArimaAutoResult
+		refused(&ok, c.wotan_analytics_arima_auto(&y[0], N, 1, BIG, 1, "aic", &auto), "arima_auto d")
+		sfit: ^c.Analytics_SarimaFitResult
+		refused(&ok, c.wotan_analytics_sarima_fit(&y[0], N, 1, 0, 0, 1, 0, 0, BIG, &sfit), "season")
+		sfc: ^c.Analytics_SarimaForecastResult
+		refused(&ok, c.wotan_analytics_sarima_forecast(&y[0], N, &a1[0], 1, nil, 0, nil, 0, nil, 0, 0, 0, 4, BIG, 1, 0.05, &sfc), "forecast steps")
+		refused(&ok, c.wotan_analytics_sarima_forecast(&y[0], N, &a1[0], 1, nil, 0, &a1[0], 1, nil, 0, 0, 0, 2000, 3, 1, 0.05, &sfc), "2001 states")
+		check(&ok, c.wotan_analytics_sarima_forecast(&y[0], N, &a1[0], 1, nil, 0, &a1[0], 1, nil, 0, 0, 1, 4, 3, 1, 0.05, &sfc), "sarima_forecast")
+		c.wotan_analytics_sarimaforecastresult_free(sfc)
+		check(&ok, c.wotan_analytics_arima_fit(&flat[0], N, 1, 0, 1, &fit), "constant series")
+		step(&ok, c.wotan_analytics_arimafitresult_get_converged(fit) == 0 && math.is_nan(c.wotan_analytics_arimafitresult_get_loglik(fit)), "constant arima")
+		df: ^c.Core_Dataframe
+		refused(&ok, c.wotan_analytics_df_residuals(&y[0], N, fit, 1, -1, 1, &df), "residuals with d < 0")
+		c.wotan_analytics_arimafitresult_free(fit)
+		check(&ok, c.wotan_analytics_sarima_fit(&flat[0], N, 1, 0, 0, 1, 1, 0, 4, &sfit), "constant sarima")
+		step(&ok, c.wotan_analytics_sarimafitresult_get_converged(sfit) == 0 && math.is_nan(c.wotan_analytics_sarimafitresult_get_loglik(sfit)), "constant sarima")
+		c.wotan_analytics_sarimafitresult_free(sfit)
+		xfit: ^c.Analytics_ArimaxFitResult
+		fc: ^c.Analytics_ArimaForecastResult
+		refused(&ok, c.wotan_analytics_arimax_fit(&y[0], N, &x2[0], N, 1, BIG, 0, 0, &xfit), "arimax p")
+		check(&ok, c.wotan_analytics_arimax_fit(&x2[0], N, &x2[0], N, 1, 1, 0, 0, &xfit), "explained series")
+		nb: i64
+		step(&ok, c.wotan_analytics_arimaxfitresult_get_converged(xfit) == 0 && abs(c.wotan_analytics_arimaxfitresult_get_beta(xfit, &nb)[0] - 1) < 1e-12, "explained series")
+		refused(&ok, c.wotan_analytics_arimax_forecast(&x2[0], N, &x2[0], N, 1, xfit, 0, &x2[0], 2, 2, 0.05, &fc), "columns of X_future")
+		refused(&ok, c.wotan_analytics_arimax_forecast(&x2[0], N, &x2[0], N - 1, 1, xfit, 0, &x2[0], 2, 1, 0.05, &fc), "rows of X")
+		refused(&ok, c.wotan_analytics_arimax_forecast(&x2[0], N, &x2[0], N, 1, xfit, -1, &x2[0], 2, 1, 0.05, &fc), "d of the forecast")
+		check(&ok, c.wotan_analytics_arimax_forecast(&x2[0], N, &x2[0], N, 1, xfit, 0, &x2[0], 2, 1, 0.05, &fc), "arimax_forecast")
+		c.wotan_analytics_arimaforecastresult_free(fc)
+		c.wotan_analytics_arimaxfitresult_free(xfit)
+
+		// Holt-Winters and the decompositions
+		hw: ^c.Analytics_HoltWintersResult
+		par: c.Analytics_HoltWintersParams
+		c.wotan_analytics_holtwintersparams_init(&par)
+		par.alpha, par.gamma, par.level0 = 0.3, 0.1, 10
+		s0 := [4]f64{0, 3, 0, -3}
+		par.season0, par.season0_len = &s0[0], 3
+		refused(&ok, c.wotan_analytics_holt_winters_filter(&y[0], N, .None, 0, .Additive, 4, &par, &hw), "short season0")
+		par.season0_len = 4
+		check(&ok, c.wotan_analytics_holt_winters_filter(&y[0], N, .None, 0, .Additive, 4, &par, &hw), "filter")
+		refused(&ok, c.wotan_analytics_holt_winters_forecast(hw, BIG, &arr), "horizon")
+		check(&ok, c.wotan_analytics_holt_winters_forecast(hw, 3, &arr), "forecast")
+		c.wotan_array_f64_free(arr)
+		c.wotan_analytics_holtwintersresult_free(hw)
+		refused(&ok, c.wotan_analytics_holt_winters_fit(&y[0], N, .None, 0, .Additive, BIG, &hw), "period * 2 overflows")
+		check(&ok, c.wotan_analytics_holt_winters_fit(&flat[0], N, .Additive, 0, .Multiplicative, 4, &hw), "constant Holt-Winters")
+		step(&ok, c.wotan_analytics_holtwintersresult_get_sse(hw) < 1e-20, "constant Holt-Winters")
+		c.wotan_analytics_holtwintersresult_free(hw)
+		dec: ^c.Analytics_DecomposeResult
+		refused(&ok, c.wotan_analytics_stl_decompose(&y[0], N, BIG, 7, 0, 0, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, &dec), "STL period")
+		refused(&ok, c.wotan_analytics_stl_decompose(&y[0], N, 4, 7, 0, 0, 1, 1, 1, 0, 0, 0, 0, BIG, 0, 0, &dec), "STL iterations")
+		check(&ok, c.wotan_analytics_stl_decompose(&y[0], N, 4, 7, 0, 0, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, &dec), "STL")
+		c.wotan_analytics_decomposeresult_free(dec)
+		refused(&ok, c.wotan_analytics_hp_filter(&y[0], N, math.nan_f64(), &arr, &arr2), "hp_filter lambda")
+
+		// matrices, VAR, cointegration, GARCH
+		refused(&ok, c.wotan_analytics_matrix_inverse(&y[0], 4, 1 << 32, &arr), "k * k overflows")
+		refused(&ok, c.wotan_analytics_matrix_inverse(&y[0], 4, 3, &arr), "k * k values")
+		check(&ok, c.wotan_analytics_matrix_inverse(&a1[0], 1, 1, &arr), "inverse")
+		step(&ok, arr.data[0] == 2, "inverse")
+		c.wotan_array_f64_free(arr)
+		r1, r2 := [2]f64{1, 0.5}, [2]f64{0.5, 1}
+		rows := [2][^]f64{&r1[0], &r2[0]}
+		lens := [2]i64{2, 1}
+		pca: ^c.Analytics_PCAResult
+		refused(&ok, c.wotan_analytics_pca_from_cov(&rows[0], &lens[0], 2, &pca), "uneven covariance")
+		lens[1] = 2
+		check(&ok, c.wotan_analytics_pca_from_cov(&rows[0], &lens[0], 2, &pca), "pca_from_cov")
+		c.wotan_analytics_pcaresult_free(pca)
+		Y: [2 * N]f64
+		for i in 0 ..< N {Y[2 * i], Y[2 * i + 1] = y[i], x2[i] + math.cos(f64(i) * 2.9)}
+		vr: ^c.Analytics_VARResult
+		vf: ^c.Matrix_F64
+		vc: c.Analytics_VARCausalityResult
+		check(&ok, c.wotan_analytics_var_fit(&Y[0], N, 2, 1, &vr), "var_fit")
+		refused(&ok, c.wotan_analytics_var_forecast(vr, BIG, &vf), "VAR steps")
+		check(&ok, c.wotan_analytics_var_forecast(vr, 3, &vf), "var_forecast")
+		c.wotan_matrix_f64_free(vf)
+		id := [3]i64{0, 1, 2}
+		twice := [2]i64{1, 1}
+		refused(&ok, c.wotan_analytics_var_test_causality(vr, &id[0], 1, &id[2], 1, .F, &vc), "variable 2 of 2")
+		refused(&ok, c.wotan_analytics_var_test_causality(vr, &id[0], 0, &id[1], 1, .F, &vc), "no variable")
+		refused(&ok, c.wotan_analytics_var_test_causality(vr, &id[0], 1, &twice[0], 2, .F, &vc), "a variable twice")
+		check(&ok, c.wotan_analytics_var_test_causality(vr, &id[0], 1, &id[1], 1, .F, &vc), "causality")
+		c.wotan_analytics_varresult_free(vr)
+		many: [12][^]f64
+		manyn: [12]i64
+		for i in 0 ..< 12 {many[i], manyn[i] = &x2[0], N}
+		eg: ^c.Analytics_EngleGrangerResult
+		refused(&ok, c.wotan_analytics_engle_granger(&y[0], N, &many[0], &manyn[0], 12, .Constant, 1, &eg), "13 series")
+		check(&ok, c.wotan_analytics_engle_granger(&y[0], N, &many[0], &manyn[0], 1, .Constant, 1, &eg), "engle_granger")
+		c.wotan_analytics_englegrangerresult_free(eg)
+		g: ^c.Analytics_GARCH_Result
+		gf: c.Analytics_GARCH_Forecast_Result
+		refused(&ok, c.wotan_analytics_garch_fit(&x2[0], N, .GARCH, 1, 1, BIG, 1e-6, 0, &g), "max_iter")
+		check(&ok, c.wotan_analytics_garch_fit(&x2[0], N, .GARCH, 1, 1, 200, 1e-6, 0, &g), "garch_fit")
+		refused(&ok, c.wotan_analytics_garch_forecast(g, &Y[0], 2 * N, 3, &gf), "more residuals than the fit had")
+		refused(&ok, c.wotan_analytics_garch_forecast(g, &x2[0], N, BIG, &gf), "garch horizon")
+		c.wotan_analytics_garch_result_free(g)
+
+		// columns
+		check(&ok, c.wotan_core_dataframe_new(&df), "frame")
+		check(&ok, c.wotan_core_dataframe_add_f64(df, "y", &y[0], N), "column")
+		vol: ^c.Analytics_VolatilityModel
+		refused(&ok, c.wotan_analytics_df_acf(df, "z", 3, &arr), "df_acf column")
+		refused(&ok, c.wotan_analytics_create_ewma_volatility(df, "z", 0.1, 1, &vol), "ewma column")
+		refused(&ok, c.wotan_analytics_create_ewma_volatility(df, "y", 1.5, 1, &vol), "ewma alpha")
+		check(&ok, c.wotan_analytics_create_ewma_volatility(df, "y", 0.1, 1, &vol), "ewma")
+		c.wotan_analytics_volatilitymodel_free(vol)
+		check(&ok, c.wotan_analytics_df_acf(df, "y", 3, &arr), "df_acf")
+		c.wotan_array_f64_free(arr)
+		c.wotan_core_dataframe_free(df)
+		expect(&passed, &total, ok, "analytics with arguments no series supports: lags, steps, orders, seasons, horizons and iteration counts that would exhaust the memory or overflow, missing columns, uneven or mismatched dimensions, a causality test on a variable twice and 13 cointegrated series are refused, the nearest sensible calls work; ARIMA, SARIMA, ARIMAX and Holt-Winters fits of series without noise return at once")
+	}
 	fmt.printf("capi: %d/%d passed\n", passed, total)
 }
 

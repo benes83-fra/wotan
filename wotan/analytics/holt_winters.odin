@@ -109,6 +109,10 @@ holt_winters_fit :: proc(
 	}
 	ctx.n_init = 1 + (1 if spec.trend == .Additive else 0) + (m if spec.seasonal != .None else 0)
 
+	// an SSE this far below the sum of squares is rounding: the fit is exact
+	for v in y {ctx.exact += v * v}
+	ctx.exact *= 1e-32
+
 	// heuristic initial states (statsmodels _initialization_simple): the start of
 	// the multiplicative model's Levenberg-Marquardt
 	ctx.init0 = make([]f64, ctx.n_init, context.temp_allocator)
@@ -156,13 +160,15 @@ holt_winters_fit :: proc(
 		cur_f := gf[g]
 		for _ in 0 ..< 6 {
 			// the value spread is relative to the SSE: an absolute one below the
-			// SSE's rounding (≈ 2e-16 SSE) is never met
-			ftol := max(1e-13 * cur_f, 1e-300)
+			// SSE's rounding (≈ 2e-16 SSE) is never met. The multiplicative model
+			// solves for its initial states iteratively, to about 1e-13
+			rtol := 1e-11 if spec.seasonal == .Multiplicative else 1e-13
+			ftol := max(rtol * cur_f, ctx.exact, 1e-300)
 			xs, fs, _ := opt.nelder_mead(
 				_hw_objective,
 				cur,
 				&ctx,
-				2000 * np,
+				(200 if spec.seasonal == .Multiplicative else 2000) * np,
 				ftol,
 				allocator = context.temp_allocator,
 			)
@@ -313,6 +319,7 @@ _HWCtx :: struct {
 	spec:   HoltWintersSpec,
 	n_init: int,
 	init0:  []f64, // heuristic initial states (start of the multiplicative solve)
+	exact:  f64, // an SSE up to this is rounding
 }
 
 // statsmodels' restricted parameters: x (logits) → α ∈ [ε, 1-ε], β ∈ [0, α], γ ∈ [0, 1-α], φ ∈ [0.8, 0.995]
@@ -404,7 +411,7 @@ _hw_mult_init :: proc(ctx: ^_HWCtx, smooth: HoltWintersParams, init_out: []f64) 
 	for t in 0 ..< n {r[t] = y[t] - fit[t]}
 	lambda := 1e-3
 	for _ in 0 ..< 100 {
-		if !(sse < math.inf_f64(1)) do break
+		if !(sse < math.inf_f64(1)) || sse <= ctx.exact do break
 		for j in 0 ..< k {
 			h := 1e-7 * max(1, abs(x[j]))
 			copy(xt, x)
