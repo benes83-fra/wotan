@@ -2393,13 +2393,13 @@ wotan_ml_cv_block_starts :: proc "c" (
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_ml_cv_block_starts: out_result is NULL")}
 	out_result^ = nil
-	if k < 1 || k > n {return _fail(.Invalid_Argument, "wotan_ml_cv_block_starts: need 1 <= k <= n")}
+	if k < 1 || k > n || k > 1 << 24 {return _fail(.Invalid_Argument, "wotan_ml_cv_block_starts: need 1 <= k <= n, k at most 2^24")}
 	res_result := w_ml.cv_block_starts(n = int(n), k = int(k))
 	out_result^ = new_clone(Array_I64{transmute([]i64)res_result})
 	return .Ok
 }
 
-// Number of k-element subsets of n elements
+// Number of k-element subsets of n elements; max(int) when it does not fit
 //
 // Wraps ml.binomial.
 @(export, link_name = "wotan_ml_binomial")
@@ -2436,7 +2436,7 @@ wotan_ml_cv_cpcv_paths :: proc "c" (
 	if out_paths == nil {return _fail(.Invalid_Argument, "wotan_ml_cv_cpcv_paths: out_paths is NULL")}
 	out_paths^ = nil
 	if out_n_paths == nil {return _fail(.Invalid_Argument, "wotan_ml_cv_cpcv_paths: out_n_paths is NULL")}
-	if n_test_groups < 1 || n_test_groups >= n_groups {return _fail(.Invalid_Argument, "wotan_ml_cv_cpcv_paths: need 1 <= n_test_groups < n_groups")}
+	if _cpcv_paths_bad(n_groups, n_test_groups) {return _fail(.Invalid_Argument, "wotan_ml_cv_cpcv_paths: need 1 <= n_test_groups < n_groups, at most 2^20 splits and 2^24 values")}
 	res_paths, res_n_paths := w_ml.cv_cpcv_paths(n_groups = int(n_groups), n_test_groups = int(n_test_groups))
 	out_paths^ = new_clone(Array_I64{transmute([]i64)res_paths})
 	out_n_paths^ = i64(res_n_paths)
@@ -2826,6 +2826,7 @@ wotan_ml_gmm_fit :: proc "c" (
 	if !a_X_ok {return _fail(.Invalid_Argument, "wotan_ml_gmm_fit: X is NULL or its dimensions are negative")}
 	a_params, a_params_msg := _ml_gmm_params_in(params)
 	if a_params_msg != "" {return _fail_in(.Invalid_Argument, "wotan_ml_gmm_fit", a_params_msg)}
+	if _ml_counts_bad(a_params) {return _fail(.Invalid_Argument, "wotan_ml_gmm_fit: max_iter and n_init must be at most 2^24")}
 	res_g, res_ok := w_ml.gmm_fit(X = &a_X, params = a_params)
 	if !res_ok {return _fail(.Failed, "wotan_ml_gmm_fit: the input is not valid for ml.gmm_fit")}
 	out_g^ = new_clone(Ml_Gmm{res_g})
@@ -2999,7 +3000,7 @@ wotan_ml_gmm_sample :: proc "c" (
 	if out_labels == nil {return _fail(.Invalid_Argument, "wotan_ml_gmm_sample: out_labels is NULL")}
 	out_labels^ = nil
 	if g == nil {return _fail(.Invalid_Argument, "wotan_ml_gmm_sample: g is NULL")}
-	if n < 0 {return _fail(.Invalid_Argument, "wotan_ml_gmm_sample: n must be >= 0")}
+	if n < 0 || n > 1 << 24 {return _fail(.Invalid_Argument, "wotan_ml_gmm_sample: n must be >= 0, n at most 2^24")}
 	res_samples, res_labels := w_ml.gmm_sample(g = &g.value, n = int(n))
 	out_samples^ = new_clone(Matrix_F64{res_samples})
 	out_labels^ = new_clone(Array_I64{transmute([]i64)res_labels})
@@ -3041,6 +3042,7 @@ wotan_ml_gmm_select :: proc "c" (
 	}
 	a_params, a_params_msg := _ml_gmm_params_in(params)
 	if a_params_msg != "" {return _fail_in(.Invalid_Argument, "wotan_ml_gmm_select", a_params_msg)}
+	if _ml_counts_bad(a_params) {return _fail(.Invalid_Argument, "wotan_ml_gmm_select: max_iter and n_init must be at most 2^24")}
 	res_sel, res_ok := w_ml.gmm_select(X = &a_X, n_components = transmute([]int)a_n_components, covariances = a_covariances, params = a_params)
 	if !res_ok {return _fail(.Failed, "wotan_ml_gmm_select: the input is not valid for ml.gmm_select")}
 	out_sel^ = new_clone(Ml_Gmm_Selection{res_sel})
@@ -3089,7 +3091,7 @@ wotan_ml_gb_fit :: proc "c" (
 	if params_loss < min(Ml_GBLoss) || params_loss > max(Ml_GBLoss) {return _fail(.Invalid_Argument, "wotan_ml_gb_fit: params_loss is not a valid ml_gbloss")}
 	a_sample_weight, a_sample_weight_ok := _slice(sample_weight, sample_weight_len)
 	if !a_sample_weight_ok {return _fail(.Invalid_Argument, "wotan_ml_gb_fit: sample_weight is NULL or its length is negative")}
-	if _ml_gb_fit_bad(X_rows, a_y, a_sample_weight, params_loss == .Log_Loss, params_n_iter_no_change, params_validation_fraction, params_random_state) {return _fail(.Invalid_Argument, "wotan_ml_gb_fit: need one y (and sample weight) per row, at least one row, two classes without NaN for Log_Loss (also in the training rows of the early-stopping holdout, with every validation label among them), and room for the validation rows")}
+	if _ml_gb_fit_bad(X_rows, a_y, a_sample_weight, params_loss == .Log_Loss, params_n_iter_no_change, params_validation_fraction, params_random_state) || _over(params_n_estimators) {return _fail(.Invalid_Argument, "wotan_ml_gb_fit: need one y (and sample weight) per row, at least one row, two classes without NaN for Log_Loss (also in the training rows of the early-stopping holdout, with every validation label among them), and room for the validation rows, at most 2^24 estimators")}
 	res_result := w_ml.gb_fit(X = &a_X, y = a_y, params = w_ml.GBParams{n_estimators = int(params_n_estimators), learning_rate = params_learning_rate, max_depth = int(params_max_depth), min_samples = int(params_min_samples), subsample = params_subsample, loss = w_ml.GBLoss(params_loss), n_iter_no_change = int(params_n_iter_no_change), validation_fraction = params_validation_fraction, tol = params_tol, random_state = int(params_random_state)}, sample_weight = a_sample_weight)
 	out_result^ = new_clone(Ml_GradientBoosting{res_result})
 	return .Ok
@@ -3656,7 +3658,7 @@ wotan_ml_km_fit :: proc "c" (
 	if !a_X_ok {return _fail(.Invalid_Argument, "wotan_ml_km_fit: X is NULL or its dimensions are negative")}
 	a_params, a_params_msg := _ml_kmparams_in(params)
 	if a_params_msg != "" {return _fail_in(.Invalid_Argument, "wotan_ml_km_fit", a_params_msg)}
-	if a_params.n_clusters < 1 || i64(a_params.n_clusters) > X_rows || X_cols == 0 || (len(a_params.init_centers) != 0 && i64(len(a_params.init_centers)) != i64(a_params.n_clusters) * X_cols) {return _fail(.Invalid_Argument, "wotan_ml_km_fit: need 1 <= n_clusters <= rows, at least one column, init_centers n_clusters x cols")}
+	if a_params.n_clusters < 1 || i64(a_params.n_clusters) > X_rows || X_cols == 0 || (len(a_params.init_centers) != 0 && i64(len(a_params.init_centers)) != i64(a_params.n_clusters) * X_cols) || _ml_counts_bad(a_params) {return _fail(.Invalid_Argument, "wotan_ml_km_fit: need 1 <= n_clusters <= rows, at least one column, init_centers n_clusters x cols, max_iter and n_init at most 2^24")}
 	res_result := w_ml.km_fit(X = &a_X, params = a_params)
 	out_result^ = new_clone(Ml_KMeans{res_result})
 	return .Ok
@@ -3843,7 +3845,7 @@ wotan_ml_lasso_fit :: proc "c" (
 	if !a_X_ok {return _fail(.Invalid_Argument, "wotan_ml_lasso_fit: X is NULL or its dimensions are negative")}
 	a_y, a_y_ok := _slice(y, y_len)
 	if !a_y_ok {return _fail(.Invalid_Argument, "wotan_ml_lasso_fit: y is NULL or its length is negative")}
-	if i64(len(a_y)) != X_rows || !(lambda >= 0) {return _fail(.Invalid_Argument, "wotan_ml_lasso_fit: need one y per row and lambda >= 0")}
+	if i64(len(a_y)) != X_rows || !(lambda >= 0) || _over(max_iter) {return _fail(.Invalid_Argument, "wotan_ml_lasso_fit: need one y per row and lambda >= 0, max_iter at most 2^24")}
 	res_result := w_ml.lasso_fit(X = &a_X, y = a_y, lambda = lambda, max_iter = int(max_iter), tol = tol)
 	out_result^ = new_clone(Ml_OLSResult{res_result})
 	return .Ok
@@ -3882,7 +3884,7 @@ wotan_ml_elastic_net_fit :: proc "c" (
 	if !a_X_ok {return _fail(.Invalid_Argument, "wotan_ml_elastic_net_fit: X is NULL or its dimensions are negative")}
 	a_y, a_y_ok := _slice(y, y_len)
 	if !a_y_ok {return _fail(.Invalid_Argument, "wotan_ml_elastic_net_fit: y is NULL or its length is negative")}
-	if i64(len(a_y)) != X_rows || !(lambda >= 0) || !(l1_ratio >= 0 && l1_ratio <= 1) {return _fail(.Invalid_Argument, "wotan_ml_elastic_net_fit: need one y per row, lambda >= 0, 0 <= l1_ratio <= 1")}
+	if i64(len(a_y)) != X_rows || !(lambda >= 0) || !(l1_ratio >= 0 && l1_ratio <= 1) || _over(max_iter) {return _fail(.Invalid_Argument, "wotan_ml_elastic_net_fit: need one y per row, lambda >= 0, 0 <= l1_ratio <= 1, max_iter at most 2^24")}
 	res_result := w_ml.elastic_net_fit(X = &a_X, y = a_y, lambda = lambda, l1_ratio = l1_ratio, max_iter = int(max_iter), tol = tol)
 	out_result^ = new_clone(Ml_OLSResult{res_result})
 	return .Ok
@@ -3925,7 +3927,7 @@ wotan_ml_lasso_cv :: proc "c" (
 	if !a_y_ok {return _fail(.Invalid_Argument, "wotan_ml_lasso_cv: y is NULL or its length is negative")}
 	a_lambdas, a_lambdas_ok := _slice(lambdas, lambdas_len)
 	if !a_lambdas_ok {return _fail(.Invalid_Argument, "wotan_ml_lasso_cv: lambdas is NULL or its length is negative")}
-	if len(a_lambdas) == 0 || i64(len(a_y)) != X_rows || k < 2 || k > X_rows {return _fail(.Invalid_Argument, "wotan_ml_lasso_cv: needs lambdas, one y per row of X and 2 <= k <= rows")}
+	if _lambdas_bad(a_lambdas) || i64(len(a_y)) != X_rows || k < 2 || k > X_rows || _over(max_iter) {return _fail(.Invalid_Argument, "wotan_ml_lasso_cv: needs lambdas >= 0, one y per row of X, 2 <= k <= rows, max_iter at most 2^24")}
 	res_best_lambda, res_best_result, res_cv_errors := w_ml.lasso_cv(X = &a_X, y = a_y, lambdas = a_lambdas, k = int(k), seed = seed, max_iter = int(max_iter), tol = tol)
 	out_best_lambda^ = res_best_lambda
 	out_best_result^ = new_clone(Ml_OLSResult{res_best_result})
@@ -3965,7 +3967,7 @@ wotan_ml_logistic_fit :: proc "c" (
 	if params_class_weight < min(Ml_ClassWeight) || params_class_weight > max(Ml_ClassWeight) {return _fail(.Invalid_Argument, "wotan_ml_logistic_fit: params_class_weight is not a valid ml_classweight")}
 	a_sample_weight, a_sample_weight_ok := _slice(sample_weight, sample_weight_len)
 	if !a_sample_weight_ok {return _fail(.Invalid_Argument, "wotan_ml_logistic_fit: sample_weight is NULL or its length is negative")}
-	if _ml_logistic_fit_bad(X_rows, a_y, a_sample_weight, params_C) {return _fail(.Invalid_Argument, "wotan_ml_logistic_fit: need one y (and sample weight) per row, at least one row, labels 0 or 1 and C > 0")}
+	if _ml_logistic_fit_bad(X_rows, a_y, a_sample_weight, params_C) || _over(params_max_iter) {return _fail(.Invalid_Argument, "wotan_ml_logistic_fit: need one y (and sample weight) per row, at least one row, labels 0 or 1 and C > 0, max_iter at most 2^24")}
 	res_result := w_ml.logistic_fit(X = &a_X, y = a_y, params = w_ml.LogisticParams{C = params_C, max_iter = int(params_max_iter), tol = params_tol, learning_rate = params_learning_rate, fit_intercept = params_fit_intercept != 0, optimizer_type = w_optimize.OptimizerType(params_optimizer_type), class_weight = w_ml.ClassWeight(params_class_weight)}, sample_weight = a_sample_weight)
 	out_result^ = new_clone(Ml_LogisticRegression{res_result})
 	return .Ok
@@ -4753,7 +4755,7 @@ wotan_ml_holdout_split :: proc "c" (
 	out_val^ = nil
 	a_y, a_y_ok := _slice(y, y_len)
 	if !a_y_ok {return _fail(.Invalid_Argument, "wotan_ml_holdout_split: y is NULL or its length is negative")}
-	if _holdout_bad(n, fraction) || (stratify != 0 && i64(len(a_y)) != n) {return _fail(.Invalid_Argument, "wotan_ml_holdout_split: need 0 < fraction < 1 leaving rows on both sides, and y of length n to stratify")}
+	if _holdout_bad(n, fraction) || (stratify != 0 && i64(len(a_y)) != n) || n > 1 << 28 || (stratify != 0 && _any_nan(a_y)) {return _fail(.Invalid_Argument, "wotan_ml_holdout_split: need 0 < fraction < 1 leaving rows on both sides, and y of length n to stratify, n at most 2^28, no NaN in y to stratify")}
 	res_train, res_val := w_ml.holdout_split(n = int(n), y = a_y, fraction = fraction, stratify = stratify != 0, seed = int(seed))
 	out_train^ = new_clone(Array_I64{transmute([]i64)res_train})
 	out_val^ = new_clone(Array_I64{transmute([]i64)res_val})
@@ -4788,7 +4790,7 @@ wotan_ml_ovr_logistic_fit :: proc "c" (
 	if !a_y_ok {return _fail(.Invalid_Argument, "wotan_ml_ovr_logistic_fit: y is NULL or its length is negative")}
 	if params_optimizer_type < min(Optimize_OptimizerType) || params_optimizer_type > max(Optimize_OptimizerType) {return _fail(.Invalid_Argument, "wotan_ml_ovr_logistic_fit: params_optimizer_type is not a valid optimize_optimizertype")}
 	if params_class_weight < min(Ml_ClassWeight) || params_class_weight > max(Ml_ClassWeight) {return _fail(.Invalid_Argument, "wotan_ml_ovr_logistic_fit: params_class_weight is not a valid ml_classweight")}
-	if i64(len(a_y)) != X_rows || X_rows == 0 || !(params_C > 0) {return _fail(.Invalid_Argument, "wotan_ml_ovr_logistic_fit: need one y per row, at least one row and C > 0")}
+	if i64(len(a_y)) != X_rows || X_rows == 0 || !(params_C > 0) || _over(params_max_iter) {return _fail(.Invalid_Argument, "wotan_ml_ovr_logistic_fit: need one y per row, at least one row and C > 0, max_iter at most 2^24")}
 	res_result := w_ml.ovr_logistic_fit(X = &a_X, y = a_y, params = w_ml.LogisticParams{C = params_C, max_iter = int(params_max_iter), tol = params_tol, learning_rate = params_learning_rate, fit_intercept = params_fit_intercept != 0, optimizer_type = w_optimize.OptimizerType(params_optimizer_type), class_weight = w_ml.ClassWeight(params_class_weight)})
 	out_result^ = new_clone(Ml_OvRClassifier{res_result})
 	return .Ok
@@ -4822,7 +4824,7 @@ wotan_ml_ovr_linear_svm_fit :: proc "c" (
 	if !a_y_ok {return _fail(.Invalid_Argument, "wotan_ml_ovr_linear_svm_fit: y is NULL or its length is negative")}
 	if params_optimizer_type < min(Optimize_OptimizerType) || params_optimizer_type > max(Optimize_OptimizerType) {return _fail(.Invalid_Argument, "wotan_ml_ovr_linear_svm_fit: params_optimizer_type is not a valid optimize_optimizertype")}
 	if params_class_weight < min(Ml_ClassWeight) || params_class_weight > max(Ml_ClassWeight) {return _fail(.Invalid_Argument, "wotan_ml_ovr_linear_svm_fit: params_class_weight is not a valid ml_classweight")}
-	if i64(len(a_y)) != X_rows || X_rows == 0 {return _fail(.Invalid_Argument, "wotan_ml_ovr_linear_svm_fit: need one y per row and at least one row")}
+	if i64(len(a_y)) != X_rows || X_rows == 0 || _over(params_max_iter) {return _fail(.Invalid_Argument, "wotan_ml_ovr_linear_svm_fit: need one y per row and at least one row, max_iter at most 2^24")}
 	res_result := w_ml.ovr_linear_svm_fit(X = &a_X, y = a_y, params = w_ml.SVMParams{C = params_C, max_iter = int(params_max_iter), tol = params_tol, learning_rate = params_learning_rate, fit_intercept = params_fit_intercept != 0, optimizer_type = w_optimize.OptimizerType(params_optimizer_type), class_weight = w_ml.ClassWeight(params_class_weight)})
 	out_result^ = new_clone(Ml_OvRClassifier{res_result})
 	return .Ok
@@ -4860,7 +4862,7 @@ wotan_ml_ovr_kernel_svm_fit :: proc "c" (
 	if params_kernel_type < min(Ml_SVMKernelType) || params_kernel_type > max(Ml_SVMKernelType) {return _fail(.Invalid_Argument, "wotan_ml_ovr_kernel_svm_fit: params_kernel_type is not a valid ml_svmkerneltype")}
 	if params_optimizer_type < min(Optimize_OptimizerType) || params_optimizer_type > max(Optimize_OptimizerType) {return _fail(.Invalid_Argument, "wotan_ml_ovr_kernel_svm_fit: params_optimizer_type is not a valid optimize_optimizertype")}
 	if params_class_weight < min(Ml_ClassWeight) || params_class_weight > max(Ml_ClassWeight) {return _fail(.Invalid_Argument, "wotan_ml_ovr_kernel_svm_fit: params_class_weight is not a valid ml_classweight")}
-	if i64(len(a_y)) != X_rows || X_rows == 0 {return _fail(.Invalid_Argument, "wotan_ml_ovr_kernel_svm_fit: need one y per row and at least one row")}
+	if i64(len(a_y)) != X_rows || X_rows == 0 || _over(params_max_iter) {return _fail(.Invalid_Argument, "wotan_ml_ovr_kernel_svm_fit: need one y per row and at least one row, max_iter at most 2^24")}
 	res_result := w_ml.ovr_kernel_svm_fit(X = &a_X, y = a_y, params = w_ml.KernelSVMParams{C = params_C, kernel_type = w_ml.SVMKernelType(params_kernel_type), gamma = params_gamma, degree = int(params_degree), coef0 = params_coef0, max_iter = int(params_max_iter), tol = params_tol, learning_rate = params_learning_rate, optimizer_type = w_optimize.OptimizerType(params_optimizer_type), class_weight = w_ml.ClassWeight(params_class_weight)})
 	out_result^ = new_clone(Ml_OvRClassifier{res_result})
 	return .Ok
@@ -5063,6 +5065,7 @@ wotan_ml_ols_from_df :: proc "c" (
 	a_x_names, a_x_names_ok := _strings(x_names, x_names_len)
 	if !a_x_names_ok {return _fail(.Invalid_Argument, "wotan_ml_ols_from_df: x_names is NULL or its length is negative")}
 	if method < min(Ml_OLSMethod) || method > max(Ml_OLSMethod) {return _fail(.Invalid_Argument, "wotan_ml_ols_from_df: method is not a valid ml_olsmethod")}
+	if len(a_x_names) == 0 || !_numeric_columns(df, a_x_names) || !_numeric_columns(df, {string(y_name)}) {return _fail(.Invalid_Argument, "wotan_ml_ols_from_df: y_name and x_names (at least one) must name Int or Float columns of df")}
 	res_result := w_ml.ols_from_df(df = &df.df, y_name = string(y_name), x_names = a_x_names, add_intercept = add_intercept != 0, method = w_ml.OLSMethod(method))
 	out_result^ = new_clone(Ml_OLSResult{res_result})
 	return .Ok
@@ -5116,7 +5119,7 @@ wotan_ml_pcr_fit :: proc "c" (
 	if !a_X_ok {return _fail(.Invalid_Argument, "wotan_ml_pcr_fit: X is NULL or its dimensions are negative")}
 	a_y, a_y_ok := _slice(y, y_len)
 	if !a_y_ok {return _fail(.Invalid_Argument, "wotan_ml_pcr_fit: y is NULL or its length is negative")}
-	if X_rows < 2 || i64(len(a_y)) != X_rows {return _fail(.Invalid_Argument, "wotan_ml_pcr_fit: need at least 2 rows and one y per row")}
+	if X_rows < 2 || i64(len(a_y)) != X_rows || X_cols < 1 {return _fail(.Invalid_Argument, "wotan_ml_pcr_fit: need at least 2 rows and one y per row, at least one column")}
 	res_result := w_ml.pcr_fit(X = &a_X, y = a_y, params = w_ml.PCRParams{n_components = int(params_n_components), variance_threshold = params_variance_threshold})
 	out_result^ = new_clone(Ml_PCRegression{res_result})
 	return .Ok
@@ -5160,6 +5163,8 @@ wotan_ml_pipeline_new :: proc "c" (
 	return .Ok
 }
 
+// Scalers run in the order added. Adding one to a fitted pipeline makes it unfitted.
+//
 // Wraps ml.pipeline_add_standard_scaler.
 @(export, link_name = "wotan_ml_pipeline_add_standard_scaler")
 wotan_ml_pipeline_add_standard_scaler :: proc "c" (
@@ -5201,7 +5206,7 @@ wotan_ml_pipeline_add_minmax_scaler :: proc "c" (
 	return .Ok
 }
 
-// Model setters
+// Model setters. Setting a model of a fitted pipeline makes it unfitted.
 //
 // Wraps ml.pipeline_set_logistic.
 @(export, link_name = "wotan_ml_pipeline_set_logistic")
@@ -5529,6 +5534,8 @@ wotan_ml_pipeline_set_ovr_kernel_svm :: proc "c" (
 	return .Ok
 }
 
+// The pipeline keeps its own copy of params.hidden_layers
+//
 // Wraps ml.pipeline_set_mlp. params NULL = defaults.
 @(export, link_name = "wotan_ml_pipeline_set_mlp")
 wotan_ml_pipeline_set_mlp :: proc "c" (
@@ -5718,7 +5725,7 @@ wotan_ml_rf_fit :: proc "c" (
 	if params_class_weight < min(Ml_ClassWeight) || params_class_weight > max(Ml_ClassWeight) {return _fail(.Invalid_Argument, "wotan_ml_rf_fit: params_class_weight is not a valid ml_classweight")}
 	a_sample_weight, a_sample_weight_ok := _slice(sample_weight, sample_weight_len)
 	if !a_sample_weight_ok {return _fail(.Invalid_Argument, "wotan_ml_rf_fit: sample_weight is NULL or its length is negative")}
-	if _ml_tree_fit_bad(X_rows, a_y, a_sample_weight, params_criterion == .MSE, params_class_weight != .None) {return _fail(.Invalid_Argument, "wotan_ml_rf_fit: need one y (and sample weight) per row, at least one row, labels without NaN for Gini/Entropy and class_weight only with them; weights >= 0, finite, not all 0")}
+	if _ml_tree_fit_bad(X_rows, a_y, a_sample_weight, params_criterion == .MSE, params_class_weight != .None) || _over(params_n_trees) {return _fail(.Invalid_Argument, "wotan_ml_rf_fit: need one y (and sample weight) per row, at least one row, labels without NaN for Gini/Entropy and class_weight only with them; weights >= 0, finite, not all 0, at most 2^24 trees")}
 	res_result := w_ml.rf_fit(X = &a_X, y = a_y, params = w_ml.RFParams{n_trees = int(params_n_trees), max_features = int(params_max_features), min_samples = int(params_min_samples), max_depth = int(params_max_depth), bootstrap = params_bootstrap != 0, oob_score = params_oob_score != 0, criterion = w_ml.TreeCriterion(params_criterion), class_weight = w_ml.ClassWeight(params_class_weight)}, sample_weight = a_sample_weight)
 	out_result^ = new_clone(Ml_RandomForest{res_result})
 	return .Ok
@@ -5846,7 +5853,7 @@ wotan_ml_ridge_cv :: proc "c" (
 	a_lambdas, a_lambdas_ok := _slice(lambdas, lambdas_len)
 	if !a_lambdas_ok {return _fail(.Invalid_Argument, "wotan_ml_ridge_cv: lambdas is NULL or its length is negative")}
 	if method < min(Ml_OLSMethod) || method > max(Ml_OLSMethod) {return _fail(.Invalid_Argument, "wotan_ml_ridge_cv: method is not a valid ml_olsmethod")}
-	if len(a_lambdas) == 0 || i64(len(a_y)) != X_rows || k < 2 || k > X_rows {return _fail(.Invalid_Argument, "wotan_ml_ridge_cv: needs lambdas, one y per row of X and 2 <= k <= rows")}
+	if _lambdas_bad(a_lambdas) || i64(len(a_y)) != X_rows || k < 2 || k > X_rows {return _fail(.Invalid_Argument, "wotan_ml_ridge_cv: needs lambdas >= 0, one y per row of X and 2 <= k <= rows")}
 	res_best_lambda, res_best_result, res_cv_errors := w_ml.ridge_cv(X = &a_X, y = a_y, lambdas = a_lambdas, k = int(k), seed = seed, method = w_ml.OLSMethod(method))
 	out_best_lambda^ = res_best_lambda
 	out_best_result^ = new_clone(Ml_OLSResult{res_best_result})
@@ -6209,7 +6216,7 @@ wotan_ml_svm_fit_linear :: proc "c" (
 	if params_class_weight < min(Ml_ClassWeight) || params_class_weight > max(Ml_ClassWeight) {return _fail(.Invalid_Argument, "wotan_ml_svm_fit_linear: params_class_weight is not a valid ml_classweight")}
 	a_sample_weight, a_sample_weight_ok := _slice(sample_weight, sample_weight_len)
 	if !a_sample_weight_ok {return _fail(.Invalid_Argument, "wotan_ml_svm_fit_linear: sample_weight is NULL or its length is negative")}
-	if _ml_svm_fit_bad(X_in_rows, a_y_in, a_sample_weight) {return _fail(.Invalid_Argument, "wotan_ml_svm_fit_linear: need one y (and sample weight) per row, at least one row and labels -1 or +1")}
+	if _ml_svm_fit_bad(X_in_rows, a_y_in, a_sample_weight) || _over(params_max_iter) {return _fail(.Invalid_Argument, "wotan_ml_svm_fit_linear: need one y (and sample weight) per row, at least one row and labels -1 or +1, max_iter at most 2^24")}
 	res_result := w_ml.svm_fit_linear(X_in = &a_X_in, y_in = a_y_in, params = w_ml.SVMParams{C = params_C, max_iter = int(params_max_iter), tol = params_tol, learning_rate = params_learning_rate, fit_intercept = params_fit_intercept != 0, optimizer_type = w_optimize.OptimizerType(params_optimizer_type), class_weight = w_ml.ClassWeight(params_class_weight)}, sample_weight = a_sample_weight)
 	out_result^ = new_clone(Ml_LinearSVM{res_result})
 	return .Ok
@@ -6289,7 +6296,7 @@ wotan_ml_kernel_svm_fit :: proc "c" (
 	if params_class_weight < min(Ml_ClassWeight) || params_class_weight > max(Ml_ClassWeight) {return _fail(.Invalid_Argument, "wotan_ml_kernel_svm_fit: params_class_weight is not a valid ml_classweight")}
 	a_sample_weight, a_sample_weight_ok := _slice(sample_weight, sample_weight_len)
 	if !a_sample_weight_ok {return _fail(.Invalid_Argument, "wotan_ml_kernel_svm_fit: sample_weight is NULL or its length is negative")}
-	if _ml_svm_fit_bad(X_in_rows, a_y_in, a_sample_weight) {return _fail(.Invalid_Argument, "wotan_ml_kernel_svm_fit: need one y (and sample weight) per row, at least one row and labels -1 or +1")}
+	if _ml_svm_fit_bad(X_in_rows, a_y_in, a_sample_weight) || _over(params_max_iter) {return _fail(.Invalid_Argument, "wotan_ml_kernel_svm_fit: need one y (and sample weight) per row, at least one row and labels -1 or +1, max_iter at most 2^24")}
 	res_result := w_ml.kernel_svm_fit(X_in = &a_X_in, y_in = a_y_in, params = w_ml.KernelSVMParams{C = params_C, kernel_type = w_ml.SVMKernelType(params_kernel_type), gamma = params_gamma, degree = int(params_degree), coef0 = params_coef0, max_iter = int(params_max_iter), tol = params_tol, learning_rate = params_learning_rate, optimizer_type = w_optimize.OptimizerType(params_optimizer_type), class_weight = w_ml.ClassWeight(params_class_weight)}, sample_weight = a_sample_weight)
 	out_result^ = new_clone(Ml_KernelSVM{res_result})
 	return .Ok
@@ -6369,7 +6376,7 @@ wotan_ml_svr_fit :: proc "c" (
 	if params_optimizer_type < min(Optimize_OptimizerType) || params_optimizer_type > max(Optimize_OptimizerType) {return _fail(.Invalid_Argument, "wotan_ml_svr_fit: params_optimizer_type is not a valid optimize_optimizertype")}
 	a_sample_weight, a_sample_weight_ok := _slice(sample_weight, sample_weight_len)
 	if !a_sample_weight_ok {return _fail(.Invalid_Argument, "wotan_ml_svr_fit: sample_weight is NULL or its length is negative")}
-	if i64(len(a_y_in)) != X_in_rows || X_in_rows == 0 || _ml_weights_bad(a_sample_weight, len(a_y_in)) {return _fail(.Invalid_Argument, "wotan_ml_svr_fit: need one y (and sample weight) per row and at least one row")}
+	if i64(len(a_y_in)) != X_in_rows || X_in_rows == 0 || _ml_weights_bad(a_sample_weight, len(a_y_in)) || _over(params_max_iter) {return _fail(.Invalid_Argument, "wotan_ml_svr_fit: need one y (and sample weight) per row and at least one row, max_iter at most 2^24")}
 	res_result := w_ml.svr_fit(X_in = &a_X_in, y_in = a_y_in, params = w_ml.SVRParams{C = params_C, epsilon = params_epsilon, kernel_type = w_ml.SVMKernelType(params_kernel_type), gamma = params_gamma, degree = int(params_degree), coef0 = params_coef0, max_iter = int(params_max_iter), tol = params_tol, learning_rate = params_learning_rate, optimizer_type = w_optimize.OptimizerType(params_optimizer_type)}, sample_weight = a_sample_weight)
 	out_result^ = new_clone(Ml_SupportVectorRegression{res_result})
 	return .Ok
@@ -6466,6 +6473,7 @@ wotan_ml_tree_feature_importance :: proc "c" (
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_ml_tree_feature_importance: out_result is NULL")}
 	out_result^ = nil
 	if tree == nil {return _fail(.Invalid_Argument, "wotan_ml_tree_feature_importance: tree is NULL")}
+	if _count_bad(n_features) {return _fail(.Invalid_Argument, "wotan_ml_tree_feature_importance: needs 0 <= n_features <= 2^24")}
 	res_result := w_ml.tree_feature_importance(tree = &tree.value, n_features = int(n_features))
 	out_result^ = new_clone(Array_F64{res_result})
 	return .Ok

@@ -101,7 +101,14 @@ rf_fit :: proc(
 	for _ in 0 ..< params.n_trees {
 		// Bootstrap sample (n draws with replacement) or all rows
 		if params.bootstrap {
-			for i in 0 ..< n_samples {sample_indices[i] = rand.int_max(n_samples)}
+			for {
+				weight := 0.0
+				for i in 0 ..< n_samples {
+					sample_indices[i] = rand.int_max(n_samples)
+					weight += sw[sample_indices[i]] if sw != nil else 1
+				}
+				if weight > 0 {break} // else only rows of weight 0: draw again
+			}
 		} else {
 			for i in 0 ..< n_samples {sample_indices[i] = i}
 		}

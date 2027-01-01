@@ -242,6 +242,12 @@ transform_dataset :: proc(
 			fmt.printf("Error: Feature column '%s' not found in test DataFrame\n", feat_name)
 			return l.Matrix(f64){}, nil, false
 		}
+		encoded := false
+		for enc in dataset.encoders {if enc.col_name == feat_name {encoded = true}}
+		if tt := df.columns[df.name_to_index[feat_name]].type; encoded != (tt == .String) {
+			fmt.printf("Error: Feature column '%s' has type %v, unlike in the training DataFrame\n", feat_name, tt)
+			return l.Matrix(f64){}, nil, false
+		}
 	}
 
 	X := l.matrix_new(f64, n_rows, n_features, allocator)

@@ -2,6 +2,7 @@ package ML
 
 import l "../../linalg"
 import "core:mem"
+import "core:slice"
 
 // ============================================================================
 // Pipeline Structures
@@ -93,7 +94,7 @@ Pipeline :: struct {
 	model:                PipelineModel,
 	allocator:            mem.Allocator,
 	is_fitted:            bool,
-	// hidden_layers of an MLP pipeline read by pipeline_load (owned, freed by pipeline_free)
+	// hidden_layers of an MLP pipeline (owned, freed by pipeline_free)
 	loaded_hidden_layers: []int,
 }
 
@@ -109,7 +110,18 @@ pipeline_new :: proc(allocator: mem.Allocator = context.allocator) -> Pipeline {
 	return pipe
 }
 
+// A step or model set after a fit makes the pipeline unfitted: the fitted
+// scalers and model are freed
+@(private)
+_pipeline_unfit :: proc(pipe: ^Pipeline) {
+	if !pipe.is_fitted {return}
+	_pipeline_free_fitted(pipe)
+	pipe.is_fitted = false
+}
+
+// Scalers run in the order added. Adding one to a fitted pipeline makes it unfitted.
 pipeline_add_standard_scaler :: proc(pipe: ^Pipeline) {
+	_pipeline_unfit(pipe)
 	step := PipelineStep {
 		type = .StandardScaler,
 	}
@@ -118,67 +130,91 @@ pipeline_add_standard_scaler :: proc(pipe: ^Pipeline) {
 
 // RobustScaler with the default quantile range (25, 75)
 pipeline_add_robust_scaler :: proc(pipe: ^Pipeline) {
+	_pipeline_unfit(pipe)
 	append(&pipe.steps, PipelineStep{type = .RobustScaler})
 }
 
 pipeline_add_minmax_scaler :: proc(pipe: ^Pipeline) {
+	_pipeline_unfit(pipe)
 	step := PipelineStep {
 		type = .MinMaxScaler,
 	}
 	append(&pipe.steps, step)
 }
 
-// Model setters
+// Model setters. Setting a model of a fitted pipeline makes it unfitted.
 pipeline_set_logistic :: proc(pipe: ^Pipeline, params: LogisticParams) {
+	_pipeline_unfit(pipe)
 	pipe.model.type = .Logistic; pipe.model.logistic_params = params
 }
 pipeline_set_linear_svm :: proc(pipe: ^Pipeline, params: SVMParams) {
+	_pipeline_unfit(pipe)
 	pipe.model.type = .LinearSVM; pipe.model.lsvm_params = params
 }
 pipeline_set_kernel_svm :: proc(pipe: ^Pipeline, params: KernelSVMParams) {
+	_pipeline_unfit(pipe)
 	pipe.model.type = .KernelSVM; pipe.model.ksvm_params = params
 }
 pipeline_set_knn :: proc(pipe: ^Pipeline, params: KNNParams) {
+	_pipeline_unfit(pipe)
 	pipe.model.type = .KNN; pipe.model.knn_params = params
 }
 pipeline_set_ridge :: proc(pipe: ^Pipeline, params: RidgeParams) {
+	_pipeline_unfit(pipe)
 	pipe.model.type = .Ridge; pipe.model.ridge_params = params
 }
 pipeline_set_lasso :: proc(pipe: ^Pipeline, params: LassoParams) {
+	_pipeline_unfit(pipe)
 	pipe.model.type = .Lasso; pipe.model.lasso_params = params
 }
 pipeline_set_elastic_net :: proc(pipe: ^Pipeline, params: ElasticNetParams) {
+	_pipeline_unfit(pipe)
 	pipe.model.type = .ElasticNet; pipe.model.elastic_net_params = params
 }
 pipeline_set_svr :: proc(pipe: ^Pipeline, params: SVRParams) {
+	_pipeline_unfit(pipe)
 	pipe.model.type = .SVR; pipe.model.svr_params = params
 }
 pipeline_set_ols :: proc(pipe: ^Pipeline, method: OLSMethod = .Cholesky) {
+	_pipeline_unfit(pipe)
 	pipe.model.type = .OLS; pipe.model.ols_method = method
 }
 pipeline_set_decision_tree :: proc(pipe: ^Pipeline, params: TreeParams) {
+	_pipeline_unfit(pipe)
 	pipe.model.type = .DecisionTree; pipe.model.dt_params = params
 }
 pipeline_set_random_forest :: proc(pipe: ^Pipeline, params: RFParams) {
+	_pipeline_unfit(pipe)
 	pipe.model.type = .RandomForest; pipe.model.rf_params = params
 }
 pipeline_set_gradient_boosting :: proc(pipe: ^Pipeline, params: GBParams) {
+	_pipeline_unfit(pipe)
 	pipe.model.type = .GradientBoosting; pipe.model.gb_params = params
 }
 pipeline_set_gnb :: proc(pipe: ^Pipeline, epsilon: f64 = 1e-9) {
+	_pipeline_unfit(pipe)
 	pipe.model.type = .GaussianNB; pipe.model.gnb_epsilon = epsilon
 }
 pipeline_set_ovr_logistic :: proc(pipe: ^Pipeline, params: LogisticParams) {
+	_pipeline_unfit(pipe)
 	pipe.model.type = .OvR_Logistic; pipe.model.ovr_logistic_params = params
 }
 pipeline_set_ovr_linear_svm :: proc(pipe: ^Pipeline, params: SVMParams) {
+	_pipeline_unfit(pipe)
 	pipe.model.type = .OvR_LinearSVM; pipe.model.ovr_lsvm_params = params
 }
 pipeline_set_ovr_kernel_svm :: proc(pipe: ^Pipeline, params: KernelSVMParams) {
+	_pipeline_unfit(pipe)
 	pipe.model.type = .OvR_KernelSVM; pipe.model.ovr_ksvm_params = params
 }
+// The pipeline keeps its own copy of params.hidden_layers
 pipeline_set_mlp :: proc(pipe: ^Pipeline, params: MLPParams) {
+	_pipeline_unfit(pipe)
+	layers := slice.clone(params.hidden_layers, pipe.allocator)
+	delete(pipe.loaded_hidden_layers, pipe.allocator)
+	pipe.loaded_hidden_layers = layers
 	pipe.model.type = .MLP; pipe.model.mlp_params = params
+	pipe.model.mlp_params.hidden_layers = layers
 }
 // ============================================================================
 // Public API: Fit
@@ -199,10 +235,7 @@ pipeline_fit :: proc(pipe: ^Pipeline, X: ^l.Matrix(f64), y: []f64, sample_weight
 		if sample_weight != nil do panic("pipeline_fit: this model does not support sample_weight")
 	}
 	// Refit: release the previously fitted scalers and model first
-	if pipe.is_fitted {
-		_pipeline_free_fitted(pipe)
-		pipe.is_fitted = false
-	}
+	_pipeline_unfit(pipe)
 
 	current_X := X^
 	owns_X := false

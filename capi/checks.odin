@@ -4,6 +4,7 @@ package capi
 // would panic, assert or index out of bounds on bad input (see PRECHECKS in
 // tools/capi_gen). Each returns true when the input must be rejected.
 
+import "base:intrinsics"
 import "core:slice"
 import ana "../wotan/analytics"
 import w "../wotan/core"
@@ -439,10 +440,16 @@ _ml_gb_fit_bad :: proc(rows: i64, y, w: []f64, log_loss: bool, n_iter_no_change:
 	if rows != i64(len(y)) || rows == 0 || _ml_weights_bad(w, len(y)) {return true}
 	if log_loss && (_any_nan(y) || _one_class(y)) {return true}
 	if n_iter_no_change <= 0 {return false}
+	if n_iter_no_change > 1 << 24 {return true}
 	frac := validation_fraction if validation_fraction > 0 else 0.1
 	if _holdout_bad(rows, frac) {return true}
+	tr, va := wml.holdout_split(len(y), y, frac, log_loss, int(random_state), context.temp_allocator)
+	if len(w) != 0 { 	// the training rows need some weight
+		total := 0.0
+		for i in tr {total += w[i]}
+		if !(total > 0) {return true}
+	}
 	if !log_loss {return false}
-	tr, va := wml.holdout_split(len(y), y, frac, true, int(random_state), context.temp_allocator)
 	ytr := make([]f64, len(tr), context.temp_allocator)
 	for i, j in tr {ytr[j] = y[i]}
 	if _one_class(ytr) {return true}
@@ -454,7 +461,7 @@ _ml_gb_fit_bad :: proc(rows: i64, y, w: []f64, log_loss: bool, n_iter_no_change:
 // Cluster (at least two distinct), more rows than columns
 @(private)
 _ml_robust_bad :: proc "contextless" (spec: wml.RobustCovSpec, rows, cols: i64) -> bool {
-	if spec.type == .NonRobust || rows <= cols {return true}
+	if spec.type == .NonRobust || rows <= cols || cols < 1 {return true}
 	if spec.type == .Cluster {
 		if i64(len(spec.groups)) != rows {return true}
 		for g in spec.groups {if g != spec.groups[0] {return false}}
@@ -470,7 +477,7 @@ _cpcv_path_bad :: proc "contextless" (splits: [][]f64, paths: []int, n_groups, p
 	if len(splits) == 0 {return true}
 	n := i64(len(splits[0]))
 	for s in splits {if i64(len(s)) != n {return true}}
-	if n_groups < 1 || n_groups > n || path < 0 || (path + 1) * n_groups > i64(len(paths)) {return true}
+	if n_groups < 1 || n_groups > n || path < 0 || path >= i64(len(paths)) / n_groups {return true}
 	for g in 0 ..< n_groups {
 		v := paths[path * n_groups + g]
 		if v < 0 || v >= len(splits) {return true}
@@ -483,6 +490,19 @@ _cpcv_path_bad :: proc "contextless" (splits: [][]f64, paths: []int, n_groups, p
 _ml_pipeline_fit_bad :: proc(p: ^wml.Pipeline, rows: i64, y, w: []f64) -> bool {
 	m := &p.model
 	if m.type == .None || rows != i64(len(y)) || rows == 0 {return true}
+	#partial switch m.type {
+	case .Logistic: if _ml_counts_bad(m.logistic_params) {return true}
+	case .OvR_Logistic: if _ml_counts_bad(m.ovr_logistic_params) {return true}
+	case .LinearSVM: if _ml_counts_bad(m.lsvm_params) {return true}
+	case .OvR_LinearSVM: if _ml_counts_bad(m.ovr_lsvm_params) {return true}
+	case .KernelSVM: if _ml_counts_bad(m.ksvm_params) {return true}
+	case .OvR_KernelSVM: if _ml_counts_bad(m.ovr_ksvm_params) {return true}
+	case .SVR: if _ml_counts_bad(m.svr_params) {return true}
+	case .Lasso: if _ml_counts_bad(m.lasso_params) {return true}
+	case .ElasticNet: if _ml_counts_bad(m.elastic_net_params) {return true}
+	case .RandomForest: if _ml_counts_bad(m.rf_params) {return true}
+	case .GradientBoosting: if _ml_counts_bad(m.gb_params) {return true}
+	}
 	#partial switch m.type {
 	case .Logistic, .LinearSVM, .KernelSVM, .SVR, .DecisionTree, .RandomForest, .GradientBoosting:
 		if _ml_weights_bad(w, len(y)) {return true}
@@ -560,9 +580,15 @@ _ml_svm_fit_bad :: proc "contextless" (rows: i64, y, w: []f64) -> bool {
 @(private)
 _ml_mlp_fit_bad :: proc "contextless" (rows: i64, y: []f64, p: wml.MLPParams) -> bool {
 	if rows != i64(len(y)) || rows == 0 {return true}
-	for h in p.hidden_layers {if h < 1 {return true}}
+	if _ml_counts_bad(p) {return true}
+	before: i64 = 1
+	for h in p.hidden_layers { 	// at most 2^24 weights between two layers
+		if h < 1 || i64(h) > 1 << 24 || i64(h) * before > 1 << 24 {return true}
+		before = i64(h)
+	}
 	frac := p.validation_fraction if p.validation_fraction > 0 else 0.1
-	return p.early_stopping && _holdout_bad(rows, frac)
+	if !p.early_stopping {return false}
+	return _holdout_bad(rows, frac) || (p.task == .BinaryClassification && _any_nan(y)) // stratified
 }
 
 // n x n values do not fit in have (n negative or so large that n * n overflows)
@@ -1177,4 +1203,38 @@ _arma_orders_bad :: proc "contextless" (p, d, q, P, D, Q, s: i64) -> bool {
 _causality_bad :: proc "contextless" (v: []i64) -> bool {
 	for a, i in v {for b in v[:i] {if a == b {return true}}}
 	return len(v) == 0
+}
+
+
+// a count (trees, iterations, starts) over 2^24, more than any call finishes
+@(private)
+_over :: proc "contextless" (counts: ..i64) -> bool {
+	for c in counts {if c > 1 << 24 {return true}}
+	return false
+}
+
+// a count field of model parameters over 2^24
+@(private)
+_ml_counts_bad :: proc "contextless" (p: $P) -> bool {
+	when intrinsics.type_has_field(P, "max_iter") {if p.max_iter > 1 << 24 {return true}}
+	when intrinsics.type_has_field(P, "n_init") {if p.n_init > 1 << 24 {return true}}
+	when intrinsics.type_has_field(P, "n_trees") {if p.n_trees > 1 << 24 {return true}}
+	when intrinsics.type_has_field(P, "n_estimators") {if p.n_estimators > 1 << 24 {return true}}
+	return false
+}
+
+// penalties of a cross-validated ridge or lasso: at least one, none negative
+@(private)
+_lambdas_bad :: proc "contextless" (lambdas: []f64) -> bool {
+	for v in lambdas {if !(v >= 0) {return true}}
+	return len(lambdas) == 0
+}
+
+// backtest paths of a combinatorial purged CV: 1 <= k < n groups, at most 2^20
+// splits and 2^24 values
+@(private)
+_cpcv_paths_bad :: proc(n, k: i64) -> bool {
+	if k < 1 || k >= n || n > 1 << 20 {return true}
+	splits := wml.binomial(int(n), int(k))
+	return splits > 1 << 20 || i64(splits) * k > 1 << 24
 }

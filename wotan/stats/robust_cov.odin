@@ -122,7 +122,7 @@ sandwich_cov :: proc(
 	case .HAC:
 		for i in 0 ..< n {add_outer(M, k, row(xu, k, i), row(xu, k, i), 1)}
 		for j in 1 ..= min(L, n - 1) {
-			wj := 1 - f64(j) / f64(L + 1)
+			wj := 1 - f64(j) / (f64(L) + 1)
 			for t in j ..< n {
 				add_outer(M, k, row(xu, k, t), row(xu, k, t - j), wj)
 				add_outer(M, k, row(xu, k, t - j), row(xu, k, t), wj)

@@ -411,7 +411,11 @@ pipeline_load :: proc(
 	bool,
 ) {
 	r, ok := model_reader_open(path, allocator)
-	if !ok {return Pipeline{}, false}
+	if !ok {
+		empty := Pipeline{allocator = allocator} // usable, and nothing to free
+		empty.steps.allocator = allocator
+		return empty, false
+	}
 	defer model_reader_close(&r)
 
 	pipe := pipeline_new(allocator)
@@ -622,6 +626,10 @@ pipeline_load :: proc(
 	}
 
 	if r.version >= 6 do _read_model_params(&r, &pipe)
+	if r.err { 	// a damaged file leaves no half-read model behind
+		_pipeline_unfit(&pipe)
+		pipe.model.type = .None
+	}
 	return pipe, !r.err
 }
 

@@ -73,7 +73,7 @@ _cv_in :: proc(c: ^Ml_CV_Splitter, n: int, y: []f64) -> (cv: ml.CVSplitter, msg:
 		if k + 1 > N {return cv, "Time_Series needs n_splits + 1 <= the number of samples"}
 		if c.gap < 0 || c.test_size < 0 || c.max_train_size < 0 {return cv, "gap, test_size and max_train_size must not be negative"}
 		ts := c.test_size if c.test_size > 0 else N / (k + 1)
-		if ts > N || N - c.gap - ts * k <= 0 {return cv, "too few samples for n_splits, test_size and gap"}
+		if ts > N || c.gap > N || N - c.gap - ts * k <= 0 {return cv, "too few samples for n_splits, test_size and gap"}
 	case .Purged_KFold, .Combinatorial_Purged:
 		if k > N {return cv, "purged CV needs n_splits <= the number of samples"}
 		if c.shuffle != 0 {return cv, "purged CV keeps the time order: shuffle must be 0"}
@@ -268,6 +268,19 @@ _evaluator :: proc(k: _Kind) -> ml.ModelEvaluator {
 @(private = "file")
 _fit_bad :: proc(k: _Kind, p: rawptr, y: []f64) -> string {
 	if len(y) == 0 {return "a fold has no training rows"}
+	over: bool
+	switch k {
+	case .Logistic: over = _ml_counts_bad((^ml.LogisticParams)(p)^)
+	case .SVR: over = _ml_counts_bad((^ml.SVRParams)(p)^)
+	case .Linear_SVM: over = _ml_counts_bad((^ml.SVMParams)(p)^)
+	case .Kernel_SVM: over = _ml_counts_bad((^ml.KernelSVMParams)(p)^)
+	case .Random_Forest: over = _ml_counts_bad((^ml.RFParams)(p)^)
+	case .Lasso: over = _ml_counts_bad((^ml.LassoParams)(p)^)
+	case .Elastic_Net: over = _ml_counts_bad((^ml.ElasticNetParams)(p)^)
+	case .Gradient_Boosting: over = _ml_counts_bad((^ml.GBParams)(p)^)
+	case .KNN, .Ridge, .Decision_Tree:
+	}
+	if over {return "max_iter, n_trees and n_estimators must be at most 2^24"}
 	switch k {
 	case .Logistic:
 		if _ml_logistic_fit_bad(i64(len(y)), y, nil, (^ml.LogisticParams)(p).C) {return "logistic regression needs C > 0 and labels 0 or 1"}
@@ -281,12 +294,12 @@ _fit_bad :: proc(k: _Kind, p: rawptr, y: []f64) -> string {
 		q := (^ml.TreeParams)(p)
 		if _ml_tree_fit_bad(i64(len(y)), y, nil, q.criterion == .MSE, q.class_weight != .None) {return "a classification tree needs labels without NaN, class_weight only with Gini or Entropy"}
 	case .Ridge:
-		if (^ml.RidgeParams)(p).lambda < 0 {return "ridge needs lambda >= 0"}
+		if !((^ml.RidgeParams)(p).lambda >= 0) {return "ridge needs lambda >= 0"}
 	case .Lasso:
-		if (^ml.LassoParams)(p).lambda < 0 {return "lasso needs lambda >= 0"}
+		if !((^ml.LassoParams)(p).lambda >= 0) {return "lasso needs lambda >= 0"}
 	case .Elastic_Net:
 		q := (^ml.ElasticNetParams)(p)
-		if q.lambda < 0 || !(q.l1_ratio >= 0 && q.l1_ratio <= 1) {return "elastic net needs lambda >= 0 and 0 <= l1_ratio <= 1"}
+		if !(q.lambda >= 0) || !(q.l1_ratio >= 0 && q.l1_ratio <= 1) {return "elastic net needs lambda >= 0 and 0 <= l1_ratio <= 1"}
 	case .Gradient_Boosting:
 		q := (^ml.GBParams)(p)
 		if _ml_gb_fit_bad(i64(len(y)), y, nil, q.loss == .Log_Loss, i64(q.n_iter_no_change), q.validation_fraction, i64(q.random_state)) {
@@ -578,6 +591,7 @@ _grid :: proc(fn: string, X: [^]f64, X_rows, X_cols: i64, y: [^]f64, y_len: i64,
 	if evaluator == nil {return _fail_in(.Invalid_Argument, fn, "evaluator is NULL")}
 	cands, ok := _slice(candidates, n)
 	if !ok {return _fail_in(.Invalid_Argument, fn, "candidates is NULL or n is negative")}
+	if n > 1 << 20 {return _fail_in(.Invalid_Argument, fn, "n must be at most 2^20")}
 	m, ys, c, st := _cv_args(fn, X, X_rows, X_cols, y, y_len, n_splits, cv, true, 42)
 	if st != .Ok {return st}
 	saved := _ev_fn
@@ -640,6 +654,7 @@ wotan_ml_grid_search_cv :: proc "c" (X: [^]f64, X_rows, X_cols: i64, y: [^]f64, 
 _random :: proc(fn: string, X: [^]f64, X_rows, X_cols: i64, y: [^]f64, y_len: i64, n_splits: i64, cv: ^Ml_CV_Splitter, evaluator: Ml_Evaluator_Fn, n_iter: i64, sampler: Ml_Sampler_Fn, sampler_data: rawptr, seed: u64, out_best: ^rawptr, out_score: ^f64) -> Status {
 	if out_best == nil || out_score == nil {return _fail_in(.Invalid_Argument, fn, "out_best or out_best_score is NULL")}
 	if evaluator == nil || sampler == nil {return _fail_in(.Invalid_Argument, fn, "evaluator or sampler is NULL")}
+	if n_iter > 1 << 20 {return _fail_in(.Invalid_Argument, fn, "n_iter must be at most 2^20")}
 	m, ys, c, st := _cv_args(fn, X, X_rows, X_cols, y, y_len, n_splits, cv, true, 42)
 	if st != .Ok {return st}
 	saved_ev, saved_sm, saved_data := _ev_fn, _sm_fn, _sm_data

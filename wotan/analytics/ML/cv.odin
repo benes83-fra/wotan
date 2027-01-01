@@ -302,12 +302,15 @@ cv_block_starts :: proc(n, k: int, allocator: mem.Allocator = context.allocator)
 	return starts
 }
 
-// Number of k-element subsets of n elements
+// Number of k-element subsets of n elements; max(int) when it does not fit
 binomial :: proc(n, k: int) -> int {
 	if k < 0 || k > n do return 0
-	c := 1
-	for i in 0 ..< min(k, n - k) {c = c * (n - i) / (i + 1)}
-	return c
+	c: i128 = 1
+	for i in 0 ..< min(k, n - k) {
+		c = c * i128(n - i) / i128(i + 1)
+		if c > i128(max(int)) do return max(int)
+	}
+	return int(c)
 }
 
 // Purged_KFold and Combinatorial_Purged

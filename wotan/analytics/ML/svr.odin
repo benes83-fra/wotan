@@ -80,7 +80,7 @@ svr_fit :: proc(
 		p[i + n_samples], sgn[i + n_samples] = params.epsilon + y[i], -1.0
 	}
 
-	rho, converged, n_iter := _smo_solve(&k, p, sgn, sub.Cs, params.tol, params.max_iter * L, true, v)
+	rho, converged, n_iter := _smo_solve(&k, p, sgn, sub.Cs, params.tol, _smo_limit(params.max_iter, L), true, v)
 
 	// Support vectors: α_i - α*_i ≠ 0
 	sv_indices := make([dynamic]int, 0, allocator)

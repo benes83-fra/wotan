@@ -146,7 +146,7 @@ sector ["Tech", "Energy", "Banks"]
 
 `Bool` values become `0` and `1`. A string column is **label-encoded**: each distinct value gets an integer code in order of first appearance (`Tech` = 0, `Energy` = 1, `Banks` = 2). The codes are ordinal numbers, which suits tree models. For linear models, KNN or SVMs, one-hot encode the column instead (section 13). The target must be numeric or `Bool`: with a string target `prepare_dataset` prints an error and returns `ok = false`, so encode it first with `le_fit` (section 13).
 
-Call `prepare_dataset` on the training data only. For test or live data, `transform_dataset` reuses the training encoders, so the same category gets the same code. Categories it has never seen get `-1`:
+Call `prepare_dataset` on the training data only. For test or live data, `transform_dataset` reuses the training encoders, so the same category gets the same code. Categories it has never seen get `-1`. It fails (`ok` is false) when a feature is missing or has become text where it was numeric in training, or the other way round:
 
 ```odin
 test := w.df_from(
@@ -1488,7 +1488,7 @@ fmt.printf("scaler mean %.4f, weights %.4f\n", pipe.steps[0].standard_scaler.mea
 scaler mean [0.3750, 0.2500], weights [1.5711, 0.1706]
 ```
 
-The steps are `pipeline_add_standard_scaler`, `pipeline_add_minmax_scaler` (range 0 to 1) and `pipeline_add_robust_scaler`. The models are set with `pipeline_set_ols`, `_ridge`, `_lasso`, `_elastic_net`, `_logistic`, `_linear_svm`, `_kernel_svm`, `_svr`, `_knn`, `_gnb`, `_decision_tree`, `_random_forest`, `_gradient_boosting`, `_mlp`, `_ovr_logistic`, `_ovr_linear_svm` and `_ovr_kernel_svm`, each with the model's parameter struct (`pipeline_set_ols` takes an `OLSMethod`, `pipeline_set_gnb` the smoothing `epsilon`; both have defaults). The pipeline stores the parameters until `pipeline_fit`, so slices inside them, such as the MLP's `hidden_layers`, must still be alive then.
+The steps are `pipeline_add_standard_scaler`, `pipeline_add_minmax_scaler` (range 0 to 1) and `pipeline_add_robust_scaler`. The models are set with `pipeline_set_ols`, `_ridge`, `_lasso`, `_elastic_net`, `_logistic`, `_linear_svm`, `_kernel_svm`, `_svr`, `_knn`, `_gnb`, `_decision_tree`, `_random_forest`, `_gradient_boosting`, `_mlp`, `_ovr_logistic`, `_ovr_linear_svm` and `_ovr_kernel_svm`, each with the model's parameter struct (`pipeline_set_ols` takes an `OLSMethod`, `pipeline_set_gnb` the smoothing `epsilon`; both have defaults). The pipeline keeps its own copy of the parameters, the MLP's `hidden_layers` included. Adding a scaler to a fitted pipeline, or setting a model, makes it unfitted: call `pipeline_fit` again before predicting.
 
 For the linear regressions (OLS, ridge, lasso, elastic net) the pipeline adds the column of ones itself; `beta[0]` is the intercept:
 

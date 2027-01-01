@@ -68,7 +68,7 @@ ohe_transform :: proc(
 	allocator: mem.Allocator = context.allocator,
 ) -> []f64 {
 	num_categories := len(enc.categories)
-	if enc.drop_first {
+	if enc.drop_first && num_categories > 0 {
 		num_categories -= 1
 	}
 

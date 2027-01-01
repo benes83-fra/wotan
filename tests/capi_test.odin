@@ -8632,6 +8632,219 @@ capi_test :: proc(allocator: mem.Allocator) {
 		c.wotan_core_dataframe_free(df)
 		expect(&passed, &total, ok, "analytics with arguments no series supports: lags, steps, orders, seasons, horizons and iteration counts that would exhaust the memory or overflow, missing columns, uneven or mismatched dimensions, a causality test on a variable twice and 13 cointegrated series are refused, the nearest sensible calls work; ARIMA, SARIMA, ARIMAX and Holt-Winters fits of series without noise return at once")
 	}
+
+	// 44. machine learning with arguments no data supports, found by calling
+	// every function with random arguments: counts that would never finish or
+	// overflow, labels and weights a fit cannot use, missing columns are
+	// refused, the nearest sensible calls work, and a pipeline may be changed
+	// after a fit or a failed load
+	{
+		ok := true
+		check :: proc(ok: ^bool, s: c.Status, what: string) {
+			if s != .Ok {
+				fmt.println("  failed:", what, string(c.wotan_last_error()))
+				ok^ = false
+			}
+		}
+		step :: proc(ok: ^bool, cond: bool, what: string) {
+			if !cond {
+				fmt.println("  differs:", what)
+				ok^ = false
+			}
+		}
+		refused :: proc(ok: ^bool, s: c.Status, what: string) {
+			if s != .Invalid_Argument {
+				fmt.println("  accepted:", what)
+				ok^ = false
+			}
+		}
+		BIG :: i64(1) << 62
+		N :: 24
+		X: [2 * N]f64
+		y01, y11, yr, wt, ynan: [N]f64
+		for i in 0 ..< N {
+			X[2 * i], X[2 * i + 1] = math.sin(f64(i) * 1.3), math.cos(f64(i) * 0.7)
+			y01[i] = 1 if X[2 * i] > 0 else 0
+			y11[i] = 2 * y01[i] - 1
+			yr[i] = X[2 * i] + 0.5 * X[2 * i + 1] + 0.1 * math.cos(f64(i) * 5)
+			wt[i], ynan[i] = 1, y01[i]
+		}
+		ynan[3] = math.nan_f64()
+		ia, ib: ^c.Array_I64
+		arr: ^c.Array_F64
+		mat: ^c.Matrix_F64
+		cnt: i64
+		f: f64
+
+		// counting and splitting
+		check(&ok, c.wotan_ml_binomial(BIG, BIG / 2, &cnt), "binomial")
+		step(&ok, cnt == max(i64), "binomial beyond i64")
+		check(&ok, c.wotan_ml_binomial(6, 2, &cnt), "binomial")
+		step(&ok, cnt == 15, "binomial")
+		refused(&ok, c.wotan_ml_cv_block_starts(BIG, BIG, &ia), "2^62 blocks")
+		check(&ok, c.wotan_ml_cv_block_starts(BIG, 2, &ia), "two blocks")
+		step(&ok, ia.data[1] == BIG / 2, "two blocks")
+		c.wotan_array_i64_free(ia)
+		refused(&ok, c.wotan_ml_cv_cpcv_paths(60, 30, &ia, &cnt), "C(60, 30) splits")
+		refused(&ok, c.wotan_ml_cv_cpcv_paths(1 << 20, 1 << 20 - 1, &ia, &cnt), "2^40 values")
+		check(&ok, c.wotan_ml_cv_cpcv_paths(4, 2, &ia, &cnt), "cpcv_paths")
+		sp := [2][^]f64{&yr[0], &y01[0]}
+		spn := [2]i64{N, N}
+		paths := [4]i64{0, 1, 1, 0}
+		refused(&ok, c.wotan_ml_cv_cpcv_path(&sp[0], &spn[0], 2, &paths[0], 4, 2, max(i64) / 2, &arr), "path overflows")
+		refused(&ok, c.wotan_ml_cv_cpcv_path(&sp[0], &spn[0], 2, &paths[0], 4, 2, 2, &arr), "path 2 of 2")
+		check(&ok, c.wotan_ml_cv_cpcv_path(&sp[0], &spn[0], 2, &paths[0], 4, 2, 1, &arr), "path 1")
+		step(&ok, arr.data[0] == y01[0] && arr.data[N - 1] == yr[N - 1], "path 1")
+		c.wotan_array_f64_free(arr)
+		c.wotan_array_i64_free(ia)
+		refused(&ok, c.wotan_ml_holdout_split(N, &ynan[0], N, 0.25, 1, 1, &ia, &ib), "NaN class")
+		check(&ok, c.wotan_ml_holdout_split(N, &ynan[0], N, 0.25, 0, 1, &ia, &ib), "holdout")
+		step(&ok, len(ia.data) == 18 && len(ib.data) == 6, "holdout")
+		c.wotan_array_i64_free(ia)
+		c.wotan_array_i64_free(ib)
+		cv := c.Ml_CV_Splitter{kind = .Time_Series, n_splits = 3, gap = max(i64) - 10, test_size = N}
+		fs: ^c.Ml_CV_Fold_Set
+		refused(&ok, c.wotan_ml_cv_make_folds(&cv, N, nil, 0, &fs), "gap")
+		cv.gap, cv.test_size = 1, 4
+		check(&ok, c.wotan_ml_cv_make_folds(&cv, N, nil, 0, &fs), "time series folds")
+		c.wotan_ml_cv_fold_set_free(fs)
+
+		// iteration, tree and start counts
+		ols: ^c.Ml_OLSResult
+		refused(&ok, c.wotan_ml_lasso_fit(&X[0], N, 2, &yr[0], N, 0.1, BIG, 0, &ols), "lasso max_iter")
+		refused(&ok, c.wotan_ml_elastic_net_fit(&X[0], N, 2, &yr[0], N, 0.1, 0.5, BIG, 0, &ols), "elastic net max_iter")
+		check(&ok, c.wotan_ml_lasso_fit(&X[0], N, 2, &yr[0], N, 0.01, 1 << 24, 1e-6, &ols), "lasso")
+		c.wotan_ml_olsresult_free(ols)
+		lam := [2]f64{0.1, -1}
+		refused(&ok, c.wotan_ml_lasso_cv(&X[0], N, 2, &yr[0], N, &lam[0], 2, 3, 1, 100, 1e-6, &f, &ols, &arr), "lasso_cv lambda < 0")
+		refused(&ok, c.wotan_ml_lasso_cv(&X[0], N, 2, &yr[0], N, &lam[0], 1, 3, 1, BIG, 1e-6, &f, &ols, &arr), "lasso_cv max_iter")
+		refused(&ok, c.wotan_ml_ridge_cv(&X[0], N, 2, &yr[0], N, &lam[0], 2, 3, 1, .Cholesky, &f, &ols, &arr), "ridge_cv lambda < 0")
+		check(&ok, c.wotan_ml_ridge_cv(&X[0], N, 2, &yr[0], N, &lam[0], 1, 3, 1, .Cholesky, &f, &ols, &arr), "ridge_cv")
+		c.wotan_ml_olsresult_free(ols)
+		c.wotan_array_f64_free(arr)
+		lr: ^c.Ml_LogisticRegression
+		refused(&ok, c.wotan_ml_logistic_fit(&X[0], N, 2, &y01[0], N, 1, BIG, 1e-6, 0.1, 1, .LBFGS, .None, nil, 0, &lr), "logistic max_iter")
+		ls: ^c.Ml_LinearSVM
+		refused(&ok, c.wotan_ml_svm_fit_linear(&X[0], N, 2, &y11[0], N, 1, BIG, 1e-3, 0.1, 1, .SGD, .None, nil, 0, &ls), "svm max_iter")
+		check(&ok, c.wotan_ml_svm_fit_linear(&X[0], N, 2, &y11[0], N, 1, min(i64), 1e-3, 0.1, 1, .SGD, .None, nil, 0, &ls), "svm without a limit")
+		c.wotan_ml_linearsvm_free(ls)
+		ks: ^c.Ml_KernelSVM
+		refused(&ok, c.wotan_ml_kernel_svm_fit(&X[0], N, 2, &y11[0], N, 1, .RBF, 0.5, 3, 0, BIG, 1e-3, 0.1, .SGD, .None, nil, 0, &ks), "kernel svm max_iter")
+		sv: ^c.Ml_SupportVectorRegression
+		refused(&ok, c.wotan_ml_svr_fit(&X[0], N, 2, &yr[0], N, 1, 0.1, .RBF, 0.5, 3, 0, BIG, 1e-3, 0.1, .SGD, nil, 0, &sv), "svr max_iter")
+		ov: ^c.Ml_OvRClassifier
+		refused(&ok, c.wotan_ml_ovr_logistic_fit(&X[0], N, 2, &y01[0], N, 1, BIG, 1e-6, 0.1, 1, .LBFGS, .None, &ov), "ovr logistic max_iter")
+		refused(&ok, c.wotan_ml_ovr_linear_svm_fit(&X[0], N, 2, &y01[0], N, 1, BIG, 1e-3, 0.1, 1, .SGD, .None, &ov), "ovr svm max_iter")
+		refused(&ok, c.wotan_ml_ovr_kernel_svm_fit(&X[0], N, 2, &y01[0], N, 1, .RBF, 0.5, 3, 0, BIG, 1e-3, 0.1, .SGD, .None, &ov), "ovr kernel svm max_iter")
+		rf: ^c.Ml_RandomForest
+		refused(&ok, c.wotan_ml_rf_fit(&X[0], N, 2, &y01[0], N, BIG, 0, 2, 3, 1, 0, .Gini, .None, nil, 0, &rf), "trees")
+		gb: ^c.Ml_GradientBoosting
+		refused(&ok, c.wotan_ml_gb_fit(&X[0], N, 2, &yr[0], N, BIG, 0.1, 2, 2, 1, .Squared_Error, 0, 0, 0, 0, nil, 0, &gb), "estimators")
+		refused(&ok, c.wotan_ml_gb_fit(&X[0], N, 2, &yr[0], N, 5, 0.1, 2, 2, 1, .Squared_Error, BIG, 0, 0, 0, nil, 0, &gb), "n_iter_no_change")
+		for &v, i in wt {v = 1 if i == 0 else 0}
+		some_refused := false // the one weighted row lands in the validation rows for some split
+		for seed in 1 ..= i64(20) {
+			s := c.wotan_ml_gb_fit(&X[0], N, 2, &yr[0], N, 5, 0.1, 2, 2, 0.1, .Squared_Error, 2, 0.4, 0, seed, &wt[0], N, &gb)
+			if s == .Ok {c.wotan_ml_gradientboosting_free(gb)} else {some_refused = true; step(&ok, s == .Invalid_Argument, "training rows without weight")}
+		}
+		step(&ok, some_refused, "training rows without weight")
+		km: c.Ml_KMParams
+		c.wotan_ml_kmparams_init(&km)
+		km.n_clusters, km.n_init = 2, BIG
+		kh: ^c.Ml_KMeans
+		refused(&ok, c.wotan_ml_km_fit(&X[0], N, 2, &km, &kh), "k-means starts")
+		gp: c.Ml_Gmm_Params
+		c.wotan_ml_gmm_params_init(&gp)
+		gp.n_components, gp.max_iter = 1, BIG
+		g: ^c.Ml_Gmm
+		refused(&ok, c.wotan_ml_gmm_fit(&X[0], N, 2, &gp, &g), "EM steps")
+		gp.max_iter = 10
+		check(&ok, c.wotan_ml_gmm_fit(&X[0], N, 2, &gp, &g), "gmm_fit")
+		refused(&ok, c.wotan_ml_gmm_sample(g, BIG, &mat, &ia), "samples")
+		c.wotan_ml_gmm_free(g)
+		mp: c.Ml_MLPParams
+		c.wotan_ml_mlpparams_init(&mp)
+		layers := [2]i64{4, 1 << 23}
+		mp.hidden_layers, mp.hidden_layers_len, mp.max_iter = &layers[0], 2, 2
+		net: ^c.Ml_MLP
+		refused(&ok, c.wotan_ml_mlp_fit(&X[0], N, 2, &yr[0], N, &mp, &net), "2^25 weights")
+		layers[1], mp.max_iter = 3, BIG
+		refused(&ok, c.wotan_ml_mlp_fit(&X[0], N, 2, &yr[0], N, &mp, &net), "epochs")
+		mp.max_iter, mp.early_stopping, mp.task = 2, 1, .BinaryClassification
+		refused(&ok, c.wotan_ml_mlp_fit(&X[0], N, 2, &ynan[0], N, &mp, &net), "NaN class of a network")
+		grid := [1]c.Ml_RFParams{{n_trees = BIG, min_samples = 2, max_depth = 2}}
+		best: c.Ml_RFParams
+		refused(&ok, c.wotan_ml_grid_search_random_forest(&X[0], N, 2, &yr[0], N, 3, &grid[0], 1, &best, &f), "grid of 2^62 trees")
+		grid[0].n_trees = 2
+		check(&ok, c.wotan_ml_grid_search_random_forest(&X[0], N, 2, &yr[0], N, 3, &grid[0], 1, &best, &f), "grid search")
+		ev :: proc "c" (X: [^]f64, rows, cols: i64, y: [^]f64, train: [^]i64, n_train: i64, val: [^]i64, n_val: i64, data: rawptr) -> f64 {return 1}
+		sm :: proc "c" (seed: u64, data: rawptr) -> rawptr {return data}
+		cand: [1]rawptr
+		pick: rawptr
+		refused(&ok, c.wotan_ml_grid_search(&X[0], N, 2, &yr[0], N, 3, ev, &cand[0], BIG >> 4, &cnt, &f), "candidates")
+		refused(&ok, c.wotan_ml_random_search(&X[0], N, 2, &yr[0], N, 3, ev, BIG, sm, nil, 1, &pick, &f), "draws")
+
+		// columns
+		pc: ^c.Ml_PCRegression
+		refused(&ok, c.wotan_ml_pcr_fit(&X[0], N, 0, &yr[0], N, 1, 0, &pc), "no column")
+		spec: c.Ml_RobustCovSpec
+		c.wotan_ml_robustcovspec_init(&spec)
+		spec.type = .HC1
+		refused(&ok, c.wotan_ml_ols_fit_robust(&X[0], N, 0, &yr[0], N, &spec, .Cholesky, &ols), "no regressor")
+		tree: ^c.Ml_DecisionTree
+		check(&ok, c.wotan_ml_dt_fit(&X[0], N, 2, &yr[0], N, 2, 2, 0, .MSE, .None, nil, 0, &tree), "dt_fit")
+		refused(&ok, c.wotan_ml_tree_feature_importance(tree, -1, &arr), "n_features < 0")
+		c.wotan_ml_decisiontree_free(tree)
+		df, other: ^c.Core_Dataframe
+		c.wotan_core_dataframe_new(&df)
+		c.wotan_core_dataframe_new(&other)
+		words: [N]cstring
+		for &v, i in words {v = "a" if i % 2 == 0 else "b"}
+		nums: [N]i64
+		c.wotan_core_dataframe_add_f64(df, "y", &yr[0], N)
+		c.wotan_core_dataframe_add_f64(df, "x", &y01[0], N)
+		c.wotan_core_dataframe_add_string(df, "s", &words[0], N)
+		c.wotan_core_dataframe_add_f64(other, "x", &y01[0], N)
+		c.wotan_core_dataframe_add_i64(other, "s", &nums[0], N)
+		names := [2]cstring{"x", "s"}
+		refused(&ok, c.wotan_ml_ols_from_df(df, "y", &names[0], 2, 1, .Cholesky, &ols), "text regressor")
+		refused(&ok, c.wotan_ml_ols_from_df(df, "z", &names[0], 1, 1, .Cholesky, &ols), "no such column")
+		check(&ok, c.wotan_ml_ols_from_df(df, "y", &names[0], 1, 1, .Cholesky, &ols), "ols_from_df")
+		c.wotan_ml_olsresult_free(ols)
+		ds: ^c.Ml_MLDataset
+		good: i32
+		check(&ok, c.wotan_ml_prepare_dataset(df, "y", &ds, &good), "prepare_dataset")
+		check(&ok, c.wotan_ml_transform_dataset(other, ds, "", &mat, &arr, &good), "transform_dataset")
+		step(&ok, good == 0, "a text feature that became numbers")
+		c.wotan_matrix_f64_free(mat)
+		c.wotan_array_f64_free(arr)
+		c.wotan_ml_mldataset_free(ds)
+		c.wotan_core_dataframe_free(df)
+		c.wotan_core_dataframe_free(other)
+
+		// pipelines
+		pipe: ^c.Ml_Pipeline
+		check(&ok, c.wotan_ml_pipeline_load("demo_files/no_such_pipeline.bin", &pipe, &good), "pipeline_load")
+		step(&ok, good == 0, "no such file")
+		c.wotan_ml_pipeline_add_minmax_scaler(pipe)
+		c.wotan_ml_pipeline_set_logistic(pipe, 1, BIG, 1e-6, 0.1, 1, .LBFGS, .None)
+		refused(&ok, c.wotan_ml_pipeline_fit(pipe, &X[0], N, 2, &y01[0], N, nil, 0), "pipeline max_iter")
+		c.wotan_ml_pipeline_set_logistic(pipe, 1, 50, 1e-6, 0.1, 1, .LBFGS, .None)
+		check(&ok, c.wotan_ml_pipeline_fit(pipe, &X[0], N, 2, &y01[0], N, nil, 0), "fit after a failed load")
+		c.wotan_ml_pipeline_add_standard_scaler(pipe)
+		refused(&ok, c.wotan_ml_pipeline_predict(pipe, &X[0], N, 2, &arr), "a scaler added after the fit")
+		check(&ok, c.wotan_ml_pipeline_fit(pipe, &X[0], N, 2, &y01[0], N, nil, 0), "fit again")
+		mp.early_stopping, mp.task = 0, .Regression
+		layers = {4, 3}
+		check(&ok, c.wotan_ml_pipeline_set_mlp(pipe, &mp), "set_mlp")
+		refused(&ok, c.wotan_ml_pipeline_predict(pipe, &X[0], N, 2, &arr), "a model set after the fit")
+		layers = {-1, -1} // the pipeline has its own copy
+		check(&ok, c.wotan_ml_pipeline_fit(pipe, &X[0], N, 2, &yr[0], N, nil, 0), "fit the network")
+		check(&ok, c.wotan_ml_pipeline_predict(pipe, &X[0], N, 2, &arr), "predict")
+		c.wotan_array_f64_free(arr)
+		c.wotan_ml_pipeline_free(pipe)
+		expect(&passed, &total, ok, "machine learning with arguments no data supports: split, tree, start, sample and iteration counts that would never finish or overflow, negative penalties, NaN classes of a stratified split, training rows without weight, missing or text columns are refused, the nearest sensible calls work; a pipeline may change after a fit or a failed load, and owns its hidden layers")
+	}
 	fmt.printf("capi: %d/%d passed\n", passed, total)
 }
 

@@ -91,6 +91,13 @@ _smo_kernel_row :: proc(k: ^_SMOKernel, i: int, slot: int) -> []f64 {
 	return row
 }
 
+// Pair updates of max_iter passes over n variables (0 = the default limit)
+@(private)
+_smo_limit :: proc(max_iter, n: int) -> int {
+	if max_iter <= 0 || n <= 0 {return 0}
+	return max_iter * n if max_iter <= max(int) / n else max(int)
+}
+
 // Solve the dual. `alpha` (length l = len(p)) is the starting point (usually 0)
 // and is overwritten. With `equality = false` the constraint yᵀα = 0 is dropped
 // (no intercept) and single coordinates are optimised instead of pairs.
@@ -145,6 +152,7 @@ _smo_solve :: proc(
 			old := alpha[i]
 			alpha[i] = math.clamp(old - G[i] / qii, 0, Cs[i])
 			d := alpha[i] - old
+			if d == 0 {break} // no step left at this precision: every later pass would be the same
 			row := _smo_kernel_row(k, i % n, 0)
 			for t in 0 ..< L {G[t] += y[t] * y[i] * row[t % n] * d}
 			n_iter += 1
@@ -236,6 +244,7 @@ _smo_solve :: proc(
 
 		dai := alpha[i] - old_ai
 		daj := alpha[j] - old_aj
+		if dai == 0 && daj == 0 {break} // as above
 		for t in 0 ..< L {
 			G[t] += y[t] * (y[i] * Ki[t % n] * dai + y[j] * Kj[t % n] * daj)
 		}

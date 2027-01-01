@@ -18033,7 +18033,7 @@ WOTAN_API wotan_status wotan_ml_cv_subset(
 WOTAN_API wotan_status wotan_ml_cv_block_starts(int64_t n, int64_t k, wotan_array_i64 **out_result);
 
 /*
- * Number of k-element subsets of n elements
+ * Number of k-element subsets of n elements; max(int) when it does not fit
  *
  * Wraps ml.binomial.
  */
@@ -19253,7 +19253,11 @@ WOTAN_API wotan_status wotan_ml_pcr_predict(
 /* Wraps ml.pipeline_new. */
 WOTAN_API wotan_status wotan_ml_pipeline_new(wotan_ml_pipeline **out_result);
 
-/* Wraps ml.pipeline_add_standard_scaler. */
+/*
+ * Scalers run in the order added. Adding one to a fitted pipeline makes it unfitted.
+ *
+ * Wraps ml.pipeline_add_standard_scaler.
+ */
 WOTAN_API wotan_status wotan_ml_pipeline_add_standard_scaler(wotan_ml_pipeline *pipe);
 
 /*
@@ -19267,7 +19271,7 @@ WOTAN_API wotan_status wotan_ml_pipeline_add_robust_scaler(wotan_ml_pipeline *pi
 WOTAN_API wotan_status wotan_ml_pipeline_add_minmax_scaler(wotan_ml_pipeline *pipe);
 
 /*
- * Model setters
+ * Model setters. Setting a model of a fitted pipeline makes it unfitted.
  *
  * Wraps ml.pipeline_set_logistic.
  */
@@ -19424,7 +19428,11 @@ WOTAN_API wotan_status wotan_ml_pipeline_set_ovr_kernel_svm(
     wotan_optimize_optimizertype params_optimizer_type,
     wotan_ml_classweight params_class_weight);
 
-/* Wraps ml.pipeline_set_mlp. params NULL = defaults. */
+/*
+ * The pipeline keeps its own copy of params.hidden_layers
+ *
+ * Wraps ml.pipeline_set_mlp. params NULL = defaults.
+ */
 WOTAN_API wotan_status wotan_ml_pipeline_set_mlp(wotan_ml_pipeline *pipe, const wotan_ml_mlpparams *params);
 
 /*

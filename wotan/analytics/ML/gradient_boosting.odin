@@ -575,9 +575,14 @@ _fit_tree_on_residuals :: proc(
 		y_sub[i] = residuals[idx]
 		if weights != nil do w_sub[i] = weights[idx]
 	}
+	weighted := false
+	for w in w_sub {if w > 0 {weighted = true; break}}
+	if weights != nil && !weighted { 	// only rows of weight 0 were drawn: a tree that adds nothing
+		for &v in y_sub {v = 0}
+	}
 
 	// Train regression tree on residuals
-	tree := dt_fit(&X_sub, y_sub, params, allocator, w_sub if weights != nil else nil)
+	tree := dt_fit(&X_sub, y_sub, params, allocator, w_sub if weighted else nil)
 
 	l.matrix_free(&X_sub)
 	delete(y_sub, allocator)

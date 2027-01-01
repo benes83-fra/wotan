@@ -67,7 +67,7 @@ svm_fit_linear :: proc(
 		y,
 		sub.Cs,
 		params.tol,
-		params.max_iter * max(n_samples, 1),
+		_smo_limit(params.max_iter, max(n_samples, 1)),
 		params.fit_intercept,
 		alpha,
 	)
@@ -291,7 +291,7 @@ kernel_svm_fit :: proc(
 	defer delete(p, context.temp_allocator)
 	for i in 0 ..< n_samples {p[i] = -1.0}
 
-	rho, _, _ := _smo_solve(&k, p, y, sub.Cs, params.tol, params.max_iter * n_samples, true, alpha)
+	rho, _, _ := _smo_solve(&k, p, y, sub.Cs, params.tol, _smo_limit(params.max_iter, n_samples), true, alpha)
 
 	// Support vectors: α > 0
 	sv_indices := make([dynamic]int, 0, allocator)

@@ -18,6 +18,9 @@ import "core:os"
 // - ridge / lasso CV evaluators fit an intercept (as elastic net and the pipelines)
 // - pipeline files (format 6) store the hyper-parameters: load -> refit works;
 //   format-5 files still load
+// - a pipeline whose steps or model change after a fit is unfitted, keeps its own
+//   hidden_layers and is usable after a failed load; counts that overflow;
+//   draws of rows with weight 0; features of another type in transform_dataset
 // - tree / forest / boosting evaluators score regressors with R², classifiers with accuracy
 
 ml_fixes_test :: proc(allocator: mem.Allocator) {
@@ -403,6 +406,101 @@ ml_fixes_test :: proc(allocator: mem.Allocator) {
 		acc_like := true // accuracies on 20 test rows are multiples of 1/20
 		for s in cs {if math.abs(s * 20 - math.round(s * 20)) > 1e-9 || s < 0 || s > 1 do acc_like = false}
 		expect(&passed, &total, acc_like, "Classification tree evaluator still scores accuracy")
+	}
+
+	// --- Pipelines changed after a fit, failed loads (tracked: no leak, no bad free) ---
+	{
+		track: mem.Tracking_Allocator
+		mem.tracking_allocator_init(&track, runtime.heap_allocator())
+		track.bad_free_callback = mem.tracking_allocator_bad_free_callback_add_to_array
+		ok := true
+		{
+			context.allocator = mem.tracking_allocator(&track)
+			X := l.matrix_new(f64, 20, 2)
+			defer l.matrix_free(&X)
+			y: [20]f64
+			for i in 0 ..< 20 {
+				X.data[2 * i], X.data[2 * i + 1] = math.sin(f64(i)), math.cos(f64(3 * i))
+				y[i] = 1 if X.data[2 * i] > 0 else 0
+			}
+			pipe := ml.pipeline_new()
+			defer ml.pipeline_free(&pipe)
+			ml.pipeline_set_random_forest(&pipe, {n_trees = 3, max_depth = 2, min_samples = 2, criterion = .Gini})
+			ml.pipeline_fit(&pipe, &X, y[:])
+			ml.pipeline_add_standard_scaler(&pipe)
+			ok &&= !pipe.is_fitted
+			ml.pipeline_fit(&pipe, &X, y[:])
+			layers := make([]int, 1)
+			layers[0] = 3
+			ml.pipeline_set_mlp(&pipe, {hidden_layers = layers, max_iter = 2, learning_rate = 0.01})
+			ok &&= !pipe.is_fitted
+			layers[0] = -1 // the pipeline has its own copy
+			delete(layers)
+			ml.pipeline_fit(&pipe, &X, y[:])
+			p := ml.pipeline_predict(&pipe, &X)
+			ok &&= len(p) == 20
+			delete(p)
+
+			// an empty pipeline from a failed load works like a new one
+			none, loaded := ml.pipeline_load("demo_files/no_such_pipeline.bin")
+			defer ml.pipeline_free(&none)
+			ml.pipeline_add_minmax_scaler(&none)
+			ml.pipeline_set_ridge(&none, {lambda = 1})
+			ml.pipeline_fit(&none, &X, y[:])
+			ok &&= !loaded && none.is_fitted
+
+			// weights that are 0 for most rows, tiny subsamples
+			w0: [20]f64
+			w0[3], w0[4] = 1, 2
+			rand.reset(11)
+			gb := ml.gb_fit(&X, y[:], {n_estimators = 30, learning_rate = 0.1, max_depth = 2, min_samples = 2, subsample = 0.05}, sample_weight = w0[:])
+			defer ml.gb_free(&gb)
+			rf := ml.rf_fit(&X, y[:], {n_trees = 50, max_depth = 2, min_samples = 2, bootstrap = true, criterion = .Gini}, sample_weight = w0[:])
+			defer ml.rf_free(&rf)
+			g, f := ml.gb_predict(&gb, &X), ml.rf_predict(&rf, &X)
+			defer delete(g)
+			defer delete(f)
+			for i in 0 ..< 20 {ok &&= g[i] - g[i] == 0 && f[i] - f[i] == 0}
+
+			// iteration counts whose product with the rows would overflow
+			for v in y {ok &&= v == 0 || v == 1}
+			for &v in y {v = 2 * v - 1}
+			a := ml.svm_fit_linear(&X, y[:], {C = 1, max_iter = max(int), fit_intercept = true})
+			b := ml.svm_fit_linear(&X, y[:], {C = 1, max_iter = 1000, fit_intercept = true})
+			c := ml.svm_fit_linear(&X, y[:], {C = 1, max_iter = min(int), fit_intercept = true})
+			ok &&= a.converged && c.converged && a.bias == b.bias && c.bias == b.bias && a.n_iter == b.n_iter
+			ml.svm_free(&a)
+			ml.svm_free(&b)
+			ml.svm_free(&c)
+
+			enc := ml.ohe_fit(nil, true)
+			defer ml.ohe_free(&enc)
+			e := ml.ohe_transform(&enc, {"a", "b"})
+			ok &&= len(e) == 0
+			delete(e)
+		}
+		expect(&passed, &total, ok, "pipelines changed after a fit or a failed load, rows of weight 0, overflowing iteration counts, an empty encoder")
+		expect(&passed, &total, len(track.bad_free_array) == 0 && len(track.allocation_map) == 0, "… without a leak or a bad free")
+		mem.tracking_allocator_destroy(&track)
+
+		ok = ml.binomial(5, 2) == 10 && ml.binomial(66, 33) == 7219428434016265740 && ml.binomial(67, 33) == max(int) && ml.binomial(max(int), max(int) / 2) == max(int) && ml.binomial(max(int), 1) == max(int) && ml.binomial(3, 4) == 0
+		expect(&passed, &total, ok, "binomial is exact up to max(int), and max(int) beyond")
+
+		// features of another type than in training
+		train := w.df_from(w.column_from_strings("s", []string{"a", "b", "a"}), w.column_from_floats("x", []f64{1, 2, 3}), w.column_from_floats("t", []f64{0, 1, 0}))
+		defer w.destroy_dataframe(&train)
+		ds, _ := ml.prepare_dataset(&train, "t")
+		defer ml.dataset_free(&ds)
+		nums := w.df_from(w.column_from_ints("s", []int{7, 8}), w.column_from_floats("x", []f64{1, 2}))
+		defer w.destroy_dataframe(&nums)
+		strs := w.df_from(w.column_from_strings("s", []string{"a", "b"}), w.column_from_strings("x", []string{"1", "2"}))
+		defer w.destroy_dataframe(&strs)
+		_, _, o1 := ml.transform_dataset(&nums, &ds)
+		_, _, o2 := ml.transform_dataset(&strs, &ds)
+		Xg, yg, o3 := ml.transform_dataset(&train, &ds)
+		defer l.matrix_free(&Xg)
+		defer delete(yg)
+		expect(&passed, &total, !o1 && !o2 && o3 && Xg.data[2] == 1, "transform_dataset refuses a feature of another type than in training")
 	}
 
 	fmt.printf("ML fixes summary: %d/%d passed\n", passed, total)
