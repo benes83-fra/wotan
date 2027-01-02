@@ -115,6 +115,7 @@ _with_dist :: proc(dist: Stats_Distribution, params: [^]f64, params_len: i64, op
 			if (i == 0 || dist == .Hypergeometric) && (v != math.floor(v) || !(abs(v) <= 1 << 53)) {return "params: a count is not a whole number"}
 		}
 	}
+	if dist == .Beta_Binomial && p[0] > 1 << 24 {return "params: the beta-binomial sums over its n + 1 outcomes, so n must be at most 2^24"}
 	switch dist {
 	case .Normal:
 		_dist_op(st.Normal{p[0], p[1]}, op)
@@ -1649,6 +1650,7 @@ wotan_stats_nls :: proc "c" (
 	if names_len == 0 {ns = nil}
 	m, m_ok := _read_options(options, Stats_Nls_Options)
 	if !m_ok {return _fail_in(.Invalid_Argument, fn, "struct_size of the options is not set")}
+	if _over(m.max_iter) {return _fail_in(.Invalid_Argument, fn, "options.max_iter must be at most 2^24")}
 	o := st.Nls_Options{max_iter = int(m.max_iter), confidence = m.confidence}
 	sok: bool
 	if o.weights, sok = _slice(m.weights, m.weights_len); !sok {return _fail_in(.Invalid_Argument, fn, "options.weights is NULL or its length is negative")}

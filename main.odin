@@ -648,6 +648,7 @@ main :: proc() {
 	test.stats_kde_test(context.temp_allocator)
 	free_all(context.temp_allocator)
 	test.stats_trend_test(context.temp_allocator)
+	test.stats_edge_cases_test(context.temp_allocator)
 	free_all(context.temp_allocator)
 	test.stats_pot_test(context.temp_allocator)
 	free_all(context.temp_allocator)

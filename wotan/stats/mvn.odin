@@ -2,6 +2,7 @@ package stats
 
 import "../util"
 import "core:math"
+import "core:slice"
 
 // Probabilities of rectangles under the multivariate normal and
 // multivariate t distributions: P(lower <= X <= upper), the integrals behind
@@ -10,7 +11,7 @@ import "core:math"
 // Two methods:
 //
 // - Quadrature, deterministic and accurate to about 1e-13 relative, also far
-//   in the tails. Used when the correlation matrix has a one-factor form,
+//   in the tails (1e-11 for a nearly singular matrix). Used when the correlation matrix has a one-factor form,
 //   R_ij = λ_i λ_j with |λ_i| < 1 (every 2 x 2 correlation matrix, equal
 //   correlations ρ >= 0, Dunnett's many-to-one comparisons): X_i =
 //   λ_i Z + sqrt(1 - λ_i²) Y_i with independent Z, Y_i, so the probability
@@ -225,6 +226,12 @@ _mv_probability :: proc(
 		}
 	}
 	nu := df if df <= 1e15 else math.inf_f64(1)
+	// a variable whose own interval has probability 0 (below the smallest f64)
+	// leaves nothing to integrate
+	for i in 0 ..< k {
+		tail := min(b[i], -a[i]) // the interval lies beyond it if it is negative
+		if tail < 0 && (normal_cdf(STANDARD_NORMAL, tail) if math.is_inf(nu) else student_t_cdf(Student_T{nu}, tail)) == 0 {empty = true}
+	}
 	if empty {
 		return {0, 0, 0, .Lattice if options.method == .Lattice else .Quadrature}, true
 	}
@@ -271,8 +278,10 @@ _Mvq :: struct {
 	lam, c: []f64, // factor loadings λ_i and sqrt(1 - λ_i²); c_i = 0: X_i = ±Z
 	// nested: X_j = r_j X_1 + s_j Y_j (j = 1, 2), Y a factor pair
 	r1, s1: [2]f64,
+	rho:    f64, // correlation of Y_1 and Y_2
 	inner:  ^_Mvq,
 	sa, sb: []f64, // scratch bounds for the t integral
+	sw:     []f64, // and widths
 	lc:     f64, // ln of the constant of the chi density
 	h_t:    f64,
 }
@@ -283,6 +292,7 @@ _mvq_destroy :: proc(q: ^_Mvq) {
 	delete(q.c)
 	delete(q.sa)
 	delete(q.sb)
+	delete(q.sw)
 	if q.inner != nil {
 		_mvq_destroy(q.inner)
 		free(q.inner)
@@ -342,6 +352,7 @@ _mvq_init :: proc(q: ^_Mvq, r: []f64, k: int, nu: f64) -> bool {
 	if !math.is_inf(nu) {
 		q.sa = make([]f64, k)
 		q.sb = make([]f64, k)
+		q.sw = make([]f64, k)
 		q.lc = math.LN2 + 0.5 * math.ln(0.5 * nu) - LOG_SQRT_2PI - _stirlerr(0.5 * nu)
 		q.h_t = min(0.5, 1 / math.sqrt(2 * nu))
 	}
@@ -354,6 +365,10 @@ _mvq_init :: proc(q: ^_Mvq, r: []f64, k: int, nu: f64) -> bool {
 	if _one_factor(r, k, q.lam) {
 		q.kind = .Factor
 		for l, i in q.lam {q.c[i] = math.sqrt((1 - l) * (1 + l))}
+		if k == 2 && q.c[0] > 0 { 	// λ² = |r|, without the rounding of λ
+			q.c[0] = math.sqrt(1 - abs(r[1]))
+			q.c[1] = q.c[0]
+		}
 		return true
 	}
 	// three variables of the t distribution would need three nested
@@ -365,6 +380,7 @@ _mvq_init :: proc(q: ^_Mvq, r: []f64, k: int, nu: f64) -> bool {
 		q.s1[j] = math.sqrt((1 - q.r1[j]) * (1 + q.r1[j]))
 	}
 	rho := clamp((r[1 * 3 + 2] - q.r1[0] * q.r1[1]) / (q.s1[0] * q.s1[1]), -1, 1)
+	q.rho = rho
 	q.inner = new(_Mvq)
 	inner := [4]f64{1, rho, rho, 1}
 	return _mvq_init(q.inner, inner[:], 2, math.inf_f64(1))
@@ -372,14 +388,14 @@ _mvq_init :: proc(q: ^_Mvq, r: []f64, k: int, nu: f64) -> bool {
 
 // ln P(a <= X <= b) for X ~ N(0, R)
 @(private = "file")
-_mvq_log :: proc(q: ^_Mvq, a, b: []f64) -> f64 {
+_mvq_log :: proc(q: ^_Mvq, a, b, h: []f64) -> f64 {
 	switch q.kind {
 	case .One:
-		return _log_interval(a[0], b[0])
+		return _log_interval(a[0], b[0], h[0])
 	case .Factor:
-		data := _Factor_Data{q, a, b}
+		data := _Factor_Data{q, a, b, h}
 		all_zero := true
-		h := 1.0
+		step := 1.0
 		zlo, zhi := math.inf_f64(-1), math.inf_f64(1)
 		for l, i in q.lam {
 			if l == 0 {continue}
@@ -390,26 +406,44 @@ _mvq_log :: proc(q: ^_Mvq, a, b: []f64) -> f64 {
 				if l < 0 {lo, hi = -b[i], -a[i]}
 				zlo, zhi = max(zlo, lo), min(zhi, hi)
 			} else {
-				h = min(h, q.c[i] / abs(l))
+				step = min(step, q.c[i] / abs(l))
 			}
 		}
 		if all_zero {
 			s := 0.0
-			for i in 0 ..< q.k {s += _log_interval(a[i], b[i])}
+			for i in 0 ..< q.k {s += _log_interval(a[i], b[i], h[i])}
 			return s
 		}
 		if !(zlo < zhi) {return math.inf_f64(-1)}
-		return log_integrate(_factor_log_integrand, &data, zlo, zhi, clamp(0, zlo, zhi), 0.5 * h)
+		return log_integrate(_factor_log_integrand, &data, zlo, zhi, clamp(0, zlo, zhi), 0.5 * step)
 	case .Nested:
-		data := _Nested_Data{q, a, b}
-		return log_integrate(
-			_nested_log_integrand,
-			&data,
-			a[0],
-			b[0],
-			clamp(0, a[0], b[0]),
-			0.5 * min(1, q.s1[0], q.s1[1]),
-		)
+		data := _Nested_Data{q, a, b, h}
+		breaks: [INTEGRATION_BREAKS + 20]f64
+		guess, step := clamp(0, a[0], b[0]), 0.5 * min(1, q.s1[0], q.s1[1])
+		nb, gm := log_integrate_breaks(_nested_log_integrand, &data, a[0], b[0], guess, step, breaks[:])
+		if math.is_inf(gm) || nb < 2 {return gm if math.is_inf(gm) else math.NEG_INF_F64}
+		// For |rho| near 1 the inner probability has a kink at every x where
+		// the limits of Y_1 and ±Y_2 meet, rounded over the width
+		// c = sqrt(1 - rho²): the rule would miss it beside a panel's end
+		if abs(q.rho) > 0.9 {
+			c := math.sqrt((1 - q.rho) * (1 + q.rho))
+			sg := math.sign(q.rho)
+			slope := q.r1[0] / q.s1[0] - sg * q.r1[1] / q.s1[1]
+			first, last := breaks[0], breaks[nb - 1]
+			for u in ([2]f64{a[1], b[1]}) {
+				for v in ([2]f64{a[2], b[2]}) {
+					x := (u / q.s1[0] - sg * v / q.s1[1]) / slope
+					w := c / abs(slope)
+					if !_finite(x) || !_finite(w) {continue}
+					for y in ([5]f64{x - 9 * w, x - 3 * w, x, x + 3 * w, x + 9 * w}) {
+						if y > first && y < last {breaks[nb] = y; nb += 1}
+					}
+				}
+			}
+			slice.sort(breaks[:nb])
+		}
+		e := _Exp_Data{_nested_log_integrand, &data, gm}
+		return gm + math.ln(integrate_panels(_exp_shifted, &e, breaks[:nb]))
 	}
 	return math.nan_f64()
 }
@@ -418,17 +452,23 @@ _mvq_log :: proc(q: ^_Mvq, a, b: []f64) -> f64 {
 // s = sqrt(W / ν), P(s a <= Z <= s b), integrated over u = ln s
 @(private = "file")
 _mvq_log_t :: proc(q: ^_Mvq, a, b: []f64) -> f64 {
-	if math.is_inf(q.nu) {return _mvq_log(q, a, b)}
+	// the widths b - a, which the changes of variable below only scale: the
+	// differences of their rounded ends would make the integrand noisy for a
+	// narrow interval
+	h := make([]f64, q.k)
+	defer delete(h)
+	for i in 0 ..< q.k {h[i] = b[i] - a[i]}
+	if math.is_inf(q.nu) {return _mvq_log(q, a, b, h)}
 	if q.k == 1 {return _log_t_interval(a[0], b[0], q.nu)}
-	data := _T_Data{q, a, b}
+	data := _T_Data{q, a, b, h}
 	return log_integrate(_t_log_integrand, &data, math.inf_f64(-1), math.inf_f64(1), 0, q.h_t)
 }
 
-// ln (Φ(b) - Φ(a)) for a < b
+// ln (Φ(b) - Φ(a)) for an interval of width h = b - a > 0
 @(private = "file")
-_log_interval :: proc(a, b: f64) -> f64 {
-	if !(a < b) {return math.inf_f64(-1)}
-	return _log_phi_interval(a, b)
+_log_interval :: proc(a, b, h: f64) -> f64 {
+	if !(h > 0) {return math.inf_f64(-1)}
+	return _log_phi_interval(a, b, h)
 }
 
 // ln (F(b) - F(a)) for the t distribution, from the smaller tail
@@ -436,6 +476,12 @@ _log_interval :: proc(a, b: f64) -> f64 {
 _log_t_interval :: proc(a, b, nu: f64) -> f64 {
 	if !(a < b) {return math.inf_f64(-1)}
 	t := Student_T{nu}
+	// a short interval: the density at its middle and the second-order term,
+	// since the difference would cancel
+	m, h := 0.5 * (a + b), b - a
+	if g := nu + m * m; h * max(1, 1 / math.sqrt(nu), (nu + 1) * abs(m) / g) < 5e-4 {
+		return student_t_logpdf(t, m) + math.ln(h) + math.log1p(h * h / 24 * (nu + 1) * ((nu + 2) * m * m - nu) / (g * g))
+	}
 	if a > 0 {return math.ln(student_t_sf(t, a) - student_t_sf(t, b))}
 	if b < 0 {return math.ln(student_t_cdf(t, b) - student_t_cdf(t, a))}
 	return math.ln(1 - student_t_cdf(t, a) - student_t_sf(t, b))
@@ -445,6 +491,7 @@ _log_t_interval :: proc(a, b, nu: f64) -> f64 {
 _Factor_Data :: struct {
 	q:    ^_Mvq,
 	a, b: []f64,
+	h:    []f64, // b - a
 }
 
 // ln φ(z) + Σ ln P(a_i <= λ_i z + c_i Y <= b_i)
@@ -455,7 +502,7 @@ _factor_log_integrand :: proc(data: rawptr, z: f64) -> f64 {
 	for l, i in f.q.lam {
 		c := f.q.c[i]
 		if c == 0 {continue} 	// z is within the limits of X_i
-		s += _log_interval((f.a[i] - l * z) / c, (f.b[i] - l * z) / c)
+		s += _log_interval((f.a[i] - l * z) / c, (f.b[i] - l * z) / c, f.h[i] / c)
 		if math.is_inf(s) {break}
 	}
 	return s
@@ -465,6 +512,7 @@ _factor_log_integrand :: proc(data: rawptr, z: f64) -> f64 {
 _Nested_Data :: struct {
 	q:    ^_Mvq,
 	a, b: []f64,
+	h:    []f64, // b - a
 }
 
 // ln φ(x) + ln P(a_j <= r_j x + s_j Y_j <= b_j, j = 1, 2)
@@ -472,18 +520,20 @@ _Nested_Data :: struct {
 _nested_log_integrand :: proc(data: rawptr, x: f64) -> f64 {
 	n := (^_Nested_Data)(data)
 	q := n.q
-	ia, ib: [2]f64
+	ia, ib, ih: [2]f64
 	for j in 0 ..< 2 {
 		ia[j] = (n.a[j + 1] - q.r1[j] * x) / q.s1[j]
 		ib[j] = (n.b[j + 1] - q.r1[j] * x) / q.s1[j]
+		ih[j] = n.h[j + 1] / q.s1[j]
 	}
-	return -0.5 * x * x - LOG_SQRT_2PI + _mvq_log(q.inner, ia[:], ib[:])
+	return -0.5 * x * x - LOG_SQRT_2PI + _mvq_log(q.inner, ia[:], ib[:], ih[:])
 }
 
 @(private = "file")
 _T_Data :: struct {
 	q:    ^_Mvq,
 	a, b: []f64,
+	h:    []f64, // b - a
 }
 
 // density of u = ln s (s = sqrt(W / ν)) times P(s a <= Z <= s b), as logarithms
@@ -495,11 +545,12 @@ _t_log_integrand :: proc(data: rawptr, u: f64) -> f64 {
 	for i in 0 ..< q.k {
 		q.sa[i] = t.a[i] * s if _finite(t.a[i]) else t.a[i]
 		q.sb[i] = t.b[i] * s if _finite(t.b[i]) else t.b[i]
+		q.sw[i] = t.h[i] * s if _finite(t.h[i]) else t.h[i]
 	}
 	x := expm1(2 * u)
 	v := log1pmx(x) if abs(x) <= 0.5 else 2 * u - x
 	if math.is_inf(v) {return math.inf_f64(-1)}
-	return q.lc + 0.5 * q.nu * v + _mvq_log(q, q.sa, q.sb)
+	return q.lc + 0.5 * q.nu * v + _mvq_log(q, q.sa, q.sb, q.sw)
 }
 
 // the log of an integrand for log_integrate, with a pointer to its data
@@ -601,10 +652,10 @@ log_integrate_breaks :: proc(
 	nb := 0
 	left: [60]f64
 	nl := 0
-	for dir in ([2]f64{-1, 1}) {
+	// the distances on the two sides at which g has dropped by 1
+	drop := [2]f64{}
+	for dir, side in ([2]f64{-1, 1}) {
 		limit := lo if dir < 0 else hi
-		if m == limit {continue}
-		// the distance t at which g has dropped by 1
 		t := max(bhi - blo, 1e-12 * max(1, abs(m)), 1e-3 * h)
 		for _ in 0 ..< 200 {
 			y := m + dir * t
@@ -612,19 +663,38 @@ log_integrate_breaks :: proc(
 			if g(data, y) < gm - 1 {break}
 			t *= 2
 		}
+		drop[side] = t
+	}
+	for dir, side in ([2]f64{-1, 1}) {
+		limit := lo if dir < 0 else hi
+		if m == limit {continue}
+		t := drop[side]
 		// boundaries m + t, m + 2t, m + 4t, ... until g has dropped by 45
 		pts: [60]f64
 		np := 0
-		for np < 59 {
+		prev, gprev := m, gm
+		// beside a much steeper side, its rounding reaches past the mode
+		if o := drop[1 - side]; o < 0.05 * t {
+			for e in ([2]f64{o, 4 * o}) {
+				if y := m + dir * e; dir * (limit - y) > 0 {pts[np] = y; np += 1}
+			}
+		}
+		for np < 50 {
 			y := m + dir * t
-			if (dir > 0 && y >= limit) || (dir < 0 && y <= limit) {
-				pts[np] = limit
-				np += 1
-				break
+			last := (dir > 0 && y >= limit) || (dir < 0 && y <= limit)
+			if last {y = limit}
+			gy := g(data, y)
+			if gprev - gy > 0.5 {
+				// the fall may be a narrow edge, which the rule does not see if
+				// it is beside an end of its panel
+				for e in _narrow_edge(g, data, prev, y, gprev, max(gy, gm - 45)) {
+					if dir * (e - prev) > 0 && dir * (y - e) > 0 {pts[np] = e; np += 1; prev = e}
+				}
 			}
 			pts[np] = y
 			np += 1
-			if g(data, y) < gm - 45 {break}
+			if last || gy < gm - 45 {break}
+			prev, gprev = y, gy
 			t *= 2
 		}
 		if dir < 0 {
@@ -645,11 +715,42 @@ log_integrate_breaks :: proc(
 	return nb, gm
 }
 
+// Boundaries for a narrow edge of g between x0 and x1, where g falls from g0
+// to g1 or lower: the interval with most of the fall, found by bisection, and
+// two points before it where the fall begins. They coincide with x0 for a
+// gradual fall.
+@(private = "file")
+_narrow_edge :: proc(g: Log_Integrand, data: rawptr, x0, x1, g0, g1: f64) -> [4]f64 {
+	a, b, ga, gb := x0, x1, g0, g1
+	for _ in 0 ..< 60 {
+		mid := 0.5 * (a + b)
+		gm := g(data, mid)
+		if mid == a || mid == b || math.is_nan(gm) {break}
+		gm = max(gm, g1)
+		if ga - gm > 0.8 * (ga - gb) {
+			b, gb = mid, gm
+		} else if gm - gb > 0.8 * (ga - gb) {
+			a, ga = mid, gm
+		} else {
+			// gradual, or an edge with mid in it: then the fall is between the
+			// quarter points
+			p, q := 0.5 * (a + mid), 0.5 * (mid + b)
+			gp, gq := max(g(data, p), g1), max(g(data, q), g1)
+			if !(gp - gm > 0.8 * (ga - gm) && gm - gq > 0.8 * (gm - gb)) {break}
+			a, b, ga, gb = p, q, gp, gq
+		}
+	}
+	w := b - a
+	if abs(w) > 0.1 * abs(x1 - x0) {return x0}
+	return {a - 3 * w, a - w, a, b}
+}
+
 // ∫ f over [breaks[0], breaks[n-1]] by adaptive Gauss-Kronrod (21 points)
 // on the panels between the breaks, bisecting the panel with the largest
 // error estimate until the summed estimates fall below tol times |total|,
-// or abs_tol, or 500 panels are reached. f must be finite on the open
-// panels.
+// or abs_tol, or 500 panels are reached, or ten bisections did not lower an
+// estimate: what is left is the rounding noise of f. f must be finite on the
+// open panels.
 integrate_panels :: proc(
 	f: Log_Integrand,
 	data: rawptr,
@@ -662,7 +763,7 @@ integrate_panels :: proc(
 	}
 	MAX :: 500
 	pieces: [MAX]Piece
-	n := 0
+	n, stalled := 0, 0
 	for i in 0 ..< len(breaks) - 1 {
 		if !(breaks[i + 1] > breaks[i]) {continue}
 		k, e := _gk21(f, data, breaks[i], breaks[i + 1])
@@ -677,13 +778,14 @@ integrate_panels :: proc(
 			_sum_add(&err, pieces[i].err)
 			if pieces[i].err > pieces[worst].err {worst = i}
 		}
-		if n == 0 || _sum(err) <= max(tol * abs(_sum(total)), abs_tol) || n == MAX {
+		if n == 0 || _sum(err) <= max(tol * abs(_sum(total)), abs_tol) || n == MAX || stalled == 10 {
 			return _sum(total)
 		}
 		p := pieces[worst]
 		mid := 0.5 * (p.a + p.b)
 		k1, e1 := _gk21(f, data, p.a, mid)
 		k2, e2 := _gk21(f, data, mid, p.b)
+		if e1 + e2 >= 0.99 * p.err && abs(k1 + k2 - p.k) <= 1e-5 * abs(p.k) {stalled += 1}
 		pieces[worst] = {p.a, mid, k1, e1}
 		pieces[n] = {mid, p.b, k2, e2}
 		n += 1
@@ -707,6 +809,7 @@ _splitmix :: proc(s: ^u64) -> f64 {
 @(private = "file")
 _phi_interval :: proc(a, b: f64) -> f64 {
 	if !(a < b) {return 0}
+	if m := 0.5 * (a + b); (b - a) * max(1, abs(m)) < 1e-3 {return math.exp(_log_phi_short(m, b - a))}
 	if a > 0 {return normal_sf(STANDARD_NORMAL, a) - normal_sf(STANDARD_NORMAL, b)}
 	return normal_cdf(STANDARD_NORMAL, b) - normal_cdf(STANDARD_NORMAL, a)
 }

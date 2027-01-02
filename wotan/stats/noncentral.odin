@@ -19,16 +19,11 @@ import "core:math/rand"
 // ---------------------------------------------------------------------------
 // Poisson mixtures
 
-// Largest noncentrality of the chi-squared and F mixtures: their sums run over
-// about 9 sqrt(nc / 2) terms on each side of the peak, and beyond this the
-// upper side would pass its limit of 1e7 terms. NaN above it.
+// Largest noncentrality of the chi-squared and F, and largest df of the
+// noncentral chi-squared: above them a tail does not resolve the term number
+// j. NaN above them.
 @(private)
-_MAX_MIX_NC :: 2e12
-
-// Largest df of the noncentral chi-squared: above it df / 2 + j does not
-// resolve the term number j. NaN above it.
-@(private)
-_MAX_MIX_DF :: 1e15
+_MAX_MIX :: 1e15
 
 @(private)
 _Mix_Kind :: enum {
@@ -42,31 +37,27 @@ _Mix_Kind :: enum {
 @(private)
 _Mix_Term :: #type proc(data: rawptr, j: f64) -> f64
 
-// The j where the log-concave term(j) peaks, climbing from j0 with
-// doubling steps
+// The j where the log-concave term(j) peaks, or for a large j one within about
+// sqrt(j) / 16 of it, a small part of the width of the peak: searched from j0 in
+// both directions with steps that double after a gain and shrink otherwise
 @(private)
 _mix_peak :: proc(term: _Mix_Term, data: rawptr, j0: f64) -> (j, lj: f64) {
 	j = j0
 	lj = term(data, j)
-	dir := 0.0
-	if term(data, j + 1) > lj {
-		dir = 1
-	} else if j > 0 && term(data, j - 1) > lj {
-		dir = -1
-	}
-	if dir == 0 {return}
-	step := 1.0
-	for _ in 0 ..< 10000 {
-		nj := max(0, j + dir * step)
-		ln := term(data, nj) if nj != j else lj
-		if ln > lj {
-			j, lj = nj, ln
-			step *= 2
-		} else if step > 1 {
-			step = max(1, math.floor(step / 4))
-		} else {
-			break
+	dir := 1.0
+	step := max(1, math.floor(math.sqrt(j)))
+	search: for _ in 0 ..< 10000 {
+		for d in ([2]f64{dir, -dir}) {
+			nj := max(0, j + d * step)
+			if nj == j {continue}
+			if ln := term(data, nj); ln > lj {
+				j, lj, dir = nj, ln, d
+				step *= 2
+				continue search
+			}
 		}
+		if step <= max(1, math.sqrt(j) / 16) {break}
+		step = max(1, math.floor(step / 4))
 	}
 	return
 }
@@ -76,6 +67,11 @@ _mix_peak :: proc(term: _Mix_Term, data: rawptr, j0: f64) -> (j, lj: f64) {
 // climb to the peak, then add terms on both sides until they drop below
 // 1e-17 of the sum. A tail can underflow far from its peak, so the climb
 // starts at the peak of the density terms, which are logarithms throughout.
+//
+// Around a peak at a large j the terms follow a smooth curve whose width is
+// between sqrt(j / 2) and sqrt(j), so the sum is h times the sum of every
+// h-th term, as in the trapezoidal rule: with h = sqrt(j) / 2.5 the error is
+// about exp(-2.5² π²) = 1e-27 of the sum.
 @(private)
 _mix_log_sum :: proc(term: _Mix_Term, data: rawptr, kind: ^_Mix_Kind, mu: f64) -> f64 {
 	want := kind^
@@ -83,24 +79,22 @@ _mix_log_sum :: proc(term: _Mix_Term, data: rawptr, kind: ^_Mix_Kind, mu: f64) -
 	j, lj := _mix_peak(term, data, math.floor(mu))
 	kind^ = want
 	if want != .Pdf {j, lj = _mix_peak(term, data, j)}
-	if math.is_inf(lj) {return lj}
+	// far outside any probability the log of the largest term is rounded by
+	// more than the other terms add to it
+	if !(lj > -1e15) || j > 1e15 {return lj}
+	h := math.floor(math.sqrt(j) / 2.5) if j >= 200 else 1
 	s: _Sum
 	_sum_add(&s, 1)
-	below := 0
-	for k := j + 1;; k += 1 {
-		r := math.exp(term(data, k) - lj)
-		_sum_add(&s, r)
-		below = below + 1 if r < 1e-17 * _sum(s) else 0
-		if below >= 2 || k > j + 1e7 {break}
+	for dir in ([2]f64{h, -h}) {
+		below := 0
+		for k := j + dir; k >= 0; k += dir {
+			r := math.exp(term(data, k) - lj)
+			_sum_add(&s, r)
+			below = 0 if r >= 1e-17 * _sum(s) else below + 1 // a NaN ends the sum too
+			if below >= 2 {break}
+		}
 	}
-	below = 0
-	for k := j - 1; k >= 0; k -= 1 {
-		r := math.exp(term(data, k) - lj)
-		_sum_add(&s, r)
-		below = below + 1 if r < 1e-17 * _sum(s) else 0
-		if below >= 2 {break}
-	}
-	return lj + math.ln(_sum(s))
+	return lj + math.ln(h * _sum(s))
 }
 
 // ---------------------------------------------------------------------------
@@ -108,15 +102,15 @@ _mix_log_sum :: proc(term: _Mix_Term, data: rawptr, kind: ^_Mix_Kind, mu: f64) -
 
 // The noncentral chi-squared distribution with `df` > 0 degrees of freedom
 // and noncentrality `nc` >= 0: the sum of df squared normals with unit
-// variance whose squared means add up to nc (scipy's ncx2). NaN for nc > 2e12 or
-// df > 1e15
+// variance whose squared means add up to nc (scipy's ncx2). NaN for nc or df
+// above 1e15
 Noncentral_Chi_Squared :: struct {
 	df, nc: f64,
 }
 
 @(private)
 _ncx2_ok :: #force_inline proc(d: Noncentral_Chi_Squared) -> bool {
-	return d.df > 0 && d.nc >= 0 && d.df <= _MAX_MIX_DF && d.nc <= _MAX_MIX_NC
+	return d.df > 0 && d.nc >= 0 && d.df <= _MAX_MIX && d.nc <= _MAX_MIX
 }
 
 @(private)
@@ -167,14 +161,14 @@ noncentral_chi_squared_cdf :: proc(d: Noncentral_Chi_Squared, x: f64) -> f64 {
 	if !_ncx2_ok(d) || math.is_nan(x) {return math.nan_f64()}
 	if x <= 0 {return 0}
 	if math.is_inf(x) {return 1}
-	return math.exp(_ncx2_log(d, x, .Cdf))
+	return min(1, math.exp(_ncx2_log(d, x, .Cdf)))
 }
 
 noncentral_chi_squared_sf :: proc(d: Noncentral_Chi_Squared, x: f64) -> f64 {
 	if !_ncx2_ok(d) || math.is_nan(x) {return math.nan_f64()}
 	if x <= 0 {return 1}
 	if math.is_inf(x) {return 0}
-	return math.exp(_ncx2_log(d, x, .Sf))
+	return min(1, math.exp(_ncx2_log(d, x, .Sf)))
 }
 
 noncentral_chi_squared_ppf :: proc(d: Noncentral_Chi_Squared, p: f64) -> f64 {
@@ -203,14 +197,14 @@ noncentral_chi_squared_variance :: proc(d: Noncentral_Chi_Squared) -> f64 {
 // The noncentral F distribution with `d1` > 0 and `d2` > 0 degrees of
 // freedom and noncentrality `nc` >= 0: (χ²'(d1, nc) / d1) / (χ²(d2) / d2)
 // with a noncentral chi-squared numerator (scipy's ncf with dfn = d1,
-// dfd = d2). NaN for nc > 2e12
+// dfd = d2). NaN for nc > 1e15
 Noncentral_F :: struct {
 	d1, d2, nc: f64,
 }
 
 @(private)
 _ncf_ok :: #force_inline proc(d: Noncentral_F) -> bool {
-	return _f_ok(Fisher_F{d.d1, d.d2}) && d.nc >= 0 && d.nc <= _MAX_MIX_NC
+	return _f_ok(Fisher_F{d.d1, d.d2}) && d.nc >= 0 && d.nc <= _MAX_MIX
 }
 
 @(private)
@@ -264,14 +258,14 @@ noncentral_f_cdf :: proc(d: Noncentral_F, x: f64) -> f64 {
 	if !_ncf_ok(d) || math.is_nan(x) {return math.nan_f64()}
 	if x <= 0 {return 0}
 	if math.is_inf(x) {return 1}
-	return math.exp(_ncf_log(d, x, .Cdf))
+	return min(1, math.exp(_ncf_log(d, x, .Cdf)))
 }
 
 noncentral_f_sf :: proc(d: Noncentral_F, x: f64) -> f64 {
 	if !_ncf_ok(d) || math.is_nan(x) {return math.nan_f64()}
 	if x <= 0 {return 1}
 	if math.is_inf(x) {return 0}
-	return math.exp(_ncf_log(d, x, .Sf))
+	return min(1, math.exp(_ncf_log(d, x, .Sf)))
 }
 
 noncentral_f_ppf :: proc(d: Noncentral_F, p: f64) -> f64 {

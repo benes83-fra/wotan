@@ -249,15 +249,28 @@ _Dunnett_Inner :: struct {
 	upper: bool,
 }
 
-// ln (Φ(c) - Φ(a)) for a <= c, without cancellation in either tail
+// ln (Φ(c) - Φ(a)) for a <= c, without cancellation in either tail; width is
+// c - a, given by a caller that knows it more exactly than its rounded ends
 @(private)
-_log_phi_interval :: proc(a, c: f64) -> f64 {
+_log_phi_interval :: proc(a, c: f64, width := math.QNAN_F64) -> f64 {
+	h := width if !math.is_nan(width) else c - a
+	if m := 0.5 * (a + c); h * max(1, abs(m)) < 0.05 {return _log_phi_short(m, h)}
 	a, c := a, c
 	if a > 0 {a, c = -c, -a} 	// same probability, now a <= 0
 	lc := _log_phi(c)
 	t := _log_phi(a) - lc
 	if t < -0.6931471805599453 {return lc + math.log1p(-math.exp(t))}
 	return lc + math.ln(-expm1(t))
+}
+
+// ln of the integral of φ over an interval of width h about m, from the Taylor
+// series of φ: a difference of Φ would cancel. Relative error below 1e-17 for
+// h max(1, |m|) < 0.05.
+@(private)
+_log_phi_short :: proc(m, h: f64) -> f64 {
+	m2, h2 := m * m, h * h
+	e := h2 / 24 * (m2 - 1) + h2 * h2 / 1920 * (m2 * (m2 - 6) + 3) + h2 * h2 * h2 / 322560 * (m2 * (m2 * (m2 - 15) + 45) - 15)
+	return math.ln(h) - 0.5 * m2 - LOG_SQRT_2PI + math.log1p(e)
 }
 
 // Σ_i ln P(condition i holds | z, w), stopping once the sum is below floor

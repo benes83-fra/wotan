@@ -235,20 +235,21 @@ _Pgram :: struct {
 @(private)
 _pgram :: proc(xs: [][]f64, o: Spectrum_Options) -> (pg: _Pgram, ok: bool) {
 	n0 := len(xs[0])
-	if n0 < 2 || o.pad < 0 {return {}, false}
+	if n0 < 2 || o.pad < 0 || o.pad > (1 << 40) / n0 {return {}, false}
 	for x in xs {if !_all_finite(x) {return {}, false}}
 	taper := o.taper if o.taper != 0 else 0.1
 	if taper < 0 {taper = 0}
 	if !(taper <= 0.5) {return {}, false}
 	xfreq := o.frequency if o.frequency != 0 else 1
 	if !(xfreq > 0) || math.is_inf(xfreq) {return {}, false}
+	n := n0 * (1 + o.pad)
+	if !o.exact_length {n = ft.next_fast_len(n)}
 	// kernel
 	kern: []f64
 	if len(o.spans) > 0 {
+		for s in o.spans {if s > n {return {}, false}} // wider than the frequencies
 		kern = _modified_daniell(o.spans) or_return
 	}
-	n := n0 * (1 + o.pad)
-	if !o.exact_length {n = ft.next_fast_len(n)}
 	nspec := n / 2
 	m := len(kern) - 1
 	if kern != nil && n <= 2 * m {return {}, false}

@@ -282,28 +282,24 @@ beta_binomial_ppf :: proc(d: Beta_Binomial, p: f64) -> f64 {
 	if !_betabinom_ok(d) || _p_bad(p) {return math.nan_f64()}
 	if p == 0 {return -1}
 	if p == 1 {return f64(d.n)}
-	dd := d
-	t := Disc_Target{&dd, p}
-	fn :: proc(data: rawptr, k: f64) -> bool {
-		t := (^Disc_Target)(data)
-		return beta_binomial_cdf((^Beta_Binomial)(t.d)^, k) >= t.target
+	s := 0.0
+	for j in 0 ..< d.n {
+		s += beta_binomial_pmf(d, f64(j)) // the cdf at j
+		if s >= p {return f64(j)}
 	}
-	g := clamp(_cf_guess(beta_binomial_mean(d), beta_binomial_variance(d), p), 0, f64(d.n))
-	return _discrete_search(fn, &t, g, 0, f64(d.n))
+	return f64(d.n)
 }
 
 beta_binomial_isf :: proc(d: Beta_Binomial, q: f64) -> f64 {
 	if !_betabinom_ok(d) || _p_bad(q) {return math.nan_f64()}
 	if q == 1 {return -1}
 	if q == 0 {return f64(d.n)}
-	dd := d
-	t := Disc_Target{&dd, q}
-	fn :: proc(data: rawptr, k: f64) -> bool {
-		t := (^Disc_Target)(data)
-		return beta_binomial_sf((^Beta_Binomial)(t.d)^, k) <= t.target
+	s := 0.0
+	for j := d.n; j > 0; j -= 1 {
+		s += beta_binomial_pmf(d, f64(j)) // the sf at j - 1
+		if s > q {return f64(j)}
 	}
-	g := clamp(_cf_guess(beta_binomial_mean(d), beta_binomial_variance(d), 1 - q), 0, f64(d.n))
-	return _discrete_search(fn, &t, g, 0, f64(d.n))
+	return 0
 }
 
 beta_binomial_mean :: proc(d: Beta_Binomial) -> f64 {

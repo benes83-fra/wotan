@@ -1034,6 +1034,7 @@ _nb_theta_ml :: proc(y, mu: []f64, start: f64) -> f64 {
 		}
 		sc, inf := _sum(score), _sum(info)
 		step := sc / inf
+		if math.is_nan(step) || math.is_inf(step) {break}
 		nt := th + step
 		for !(nt > 0) {step *= 0.5; nt = th + step}
 		done := abs(step) <= 1e-15 * th

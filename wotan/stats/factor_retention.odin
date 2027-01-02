@@ -188,9 +188,10 @@ _correlation_of_rows :: proc(x: [][]f64, p: int) -> (r: []f64, ok: bool) {
 _flat_correlation :: proc(r: [][]f64) -> (flat: []f64, ok: bool) {
 	p := len(r)
 	if p == 0 {return}
+	for row in r {if len(row) != p {return}}
 	flat = make([]f64, p * p, context.temp_allocator)
 	for i in 0 ..< p {
-		if len(r[i]) != p || abs(r[i][i] - 1) > 1e-10 {return}
+		if !(abs(r[i][i] - 1) <= 1e-10) {return}
 		for j in 0 ..< p {
 			v := r[i][j]
 			if !(abs(v) <= 1 + 1e-10) || abs(v - r[j][i]) > 1e-10 {return}

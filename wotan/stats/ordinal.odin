@@ -355,7 +355,8 @@ _polr :: proc(
 	conf := o.confidence if o.confidence != 0 else 0.95
 	if !_valid_confidence(conf) {return {}, false}
 	K := 0
-	for v in y {if v < 0 {return {}, false}; K = max(K, v + 1)}
+	// every level must occur, so there are at most n
+	for v in y {if v < 0 || v >= n {return {}, false}; K = max(K, v + 1)}
 	if K < 2 {return {}, false}
 	w.TEMP_GUARD(ignore = _is_temp(allocator))
 	ta := context.temp_allocator

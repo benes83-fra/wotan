@@ -77,7 +77,9 @@ _cvm_from_cdf :: proc(f: []f64) -> (res: Test_Result) {
 // this distribution assumes no ties; with ties U uses midranks); otherwise
 // the limiting distribution of the normalised statistic (Anderson 1962).
 // df is 0. ok is false for a sample with fewer than 2 values or a
-// non-finite value.
+// non-finite value, and for .Exact samples so large that the counts do not
+// fit (lcm(m, n)² N over 9e18). Exact time grows steeply with the samples:
+// 30 and 31 values take 0.2 seconds, 50 and 49 about 4.
 cramer_von_mises_two_sample :: proc(
 	x, y: []f64,
 	method := Method.Auto,
@@ -103,7 +105,7 @@ cramer_von_mises_two_sample :: proc(
 	res.statistic = u / (k * N) - (4 * k - 1) / (6 * N)
 	exact := method == .Exact || (method == .Auto && max(nx, ny) <= 20)
 	if exact {
-		res.p_value = _cvm_2samp_exact(u, nx, ny)
+		res.p_value = _cvm_2samp_exact(u, nx, ny) or_return
 		return res, true
 	}
 	et := (1 + 1 / N) / 6
@@ -120,7 +122,7 @@ cramer_von_mises_two_sample :: proc(
 // each scored by Σ (a v - b u)² over its points with a = lcm/nx and
 // b = lcm/ny (Xiao, Gordon and Yakovlev 2007), as scipy.
 @(private)
-_cvm_2samp_exact :: proc(u_stat: f64, nx, ny: int) -> f64 {
+_cvm_2samp_exact :: proc(u_stat: f64, nx, ny: int) -> (p: f64, ok: bool) {
 	ta := context.temp_allocator
 	gcd :: proc(a, b: int) -> int {
 		a, b := a, b
@@ -130,30 +132,55 @@ _cvm_2samp_exact :: proc(u_stat: f64, nx, ny: int) -> f64 {
 	lcm := nx / gcd(nx, ny) * ny
 	a, b := lcm / nx, lcm / ny
 	mn := nx * ny
+	// the scores must fit 64 bits
+	if f64(lcm) * f64(lcm) * f64(nx + ny) > 9e18 {return}
 	// ζ = lcm² (nx + ny) (6 U - mn (4 mn - 1)) / (6 mn²), floored; 4U is an integer
 	s4 := int(math.round(4 * u_stat))
-	zeta := _floor_div(lcm * lcm * (nx + ny) * (6 * s4 - 4 * mn * (4 * mn - 1)), 24 * mn * mn)
-	Row :: []map[int]f64
-	prev := make(Row, nx + 1, ta)
-	for v in 0 ..= nx {prev[v] = make(map[int]f64, allocator = ta)}
-	prev[0][0] = 1
+	num := i128(lcm) * i128(lcm) * i128(nx + ny) * (6 * i128(s4) - 4 * i128(mn) * (4 * i128(mn) - 1))
+	zeta := int(math.floor_div(num, 24 * i128(mn) * i128(mn)))
+	// the scores reached at a point with their numbers of paths, ascending
+	Score :: struct {
+		key:   int,
+		count: f64,
+	}
+	prev := make([][dynamic]Score, nx + 1, ta) // the points (uu - 1, v), then (uu, v)
+	scratch: [dynamic]Score
+	for &l in prev {l.allocator = context.allocator}
+	scratch.allocator = context.allocator
+	defer {
+		for l in prev {delete(l)}
+		delete(scratch)
+	}
+	append(&prev[0], Score{0, 1})
 	for uu in 0 ..= ny {
-		cur := make(Row, nx + 1, ta)
 		for v in 0 ..= nx {
-			m := make(map[int]f64, allocator = ta)
 			add := (a * v - b * uu) * (a * v - b * uu)
-			if v > 0 {for key, c in cur[v - 1] {m[key + add] += c}}
-			for key, c in prev[v] {m[key + add] += c}
-			cur[v] = m
+			below := prev[v - 1][:] if v > 0 else nil
+			left := prev[v][:]
+			clear(&scratch)
+			i, j := 0, 0
+			for i < len(below) || j < len(left) {
+				switch {
+				case j == len(left) || (i < len(below) && below[i].key < left[j].key):
+					append(&scratch, Score{below[i].key + add, below[i].count})
+					i += 1
+				case i == len(below) || left[j].key < below[i].key:
+					append(&scratch, Score{left[j].key + add, left[j].count})
+					j += 1
+				case:
+					append(&scratch, Score{below[i].key + add, below[i].count + left[j].count})
+					i, j = i + 1, j + 1
+				}
+			}
+			prev[v], scratch = scratch, prev[v]
 		}
-		prev = cur
 	}
 	total, tail: _Sum
-	for key, c in prev[nx] {
-		_sum_add(&total, c)
-		if key >= zeta {_sum_add(&tail, c)}
+	for s in prev[nx] {
+		_sum_add(&total, s.count)
+		if s.key >= zeta {_sum_add(&tail, s.count)}
 	}
-	return _sum(tail) / _sum(total)
+	return _sum(tail) / _sum(total), true
 }
 
 // limiting distribution function of the Cramér-von Mises statistic

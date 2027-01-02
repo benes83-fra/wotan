@@ -730,7 +730,7 @@ _meta_reg_tau2 :: proc(d: ^_Meta_Design, method: Tau2_Method) -> (tau2, se: f64,
 			} else {
 				adj = (m.qw - m.sw) / m.sw2
 			}
-			if t == 0 && adj <= 0 {break}
+			if t == 0 && adj <= 0 || math.is_nan(adj) || math.is_inf(adj) {break}
 			for t + adj < 0 {adj /= 2}
 			t += adj
 			if abs(adj) <= 1e-10 * (t + vbar) {break}

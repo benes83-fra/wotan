@@ -3797,7 +3797,7 @@ typedef struct wotan_stats_glmm_options {
     int64_t offset_len;
     int32_t no_intercept; /* leave out the fixed constant column */
     int32_t no_random_intercept; /* random slopes only */
-    int64_t n_agq; /* 0 or 1: Laplace; > 1: adaptive Gauss-Hermite with n_agq nodes (one random effect only) */
+    int64_t n_agq; /* 0 or 1: Laplace; 2 to 100: adaptive Gauss-Hermite with n_agq nodes (one random effect only) */
     double confidence; /* level of the intervals (0 = 0.95) */
     int64_t max_iter; /* Newton iterations, after at most 30 of L-BFGS (0 = 100) */
 } wotan_stats_glmm_options;
@@ -4213,7 +4213,7 @@ typedef struct wotan_stats_smooth_spline_options {
     double lambda; /* λ itself (not with spar) */
     wotan_stats_smooth_spline_criterion criterion; /* what the spar search minimises (without df) */
     int32_t all_knots; /* a knot at every distinct x */
-    int64_t nknots; /* number of interior knots (0 = R's .nknots.smspl) */
+    int64_t nknots; /* number of interior knots, at least 4, or 2 with lambda, as spar's r needs 4 (0 = R's .nknots.smspl) */
     double df_offset; /* GCV: added to the degrees of freedom */
     double penalty; /* GCV: multiplies the degrees of freedom (0 = 1) */
     double tol; /* x values closer than tol are merged (0 = 1e-6 IQR(x)) */
@@ -10170,8 +10170,8 @@ WOTAN_API wotan_status wotan_stats_glm_lr_test(
  * unstructured. family is Binomial or Poisson. Returns ok = false for
  * invalid input: lengths that differ, non-finite values, y outside the
  * family's support, another family or link, fewer than two groups,
- * collinear fixed predictors, no random effect, n_agq > 1 with more than one
- * random effect. A fit that does not converge returns ok = true with
+ * collinear fixed predictors, no random effect, n_agq > 100, n_agq > 1 with
+ * more than one random effect. A fit that does not converge returns ok = true with
  * converged = false.
  *
  *     res, _ := stats.glmm(incidence, {p2, p3, p4}, {"period2", "period3", "period4"},
@@ -10274,7 +10274,9 @@ WOTAN_API wotan_status wotan_stats_glmm_lr_test(
  * this distribution assumes no ties; with ties U uses midranks); otherwise
  * the limiting distribution of the normalised statistic (Anderson 1962).
  * df is 0. ok is false for a sample with fewer than 2 values or a
- * non-finite value.
+ * non-finite value, and for .Exact samples so large that the counts do not
+ * fit (lcm(m, n)² N over 9e18). Exact time grows steeply with the samples:
+ * 30 and 31 values take 0.2 seconds, 50 and 49 about 4.
  *
  * Wraps stats.cramer_von_mises_two_sample. Defaults in Odin: method = WOTAN_STATS_METHOD_AUTO.
  */
@@ -10349,7 +10351,8 @@ WOTAN_API wotan_status wotan_stats_distances(
  * squares d internally and reports heights on the distance scale; Median
  * and Centroid use d as given (pass squared Euclidean distances, as in
  * R). ok is false for a length that is not n(n-1)/2 with n >= 2, NaN
- * dissimilarities, or members of the wrong length or not positive.
+ * dissimilarities, members of the wrong length or not positive, or
+ * clusters that are infinitely far apart (also by overflow).
  *
  * Wraps stats.hclust. Defaults in Odin: method = WOTAN_STATS_LINKAGE_COMPLETE.
  */
@@ -12041,8 +12044,9 @@ WOTAN_API wotan_status wotan_stats_log_integrate_breaks(
  * ∫ f over [breaks[0], breaks[n-1]] by adaptive Gauss-Kronrod (21 points)
  * on the panels between the breaks, bisecting the panel with the largest
  * error estimate until the summed estimates fall below tol times |total|,
- * or abs_tol, or 500 panels are reached. f must be finite on the open
- * panels.
+ * or abs_tol, or 500 panels are reached, or ten bisections did not lower an
+ * estimate: what is left is the rounding noise of f. f must be finite on the
+ * open panels.
  *
  * Wraps stats.integrate_panels. Defaults in Odin: tol = 1e-13, abs_tol = 0.0.
  */

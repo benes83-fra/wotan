@@ -38,7 +38,7 @@ Glmm_Options :: struct {
 	offset:              []f64, // added to the linear predictor (nil = none)
 	no_intercept:        bool, // leave out the fixed constant column
 	no_random_intercept: bool, // random slopes only
-	n_agq:               int, // 0 or 1: Laplace; > 1: adaptive Gauss-Hermite with n_agq nodes (one random effect only)
+	n_agq:               int, // 0 or 1: Laplace; 2 to 100: adaptive Gauss-Hermite with n_agq nodes (one random effect only)
 	confidence:          f64, // level of the intervals (0 = 0.95)
 	max_iter:            int, // Newton iterations, after at most 30 of L-BFGS (0 = 100)
 }
@@ -81,8 +81,8 @@ Glmm_Result :: struct {
 // unstructured. family is Binomial or Poisson. Returns ok = false for
 // invalid input: lengths that differ, non-finite values, y outside the
 // family's support, another family or link, fewer than two groups,
-// collinear fixed predictors, no random effect, n_agq > 1 with more than one
-// random effect. A fit that does not converge returns ok = true with
+// collinear fixed predictors, no random effect, n_agq > 100, n_agq > 1 with
+// more than one random effect. A fit that does not converge returns ok = true with
 // converged = false.
 //
 //     res, _ := stats.glmm(incidence, {p2, p3, p4}, {"period2", "period3", "period4"},
@@ -129,7 +129,7 @@ glmm :: proc(
 	p := len(x) + (1 if intercept else 0)
 	q := len(z) + (1 if rint else 0)
 	nagq := max(options.n_agq, 1)
-	if p == 0 || q == 0 || n <= p || (nagq > 1 && q != 1) {return {}, false}
+	if p == 0 || q == 0 || n <= p || (nagq > 1 && q != 1) || nagq > 100 {return {}, false}
 	w.TEMP_GUARD(ignore = _is_temp(allocator))
 	ta := context.temp_allocator
 
@@ -1050,7 +1050,7 @@ _glmm_minimize :: proc(
 }
 
 // Gauss-Hermite nodes and weights for the weight e^(-x²) on the real line
-// (n >= 1), by Newton's method on the orthonormal Hermite recurrence
+// (1 <= n <= 150; the starting values fail near 200), by Newton's method on the orthonormal Hermite recurrence
 // (Numerical Recipes' gauher); x descending
 @(private)
 _gauss_hermite :: proc(n: int, x, wt: []f64) {

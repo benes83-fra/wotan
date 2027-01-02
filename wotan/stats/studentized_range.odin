@@ -69,9 +69,13 @@ _Range_Data :: struct {
 _range_integrand :: proc(data: rawptr, z: f64) -> f64 {
 	r := (^_Range_Data)(data)
 	la := _log_phi(z)
-	lb := _log_phi(z - r.w)
-	t := lb - la
-	ld := math.log1p(-math.exp(t)) if t < -0.6931471805599453 else math.ln(-expm1(t)) // ln(Φ(z)-Φ(z-w)) - ln Φ(z)
+	ld: f64 // ln(Φ(z)-Φ(z-w)) - ln Φ(z)
+	if r.w * max(1, abs(z)) < 0.05 {
+		ld = _log_phi_short(z - 0.5 * r.w, r.w) - la
+	} else {
+		t := _log_phi(z - r.w) - la
+		ld = math.log1p(-math.exp(t)) if t < -0.6931471805599453 else math.ln(-expm1(t))
+	}
 	lphi := -0.5 * z * z - 0.9189385332046728
 	km := r.k - 1
 	if r.upper {
@@ -84,6 +88,7 @@ _range_integrand :: proc(data: rawptr, z: f64) -> f64 {
 @(private)
 _range_tail :: proc(w, k: f64, upper: bool) -> f64 {
 	if w <= 0 {return 1 if upper else 0}
+	if w > 120 {return 0 if upper else 1} // below 1e-400 for every k
 	data := _Range_Data{w, k, upper}
 	lo := min(-9.0, 0.5 * w - 9)
 	hi := max(9.0, 0.5 * w + 9)
@@ -115,7 +120,7 @@ _sr_integrand :: proc(data: rawptr, u: f64) -> f64 {
 
 @(private)
 _sr_tail :: proc(d: Studentized_Range, q: f64, upper: bool) -> f64 {
-	if math.is_inf(d.df) || d.df > 1e15 {return _range_tail(q, d.k, upper)}
+	if math.is_inf(d.df) || d.df > 1e15 {return min(1, _range_tail(q, d.k, upper))}
 	nu := d.df
 	data := _SR_Data {
 		q     = q,
@@ -150,52 +155,53 @@ _sr_tail :: proc(d: Studentized_Range, q: f64, upper: bool) -> f64 {
 }
 
 // q with sf(q) = p (upper) or cdf(q) = p, p <= 0.5: Illinois steps on the
-// logarithm of the tail inside a bracket
+// logarithm of the tail against ln q inside a bracket. For few degrees of
+// freedom that is nearly a straight line, far out too.
 @(private)
 _sr_solve :: proc(d: Studentized_Range, p: f64, upper: bool) -> f64 {
 	lp := math.ln(p)
-	g :: proc(d: Studentized_Range, q, lp: f64, upper: bool) -> f64 {
-		v := _sr_tail(d, q, upper)
-		r := math.ln(v) - lp
-		return r if upper else -r // decreasing in q either way
+	// decreasing in y = ln q either way
+	g :: proc(d: Studentized_Range, y, lp: f64, upper: bool) -> f64 {
+		r := math.ln(_sr_tail(d, math.exp(y), upper)) - lp
+		return r if upper else -r
 	}
-	a, b := 0.0, 4.0
-	ga := -lp if upper else math.inf_f64(1)
-	gb := g(d, b, lp, upper)
-	for gb > 0 {
+	MAX_LN :: 690.0
+	a := 1.3862943611198906 // ln 4
+	b := a
+	ga := g(d, a, lp, upper)
+	gb := ga
+	if ga == 0 {return math.exp(a)}
+	// bracket the root: a below it (ga > 0), b above
+	for step := 0.6931471805599453; ga < 0; step *= 1.5 {
+		b, gb = a, ga
+		a -= step
+		if a < -MAX_LN {return 0}
+		ga = g(d, a, lp, upper)
+	}
+	for step := 0.6931471805599453; gb > 0; step *= 1.5 {
 		a, ga = b, gb
-		b *= 2
+		b += step
+		if b > MAX_LN {return math.inf_f64(1)}
 		gb = g(d, b, lp, upper)
-		if b > 1e300 {return math.inf_f64(1)}
-	}
-	if math.is_inf(ga) {
-		// bracket the lower end away from 0, where the tail logarithm is infinite
-		for {
-			m := 0.5 * b
-			gm := g(d, m, lp, upper)
-			if gm > 0 {a, ga = m, gm; break}
-			b, gb = m, gm
-			if b < 1e-300 {return 0}
-		}
 	}
 	side := 0
 	for _ in 0 ..< 200 {
-		x := b - gb * (b - a) / (gb - ga)
-		if !(x > min(a, b) && x < max(a, b)) {x = 0.5 * (a + b)}
-		gx := g(d, x, lp, upper)
-		if gx == 0 {return x}
-		if (gx > 0) == (ga > 0) {
-			a, ga = x, gx
+		y := b - gb * (b - a) / (gb - ga)
+		if !(y > a && y < b) {y = 0.5 * (a + b)}
+		gy := g(d, y, lp, upper)
+		if abs(gy) <= 2e-15 {return math.exp(y)}
+		if gy > 0 {
+			a, ga = y, gy
 			if side == -1 {gb *= 0.5}
 			side = -1
 		} else {
-			b, gb = x, gx
+			b, gb = y, gy
 			if side == 1 {ga *= 0.5}
 			side = 1
 		}
-		if abs(b - a) <= 4e-16 * abs(x) {return x}
+		if b - a <= 4e-16 * max(1, abs(y)) {return math.exp(y)}
 	}
-	return 0.5 * (a + b)
+	return math.exp(0.5 * (a + b))
 }
 
 // ---------------------------------------------------------------------------
@@ -295,6 +301,10 @@ _gk_adapt :: proc(f: proc(_: rawptr, _: f64) -> f64, data: rawptr, a, b: f64, pa
 		m := 0.5 * (p.a + p.b)
 		k1, e1 := _gk21(f, data, p.a, m)
 		k2, e2 := _gk21(f, data, m, p.b)
+		// halving the piece shows its real error, which the estimate
+		// overstates once rounding in f is all that is left
+		d := 0.5 * abs(k1 + k2 - p.k)
+		e1, e2 = min(e1, d), min(e2, d)
 		pieces[worst] = {p.a, m, k1, e1}
 		pieces[n] = {m, p.b, k2, e2}
 		n += 1

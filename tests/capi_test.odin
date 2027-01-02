@@ -9149,6 +9149,227 @@ capi_test :: proc(allocator: mem.Allocator) {
 		}
 		expect(&passed, &total, ok, "financial machine learning with arguments no model supports: networks over 2^28 values, label spans outside the bars, CQL networks of other sizes, panels without returns, dates after the fit, missing or text columns, constant features and counts that would never finish are refused, the nearest sensible calls work; payoffs as a row or a column; a backtest summary from its series")
 	}
+
+	// 46. statistics with arguments found by calling every function with random
+	// arguments: sizes and iteration counts that would never finish are
+	// refused, the library refuses categories, factors and spans beyond the
+	// data, and the nearest sensible calls work
+	{
+		ok := true
+		check :: proc(ok: ^bool, s: c.Status, what: string) {
+			if s != .Ok {
+				fmt.println("  failed:", what, string(c.wotan_last_error()))
+				ok^ = false
+			}
+		}
+		step :: proc(ok: ^bool, cond: bool, what: string) {
+			if !cond {
+				fmt.println("  differs:", what)
+				ok^ = false
+			}
+		}
+		refused :: proc(ok: ^bool, s: c.Status, what: string, status := c.Status.Invalid_Argument) {
+			if s != status {
+				fmt.println("  accepted:", what, s)
+				ok^ = false
+			}
+		}
+		BIG :: i64(1) << 50
+		N :: 40
+		x, x2, y, pos: [N]f64
+		code: [N]i64
+		for i in 0 ..< N {
+			x[i] = math.sin(f64(i) * 1.3) + 0.02 * f64(i)
+			x2[i] = math.cos(f64(i) * 2.1)
+			y[i] = 1 + 0.5 * x[i] + 0.3 * math.sin(f64(i) * 7)
+			pos[i] = 1 + abs(y[i])
+			code[i] = i64(i % 3)
+		}
+		cols := [2][^]f64{&x[0], &x2[0]}
+		lens := [2]i64{N, N}
+		nm := [2]cstring{"a", "b"}
+		arr, arr2: ^c.Array_F64
+		f: f64
+
+		// sizes of samples and grids
+		{
+			S :: #type proc "c" (a, b: f64, n: i64, out: ^^c.Array_F64) -> c.Status
+			for s in ([?]S{c.wotan_stats_normal_sample, c.wotan_stats_beta_sample, c.wotan_stats_gamma_sample, c.wotan_stats_weibull_sample, c.wotan_stats_noncentral_t_sample}) {
+				for n in ([3]i64{-1, 1 << 24 + 1, BIG}) {refused(&ok, s(2, 3, n, &arr), "sample size")}
+				check(&ok, s(2, 3, 5, &arr), "sample")
+				step(&ok, len(arr.data) == 5, "sample length")
+				c.wotan_array_f64_free(arr)
+			}
+			mean := [2]f64{1, 2}
+			cov := [4]f64{1, 0.5, 0.5, 1}
+			mv: c.Stats_Mv_Normal
+			c.wotan_stats_mv_normal_init(&mv)
+			mv.mean, mv.mean_len, mv.cov, mv.cov_len = &mean[0], 2, &cov[0], 4
+			refused(&ok, c.wotan_stats_mv_normal_sample(&mv, BIG, &arr), "multivariate sample size")
+			check(&ok, c.wotan_stats_mv_normal_sample(&mv, 7, &arr), "multivariate sample")
+			step(&ok, len(arr.data) == 14, "multivariate sample length")
+			c.wotan_array_f64_free(arr)
+			refused(&ok, c.wotan_stats_plotting_positions(BIG, .Filliben, &arr), "plotting positions")
+			k: ^c.Stats_Kde_Result
+			ko: c.Stats_Kde_Options
+			c.wotan_stats_kde_options_init(&ko)
+			ko.bins = BIG
+			refused(&ok, c.wotan_stats_kde(&x[0], N, &ko, &k), "kde bins")
+			refused(&ok, c.wotan_stats_kde_bandwidth(&x[0], N, .Sheather_Jones, BIG, 0, 0, &f), "bandwidth bins")
+			check(&ok, c.wotan_stats_kde(&x[0], N, nil, &k), "kde")
+			refused(&ok, c.wotan_stats_kde_grid(k, BIG, 3, &arr, &arr2), "kde grid")
+			check(&ok, c.wotan_stats_kde_grid(k, 11, 3, &arr, &arr2), "kde grid of 11")
+			c.wotan_array_f64_free(arr)
+			c.wotan_array_f64_free(arr2)
+			c.wotan_stats_kde_result_free(k)
+			refused(&ok, c.wotan_stats_beta_binomial_cdf(BIG, 2, 3, 5, &f), "beta-binomial n")
+			refused(&ok, c.wotan_stats_beta_binomial_ppf(BIG, 2, 3, 0.5, &f), "beta-binomial quantile n")
+			check(&ok, c.wotan_stats_beta_binomial_ppf(1000, 2.5, 3.5, 0.1, &f), "beta-binomial quantile")
+			step(&ok, f == 174, "beta-binomial quantile")
+			// n is the number of trials here, not a size
+			t: c.Stats_Test_Result
+			check(&ok, c.wotan_stats_proportion_z_test_one_sample(BIG / 2 + 1 << 26, BIG, 0.5, .Two_Sided, 0, &t), "proportion test with 2^50 trials")
+			step(&ok, t.p_value > 0 && t.p_value < 1, "proportion test p-value")
+		}
+
+		// padding, spans and FFT lengths of spectra
+		{
+			so: c.Stats_Spectrum_Options
+			c.wotan_stats_spectrum_options_init(&so)
+			s: ^c.Stats_Spectrum
+			cs: ^c.Stats_Cross_Spectrum_Result
+			for p in ([3]i64{1 << 28, BIG, max(i64)}) {
+				so.pad = p
+				refused(&ok, c.wotan_stats_spec_pgram(&x[0], N, &so, &s), "pad")
+				refused(&ok, c.wotan_stats_cross_spectrum(&x[0], N, &y[0], N, &so, &cs), "cross-spectrum pad")
+			}
+			so.pad = 1
+			span := [1]i64{max(i64)}
+			so.spans, so.spans_len = &span[0], 1
+			refused(&ok, c.wotan_stats_spec_pgram(&x[0], N, &so, &s), "span", .Failed)
+			span[0] = 5
+			check(&ok, c.wotan_stats_spec_pgram(&x[0], N, &so, &s), "periodogram")
+			c.wotan_stats_spectrum_free(s)
+			refused(&ok, c.wotan_stats_spec_ar(&x[0], N, 2, BIG, 1, &s), "spec_ar frequencies")
+			wo: c.Stats_Welch_Options
+			c.wotan_stats_welch_options_init(&wo)
+			wo.fft_length = BIG
+			refused(&ok, c.wotan_stats_welch(&x[0], N, &wo, &s), "welch fft_length")
+		}
+
+		// iteration counts of fits, and codes beyond the rows
+		{
+			g: ^c.Stats_Glm_Result
+			gopt: c.Stats_Glm_Options
+			c.wotan_stats_glm_options_init(&gopt)
+			gopt.max_iter = BIG
+			refused(&ok, c.wotan_stats_glm(&y[0], N, &cols[0], &lens[0], 2, &nm[0], 2, .Gaussian, &gopt, &g), "glm max_iter")
+			gopt.max_iter = 50
+			check(&ok, c.wotan_stats_glm(&y[0], N, &cols[0], &lens[0], 2, &nm[0], 2, .Gaussian, &gopt, &g), "glm")
+			c.wotan_stats_glm_result_free(g)
+
+			p: ^c.Stats_Polr_Result
+			po: c.Stats_Polr_Options
+			c.wotan_stats_polr_options_init(&po)
+			po.max_iter = BIG
+			refused(&ok, c.wotan_stats_polr(&code[0], N, &cols[0], &lens[0], 2, &nm[0], 2, &po, &p), "polr max_iter")
+			check(&ok, c.wotan_stats_polr(&code[0], N, &cols[0], &lens[0], 2, &nm[0], 2, nil, &p), "polr")
+			c.wotan_stats_polr_result_free(p)
+			m: ^c.Stats_Mnlogit_Result
+			sr: ^c.Stats_Survreg_Result
+			ro: c.Stats_Survreg_Options
+			c.wotan_stats_survreg_options_init(&ro)
+			ro.strata, ro.strata_len = &code[0], N
+			ones: [N]i64
+			for &v in ones {v = 1}
+			for bad in ([3]i64{N, BIG, max(i64)}) {
+				code[7] = bad
+				refused(&ok, c.wotan_stats_polr(&code[0], N, &cols[0], &lens[0], 2, &nm[0], 2, nil, &p), "polr level", .Failed)
+				refused(&ok, c.wotan_stats_mnlogit(&code[0], N, &cols[0], &lens[0], 2, &nm[0], 2, nil, &m), "mnlogit level", .Failed)
+				refused(&ok, c.wotan_stats_survreg(&pos[0], N, &ones[0], N, &cols[0], &lens[0], 2, &nm[0], 2, &ro, &sr), "survreg stratum", .Failed)
+			}
+			code[7] = 1
+			check(&ok, c.wotan_stats_survreg(&pos[0], N, &ones[0], N, &cols[0], &lens[0], 2, &nm[0], 2, &ro, &sr), "survreg with strata")
+			c.wotan_stats_survreg_result_free(sr)
+
+			lo: c.Stats_Loess_Options
+			c.wotan_stats_loess_options_init(&lo)
+			lo.iterations = BIG
+			l: ^c.Stats_Loess_Result
+			refused(&ok, c.wotan_stats_loess(&y[0], N, &cols[0], &lens[0], 1, &nm[0], 1, &lo, &l), "loess iterations")
+			sp: c.Stats_Smooth_Spline_Options
+			c.wotan_stats_smooth_spline_options_init(&sp)
+			sp.max_iterations = BIG
+			sm: ^c.Stats_Smooth_Spline_Result
+			refused(&ok, c.wotan_stats_smooth_spline(&x[0], N, &y[0], N, &sp, &sm), "smooth_spline max_iterations")
+			sp.max_iterations, sp.nknots = 0, 1
+			refused(&ok, c.wotan_stats_smooth_spline(&x[0], N, &y[0], N, &sp, &sm), "smooth_spline with one knot", .Failed)
+		}
+
+		// factors: as many as variables, rotations, simulated eigenvalues
+		{
+			rows: [N][^]f64
+			rl: [N]i64
+			data: [N][4]f64
+			for i in 0 ..< N {
+				u := f64(i)
+				data[i] = {x[i], x[i] + 0.3 * x2[i], x2[i], x2[i] - 0.2 * math.sin(u * 5)}
+				rows[i], rl[i] = &data[i][0], 4
+			}
+			fa: ^c.Stats_Factanal_Result
+			refused(&ok, c.wotan_stats_factanal(&rows[0], &rl[0], N, 4, nil, &fa), "as many factors as variables", .Failed)
+			fo: c.Stats_Factanal_Options
+			c.wotan_stats_factanal_options_init(&fo)
+			ro: c.Stats_Rotation_Options
+			c.wotan_stats_rotation_options_init(&ro)
+			ro.max_iter = BIG
+			fo.rotation = &ro
+			refused(&ok, c.wotan_stats_factanal(&rows[0], &rl[0], N, 1, &fo, &fa), "rotation max_iter")
+			load := [6]f64{0.8, 0.1, 0.7, 0.3, 0.2, 0.9}
+			rr: ^c.Stats_Rotation_Result
+			refused(&ok, c.wotan_stats_rotate_loadings(&load[0], 6, 2, &ro, &rr), "rotate_loadings max_iter")
+			pa: ^c.Stats_Parallel_Result
+			po: c.Stats_Parallel_Options
+			c.wotan_stats_parallel_options_init(&po)
+			po.iterations = BIG
+			refused(&ok, c.wotan_stats_parallel_analysis(&rows[0], &rl[0], N, &po, &pa), "parallel analysis iterations")
+			po.iterations = 5
+			check(&ok, c.wotan_stats_parallel_analysis(&rows[0], &rl[0], N, &po, &pa), "parallel analysis")
+			c.wotan_stats_parallel_result_free(pa)
+			cor := [2][2]f64{{1, 0.3}, {0.3, 1}}
+			cp := [2][^]f64{&cor[0][0], &cor[1][0]}
+			cl := [2]i64{2, 2}
+			refused(&ok, c.wotan_stats_parallel_analysis_from_cor(&cp[0], &cl[0], 2, BIG, nil, &pa), "parallel analysis n_obs")
+		}
+
+		// probabilities and contrasts
+		{
+			lo, hi := [2]f64{-1, -1}, [2]f64{1, 1}
+			r := [4]f64{1, 0.5, 0.5, 1}
+			mo: c.Stats_Mvn_Options
+			c.wotan_stats_mvn_options_init(&mo)
+			mo.max_evaluations = BIG
+			res: c.Stats_Mvn_Result
+			flag: i32
+			refused(&ok, c.wotan_stats_mvn_probability(&lo[0], 2, &hi[0], 2, nil, 0, &r[0], 4, &mo, &res, &flag), "mvn max_evaluations")
+			refused(&ok, c.wotan_stats_mvt_probability(&lo[0], 2, &hi[0], 2, nil, 0, &r[0], 4, 5, &mo, &res, &flag), "mvt max_evaluations")
+			check(&ok, c.wotan_stats_mvn_probability(&lo[0], 2, &hi[0], 2, nil, 0, &r[0], 4, nil, &res, &flag), "mvn")
+			want, _ := st.mvn_probability(lo[:], hi[:], nil, r[:])
+			step(&ok, flag == 1 && res.probability == want.probability, "mvn probability")
+			co: c.Stats_Contrast_Options
+			c.wotan_stats_contrast_options_init(&co)
+			co.mvt = &mo
+			h: ^c.Stats_Contrast_Result
+			b, L := [2]f64{1, 2}, [4]f64{1, 0, 0, 1}
+			refused(&ok, c.wotan_stats_linear_contrasts(&b[0], 2, &r[0], 4, &L[0], 4, nil, 0, 5, nil, 0, &co, &h), "contrast max_evaluations")
+			check(&ok, c.wotan_stats_linear_contrasts(&b[0], 2, &r[0], 4, &L[0], 4, nil, 0, 0.003, nil, 0, nil, &h), "contrasts with 0.003 degrees of freedom")
+			step(&ok, math.is_inf(c.wotan_stats_contrast_result_get_critical(h)), "critical value beyond the f64 range")
+			c.wotan_stats_contrast_result_free(h)
+			check(&ok, c.wotan_stats_noncentral_chi_squared_cdf(9, 1e15, 1e15 + 2e6, &f), "noncentral chi-squared")
+			step(&ok, abs(f - 0.5126135) < 1e-7, "noncentral chi-squared with nc = 1e15")
+		}
+		expect(&passed, &total, ok, "statistics with arguments found at random: sample sizes, grids, bins, pads, FFT lengths, iterations and evaluations over their limits are refused, and categories, strata, factors and spans beyond the data fail; the nearest sensible calls work")
+	}
 	fmt.printf("capi: %d/%d passed\n", passed, total)
 }
 

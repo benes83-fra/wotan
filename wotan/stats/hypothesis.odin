@@ -739,7 +739,9 @@ _ss_quantile :: proc(s: ^_Single_Step, alt: Alternative, conf: f64) -> f64 {
 		)
 	}
 	a, b := quant(s.df, tail), quant(s.df, tail / f64(s.q))
-	b = max(b, a + 1e-3)
+	// beyond the f64 range with few degrees of freedom (below about 0.008 at 95%)
+	if math.is_inf(a) {return a}
+	b = min(max(b, a + 1e-3), max(f64))
 	fa, fb := gap(a, s), gap(b, s)
 	for fa > 0 && a > 1e-3 {
 		b, fb = a, fa

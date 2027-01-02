@@ -248,7 +248,8 @@ _mnlogit :: proc(
 	conf := o.confidence if o.confidence != 0 else 0.95
 	if !_valid_confidence(conf) {return {}, false}
 	K := 0
-	for v in y {if v < 0 {return {}, false}; K = max(K, v + 1)}
+	// every level must occur, so there are at most n
+	for v in y {if v < 0 || v >= n {return {}, false}; K = max(K, v + 1)}
 	if K < 2 || cat_names != nil && len(cat_names) != K {return {}, false}
 	icpt := !o.no_intercept
 	k0 := 1 if icpt else 0

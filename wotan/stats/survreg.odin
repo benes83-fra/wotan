@@ -517,7 +517,7 @@ _survreg :: proc(
 	p := len(x) + k0
 	if p == 0 {return {}, false}
 	ns := 1
-	if o.strata != nil {for s in o.strata {if s < 0 {return {}, false}; ns = max(ns, s + 1)}}
+	if o.strata != nil {for s in o.strata {if s < 0 || s >= n {return {}, false}; ns = max(ns, s + 1)}}
 	if strata_names != nil && len(strata_names) != ns {return {}, false}
 	est := o.dist != .Exponential && o.scale == 0
 	d := p + (ns if est else 0)

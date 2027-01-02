@@ -461,6 +461,10 @@ beta_inc_pair :: proc(a, b, x, y: f64) -> (i, ic: f64) {
 	}
 	if x == 0 {return 0, 1}
 	if y == 0 {return 1, 0}
+	// one parameter so large that the beta variable times it is a gamma
+	// variable to f64 precision (the relative difference is about z² / b)
+	if z := b * x; b > 1e17 * (1 + a * a + z * z) {return gamma_p(a, z), gamma_q(a, z)}
+	if z := a * y; a > 1e17 * (1 + b * b + z * z) {return gamma_q(b, z), gamma_p(b, z)}
 	// below the mean the tail I is the small one and is computed directly
 	// (series for small b x, else the continued fraction); above it 1 - I,
 	// as I_y(b, a)

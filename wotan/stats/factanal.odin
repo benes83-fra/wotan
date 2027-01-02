@@ -206,7 +206,7 @@ _factanal_fit :: proc(
 	ok: bool,
 ) {
 	dof := 0.5 * f64((p - k) * (p - k) - p - k)
-	if k < 1 || p < 1 || dof < 0 {return}
+	if k < 1 || k >= p || dof < 0 {return}
 	lower := options.lower if options.lower != 0 else 0.005
 	if !(lower > 0 && lower < 1) {return}
 	if options.start != nil && len(options.start) != p {return}

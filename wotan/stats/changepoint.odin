@@ -539,15 +539,21 @@ breakpoints :: proc(
 	res.rss[0] = RSS(rss, 0, n - 1)
 	for m in 1 ..= maxb {
 		// R recomputes the RSS from the segments of the optimal breaks
-		extract(val, brk, rss, m, h, n, bpbuf)
+		found := !math.is_nan(extract(val, brk, rss, m, h, n, bpbuf))
 		s: _Sum
 		prev := 0
 		for b in 0 ..= m {
+			if !found {break}
 			e := bpbuf[b] if b < m else n
 			_sum_add(&s, RSS(rss, prev, e - 1))
 			prev = e
 		}
 		res.rss[m] = _sum(s)
+		if !found || !_es_finite(res.rss[m]) || !_es_finite(res.rss[0]) {
+			// sums of squares that overflow
+			breakpoints_destroy(&res, allocator)
+			return {}, false
+		}
 	}
 	best := 0
 	for m in 0 ..= maxb {
@@ -611,16 +617,21 @@ breakpoints :: proc(
 			continue
 		}
 		ub, lb := 0.0, 0.0
-		for _pargmax_v(ub, &p) < 1 - a2 {ub += 1000}
-		for _pargmax_v(lb, &p) > a2 {lb -= 1000}
+		for _pargmax_v(ub, &p) < 1 - a2 && !math.is_inf(ub) {ub = max(1000, 2 * ub)}
+		for _pargmax_v(lb, &p) > a2 && !math.is_inf(lb) {lb = min(-1000, 2 * lb)}
+		if math.is_inf(ub) || math.is_inf(lb) {
+			res.ci_low[b], res.ci_high[b] = -1, -1
+			continue
+		}
 		p.level = 1 - a2
 		up, _ := _find_root_bai(&p, 0, ub)
 		p.level = a2
 		lo, _ := _find_root_bai(&p, lb, 0)
 		scale := phi1 * phi1 / q1
 		bp := f64(res.breakpoints[b])
-		res.ci_low[b] = int(bp - math.ceil(up * scale))
-		res.ci_high[b] = int(bp - math.floor(lo * scale))
+		FAR :: 1e15 // an interval wider than any series
+		res.ci_low[b] = int(clamp(bp - math.ceil(up * scale), -FAR, FAR))
+		res.ci_high[b] = int(clamp(bp - math.floor(lo * scale), -FAR, FAR))
 	}
 	return res, true
 }

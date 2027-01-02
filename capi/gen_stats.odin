@@ -2263,7 +2263,7 @@ Stats_Glmm_Options :: struct {
 	offset_len: i64,
 	no_intercept: i32, // leave out the fixed constant column
 	no_random_intercept: i32, // random slopes only
-	n_agq: i64, // 0 or 1: Laplace; > 1: adaptive Gauss-Hermite with n_agq nodes (one random effect only)
+	n_agq: i64, // 0 or 1: Laplace; 2 to 100: adaptive Gauss-Hermite with n_agq nodes (one random effect only)
 	confidence: f64, // level of the intervals (0 = 0.95)
 	max_iter: i64, // Newton iterations, after at most 30 of L-BFGS (0 = 100)
 }
@@ -3141,7 +3141,7 @@ Stats_Smooth_Spline_Options :: struct {
 	lambda: f64, // λ itself (not with spar)
 	criterion: Stats_Smooth_Spline_Criterion, // what the spar search minimises (without df)
 	all_knots: i32, // a knot at every distinct x
-	nknots: i64, // number of interior knots (0 = R's .nknots.smspl)
+	nknots: i64, // number of interior knots, at least 4, or 2 with lambda, as spar's r needs 4 (0 = R's .nknots.smspl)
 	df_offset: f64, // GCV: added to the degrees of freedom
 	penalty: f64, // GCV: multiplies the degrees of freedom (0 = 1)
 	tol: f64, // x values closer than tol are merged (0 = 1e-6 IQR(x))
@@ -13220,6 +13220,7 @@ wotan_stats_betareg :: proc "c" (
 	if !a_precision_names_ok {return _fail(.Invalid_Argument, "wotan_stats_betareg: precision_names is NULL or its length is negative")}
 	a_options, a_options_msg := _stats_betareg_options_in(options)
 	if a_options_msg != "" {return _fail_in(.Invalid_Argument, "wotan_stats_betareg", a_options_msg)}
+	if _over(i64(a_options.max_iter)) {return _fail(.Invalid_Argument, "wotan_stats_betareg: options.max_iter must be at most 2^24")}
 	res_res, res_ok := w_stats.betareg(y = a_y, x = a_x, names = a_names, z = a_z, precision_names = a_precision_names, options = a_options)
 	if !res_ok {return _fail(.Failed, "wotan_stats_betareg: the input is not valid for stats.betareg")}
 	out_res^ = new_clone(Stats_Betareg_Result{res_res})
@@ -13258,6 +13259,7 @@ wotan_stats_betareg_from_df :: proc "c" (
 	if !a_precision_predictors_ok {return _fail(.Invalid_Argument, "wotan_stats_betareg_from_df: precision_predictors is NULL or its length is negative")}
 	a_options, a_options_msg := _stats_betareg_options_in(options)
 	if a_options_msg != "" {return _fail_in(.Invalid_Argument, "wotan_stats_betareg_from_df", a_options_msg)}
+	if _over(i64(a_options.max_iter)) {return _fail(.Invalid_Argument, "wotan_stats_betareg_from_df: options.max_iter must be at most 2^24")}
 	res_res, res_ok := w_stats.betareg_from_df(df = &df.df, response = string(response), predictors = a_predictors, precision_predictors = a_precision_predictors, options = a_options, weights = string(weights), offset = string(offset))
 	if !res_ok {return _fail(.Failed, "wotan_stats_betareg_from_df: the input is not valid for stats.betareg_from_df")}
 	out_res^ = new_clone(Stats_Betareg_Result{res_res})
@@ -13517,6 +13519,7 @@ wotan_stats_fine_gray :: proc "c" (
 	if !a_names_ok {return _fail(.Invalid_Argument, "wotan_stats_fine_gray: names is NULL or its length is negative")}
 	a_options, a_options_msg := _stats_fine_gray_options_in(options)
 	if a_options_msg != "" {return _fail_in(.Invalid_Argument, "wotan_stats_fine_gray", a_options_msg)}
+	if _over(i64(a_options.max_iter)) {return _fail(.Invalid_Argument, "wotan_stats_fine_gray: options.max_iter must be at most 2^24")}
 	res_res, res_ok := w_stats.fine_gray(time = a_time, cause = transmute([]int)a_cause, x = a_x, names = a_names, options = a_options)
 	if !res_ok {return _fail(.Failed, "wotan_stats_fine_gray: the input is not valid for stats.fine_gray")}
 	out_res^ = new_clone(Stats_Fine_Gray_Result{res_res})
@@ -13574,6 +13577,7 @@ wotan_stats_fine_gray_from_df :: proc "c" (
 	if !a_covariates_ok {return _fail(.Invalid_Argument, "wotan_stats_fine_gray_from_df: covariates is NULL or its length is negative")}
 	a_options, a_options_msg := _stats_fine_gray_options_in(options)
 	if a_options_msg != "" {return _fail_in(.Invalid_Argument, "wotan_stats_fine_gray_from_df", a_options_msg)}
+	if _over(i64(a_options.max_iter)) {return _fail(.Invalid_Argument, "wotan_stats_fine_gray_from_df: options.max_iter must be at most 2^24")}
 	res_res, res_ok := w_stats.fine_gray_from_df(df = &df.df, time = string(time), cause = string(cause), covariates = a_covariates, options = a_options)
 	if !res_ok {return _fail(.Failed, "wotan_stats_fine_gray_from_df: the input is not valid for stats.fine_gray_from_df")}
 	out_res^ = new_clone(Stats_Fine_Gray_Result{res_res})
@@ -14949,6 +14953,7 @@ wotan_stats_inverse_gamma_sample :: proc "c" (
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_inverse_gamma_sample: out_result is NULL")}
 	out_result^ = nil
+	if _count_bad(n) {return _fail(.Invalid_Argument, "wotan_stats_inverse_gamma_sample: n must be from 0 to 2^24")}
 	res_result := w_stats.inverse_gamma_sample(d = w_stats.Inverse_Gamma{shape = d_shape, scale = d_scale}, n = int(n))
 	out_result^ = new_clone(Array_F64{res_result})
 	return .Ok
@@ -15127,6 +15132,7 @@ wotan_stats_scaled_t_sample :: proc "c" (
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_scaled_t_sample: out_result is NULL")}
 	out_result^ = nil
+	if _count_bad(n) {return _fail(.Invalid_Argument, "wotan_stats_scaled_t_sample: n must be from 0 to 2^24")}
 	res_result := w_stats.scaled_t_sample(d = w_stats.Scaled_T{df = d_df, loc = d_loc, scale = d_scale}, n = int(n))
 	out_result^ = new_clone(Array_F64{res_result})
 	return .Ok
@@ -15497,6 +15503,7 @@ wotan_stats_cox_ph :: proc "c" (
 	if !a_names_ok {return _fail(.Invalid_Argument, "wotan_stats_cox_ph: names is NULL or its length is negative")}
 	a_options, a_options_msg := _stats_cox_options_in(options)
 	if a_options_msg != "" {return _fail_in(.Invalid_Argument, "wotan_stats_cox_ph", a_options_msg)}
+	if _over(i64(a_options.max_iter)) {return _fail(.Invalid_Argument, "wotan_stats_cox_ph: options.max_iter must be at most 2^24")}
 	res_res, res_ok := w_stats.cox_ph(time = a_time, event = a_event, x = a_x, names = a_names, options = a_options)
 	if !res_ok {return _fail(.Failed, "wotan_stats_cox_ph: the input is not valid for stats.cox_ph")}
 	out_res^ = new_clone(Stats_Cox_Result{res_res})
@@ -15542,6 +15549,7 @@ wotan_stats_cox_ph_from_df :: proc "c" (
 	if !a_covariates_ok {return _fail(.Invalid_Argument, "wotan_stats_cox_ph_from_df: covariates is NULL or its length is negative")}
 	a_options, a_options_msg := _stats_cox_options_in(options)
 	if a_options_msg != "" {return _fail_in(.Invalid_Argument, "wotan_stats_cox_ph_from_df", a_options_msg)}
+	if _over(i64(a_options.max_iter)) {return _fail(.Invalid_Argument, "wotan_stats_cox_ph_from_df: options.max_iter must be at most 2^24")}
 	res_res, res_ok := w_stats.cox_ph_from_df(df = &df.df, time = string(time), event = string(event), covariates = a_covariates, options = a_options, strata = string(strata), entry = string(entry), weights = string(weights), cluster = string(cluster))
 	if !res_ok {return _fail(.Failed, "wotan_stats_cox_ph_from_df: the input is not valid for stats.cox_ph_from_df")}
 	out_res^ = new_clone(Stats_Cox_Result{res_res})
@@ -15640,6 +15648,7 @@ wotan_stats_concordance_index :: proc "c" (
 	if !a_risk_ok {return _fail(.Invalid_Argument, "wotan_stats_concordance_index: risk is NULL or its length is negative")}
 	a_options, a_options_msg := _stats_cox_options_in(options)
 	if a_options_msg != "" {return _fail_in(.Invalid_Argument, "wotan_stats_concordance_index", a_options_msg)}
+	if _over(i64(a_options.max_iter)) {return _fail(.Invalid_Argument, "wotan_stats_concordance_index: options.max_iter must be at most 2^24")}
 	res_c, res_ok := w_stats.concordance_index(time = a_time, event = a_event, risk = a_risk, options = a_options)
 	if !res_ok {return _fail(.Failed, "wotan_stats_concordance_index: the input is not valid for stats.concordance_index")}
 	out_c^ = res_c
@@ -16748,6 +16757,7 @@ wotan_stats_geometric_sample :: proc "c" (
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_geometric_sample: out_result is NULL")}
 	out_result^ = nil
+	if _count_bad(n) {return _fail(.Invalid_Argument, "wotan_stats_geometric_sample: n must be from 0 to 2^24")}
 	res_result := w_stats.geometric_sample(d = w_stats.Geometric{p = d_p}, n = int(n))
 	out_result^ = new_clone(Array_I64{transmute([]i64)res_result})
 	return .Ok
@@ -16930,6 +16940,7 @@ wotan_stats_hypergeometric_sample :: proc "c" (
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_hypergeometric_sample: out_result is NULL")}
 	out_result^ = nil
+	if _count_bad(n) {return _fail(.Invalid_Argument, "wotan_stats_hypergeometric_sample: n must be from 0 to 2^24")}
 	res_result := w_stats.hypergeometric_sample(d = w_stats.Hypergeometric{population = int(d_population), successes = int(d_successes), draws = int(d_draws)}, n = int(n))
 	out_result^ = new_clone(Array_I64{transmute([]i64)res_result})
 	return .Ok
@@ -16987,6 +16998,7 @@ wotan_stats_beta_binomial_cdf :: proc "c" (
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_beta_binomial_cdf: out_result is NULL")}
+	if _over(d_n) {return _fail(.Invalid_Argument, "wotan_stats_beta_binomial_cdf: sums over the n + 1 outcomes, so n must be at most 2^24")}
 	res_result := w_stats.beta_binomial_cdf(d = w_stats.Beta_Binomial{n = int(d_n), a = d_a, b = d_b}, k = k)
 	out_result^ = res_result
 	return .Ok
@@ -17005,6 +17017,7 @@ wotan_stats_beta_binomial_sf :: proc "c" (
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_beta_binomial_sf: out_result is NULL")}
+	if _over(d_n) {return _fail(.Invalid_Argument, "wotan_stats_beta_binomial_sf: sums over the n + 1 outcomes, so n must be at most 2^24")}
 	res_result := w_stats.beta_binomial_sf(d = w_stats.Beta_Binomial{n = int(d_n), a = d_a, b = d_b}, k = k)
 	out_result^ = res_result
 	return .Ok
@@ -17023,6 +17036,7 @@ wotan_stats_beta_binomial_ppf :: proc "c" (
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_beta_binomial_ppf: out_result is NULL")}
+	if _over(d_n) {return _fail(.Invalid_Argument, "wotan_stats_beta_binomial_ppf: sums over the n + 1 outcomes, so n must be at most 2^24")}
 	res_result := w_stats.beta_binomial_ppf(d = w_stats.Beta_Binomial{n = int(d_n), a = d_a, b = d_b}, p = p)
 	out_result^ = res_result
 	return .Ok
@@ -17041,6 +17055,7 @@ wotan_stats_beta_binomial_isf :: proc "c" (
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_beta_binomial_isf: out_result is NULL")}
+	if _over(d_n) {return _fail(.Invalid_Argument, "wotan_stats_beta_binomial_isf: sums over the n + 1 outcomes, so n must be at most 2^24")}
 	res_result := w_stats.beta_binomial_isf(d = w_stats.Beta_Binomial{n = int(d_n), a = d_a, b = d_b}, q = q)
 	out_result^ = res_result
 	return .Ok
@@ -17115,6 +17130,7 @@ wotan_stats_beta_binomial_sample :: proc "c" (
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_beta_binomial_sample: out_result is NULL")}
 	out_result^ = nil
+	if _count_bad(n) {return _fail(.Invalid_Argument, "wotan_stats_beta_binomial_sample: n must be from 0 to 2^24")}
 	res_result := w_stats.beta_binomial_sample(d = w_stats.Beta_Binomial{n = int(d_n), a = d_a, b = d_b}, n = int(n))
 	out_result^ = new_clone(Array_I64{transmute([]i64)res_result})
 	return .Ok
@@ -17136,6 +17152,7 @@ wotan_stats_ecdf_band :: proc "c" (
 	out_band^ = nil
 	a_cdf, a_cdf_ok := _slice(cdf, cdf_len)
 	if !a_cdf_ok {return _fail(.Invalid_Argument, "wotan_stats_ecdf_band: cdf is NULL or its length is negative")}
+	if _over(n) {return _fail(.Invalid_Argument, "wotan_stats_ecdf_band: n must be at most 2^24")}
 	res_band, res_ok := w_stats.ecdf_band(n = int(n), cdf = a_cdf, prob = prob)
 	if !res_ok {return _fail(.Failed, "wotan_stats_ecdf_band: the input is not valid for stats.ecdf_band")}
 	out_band^ = new_clone(Stats_Ecdf_Band_Result{res_band})
@@ -17604,6 +17621,7 @@ wotan_stats_weibull_sample :: proc "c" (
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_weibull_sample: out_result is NULL")}
 	out_result^ = nil
+	if _count_bad(n) {return _fail(.Invalid_Argument, "wotan_stats_weibull_sample: n must be from 0 to 2^24")}
 	res_result := w_stats.weibull_sample(d = w_stats.Weibull{shape = d_shape, scale = d_scale}, n = int(n))
 	out_result^ = new_clone(Array_F64{res_result})
 	return .Ok
@@ -17786,6 +17804,7 @@ wotan_stats_gen_extreme_sample :: proc "c" (
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_gen_extreme_sample: out_result is NULL")}
 	out_result^ = nil
+	if _count_bad(n) {return _fail(.Invalid_Argument, "wotan_stats_gen_extreme_sample: n must be from 0 to 2^24")}
 	res_result := w_stats.gen_extreme_sample(d = w_stats.Gen_Extreme{shape = d_shape, loc = d_loc, scale = d_scale}, n = int(n))
 	out_result^ = new_clone(Array_F64{res_result})
 	return .Ok
@@ -17958,6 +17977,7 @@ wotan_stats_pareto_sample :: proc "c" (
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_pareto_sample: out_result is NULL")}
 	out_result^ = nil
+	if _count_bad(n) {return _fail(.Invalid_Argument, "wotan_stats_pareto_sample: n must be from 0 to 2^24")}
 	res_result := w_stats.pareto_sample(d = w_stats.Pareto{shape = d_shape, scale = d_scale}, n = int(n))
 	out_result^ = new_clone(Array_F64{res_result})
 	return .Ok
@@ -18140,6 +18160,7 @@ wotan_stats_gen_pareto_sample :: proc "c" (
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_gen_pareto_sample: out_result is NULL")}
 	out_result^ = nil
+	if _count_bad(n) {return _fail(.Invalid_Argument, "wotan_stats_gen_pareto_sample: n must be from 0 to 2^24")}
 	res_result := w_stats.gen_pareto_sample(d = w_stats.Gen_Pareto{shape = d_shape, loc = d_loc, scale = d_scale}, n = int(n))
 	out_result^ = new_clone(Array_F64{res_result})
 	return .Ok
@@ -18193,6 +18214,7 @@ wotan_stats_gev_regression :: proc "c" (
 	if !a_scale_names_ok {return _fail(.Invalid_Argument, "wotan_stats_gev_regression: scale_names is NULL or its length is negative")}
 	a_options, a_options_msg := _stats_gev_regression_options_in(options)
 	if a_options_msg != "" {return _fail_in(.Invalid_Argument, "wotan_stats_gev_regression", a_options_msg)}
+	if _over(i64(a_options.max_iter)) {return _fail(.Invalid_Argument, "wotan_stats_gev_regression: options.max_iter must be at most 2^24")}
 	res_res, res_ok := w_stats.gev_regression(y = a_y, x = a_x, names = a_names, z = a_z, scale_names = a_scale_names, options = a_options)
 	if !res_ok {return _fail(.Failed, "wotan_stats_gev_regression: the input is not valid for stats.gev_regression")}
 	out_res^ = new_clone(Stats_Gev_Regression_Result{res_res})
@@ -18283,6 +18305,7 @@ wotan_stats_factanal :: proc "c" (
 	if !a_x_ok {return _fail(.Invalid_Argument, "wotan_stats_factanal: x, x_lens or x_count is not valid")}
 	a_options, a_options_msg := _stats_factanal_options_in(options)
 	if a_options_msg != "" {return _fail_in(.Invalid_Argument, "wotan_stats_factanal", a_options_msg)}
+	if _over(i64(a_options.rotation.max_iter)) {return _fail(.Invalid_Argument, "wotan_stats_factanal: options.rotation.max_iter must be at most 2^24")}
 	res_res, res_ok := w_stats.factanal(x = a_x, factors = int(factors), options = a_options)
 	if !res_ok {return _fail(.Failed, "wotan_stats_factanal: the input is not valid for stats.factanal")}
 	out_res^ = new_clone(Stats_Factanal_Result{res_res})
@@ -18313,6 +18336,7 @@ wotan_stats_factanal_from_cov :: proc "c" (
 	if !a_cov_ok {return _fail(.Invalid_Argument, "wotan_stats_factanal_from_cov: cov, cov_lens or cov_count is not valid")}
 	a_options, a_options_msg := _stats_factanal_options_in(options)
 	if a_options_msg != "" {return _fail_in(.Invalid_Argument, "wotan_stats_factanal_from_cov", a_options_msg)}
+	if _over(i64(a_options.rotation.max_iter)) {return _fail(.Invalid_Argument, "wotan_stats_factanal_from_cov: options.rotation.max_iter must be at most 2^24")}
 	res_res, res_ok := w_stats.factanal_from_cov(cov = a_cov, factors = int(factors), n_obs = int(n_obs), options = a_options)
 	if !res_ok {return _fail(.Failed, "wotan_stats_factanal_from_cov: the input is not valid for stats.factanal_from_cov")}
 	out_res^ = new_clone(Stats_Factanal_Result{res_res})
@@ -18342,6 +18366,7 @@ wotan_stats_factanal_from_df :: proc "c" (
 	if !a_names_ok {return _fail(.Invalid_Argument, "wotan_stats_factanal_from_df: names is NULL or its length is negative")}
 	a_options, a_options_msg := _stats_factanal_options_in(options)
 	if a_options_msg != "" {return _fail_in(.Invalid_Argument, "wotan_stats_factanal_from_df", a_options_msg)}
+	if _over(i64(a_options.rotation.max_iter)) {return _fail(.Invalid_Argument, "wotan_stats_factanal_from_df: options.rotation.max_iter must be at most 2^24")}
 	res_res, res_ok := w_stats.factanal_from_df(df = &df.df, factors = int(factors), names = a_names, options = a_options)
 	if !res_ok {return _fail(.Failed, "wotan_stats_factanal_from_df: the input is not valid for stats.factanal_from_df")}
 	out_res^ = new_clone(Stats_Factanal_Result{res_res})
@@ -18373,6 +18398,7 @@ wotan_stats_parallel_analysis :: proc "c" (
 	if !a_x_ok {return _fail(.Invalid_Argument, "wotan_stats_parallel_analysis: x, x_lens or x_count is not valid")}
 	a_options, a_options_msg := _stats_parallel_options_in(options)
 	if a_options_msg != "" {return _fail_in(.Invalid_Argument, "wotan_stats_parallel_analysis", a_options_msg)}
+	if _over(i64(a_options.iterations)) || !_fits(i64(max(a_options.iterations, 1)), 1 + i64(len(a_x) > 0 ? len(a_x[0]) : 0)) {return _fail(.Invalid_Argument, "wotan_stats_parallel_analysis: options.iterations must be at most 2^24, and its eigenvalues at most 2^28")}
 	res_res, res_ok := w_stats.parallel_analysis(x = a_x, options = a_options)
 	if !res_ok {return _fail(.Failed, "wotan_stats_parallel_analysis: the input is not valid for stats.parallel_analysis")}
 	out_res^ = new_clone(Stats_Parallel_Result{res_res})
@@ -18402,6 +18428,7 @@ wotan_stats_parallel_analysis_from_cor :: proc "c" (
 	if !a_r_ok {return _fail(.Invalid_Argument, "wotan_stats_parallel_analysis_from_cor: r, r_lens or r_count is not valid")}
 	a_options, a_options_msg := _stats_parallel_options_in(options)
 	if a_options_msg != "" {return _fail_in(.Invalid_Argument, "wotan_stats_parallel_analysis_from_cor", a_options_msg)}
+	if _over(n_obs, i64(a_options.iterations)) || !_fits(max(n_obs, 1), 1 + i64(len(a_r))) || !_fits(i64(max(a_options.iterations, 1)), 1 + i64(len(a_r))) {return _fail(.Invalid_Argument, "wotan_stats_parallel_analysis_from_cor: n_obs and options.iterations must be at most 2^24, and their product with the variables at most 2^28")}
 	res_res, res_ok := w_stats.parallel_analysis_from_cor(r = a_r, n_obs = int(n_obs), options = a_options)
 	if !res_ok {return _fail(.Failed, "wotan_stats_parallel_analysis_from_cor: the input is not valid for stats.parallel_analysis_from_cor")}
 	out_res^ = new_clone(Stats_Parallel_Result{res_res})
@@ -18525,6 +18552,7 @@ wotan_stats_gam :: proc "c" (
 	if family < min(Stats_Family) || family > max(Stats_Family) {return _fail(.Invalid_Argument, "wotan_stats_gam: family is not a valid stats_family")}
 	a_options, a_options_msg := _stats_gam_options_in(options)
 	if a_options_msg != "" {return _fail_in(.Invalid_Argument, "wotan_stats_gam", a_options_msg)}
+	if _over(i64(a_options.max_iter), i64(a_options.bf_max_iter)) {return _fail(.Invalid_Argument, "wotan_stats_gam: options.max_iter and options.bf_max_iter must be at most 2^24")}
 	res_res, res_ok := w_stats.gam(y = a_y, x = a_x, names = a_names, df = a_df, family = w_stats.Family(family), options = a_options)
 	if !res_ok {return _fail(.Failed, "wotan_stats_gam: the input is not valid for stats.gam")}
 	out_res^ = new_clone(Stats_Gam_Result{res_res})
@@ -18563,6 +18591,7 @@ wotan_stats_gam_from_df :: proc "c" (
 	if family < min(Stats_Family) || family > max(Stats_Family) {return _fail(.Invalid_Argument, "wotan_stats_gam_from_df: family is not a valid stats_family")}
 	a_options, a_options_msg := _stats_gam_options_in(options)
 	if a_options_msg != "" {return _fail_in(.Invalid_Argument, "wotan_stats_gam_from_df", a_options_msg)}
+	if _over(i64(a_options.max_iter), i64(a_options.bf_max_iter)) {return _fail(.Invalid_Argument, "wotan_stats_gam_from_df: options.max_iter and options.bf_max_iter must be at most 2^24")}
 	res_res, res_ok := w_stats.gam_from_df(data = &data.df, response = string(response), predictors = a_predictors, df = a_df, family = w_stats.Family(family), options = a_options, weights = string(weights), offset = string(offset))
 	if !res_ok {return _fail(.Failed, "wotan_stats_gam_from_df: the input is not valid for stats.gam_from_df")}
 	out_res^ = new_clone(Stats_Gam_Result{res_res})
@@ -18662,6 +18691,7 @@ wotan_stats_gee :: proc "c" (
 	if family < min(Stats_Family) || family > max(Stats_Family) {return _fail(.Invalid_Argument, "wotan_stats_gee: family is not a valid stats_family")}
 	a_options, a_options_msg := _stats_gee_options_in(options)
 	if a_options_msg != "" {return _fail_in(.Invalid_Argument, "wotan_stats_gee", a_options_msg)}
+	if _over(i64(a_options.max_iter)) {return _fail(.Invalid_Argument, "wotan_stats_gee: options.max_iter must be at most 2^24")}
 	res_res, res_ok := w_stats.gee(y = a_y, x = a_x, names = a_names, groups = transmute([]int)a_groups, family = w_stats.Family(family), options = a_options)
 	if !res_ok {return _fail(.Failed, "wotan_stats_gee: the input is not valid for stats.gee")}
 	out_res^ = new_clone(Stats_Gee_Result{res_res})
@@ -18698,6 +18728,7 @@ wotan_stats_gee_from_df :: proc "c" (
 	if family < min(Stats_Family) || family > max(Stats_Family) {return _fail(.Invalid_Argument, "wotan_stats_gee_from_df: family is not a valid stats_family")}
 	a_options, a_options_msg := _stats_gee_options_in(options)
 	if a_options_msg != "" {return _fail_in(.Invalid_Argument, "wotan_stats_gee_from_df", a_options_msg)}
+	if _over(i64(a_options.max_iter)) {return _fail(.Invalid_Argument, "wotan_stats_gee_from_df: options.max_iter must be at most 2^24")}
 	res_res, res_ok := w_stats.gee_from_df(df = &df.df, response = string(response), predictors = a_predictors, groups = string(groups), family = w_stats.Family(family), options = a_options, offset = string(offset))
 	if !res_ok {return _fail(.Failed, "wotan_stats_gee_from_df: the input is not valid for stats.gee_from_df")}
 	out_res^ = new_clone(Stats_Gee_Result{res_res})
@@ -18774,6 +18805,7 @@ wotan_stats_glm :: proc "c" (
 	if family < min(Stats_Family) || family > max(Stats_Family) {return _fail(.Invalid_Argument, "wotan_stats_glm: family is not a valid stats_family")}
 	a_options, a_options_msg := _stats_glm_options_in(options)
 	if a_options_msg != "" {return _fail_in(.Invalid_Argument, "wotan_stats_glm", a_options_msg)}
+	if _over(i64(a_options.max_iter)) {return _fail(.Invalid_Argument, "wotan_stats_glm: options.max_iter must be at most 2^24")}
 	res_res, res_ok := w_stats.glm(y = a_y, x = a_x, names = a_names, family = w_stats.Family(family), options = a_options)
 	if !res_ok {return _fail(.Failed, "wotan_stats_glm: the input is not valid for stats.glm")}
 	out_res^ = new_clone(Stats_Glm_Result{res_res})
@@ -18813,6 +18845,7 @@ wotan_stats_glm_from_df :: proc "c" (
 	if family < min(Stats_Family) || family > max(Stats_Family) {return _fail(.Invalid_Argument, "wotan_stats_glm_from_df: family is not a valid stats_family")}
 	a_options, a_options_msg := _stats_glm_options_in(options)
 	if a_options_msg != "" {return _fail_in(.Invalid_Argument, "wotan_stats_glm_from_df", a_options_msg)}
+	if _over(i64(a_options.max_iter)) {return _fail(.Invalid_Argument, "wotan_stats_glm_from_df: options.max_iter must be at most 2^24")}
 	res_res, res_ok := w_stats.glm_from_df(df = &df.df, response = string(response), predictors = a_predictors, family = w_stats.Family(family), options = a_options, trials = string(trials), offset = string(offset))
 	if !res_ok {return _fail(.Failed, "wotan_stats_glm_from_df: the input is not valid for stats.glm_from_df")}
 	out_res^ = new_clone(Stats_Glm_Result{res_res})
@@ -18921,8 +18954,8 @@ wotan_stats_glm_lr_test :: proc "c" (
 // unstructured. family is Binomial or Poisson. Returns ok = false for
 // invalid input: lengths that differ, non-finite values, y outside the
 // family's support, another family or link, fewer than two groups,
-// collinear fixed predictors, no random effect, n_agq > 1 with more than one
-// random effect. A fit that does not converge returns ok = true with
+// collinear fixed predictors, no random effect, n_agq > 100, n_agq > 1 with
+// more than one random effect. A fit that does not converge returns ok = true with
 // converged = false.
 //
 //     res, _ := stats.glmm(incidence, {p2, p3, p4}, {"period2", "period3", "period4"},
@@ -18971,6 +19004,7 @@ wotan_stats_glmm :: proc "c" (
 	if family < min(Stats_Family) || family > max(Stats_Family) {return _fail(.Invalid_Argument, "wotan_stats_glmm: family is not a valid stats_family")}
 	a_options, a_options_msg := _stats_glmm_options_in(options)
 	if a_options_msg != "" {return _fail_in(.Invalid_Argument, "wotan_stats_glmm", a_options_msg)}
+	if _over(i64(a_options.max_iter)) {return _fail(.Invalid_Argument, "wotan_stats_glmm: options.max_iter must be at most 2^24")}
 	res_res, res_ok := w_stats.glmm(y = a_y, x = a_x, names = a_names, groups = transmute([]int)a_groups, z = a_z, z_names = a_z_names, family = w_stats.Family(family), options = a_options)
 	if !res_ok {return _fail(.Failed, "wotan_stats_glmm: the input is not valid for stats.glmm")}
 	out_res^ = new_clone(Stats_Glmm_Result{res_res})
@@ -19015,6 +19049,7 @@ wotan_stats_glmm_from_df :: proc "c" (
 	if family < min(Stats_Family) || family > max(Stats_Family) {return _fail(.Invalid_Argument, "wotan_stats_glmm_from_df: family is not a valid stats_family")}
 	a_options, a_options_msg := _stats_glmm_options_in(options)
 	if a_options_msg != "" {return _fail_in(.Invalid_Argument, "wotan_stats_glmm_from_df", a_options_msg)}
+	if _over(i64(a_options.max_iter)) {return _fail(.Invalid_Argument, "wotan_stats_glmm_from_df: options.max_iter must be at most 2^24")}
 	res_res, res_ok := w_stats.glmm_from_df(df = &df.df, response = string(response), predictors = a_predictors, group = string(group), random_slopes = a_random_slopes, family = w_stats.Family(family), options = a_options, trials = string(trials), offset = string(offset))
 	if !res_ok {return _fail(.Failed, "wotan_stats_glmm_from_df: the input is not valid for stats.glmm_from_df")}
 	out_res^ = new_clone(Stats_Glmm_Result{res_res})
@@ -19098,7 +19133,9 @@ wotan_stats_glmm_lr_test :: proc "c" (
 // this distribution assumes no ties; with ties U uses midranks); otherwise
 // the limiting distribution of the normalised statistic (Anderson 1962).
 // df is 0. ok is false for a sample with fewer than 2 values or a
-// non-finite value.
+// non-finite value, and for .Exact samples so large that the counts do not
+// fit (lcm(m, n)² N over 9e18). Exact time grows steeply with the samples:
+// 30 and 31 values take 0.2 seconds, 50 and 49 about 4.
 //
 // Wraps stats.cramer_von_mises_two_sample. Defaults in Odin: method = WOTAN_STATS_METHOD_AUTO.
 @(export, link_name = "wotan_stats_cramer_von_mises_two_sample")
@@ -19224,7 +19261,8 @@ wotan_stats_distances :: proc "c" (
 // squares d internally and reports heights on the distance scale; Median
 // and Centroid use d as given (pass squared Euclidean distances, as in
 // R). ok is false for a length that is not n(n-1)/2 with n >= 2, NaN
-// dissimilarities, or members of the wrong length or not positive.
+// dissimilarities, members of the wrong length or not positive, or
+// clusters that are infinitely far apart (also by overflow).
 //
 // Wraps stats.hclust. Defaults in Odin: method = WOTAN_STATS_LINKAGE_COMPLETE.
 @(export, link_name = "wotan_stats_hclust")
@@ -19631,6 +19669,7 @@ wotan_stats_linear_contrasts :: proc "c" (
 	if !a_names_ok {return _fail(.Invalid_Argument, "wotan_stats_linear_contrasts: names is NULL or its length is negative")}
 	a_options, a_options_msg := _stats_contrast_options_in(options)
 	if a_options_msg != "" {return _fail_in(.Invalid_Argument, "wotan_stats_linear_contrasts", a_options_msg)}
+	if _over(i64(a_options.mvt.max_evaluations)) {return _fail(.Invalid_Argument, "wotan_stats_linear_contrasts: options.mvt.max_evaluations must be at most 2^24")}
 	res_res, res_ok := w_stats.linear_contrasts(params = a_params, cov = a_cov, L = a_L, c = a_c, df = df, names = a_names, options = a_options)
 	if !res_ok {return _fail(.Failed, "wotan_stats_linear_contrasts: the input is not valid for stats.linear_contrasts")}
 	out_res^ = new_clone(Stats_Contrast_Result{res_res})
@@ -19667,6 +19706,7 @@ wotan_stats_glm_contrasts :: proc "c" (
 	if !a_names_ok {return _fail(.Invalid_Argument, "wotan_stats_glm_contrasts: names is NULL or its length is negative")}
 	a_options, a_options_msg := _stats_contrast_options_in(options)
 	if a_options_msg != "" {return _fail_in(.Invalid_Argument, "wotan_stats_glm_contrasts", a_options_msg)}
+	if _over(i64(a_options.mvt.max_evaluations)) {return _fail(.Invalid_Argument, "wotan_stats_glm_contrasts: options.mvt.max_evaluations must be at most 2^24")}
 	res_res, res_ok := w_stats.glm_contrasts(r = &r.value, L = a_L, c = a_c, names = a_names, options = a_options)
 	if !res_ok {return _fail(.Failed, "wotan_stats_glm_contrasts: the input is not valid for stats.glm_contrasts")}
 	out_res^ = new_clone(Stats_Contrast_Result{res_res})
@@ -19736,6 +19776,7 @@ wotan_stats_glm_pairwise :: proc "c" (
 	if mm == nil {return _fail(.Invalid_Argument, "wotan_stats_glm_pairwise: mm is NULL")}
 	a_options, a_options_msg := _stats_contrast_options_in(options)
 	if a_options_msg != "" {return _fail_in(.Invalid_Argument, "wotan_stats_glm_pairwise", a_options_msg)}
+	if _over(i64(a_options.mvt.max_evaluations)) {return _fail(.Invalid_Argument, "wotan_stats_glm_pairwise: options.mvt.max_evaluations must be at most 2^24")}
 	res_res, res_ok := w_stats.glm_pairwise(r = &r.value, mm = &mm.value, options = a_options)
 	if !res_ok {return _fail(.Failed, "wotan_stats_glm_pairwise: the input is not valid for stats.glm_pairwise")}
 	out_res^ = new_clone(Stats_Contrast_Result{res_res})
@@ -19866,6 +19907,7 @@ wotan_stats_kde :: proc "c" (
 	if !a_x_ok {return _fail(.Invalid_Argument, "wotan_stats_kde: x is NULL or its length is negative")}
 	a_options, a_options_msg := _stats_kde_options_in(options)
 	if a_options_msg != "" {return _fail_in(.Invalid_Argument, "wotan_stats_kde", a_options_msg)}
+	if _over(i64(a_options.bins)) {return _fail(.Invalid_Argument, "wotan_stats_kde: options.bins must be at most 2^24")}
 	res_k, res_ok := w_stats.kde(x = a_x, options = a_options)
 	if !res_ok {return _fail(.Failed, "wotan_stats_kde: the input is not valid for stats.kde")}
 	out_k^ = new_clone(Stats_Kde_Result{res_k})
@@ -20013,6 +20055,7 @@ wotan_stats_kde_grid :: proc "c" (
 	if out_density == nil {return _fail(.Invalid_Argument, "wotan_stats_kde_grid: out_density is NULL")}
 	out_density^ = nil
 	if k == nil {return _fail(.Invalid_Argument, "wotan_stats_kde_grid: k is NULL")}
+	if _count_bad(n) {return _fail(.Invalid_Argument, "wotan_stats_kde_grid: n must be from 0 to 2^24")}
 	res_x, res_density := w_stats.kde_grid(k = &k.value, n = int(n), cut = cut)
 	out_x^ = new_clone(Array_F64{res_x})
 	out_density^ = new_clone(Array_F64{res_density})
@@ -20035,6 +20078,7 @@ wotan_stats_kde_sample :: proc "c" (
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_kde_sample: out_result is NULL")}
 	out_result^ = nil
 	if k == nil {return _fail(.Invalid_Argument, "wotan_stats_kde_sample: k is NULL")}
+	if _count_bad(n) {return _fail(.Invalid_Argument, "wotan_stats_kde_sample: n must be from 0 to 2^24")}
 	res_result := w_stats.kde_sample(k = &k.value, n = int(n))
 	out_result^ = new_clone(Array_F64{res_result})
 	return .Ok
@@ -20080,6 +20124,7 @@ wotan_stats_kde_bandwidth :: proc "c" (
 	a_x, a_x_ok := _slice(x, x_len)
 	if !a_x_ok {return _fail(.Invalid_Argument, "wotan_stats_kde_bandwidth: x is NULL or its length is negative")}
 	if rule < min(Stats_Bandwidth_Rule) || rule > max(Stats_Bandwidth_Rule) {return _fail(.Invalid_Argument, "wotan_stats_kde_bandwidth: rule is not a valid stats_bandwidth_rule")}
+	if _over(bins) {return _fail(.Invalid_Argument, "wotan_stats_kde_bandwidth: bins must be at most 2^24")}
 	res_bw, res_ok := w_stats.kde_bandwidth(x = a_x, rule = w_stats.Bandwidth_Rule(rule), bins = int(bins), lower = lower, upper = upper)
 	if !res_ok {return _fail(.Failed, "wotan_stats_kde_bandwidth: the input is not valid for stats.kde_bandwidth")}
 	out_bw^ = res_bw
@@ -20206,6 +20251,7 @@ wotan_stats_gaussian_kde_sample :: proc "c" (
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_gaussian_kde_sample: out_result is NULL")}
 	out_result^ = nil
 	if k == nil {return _fail(.Invalid_Argument, "wotan_stats_gaussian_kde_sample: k is NULL")}
+	if _count_bad(n) || !_fits(n, i64(k.value.d)) {return _fail(.Invalid_Argument, "wotan_stats_gaussian_kde_sample: n must be from 0 to 2^24, and the draws at most 2^28 values")}
 	res_result := w_stats.gaussian_kde_sample(k = &k.value, n = int(n))
 	out_result^ = new_clone(Array_F64{res_result})
 	return .Ok
@@ -20508,6 +20554,7 @@ wotan_stats_uniform_sample :: proc "c" (
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_uniform_sample: out_result is NULL")}
 	out_result^ = nil
+	if _count_bad(n) {return _fail(.Invalid_Argument, "wotan_stats_uniform_sample: n must be from 0 to 2^24")}
 	res_result := w_stats.uniform_sample(d = w_stats.Uniform{low = d_low, high = d_high}, n = int(n))
 	out_result^ = new_clone(Array_F64{res_result})
 	return .Ok
@@ -20679,6 +20726,7 @@ wotan_stats_cauchy_sample :: proc "c" (
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_cauchy_sample: out_result is NULL")}
 	out_result^ = nil
+	if _count_bad(n) {return _fail(.Invalid_Argument, "wotan_stats_cauchy_sample: n must be from 0 to 2^24")}
 	res_result := w_stats.cauchy_sample(d = w_stats.Cauchy{loc = d_loc, scale = d_scale}, n = int(n))
 	out_result^ = new_clone(Array_F64{res_result})
 	return .Ok
@@ -20847,6 +20895,7 @@ wotan_stats_laplace_sample :: proc "c" (
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_laplace_sample: out_result is NULL")}
 	out_result^ = nil
+	if _count_bad(n) {return _fail(.Invalid_Argument, "wotan_stats_laplace_sample: n must be from 0 to 2^24")}
 	res_result := w_stats.laplace_sample(d = w_stats.Laplace{loc = d_loc, scale = d_scale}, n = int(n))
 	out_result^ = new_clone(Array_F64{res_result})
 	return .Ok
@@ -21015,6 +21064,7 @@ wotan_stats_logistic_sample :: proc "c" (
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_logistic_sample: out_result is NULL")}
 	out_result^ = nil
+	if _count_bad(n) {return _fail(.Invalid_Argument, "wotan_stats_logistic_sample: n must be from 0 to 2^24")}
 	res_result := w_stats.logistic_sample(d = w_stats.Logistic{loc = d_loc, scale = d_scale}, n = int(n))
 	out_result^ = new_clone(Array_F64{res_result})
 	return .Ok
@@ -21183,6 +21233,7 @@ wotan_stats_gumbel_sample :: proc "c" (
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_gumbel_sample: out_result is NULL")}
 	out_result^ = nil
+	if _count_bad(n) {return _fail(.Invalid_Argument, "wotan_stats_gumbel_sample: n must be from 0 to 2^24")}
 	res_result := w_stats.gumbel_sample(d = w_stats.Gumbel{loc = d_loc, scale = d_scale}, n = int(n))
 	out_result^ = new_clone(Array_F64{res_result})
 	return .Ok
@@ -21884,6 +21935,7 @@ wotan_stats_mixed_lm :: proc "c" (
 	if !a_z_names_ok {return _fail(.Invalid_Argument, "wotan_stats_mixed_lm: z_names is NULL or its length is negative")}
 	a_options, a_options_msg := _stats_mixed_options_in(options)
 	if a_options_msg != "" {return _fail_in(.Invalid_Argument, "wotan_stats_mixed_lm", a_options_msg)}
+	if _over(i64(a_options.max_iter)) {return _fail(.Invalid_Argument, "wotan_stats_mixed_lm: options.max_iter must be at most 2^24")}
 	res_res, res_ok := w_stats.mixed_lm(y = a_y, x = a_x, names = a_names, groups = transmute([]int)a_groups, z = a_z, z_names = a_z_names, options = a_options)
 	if !res_ok {return _fail(.Failed, "wotan_stats_mixed_lm: the input is not valid for stats.mixed_lm")}
 	out_res^ = new_clone(Stats_Mixed_Result{res_res})
@@ -21923,6 +21975,7 @@ wotan_stats_mixed_from_df :: proc "c" (
 	if !a_random_slopes_ok {return _fail(.Invalid_Argument, "wotan_stats_mixed_from_df: random_slopes is NULL or its length is negative")}
 	a_options, a_options_msg := _stats_mixed_options_in(options)
 	if a_options_msg != "" {return _fail_in(.Invalid_Argument, "wotan_stats_mixed_from_df", a_options_msg)}
+	if _over(i64(a_options.max_iter)) {return _fail(.Invalid_Argument, "wotan_stats_mixed_from_df: options.max_iter must be at most 2^24")}
 	res_res, res_ok := w_stats.mixed_from_df(df = &df.df, response = string(response), predictors = a_predictors, group = string(group), random_slopes = a_random_slopes, options = a_options)
 	if !res_ok {return _fail(.Failed, "wotan_stats_mixed_from_df: the input is not valid for stats.mixed_from_df")}
 	out_res^ = new_clone(Stats_Mixed_Result{res_res})
@@ -22028,6 +22081,7 @@ wotan_stats_mnlogit :: proc "c" (
 	if !a_names_ok {return _fail(.Invalid_Argument, "wotan_stats_mnlogit: names is NULL or its length is negative")}
 	a_options, a_options_msg := _stats_mnlogit_options_in(options)
 	if a_options_msg != "" {return _fail_in(.Invalid_Argument, "wotan_stats_mnlogit", a_options_msg)}
+	if _over(i64(a_options.max_iter)) {return _fail(.Invalid_Argument, "wotan_stats_mnlogit: options.max_iter must be at most 2^24")}
 	res_res, res_ok := w_stats.mnlogit(y = transmute([]int)a_y, x = a_x, names = a_names, options = a_options)
 	if !res_ok {return _fail(.Failed, "wotan_stats_mnlogit: the input is not valid for stats.mnlogit")}
 	out_res^ = new_clone(Stats_Mnlogit_Result{res_res})
@@ -22066,6 +22120,7 @@ wotan_stats_mnlogit_from_df :: proc "c" (
 	if a_options_msg != "" {return _fail_in(.Invalid_Argument, "wotan_stats_mnlogit_from_df", a_options_msg)}
 	a_levels, a_levels_ok := _strings(levels, levels_len)
 	if !a_levels_ok {return _fail(.Invalid_Argument, "wotan_stats_mnlogit_from_df: levels is NULL or its length is negative")}
+	if _over(i64(a_options.max_iter)) {return _fail(.Invalid_Argument, "wotan_stats_mnlogit_from_df: options.max_iter must be at most 2^24")}
 	res_res, res_ok := w_stats.mnlogit_from_df(df = &df.df, response = string(response), predictors = a_predictors, options = a_options, levels = a_levels, weights = string(weights))
 	if !res_ok {return _fail(.Failed, "wotan_stats_mnlogit_from_df: the input is not valid for stats.mnlogit_from_df")}
 	out_res^ = new_clone(Stats_Mnlogit_Result{res_res})
@@ -22352,6 +22407,7 @@ wotan_stats_glm_step :: proc "c" (
 	if !a_names_ok {return _fail(.Invalid_Argument, "wotan_stats_glm_step: names is NULL or its length is negative")}
 	a_options, a_options_msg := _stats_step_options_in(options)
 	if a_options_msg != "" {return _fail_in(.Invalid_Argument, "wotan_stats_glm_step", a_options_msg)}
+	if _over(i64(a_options.max_steps)) {return _fail(.Invalid_Argument, "wotan_stats_glm_step: options.max_steps must be at most 2^24")}
 	res_res, res_ok := w_stats.glm_step(r = &r.value, x = a_x, names = a_names, options = a_options)
 	if !res_ok {return _fail(.Failed, "wotan_stats_glm_step: the input is not valid for stats.glm_step")}
 	out_res^ = new_clone(Stats_Step_Result{res_res})
@@ -22526,6 +22582,7 @@ wotan_stats_dirichlet_sample :: proc "c" (
 	out_draws^ = nil
 	a_d, a_d_msg := _stats_dirichlet_in(d)
 	if a_d_msg != "" {return _fail_in(.Invalid_Argument, "wotan_stats_dirichlet_sample", a_d_msg)}
+	if _count_bad(n) || !_fits(n, i64(len(a_d.alpha))) {return _fail(.Invalid_Argument, "wotan_stats_dirichlet_sample: n must be from 0 to 2^24, and the draws at most 2^28 values")}
 	res_draws, res_ok := w_stats.dirichlet_sample(d = a_d, n = int(n))
 	if !res_ok {return _fail(.Failed, "wotan_stats_dirichlet_sample: the input is not valid for stats.dirichlet_sample")}
 	out_draws^ = new_clone(Array_F64{res_draws})
@@ -22609,6 +22666,7 @@ wotan_stats_mv_normal_sample :: proc "c" (
 	out_draws^ = nil
 	a_d, a_d_msg := _stats_mv_normal_in(d)
 	if a_d_msg != "" {return _fail_in(.Invalid_Argument, "wotan_stats_mv_normal_sample", a_d_msg)}
+	if _count_bad(n) || !_fits(n, i64(len(a_d.mean))) {return _fail(.Invalid_Argument, "wotan_stats_mv_normal_sample: n must be from 0 to 2^24, and the draws at most 2^28 values")}
 	res_draws, res_ok := w_stats.mv_normal_sample(d = a_d, n = int(n))
 	if !res_ok {return _fail(.Failed, "wotan_stats_mv_normal_sample: the input is not valid for stats.mv_normal_sample")}
 	out_draws^ = new_clone(Array_F64{res_draws})
@@ -22692,6 +22750,7 @@ wotan_stats_mv_t_sample :: proc "c" (
 	out_draws^ = nil
 	a_d, a_d_msg := _stats_mv_t_in(d)
 	if a_d_msg != "" {return _fail_in(.Invalid_Argument, "wotan_stats_mv_t_sample", a_d_msg)}
+	if _count_bad(n) || !_fits(n, i64(len(a_d.loc))) {return _fail(.Invalid_Argument, "wotan_stats_mv_t_sample: n must be from 0 to 2^24, and the draws at most 2^28 values")}
 	res_draws, res_ok := w_stats.mv_t_sample(d = a_d, n = int(n))
 	if !res_ok {return _fail(.Failed, "wotan_stats_mv_t_sample: the input is not valid for stats.mv_t_sample")}
 	out_draws^ = new_clone(Array_F64{res_draws})
@@ -22884,6 +22943,7 @@ wotan_stats_wishart_sample :: proc "c" (
 	out_draws^ = nil
 	a_d, a_d_msg := _stats_wishart_in(d)
 	if a_d_msg != "" {return _fail_in(.Invalid_Argument, "wotan_stats_wishart_sample", a_d_msg)}
+	if _count_bad(n) || !_fits(n, i64(len(a_d.scale))) {return _fail(.Invalid_Argument, "wotan_stats_wishart_sample: n must be from 0 to 2^24, and the draws at most 2^28 values")}
 	res_draws, res_ok := w_stats.wishart_sample(d = a_d, n = int(n))
 	if !res_ok {return _fail(.Failed, "wotan_stats_wishart_sample: the input is not valid for stats.wishart_sample")}
 	out_draws^ = new_clone(Array_F64{res_draws})
@@ -22904,6 +22964,7 @@ wotan_stats_inverse_wishart_sample :: proc "c" (
 	out_draws^ = nil
 	a_d, a_d_msg := _stats_inverse_wishart_in(d)
 	if a_d_msg != "" {return _fail_in(.Invalid_Argument, "wotan_stats_inverse_wishart_sample", a_d_msg)}
+	if _count_bad(n) || !_fits(n, i64(len(a_d.scale))) {return _fail(.Invalid_Argument, "wotan_stats_inverse_wishart_sample: n must be from 0 to 2^24, and the draws at most 2^28 values")}
 	res_draws, res_ok := w_stats.inverse_wishart_sample(d = a_d, n = int(n))
 	if !res_ok {return _fail(.Failed, "wotan_stats_inverse_wishart_sample: the input is not valid for stats.inverse_wishart_sample")}
 	out_draws^ = new_clone(Array_F64{res_draws})
@@ -22947,6 +23008,7 @@ wotan_stats_mvn_probability :: proc "c" (
 	if !a_cov_ok {return _fail(.Invalid_Argument, "wotan_stats_mvn_probability: cov is NULL or its length is negative")}
 	a_options, a_options_msg := _stats_mvn_options_in(options)
 	if a_options_msg != "" {return _fail_in(.Invalid_Argument, "wotan_stats_mvn_probability", a_options_msg)}
+	if _over(i64(a_options.max_evaluations)) {return _fail(.Invalid_Argument, "wotan_stats_mvn_probability: options.max_evaluations must be at most 2^24")}
 	res_result0, res_result1 := w_stats.mvn_probability(lower = a_lower, upper = a_upper, mean = a_mean, cov = a_cov, options = a_options)
 	out_result0^ = _stats_mvn_result(res_result0)
 	out_result1^ = 1 if res_result1 else 0
@@ -22981,6 +23043,7 @@ wotan_stats_mvn_cdf :: proc "c" (
 	if !a_cov_ok {return _fail(.Invalid_Argument, "wotan_stats_mvn_cdf: cov is NULL or its length is negative")}
 	a_options, a_options_msg := _stats_mvn_options_in(options)
 	if a_options_msg != "" {return _fail_in(.Invalid_Argument, "wotan_stats_mvn_cdf", a_options_msg)}
+	if _over(i64(a_options.max_evaluations)) {return _fail(.Invalid_Argument, "wotan_stats_mvn_cdf: options.max_evaluations must be at most 2^24")}
 	res_result0, res_result1 := w_stats.mvn_cdf(x = a_x, mean = a_mean, cov = a_cov, options = a_options)
 	out_result0^ = _stats_mvn_result(res_result0)
 	out_result1^ = 1 if res_result1 else 0
@@ -23024,6 +23087,7 @@ wotan_stats_mvt_probability :: proc "c" (
 	if !a_scale_ok {return _fail(.Invalid_Argument, "wotan_stats_mvt_probability: scale is NULL or its length is negative")}
 	a_options, a_options_msg := _stats_mvn_options_in(options)
 	if a_options_msg != "" {return _fail_in(.Invalid_Argument, "wotan_stats_mvt_probability", a_options_msg)}
+	if _over(i64(a_options.max_evaluations)) {return _fail(.Invalid_Argument, "wotan_stats_mvt_probability: options.max_evaluations must be at most 2^24")}
 	res_result0, res_result1 := w_stats.mvt_probability(lower = a_lower, upper = a_upper, loc = a_loc, scale = a_scale, df = df, options = a_options)
 	out_result0^ = _stats_mvn_result(res_result0)
 	out_result1^ = 1 if res_result1 else 0
@@ -23059,6 +23123,7 @@ wotan_stats_mvt_cdf :: proc "c" (
 	if !a_scale_ok {return _fail(.Invalid_Argument, "wotan_stats_mvt_cdf: scale is NULL or its length is negative")}
 	a_options, a_options_msg := _stats_mvn_options_in(options)
 	if a_options_msg != "" {return _fail_in(.Invalid_Argument, "wotan_stats_mvt_cdf", a_options_msg)}
+	if _over(i64(a_options.max_evaluations)) {return _fail(.Invalid_Argument, "wotan_stats_mvt_cdf: options.max_evaluations must be at most 2^24")}
 	res_result0, res_result1 := w_stats.mvt_cdf(x = a_x, loc = a_loc, scale = a_scale, df = df, options = a_options)
 	out_result0^ = _stats_mvn_result(res_result0)
 	out_result1^ = 1 if res_result1 else 0
@@ -23137,8 +23202,9 @@ wotan_stats_log_integrate_breaks :: proc "c" (
 // ∫ f over [breaks[0], breaks[n-1]] by adaptive Gauss-Kronrod (21 points)
 // on the panels between the breaks, bisecting the panel with the largest
 // error estimate until the summed estimates fall below tol times |total|,
-// or abs_tol, or 500 panels are reached. f must be finite on the open
-// panels.
+// or abs_tol, or 500 panels are reached, or ten bisections did not lower an
+// estimate: what is left is the rounding noise of f. f must be finite on the
+// open panels.
 //
 // Wraps stats.integrate_panels. Defaults in Odin: tol = 1e-13, abs_tol = 0.0.
 @(export, link_name = "wotan_stats_integrate_panels")
@@ -23920,6 +23986,7 @@ wotan_stats_noncentral_chi_squared_sample :: proc "c" (
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_noncentral_chi_squared_sample: out_result is NULL")}
 	out_result^ = nil
+	if _count_bad(n) {return _fail(.Invalid_Argument, "wotan_stats_noncentral_chi_squared_sample: n must be from 0 to 2^24")}
 	res_result := w_stats.noncentral_chi_squared_sample(d = w_stats.Noncentral_Chi_Squared{df = d_df, nc = d_nc}, n = int(n))
 	out_result^ = new_clone(Array_F64{res_result})
 	return .Ok
@@ -23939,6 +24006,7 @@ wotan_stats_noncentral_f_sample :: proc "c" (
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_noncentral_f_sample: out_result is NULL")}
 	out_result^ = nil
+	if _count_bad(n) {return _fail(.Invalid_Argument, "wotan_stats_noncentral_f_sample: n must be from 0 to 2^24")}
 	res_result := w_stats.noncentral_f_sample(d = w_stats.Noncentral_F{d1 = d_d1, d2 = d_d2, nc = d_nc}, n = int(n))
 	out_result^ = new_clone(Array_F64{res_result})
 	return .Ok
@@ -23957,6 +24025,7 @@ wotan_stats_noncentral_t_sample :: proc "c" (
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_noncentral_t_sample: out_result is NULL")}
 	out_result^ = nil
+	if _count_bad(n) {return _fail(.Invalid_Argument, "wotan_stats_noncentral_t_sample: n must be from 0 to 2^24")}
 	res_result := w_stats.noncentral_t_sample(d = w_stats.Noncentral_T{df = d_df, nc = d_nc}, n = int(n))
 	out_result^ = new_clone(Array_F64{res_result})
 	return .Ok
@@ -24141,6 +24210,7 @@ wotan_stats_polr :: proc "c" (
 	if !a_names_ok {return _fail(.Invalid_Argument, "wotan_stats_polr: names is NULL or its length is negative")}
 	a_options, a_options_msg := _stats_polr_options_in(options)
 	if a_options_msg != "" {return _fail_in(.Invalid_Argument, "wotan_stats_polr", a_options_msg)}
+	if _over(i64(a_options.max_iter)) {return _fail(.Invalid_Argument, "wotan_stats_polr: options.max_iter must be at most 2^24")}
 	res_res, res_ok := w_stats.polr(y = transmute([]int)a_y, x = a_x, names = a_names, options = a_options)
 	if !res_ok {return _fail(.Failed, "wotan_stats_polr: the input is not valid for stats.polr")}
 	out_res^ = new_clone(Stats_Polr_Result{res_res})
@@ -24180,6 +24250,7 @@ wotan_stats_polr_from_df :: proc "c" (
 	if a_options_msg != "" {return _fail_in(.Invalid_Argument, "wotan_stats_polr_from_df", a_options_msg)}
 	a_levels, a_levels_ok := _strings(levels, levels_len)
 	if !a_levels_ok {return _fail(.Invalid_Argument, "wotan_stats_polr_from_df: levels is NULL or its length is negative")}
+	if _over(i64(a_options.max_iter)) {return _fail(.Invalid_Argument, "wotan_stats_polr_from_df: options.max_iter must be at most 2^24")}
 	res_res, res_ok := w_stats.polr_from_df(df = &df.df, response = string(response), predictors = a_predictors, options = a_options, levels = a_levels, weights = string(weights), offset = string(offset))
 	if !res_ok {return _fail(.Failed, "wotan_stats_polr_from_df: the input is not valid for stats.polr_from_df")}
 	out_res^ = new_clone(Stats_Polr_Result{res_res})
@@ -25462,6 +25533,7 @@ wotan_stats_plotting_positions :: proc "c" (
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_plotting_positions: out_result is NULL")}
 	out_result^ = nil
 	if method < min(Stats_Plotting_Positions_Kind) || method > max(Stats_Plotting_Positions_Kind) {return _fail(.Invalid_Argument, "wotan_stats_plotting_positions: method is not a valid stats_plotting_positions_kind")}
+	if _count_bad(n) {return _fail(.Invalid_Argument, "wotan_stats_plotting_positions: n must be from 0 to 2^24")}
 	res_result := w_stats.plotting_positions(n = int(n), method = w_stats.Plotting_Positions(method))
 	out_result^ = new_clone(Array_F64{res_result})
 	return .Ok
@@ -25862,6 +25934,7 @@ wotan_stats_normal_sample :: proc "c" (
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_normal_sample: out_result is NULL")}
 	out_result^ = nil
+	if _count_bad(n) {return _fail(.Invalid_Argument, "wotan_stats_normal_sample: n must be from 0 to 2^24")}
 	res_result := w_stats.normal_sample(d = w_stats.Normal{mu = d_mu, sigma = d_sigma}, n = int(n))
 	out_result^ = new_clone(Array_F64{res_result})
 	return .Ok
@@ -25880,6 +25953,7 @@ wotan_stats_log_normal_sample :: proc "c" (
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_log_normal_sample: out_result is NULL")}
 	out_result^ = nil
+	if _count_bad(n) {return _fail(.Invalid_Argument, "wotan_stats_log_normal_sample: n must be from 0 to 2^24")}
 	res_result := w_stats.log_normal_sample(d = w_stats.Log_Normal{mu = d_mu, sigma = d_sigma}, n = int(n))
 	out_result^ = new_clone(Array_F64{res_result})
 	return .Ok
@@ -25897,6 +25971,7 @@ wotan_stats_student_t_sample :: proc "c" (
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_student_t_sample: out_result is NULL")}
 	out_result^ = nil
+	if _count_bad(n) {return _fail(.Invalid_Argument, "wotan_stats_student_t_sample: n must be from 0 to 2^24")}
 	res_result := w_stats.student_t_sample(d = w_stats.Student_T{df = d_df}, n = int(n))
 	out_result^ = new_clone(Array_F64{res_result})
 	return .Ok
@@ -25915,6 +25990,7 @@ wotan_stats_gamma_sample :: proc "c" (
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_gamma_sample: out_result is NULL")}
 	out_result^ = nil
+	if _count_bad(n) {return _fail(.Invalid_Argument, "wotan_stats_gamma_sample: n must be from 0 to 2^24")}
 	res_result := w_stats.gamma_sample(d = w_stats.Gamma{shape = d_shape, scale = d_scale}, n = int(n))
 	out_result^ = new_clone(Array_F64{res_result})
 	return .Ok
@@ -25932,6 +26008,7 @@ wotan_stats_chi_squared_sample :: proc "c" (
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_chi_squared_sample: out_result is NULL")}
 	out_result^ = nil
+	if _count_bad(n) {return _fail(.Invalid_Argument, "wotan_stats_chi_squared_sample: n must be from 0 to 2^24")}
 	res_result := w_stats.chi_squared_sample(d = w_stats.Chi_Squared{df = d_df}, n = int(n))
 	out_result^ = new_clone(Array_F64{res_result})
 	return .Ok
@@ -25949,6 +26026,7 @@ wotan_stats_exponential_sample :: proc "c" (
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_exponential_sample: out_result is NULL")}
 	out_result^ = nil
+	if _count_bad(n) {return _fail(.Invalid_Argument, "wotan_stats_exponential_sample: n must be from 0 to 2^24")}
 	res_result := w_stats.exponential_sample(d = w_stats.Exponential{rate = d_rate}, n = int(n))
 	out_result^ = new_clone(Array_F64{res_result})
 	return .Ok
@@ -25967,6 +26045,7 @@ wotan_stats_beta_sample :: proc "c" (
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_beta_sample: out_result is NULL")}
 	out_result^ = nil
+	if _count_bad(n) {return _fail(.Invalid_Argument, "wotan_stats_beta_sample: n must be from 0 to 2^24")}
 	res_result := w_stats.beta_sample(d = w_stats.Beta{a = d_a, b = d_b}, n = int(n))
 	out_result^ = new_clone(Array_F64{res_result})
 	return .Ok
@@ -25985,6 +26064,7 @@ wotan_stats_fisher_f_sample :: proc "c" (
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_fisher_f_sample: out_result is NULL")}
 	out_result^ = nil
+	if _count_bad(n) {return _fail(.Invalid_Argument, "wotan_stats_fisher_f_sample: n must be from 0 to 2^24")}
 	res_result := w_stats.fisher_f_sample(d = w_stats.Fisher_F{d1 = d_d1, d2 = d_d2}, n = int(n))
 	out_result^ = new_clone(Array_F64{res_result})
 	return .Ok
@@ -26003,6 +26083,7 @@ wotan_stats_binomial_sample :: proc "c" (
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_binomial_sample: out_result is NULL")}
 	out_result^ = nil
+	if _count_bad(n) {return _fail(.Invalid_Argument, "wotan_stats_binomial_sample: n must be from 0 to 2^24")}
 	res_result := w_stats.binomial_sample(d = w_stats.Binomial{n = int(d_n), p = d_p}, n = int(n))
 	out_result^ = new_clone(Array_I64{transmute([]i64)res_result})
 	return .Ok
@@ -26020,6 +26101,7 @@ wotan_stats_poisson_sample :: proc "c" (
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_poisson_sample: out_result is NULL")}
 	out_result^ = nil
+	if _count_bad(n) {return _fail(.Invalid_Argument, "wotan_stats_poisson_sample: n must be from 0 to 2^24")}
 	res_result := w_stats.poisson_sample(d = w_stats.Poisson{lambda = d_lambda}, n = int(n))
 	out_result^ = new_clone(Array_I64{transmute([]i64)res_result})
 	return .Ok
@@ -26038,6 +26120,7 @@ wotan_stats_negative_binomial_sample :: proc "c" (
 	_clear_error()
 	if out_result == nil {return _fail(.Invalid_Argument, "wotan_stats_negative_binomial_sample: out_result is NULL")}
 	out_result^ = nil
+	if _count_bad(n) {return _fail(.Invalid_Argument, "wotan_stats_negative_binomial_sample: n must be from 0 to 2^24")}
 	res_result := w_stats.negative_binomial_sample(d = w_stats.Negative_Binomial{n = d_n, p = d_p}, n = int(n))
 	out_result^ = new_clone(Array_I64{transmute([]i64)res_result})
 	return .Ok
@@ -26454,6 +26537,7 @@ wotan_stats_rlm :: proc "c" (
 	if !a_names_ok {return _fail(.Invalid_Argument, "wotan_stats_rlm: names is NULL or its length is negative")}
 	a_options, a_options_msg := _stats_rlm_options_in(options)
 	if a_options_msg != "" {return _fail_in(.Invalid_Argument, "wotan_stats_rlm", a_options_msg)}
+	if _over(i64(a_options.max_iter)) {return _fail(.Invalid_Argument, "wotan_stats_rlm: options.max_iter must be at most 2^24")}
 	res_res, res_ok := w_stats.rlm(y = a_y, x = a_x, names = a_names, options = a_options)
 	if !res_ok {return _fail(.Failed, "wotan_stats_rlm: the input is not valid for stats.rlm")}
 	out_res^ = new_clone(Stats_Rlm_Result{res_res})
@@ -26486,6 +26570,7 @@ wotan_stats_rlm_from_df :: proc "c" (
 	if !a_predictors_ok {return _fail(.Invalid_Argument, "wotan_stats_rlm_from_df: predictors is NULL or its length is negative")}
 	a_options, a_options_msg := _stats_rlm_options_in(options)
 	if a_options_msg != "" {return _fail_in(.Invalid_Argument, "wotan_stats_rlm_from_df", a_options_msg)}
+	if _over(i64(a_options.max_iter)) {return _fail(.Invalid_Argument, "wotan_stats_rlm_from_df: options.max_iter must be at most 2^24")}
 	res_res, res_ok := w_stats.rlm_from_df(df = &df.df, response = string(response), predictors = a_predictors, options = a_options, weights = string(weights))
 	if !res_ok {return _fail(.Failed, "wotan_stats_rlm_from_df: the input is not valid for stats.rlm_from_df")}
 	out_res^ = new_clone(Stats_Rlm_Result{res_res})
@@ -26946,6 +27031,7 @@ wotan_stats_rotate_loadings :: proc "c" (
 	if !a_loadings_ok {return _fail(.Invalid_Argument, "wotan_stats_rotate_loadings: loadings is NULL or its length is negative")}
 	a_options, a_options_msg := _stats_rotation_options_in(options)
 	if a_options_msg != "" {return _fail_in(.Invalid_Argument, "wotan_stats_rotate_loadings", a_options_msg)}
+	if _over(i64(a_options.max_iter)) {return _fail(.Invalid_Argument, "wotan_stats_rotate_loadings: options.max_iter must be at most 2^24")}
 	res_res, res_ok := w_stats.rotate_loadings(loadings = a_loadings, k = int(k), options = a_options)
 	if !res_ok {return _fail(.Failed, "wotan_stats_rotate_loadings: the input is not valid for stats.rotate_loadings")}
 	out_res^ = new_clone(Stats_Rotation_Result{res_res})
@@ -27080,6 +27166,7 @@ wotan_stats_smooth_spline :: proc "c" (
 	if !a_y_ok {return _fail(.Invalid_Argument, "wotan_stats_smooth_spline: y is NULL or its length is negative")}
 	a_options, a_options_msg := _stats_smooth_spline_options_in(options)
 	if a_options_msg != "" {return _fail_in(.Invalid_Argument, "wotan_stats_smooth_spline", a_options_msg)}
+	if _over(i64(a_options.max_iterations)) {return _fail(.Invalid_Argument, "wotan_stats_smooth_spline: options.max_iterations must be at most 2^24")}
 	res_res, res_ok := w_stats.smooth_spline(x = a_x, y = a_y, options = a_options)
 	if !res_ok {return _fail(.Failed, "wotan_stats_smooth_spline: the input is not valid for stats.smooth_spline")}
 	out_res^ = new_clone(Stats_Smooth_Spline_Result{res_res})
@@ -27107,6 +27194,7 @@ wotan_stats_smooth_spline_from_df :: proc "c" (
 	if df == nil {return _fail(.Invalid_Argument, "wotan_stats_smooth_spline_from_df: df is NULL")}
 	a_options, a_options_msg := _stats_smooth_spline_options_in(options)
 	if a_options_msg != "" {return _fail_in(.Invalid_Argument, "wotan_stats_smooth_spline_from_df", a_options_msg)}
+	if _over(i64(a_options.max_iterations)) {return _fail(.Invalid_Argument, "wotan_stats_smooth_spline_from_df: options.max_iterations must be at most 2^24")}
 	res_res, res_ok := w_stats.smooth_spline_from_df(df = &df.df, x_col = string(x_col), y_col = string(y_col), options = a_options, weights = string(weights))
 	if !res_ok {return _fail(.Failed, "wotan_stats_smooth_spline_from_df: the input is not valid for stats.smooth_spline_from_df")}
 	out_res^ = new_clone(Stats_Smooth_Spline_Result{res_res})
@@ -27185,6 +27273,7 @@ wotan_stats_loess :: proc "c" (
 	if !a_names_ok {return _fail(.Invalid_Argument, "wotan_stats_loess: names is NULL or its length is negative")}
 	a_options, a_options_msg := _stats_loess_options_in(options)
 	if a_options_msg != "" {return _fail_in(.Invalid_Argument, "wotan_stats_loess", a_options_msg)}
+	if _over(i64(a_options.iterations)) {return _fail(.Invalid_Argument, "wotan_stats_loess: options.iterations must be at most 2^24")}
 	res_res, res_ok := w_stats.loess(y = a_y, x = a_x, names = a_names, options = a_options)
 	if !res_ok {return _fail(.Failed, "wotan_stats_loess: the input is not valid for stats.loess")}
 	out_res^ = new_clone(Stats_Loess_Result{res_res})
@@ -27215,6 +27304,7 @@ wotan_stats_loess_from_df :: proc "c" (
 	if !a_predictors_ok {return _fail(.Invalid_Argument, "wotan_stats_loess_from_df: predictors is NULL or its length is negative")}
 	a_options, a_options_msg := _stats_loess_options_in(options)
 	if a_options_msg != "" {return _fail_in(.Invalid_Argument, "wotan_stats_loess_from_df", a_options_msg)}
+	if _over(i64(a_options.iterations)) {return _fail(.Invalid_Argument, "wotan_stats_loess_from_df: options.iterations must be at most 2^24")}
 	res_res, res_ok := w_stats.loess_from_df(df = &df.df, response = string(response), predictors = a_predictors, options = a_options, weights = string(weights))
 	if !res_ok {return _fail(.Failed, "wotan_stats_loess_from_df: the input is not valid for stats.loess_from_df")}
 	out_res^ = new_clone(Stats_Loess_Result{res_res})
@@ -27640,6 +27730,7 @@ wotan_stats_spec_pgram :: proc "c" (
 	if !a_x_ok {return _fail(.Invalid_Argument, "wotan_stats_spec_pgram: x is NULL or its length is negative")}
 	a_options, a_options_msg := _stats_spectrum_options_in(options)
 	if a_options_msg != "" {return _fail_in(.Invalid_Argument, "wotan_stats_spec_pgram", a_options_msg)}
+	if len(a_x) > 0 && !_fits(i64(len(a_x)), 1 + i64(clamp(a_options.pad, 0, 1 << 40))) {return _fail(.Invalid_Argument, "wotan_stats_spec_pgram: options.pad: the padded series must have at most 2^28 values")}
 	res_s, res_ok := w_stats.spec_pgram(x = a_x, options = a_options)
 	if !res_ok {return _fail(.Failed, "wotan_stats_spec_pgram: the input is not valid for stats.spec_pgram")}
 	out_s^ = new_clone(Stats_Spectrum{res_s})
@@ -27698,6 +27789,7 @@ wotan_stats_cross_spectrum :: proc "c" (
 	if !a_y_ok {return _fail(.Invalid_Argument, "wotan_stats_cross_spectrum: y is NULL or its length is negative")}
 	a_options, a_options_msg := _stats_spectrum_options_in(options)
 	if a_options_msg != "" {return _fail_in(.Invalid_Argument, "wotan_stats_cross_spectrum", a_options_msg)}
+	if len(a_x) > 0 && !_fits(i64(len(a_x)), 1 + i64(clamp(a_options.pad, 0, 1 << 40))) {return _fail(.Invalid_Argument, "wotan_stats_cross_spectrum: options.pad: the padded series must have at most 2^28 values")}
 	res_c, res_ok := w_stats.cross_spectrum(x = a_x, y = a_y, options = a_options)
 	if !res_ok {return _fail(.Failed, "wotan_stats_cross_spectrum: the input is not valid for stats.cross_spectrum")}
 	out_c^ = new_clone(Stats_Cross_Spectrum_Result{res_c})
@@ -27807,6 +27899,7 @@ wotan_stats_spec_ar :: proc "c" (
 	out_s^ = nil
 	a_x, a_x_ok := _slice(x, x_len)
 	if !a_x_ok {return _fail(.Invalid_Argument, "wotan_stats_spec_ar: x is NULL or its length is negative")}
+	if _count_bad(n_freq) {return _fail(.Invalid_Argument, "wotan_stats_spec_ar: n_freq must be from 0 to 2^24")}
 	res_s, res_ok := w_stats.spec_ar(x = a_x, order = int(order), n_freq = int(n_freq), frequency = frequency)
 	if !res_ok {return _fail(.Failed, "wotan_stats_spec_ar: the input is not valid for stats.spec_ar")}
 	out_s^ = new_clone(Stats_Spectrum{res_s})
@@ -27839,6 +27932,7 @@ wotan_stats_welch :: proc "c" (
 	if !a_x_ok {return _fail(.Invalid_Argument, "wotan_stats_welch: x is NULL or its length is negative")}
 	a_options, a_options_msg := _stats_welch_options_in(options)
 	if a_options_msg != "" {return _fail_in(.Invalid_Argument, "wotan_stats_welch", a_options_msg)}
+	if _over(i64(a_options.fft_length)) {return _fail(.Invalid_Argument, "wotan_stats_welch: options.fft_length must be at most 2^24")}
 	res_s, res_ok := w_stats.welch(x = a_x, options = a_options)
 	if !res_ok {return _fail(.Failed, "wotan_stats_welch: the input is not valid for stats.welch")}
 	out_s^ = new_clone(Stats_Spectrum{res_s})
@@ -28218,6 +28312,7 @@ wotan_stats_survreg :: proc "c" (
 	if !a_names_ok {return _fail(.Invalid_Argument, "wotan_stats_survreg: names is NULL or its length is negative")}
 	a_options, a_options_msg := _stats_survreg_options_in(options)
 	if a_options_msg != "" {return _fail_in(.Invalid_Argument, "wotan_stats_survreg", a_options_msg)}
+	if _over(i64(a_options.max_iter)) {return _fail(.Invalid_Argument, "wotan_stats_survreg: options.max_iter must be at most 2^24")}
 	res_res, res_ok := w_stats.survreg(time = a_time, status = transmute([]int)a_status, x = a_x, names = a_names, options = a_options)
 	if !res_ok {return _fail(.Failed, "wotan_stats_survreg: the input is not valid for stats.survreg")}
 	out_res^ = new_clone(Stats_Survreg_Result{res_res})
@@ -28257,6 +28352,7 @@ wotan_stats_survreg_from_df :: proc "c" (
 	if !a_predictors_ok {return _fail(.Invalid_Argument, "wotan_stats_survreg_from_df: predictors is NULL or its length is negative")}
 	a_options, a_options_msg := _stats_survreg_options_in(options)
 	if a_options_msg != "" {return _fail_in(.Invalid_Argument, "wotan_stats_survreg_from_df", a_options_msg)}
+	if _over(i64(a_options.max_iter)) {return _fail(.Invalid_Argument, "wotan_stats_survreg_from_df: options.max_iter must be at most 2^24")}
 	res_res, res_ok := w_stats.survreg_from_df(df = &df.df, time = string(time), status = string(status), predictors = a_predictors, options = a_options, time2 = string(time2), weights = string(weights), offset = string(offset), strata = string(strata))
 	if !res_ok {return _fail(.Failed, "wotan_stats_survreg_from_df: the input is not valid for stats.survreg_from_df")}
 	out_res^ = new_clone(Stats_Survreg_Result{res_res})
@@ -28333,6 +28429,7 @@ wotan_stats_tobit :: proc "c" (
 	if !a_names_ok {return _fail(.Invalid_Argument, "wotan_stats_tobit: names is NULL or its length is negative")}
 	a_options, a_options_msg := _stats_tobit_options_in(options)
 	if a_options_msg != "" {return _fail_in(.Invalid_Argument, "wotan_stats_tobit", a_options_msg)}
+	if _over(i64(a_options.max_iter)) {return _fail(.Invalid_Argument, "wotan_stats_tobit: options.max_iter must be at most 2^24")}
 	res_res, res_ok := w_stats.tobit(y = a_y, x = a_x, names = a_names, options = a_options)
 	if !res_ok {return _fail(.Failed, "wotan_stats_tobit: the input is not valid for stats.tobit")}
 	out_res^ = new_clone(Stats_Tobit_Result{res_res})
@@ -28366,6 +28463,7 @@ wotan_stats_tobit_from_df :: proc "c" (
 	if !a_predictors_ok {return _fail(.Invalid_Argument, "wotan_stats_tobit_from_df: predictors is NULL or its length is negative")}
 	a_options, a_options_msg := _stats_tobit_options_in(options)
 	if a_options_msg != "" {return _fail_in(.Invalid_Argument, "wotan_stats_tobit_from_df", a_options_msg)}
+	if _over(i64(a_options.max_iter)) {return _fail(.Invalid_Argument, "wotan_stats_tobit_from_df: options.max_iter must be at most 2^24")}
 	res_res, res_ok := w_stats.tobit_from_df(df = &df.df, response = string(response), predictors = a_predictors, options = a_options, weights = string(weights), offset = string(offset))
 	if !res_ok {return _fail(.Failed, "wotan_stats_tobit_from_df: the input is not valid for stats.tobit_from_df")}
 	out_res^ = new_clone(Stats_Tobit_Result{res_res})
@@ -28958,6 +29056,7 @@ wotan_stats_zeroinfl :: proc "c" (
 	if !a_zero_names_ok {return _fail(.Invalid_Argument, "wotan_stats_zeroinfl: zero_names is NULL or its length is negative")}
 	a_options, a_options_msg := _stats_zero_count_options_in(options)
 	if a_options_msg != "" {return _fail_in(.Invalid_Argument, "wotan_stats_zeroinfl", a_options_msg)}
+	if _over(i64(a_options.max_iter)) {return _fail(.Invalid_Argument, "wotan_stats_zeroinfl: options.max_iter must be at most 2^24")}
 	res_res, res_ok := w_stats.zeroinfl(y = a_y, x = a_x, names = a_names, z = a_z, zero_names = a_zero_names, options = a_options)
 	if !res_ok {return _fail(.Failed, "wotan_stats_zeroinfl: the input is not valid for stats.zeroinfl")}
 	out_res^ = new_clone(Stats_Zero_Count_Result{res_res})
@@ -29002,6 +29101,7 @@ wotan_stats_hurdle :: proc "c" (
 	if !a_zero_names_ok {return _fail(.Invalid_Argument, "wotan_stats_hurdle: zero_names is NULL or its length is negative")}
 	a_options, a_options_msg := _stats_zero_count_options_in(options)
 	if a_options_msg != "" {return _fail_in(.Invalid_Argument, "wotan_stats_hurdle", a_options_msg)}
+	if _over(i64(a_options.max_iter)) {return _fail(.Invalid_Argument, "wotan_stats_hurdle: options.max_iter must be at most 2^24")}
 	res_res, res_ok := w_stats.hurdle(y = a_y, x = a_x, names = a_names, z = a_z, zero_names = a_zero_names, options = a_options)
 	if !res_ok {return _fail(.Failed, "wotan_stats_hurdle: the input is not valid for stats.hurdle")}
 	out_res^ = new_clone(Stats_Zero_Count_Result{res_res})
@@ -29042,6 +29142,7 @@ wotan_stats_zeroinfl_from_df :: proc "c" (
 	if !a_zero_predictors_ok {return _fail(.Invalid_Argument, "wotan_stats_zeroinfl_from_df: zero_predictors is NULL or its length is negative")}
 	a_options, a_options_msg := _stats_zero_count_options_in(options)
 	if a_options_msg != "" {return _fail_in(.Invalid_Argument, "wotan_stats_zeroinfl_from_df", a_options_msg)}
+	if _over(i64(a_options.max_iter)) {return _fail(.Invalid_Argument, "wotan_stats_zeroinfl_from_df: options.max_iter must be at most 2^24")}
 	res_res, res_ok := w_stats.zeroinfl_from_df(df = &df.df, response = string(response), predictors = a_predictors, zero_predictors = a_zero_predictors, options = a_options, weights = string(weights), offset = string(offset), zero_offset = string(zero_offset))
 	if !res_ok {return _fail(.Failed, "wotan_stats_zeroinfl_from_df: the input is not valid for stats.zeroinfl_from_df")}
 	out_res^ = new_clone(Stats_Zero_Count_Result{res_res})
@@ -29077,6 +29178,7 @@ wotan_stats_hurdle_from_df :: proc "c" (
 	if !a_zero_predictors_ok {return _fail(.Invalid_Argument, "wotan_stats_hurdle_from_df: zero_predictors is NULL or its length is negative")}
 	a_options, a_options_msg := _stats_zero_count_options_in(options)
 	if a_options_msg != "" {return _fail_in(.Invalid_Argument, "wotan_stats_hurdle_from_df", a_options_msg)}
+	if _over(i64(a_options.max_iter)) {return _fail(.Invalid_Argument, "wotan_stats_hurdle_from_df: options.max_iter must be at most 2^24")}
 	res_res, res_ok := w_stats.hurdle_from_df(df = &df.df, response = string(response), predictors = a_predictors, zero_predictors = a_zero_predictors, options = a_options, weights = string(weights), offset = string(offset), zero_offset = string(zero_offset))
 	if !res_ok {return _fail(.Failed, "wotan_stats_hurdle_from_df: the input is not valid for stats.hurdle_from_df")}
 	out_res^ = new_clone(Stats_Zero_Count_Result{res_res})

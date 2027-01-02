@@ -24,7 +24,7 @@ Smooth_Spline_Options :: struct {
 	lambda:         Maybe(f64), // λ itself (not with spar)
 	criterion:      Smooth_Spline_Criterion, // what the spar search minimises (without df)
 	all_knots:      bool, // a knot at every distinct x
-	nknots:         int, // number of interior knots (0 = R's .nknots.smspl)
+	nknots:         int, // number of interior knots, at least 4, or 2 with lambda, as spar's r needs 4 (0 = R's .nknots.smspl)
 	df_offset:      f64, // GCV: added to the degrees of freedom
 	penalty:        f64, // GCV: multiplies the degrees of freedom (0 = 1)
 	tol:            f64, // x values closer than tol are merged (0 = 1e-6 IQR(x))
@@ -93,6 +93,7 @@ smooth_spline :: proc(
 	if o.df != 0 && (o.criterion == .None || !(o.df > 1)) {return}
 	if o.criterion == .None && !has_spar && !has_lambda {return}
 	if o.nknots < 0 ||
+	   (o.nknots != 0 && o.nknots < (2 if has_lambda else 4) && !o.all_knots) ||
 	   o.df_offset < 0 ||
 	   o.penalty < 0 ||
 	   o.spar_tol < 0 ||

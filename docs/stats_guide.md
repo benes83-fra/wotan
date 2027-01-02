@@ -165,8 +165,8 @@ For the normal distribution there are also the logarithms of the tails:
 | `Scaled_T` | `df` > 0 (`+Inf` gives the normal), `loc`, `scale` > 0: loc + scale T | all reals | `t(df, loc, scale)` |
 | `Studentized_Range` | `k` > 1 groups, `df` > 0 (`+Inf` allowed) | x ≥ 0 | `studentized_range(k, df)`; `cdf`, `sf`, `ppf` and `isf` only |
 | `Noncentral_T` | `df` > 0 (`+Inf` gives the normal with mean nc), noncentrality `nc` (any real) | all reals | `nct(df, nc)` |
-| `Noncentral_Chi_Squared` | 0 < `df` ≤ 1e15, 0 ≤ `nc` ≤ 2e12 | x ≥ 0 | `ncx2(df, nc)` |
-| `Noncentral_F` | `d1`, `d2` > 0, 0 ≤ `nc` ≤ 2e12 | x ≥ 0 | `ncf(d1, d2, nc)` |
+| `Noncentral_Chi_Squared` | 0 < `df` ≤ 1e15, 0 ≤ `nc` ≤ 1e15 | x ≥ 0 | `ncx2(df, nc)` |
+| `Noncentral_F` | `d1`, `d2` > 0, 0 ≤ `nc` ≤ 1e15 | x ≥ 0 | `ncf(d1, d2, nc)` |
 
 Degrees of freedom and shapes may be any positive real, not only integers. A density that is infinite at the edge of its support, such as Gamma or Weibull with shape below 1 at 0, is `+Inf` there.
 
@@ -2216,7 +2216,7 @@ The approximate deviance is minimised over the fixed effects and the random-effe
 - `link`: for `.Binomial` `.Logit` (default), `.Probit` or `.Cloglog`; for `.Poisson` `.Log` (default), `.Identity` or `.Sqrt`.
 - `trials`: binomial trials per observation; y then counts the successes, as in `glm`. Without it, y is 0/1 or a proportion.
 - `offset`: added to the linear predictor, such as the log of the exposure for rates.
-- `n_agq`: 0 or 1 for Laplace, more for quadrature.
+- `n_agq`: 0 or 1 for Laplace, 2 to 100 for quadrature.
 - `no_intercept`, `no_random_intercept`, `confidence` and `max_iter` (Newton iterations, default 100) as for `mixed_lm`.
 
 `ok` is false for invalid input, including another family, a link the family lacks, and quadrature with more than one random effect.
@@ -4021,7 +4021,7 @@ with x scaled to [0, 1]. Large λ gives a straight line; λ near 0 gives a curve
 The search for spar is R's: Brent's method over [−1.5, 1.5] (`spar_range`), with R's tolerances.
 
 As in R:
-- **Knots:** with fewer than 50 distinct x values there is a knot at each. With more, a number of knots that grows slowly with n is placed at evenly spaced positions among the sorted distinct values (`smooth_spline_nknots`). `all_knots` puts a knot at every distinct value; `nknots` sets the number.
+- **Knots:** with fewer than 50 distinct x values there is a knot at each. With more, a number of knots that grows slowly with n is placed at evenly spaced positions among the sorted distinct values (`smooth_spline_nknots`). `all_knots` puts a knot at every distinct value; `nknots` sets the number, at least 4 (2 when `lambda` is given).
 - **Merged x values:** x values closer than `tol` (by default 10⁻⁶ times the interquartile range) are merged into one point, with their weights summed and their mean response.
 
 ```odin

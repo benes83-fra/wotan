@@ -408,7 +408,7 @@ _meta_likelihood_root :: proc(yi, vi: []f64, reml: bool) -> f64 {
 		} else {
 			adj = (f.qw - f.s) / f.s2
 		}
-		if t == 0 && adj <= 0 {break}
+		if t == 0 && adj <= 0 || math.is_nan(adj) || math.is_inf(adj) {break}
 		for t + adj < 0 {adj /= 2}
 		t += adj
 		if abs(adj) <= 1e-10 * (t + vbar) {break}

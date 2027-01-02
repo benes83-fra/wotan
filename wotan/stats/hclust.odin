@@ -132,7 +132,8 @@ distances :: proc(
 // squares d internally and reports heights on the distance scale; Median
 // and Centroid use d as given (pass squared Euclidean distances, as in
 // R). ok is false for a length that is not n(n-1)/2 with n >= 2, NaN
-// dissimilarities, or members of the wrong length or not positive.
+// dissimilarities, members of the wrong length or not positive, or
+// clusters that are infinitely far apart (also by overflow).
 hclust :: proc(
 	d: []f64,
 	method := Linkage.Complete,
@@ -164,7 +165,7 @@ hclust :: proc(
 	// 0-based index of (i, j), i < j, in the condensed vector
 	off :: #force_inline proc(n, i, j: int) -> int {return i * n - i * (i + 1) / 2 + j - i - 1}
 	if method == .Ward_D2 {for &v in diss {v = v * v}}
-	INF: f64 : 1e300
+	INF := math.inf_f64(1)
 	im, jm, jj := 0, 0, 0
 	for i in 0 ..< n - 1 {
 		dmin := INF
@@ -189,6 +190,7 @@ hclust :: proc(
 				jm = nn[i]
 			}
 		}
+		if dmin == INF {return} // no finite dissimilarity left
 		ncl -= 1
 		i2, j2 := min(im, jm), max(im, jm)
 		step := n - ncl - 1
