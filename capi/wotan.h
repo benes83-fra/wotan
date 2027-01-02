@@ -34750,8 +34750,8 @@ WOTAN_API wotan_status wotan_ml_finance_deep_heston_calibrate(
  * Market implied vols on the grid from scattered quotes: per quoted expiry linear in
  * strike at K = m S e^{r T_e} (flat beyond the quoted strikes), then total variance
  * linear in expiry between the two quoted expiries around the grid expiry (flat implied
- * vol beyond). Expiries with fewer than two quotes are ignored. False when no expiry is
- * left.
+ * vol beyond). Quotes without a finite strike, expiry and vol and expiries with fewer than
+ * two quotes are ignored. False when no expiry is left.
  *
  * Wraps ml_finance.deep_heston_grid_from_surface.
  */
@@ -35100,7 +35100,13 @@ WOTAN_API wotan_status wotan_ml_finance_ipca_portfolios(
     int64_t times_len,
     wotan_ml_finance_ipcaportfolios **out_result);
 
-/* Wraps ml_finance.ipca_fit. X: X_rows x X_cols values, row-major. */
+/*
+ * Alternating least squares for Gamma and the factors. Data that does not identify them
+ * (a singular system: too few observations or dates, collinear characteristics, a NaN)
+ * gives a model of NaN with converged = false.
+ *
+ * Wraps ml_finance.ipca_fit. X: X_rows x X_cols values, row-major.
+ */
 WOTAN_API wotan_status wotan_ml_finance_ipca_fit(
     const double *X,
     int64_t X_rows,
@@ -39991,6 +39997,23 @@ WOTAN_API wotan_status wotan_ml_finance_compute_vrp(
     char *out_recommendation_buf,
     int64_t recommendation_buf_len,
     wotan_ml_finance_vrp_signal *out);
+
+/*
+ * The summary of a strategy's backtest from its daily P&L, equity curve (the
+ * cumulative P&L; NULL with length 0: the running sum of daily_pnl) and
+ * positions, one value per day each (copied): total P&L, Sharpe ratio, maximum
+ * drawdown, win rate and number of trades. Read it with the
+ * wotan_ml_finance_vrpbacktestresult_get_... functions and free it with
+ * wotan_ml_finance_vrpbacktestresult_free.
+ */
+WOTAN_API wotan_status wotan_ml_finance_vrpbacktestresult_new(
+    const double *daily_pnl,
+    int64_t daily_pnl_len,
+    const double *equity_curve,
+    int64_t equity_curve_len,
+    const double *positions,
+    int64_t positions_len,
+    wotan_ml_finance_vrpbacktestresult **out);
 
 /*
  * Fits a classifier to X [rows, cols] row-major, labels y and sample weights

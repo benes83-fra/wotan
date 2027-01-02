@@ -1,6 +1,7 @@
 package ml_finance
 
 import l "../linalg"
+import "core:math"
 import "core:mem"
 
 // ============================================================================
@@ -93,7 +94,26 @@ ipca_portfolios :: proc(
 	return p
 }
 
-// Factor at one date from Gamma: (Gb' W Gb)^-1 Gb' (q - W Ga); f [K]
+// Solves A x = b for a symmetric positive definite A; NaN in x and false when A is singular
+@(private = "file")
+_ipca_solve :: proc(A: ^l.Matrix(f64), b, x: []f64) -> bool {
+	C := l.matrix_new(f64, A.rows, A.rows, context.temp_allocator)
+	defer l.matrix_free(&C)
+	copy(C.data, A.data)
+	if !l.cholesky_try(&C) {
+		for &v in x {v = math.nan_f64()}
+		return false
+	}
+	z := l.forward_substitute_simd(&C, b, context.temp_allocator)
+	defer delete(z, context.temp_allocator)
+	s := l.backward_substitute_simd(&C, z, context.temp_allocator)
+	defer delete(s, context.temp_allocator)
+	copy(x, s)
+	return true
+}
+
+// Factor at one date from Gamma: (Gb' W Gb)^-1 Gb' (q - W Ga); f [K], NaN when the
+// date's characteristics do not identify the factors
 @(private = "file")
 _ipca_factor :: proc(gamma: ^l.Matrix(f64), K: int, intercept: bool, W, q: []f64, f: []f64) {
 	L, Kt := gamma.rows, gamma.cols
@@ -124,11 +144,12 @@ _ipca_factor :: proc(gamma: ^l.Matrix(f64), K: int, intercept: bool, W, q: []f64
 		}
 		m2[i] = s
 	}
-	x := l.solve_spd_cholesky(&m1, m2, .Unblocked, context.temp_allocator)
-	copy(f, x)
-	delete(x, context.temp_allocator)
+	_ipca_solve(&m1, m2, f)
 }
 
+// Alternating least squares for Gamma and the factors. Data that does not identify them
+// (a singular system: too few observations or dates, collinear characteristics, a NaN)
+// gives a model of NaN with converged = false.
 ipca_fit :: proc(
 	X: ^l.Matrix(f64),
 	y: []f64,
@@ -222,11 +243,13 @@ ipca_fit_portfolios :: proc(
 				}
 			}
 		}
-		sol := l.solve_spd_cholesky(&den, num, .Unblocked, context.temp_allocator)
-		copy(Gn.data, sol)
-		delete(sol, context.temp_allocator)
 		// 3. normalisation
-		_ipca_normalise(&Gn, &Fn, K, params.intercept)
+		if !_ipca_solve(&den, num, Gn.data) || !_ipca_normalise(&Gn, &Fn, K, params.intercept) {
+			for &v in G.data {v = math.nan_f64()}
+			for &v in F.data {v = math.nan_f64()}
+			model.n_iter = iter + 1
+			break
+		}
 		// 4. convergence
 		change := 0.0
 		for v, i in Gn.data {change = max(change, abs(v - G.data[i]))}
@@ -247,7 +270,7 @@ ipca_fit_portfolios :: proc(
 // positive; with intercept Ga <- (I - Gb Gb') Ga, then F_t += Gb' Ga and the signs again
 // (as the package: Gb' Ga is taken after the projection, so it is ~0)
 @(private = "file")
-_ipca_normalise :: proc(G: ^l.Matrix(f64), F: ^l.Matrix(f64), K: int, intercept: bool) {
+_ipca_normalise :: proc(G: ^l.Matrix(f64), F: ^l.Matrix(f64), K: int, intercept: bool) -> bool {
 	L, Kt, T := G.rows, G.cols, F.cols
 	A := l.matrix_new(f64, K, K, context.temp_allocator) // Gb' Gb, then its Cholesky factor
 	defer l.matrix_free(&A)
@@ -258,7 +281,7 @@ _ipca_normalise :: proc(G: ^l.Matrix(f64), F: ^l.Matrix(f64), K: int, intercept:
 			A.data[i * K + j] = s
 		}
 	}
-	l.cholesky_decompose(&A) // lower C, R1 = C'
+	if !l.cholesky_try(&A) {return false} // lower C, R1 = C'
 	// R1 F
 	RF := make([]f64, K * T, context.temp_allocator)
 	defer delete(RF, context.temp_allocator)
@@ -325,6 +348,7 @@ _ipca_normalise :: proc(G: ^l.Matrix(f64), F: ^l.Matrix(f64), K: int, intercept:
 		}
 		_ipca_signs(G, F, K)
 	}
+	return true
 }
 
 @(private = "file")

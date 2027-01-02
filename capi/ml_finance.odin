@@ -2,13 +2,14 @@ package capi
 
 // Hand-written wrappers of ml_finance whose results hold texts: the event
 // study (its matched dates point into the input) and the dispersion and
-// volatility-risk-premium signals (a recommendation); the feature importances
+// volatility-risk-premium signals (a recommendation); the backtest summary; the feature importances
 // (MDI, MDA, SFI) with their models and cross-validation splitters; and the
 // orchestrator's daily step.
 
 import "base:runtime"
 import "core:fmt"
 import "core:math"
+import "core:slice"
 import "core:strings"
 import la "../wotan/linalg"
 import ml "../wotan/analytics/ML"
@@ -142,6 +143,50 @@ wotan_ml_finance_compute_vrp :: proc "c" (
 	return .Ok
 }
 
+// The summary of a strategy's backtest from its daily P&L, equity curve (the
+// cumulative P&L; NULL with length 0: the running sum of daily_pnl) and
+// positions, one value per day each (copied): total P&L, Sharpe ratio, maximum
+// drawdown, win rate and number of trades. Read it with the
+// wotan_ml_finance_vrpbacktestresult_get_... functions and free it with
+// wotan_ml_finance_vrpbacktestresult_free.
+@(export, link_name = "wotan_ml_finance_vrpbacktestresult_new")
+wotan_ml_finance_vrpbacktestresult_new :: proc "c" (
+	daily_pnl: [^]f64,
+	daily_pnl_len: i64,
+	equity_curve: [^]f64,
+	equity_curve_len: i64,
+	positions: [^]f64,
+	positions_len: i64,
+	out: ^^Ml_Finance_VRPBacktestResult,
+) -> Status {
+	context = _context()
+	_clear_error()
+	fn :: "wotan_ml_finance_vrpbacktestresult_new"
+	if out == nil {return _fail_in(.Invalid_Argument, fn, "out is NULL")}
+	out^ = nil
+	pnl, ok1 := _slice(daily_pnl, daily_pnl_len)
+	equity, ok2 := _slice(equity_curve, equity_curve_len)
+	pos, ok3 := _slice(positions, positions_len)
+	if !ok1 || !ok2 || !ok3 {return _fail_in(.Invalid_Argument, fn, "a series is NULL or its length is negative")}
+	if len(pnl) == 0 || len(pos) != len(pnl) || (len(equity) != 0 && len(equity) != len(pnl)) {
+		return _fail_in(.Invalid_Argument, fn, "needs at least one day, one position per day and one equity value per day (or none)")
+	}
+	r := mlf.VRPBacktestResult {
+		daily_pnl    = slice.clone(pnl),
+		equity_curve = make([]f64, len(pnl)),
+		positions    = slice.clone(pos),
+		allocator    = context.allocator,
+	}
+	sum := 0.0
+	for v, i in pnl {
+		sum += v
+		r.equity_curve[i] = sum if len(equity) == 0 else equity[i]
+	}
+	mlf.compute_backtest_metrics(&r)
+	out^ = new_clone(Ml_Finance_VRPBacktestResult{r})
+	return .Ok
+}
+
 // ---------------------------------------------------------------------------
 // Feature importance
 // ---------------------------------------------------------------------------
@@ -233,6 +278,7 @@ wotan_ml_finance_rf_importance_model :: proc "c" (
 	out^ = nil
 	if params_criterion < .Gini || params_criterion > max(Ml_TreeCriterion) {return _fail_in(.Invalid_Argument, fn, "params_criterion must be a classification criterion (Gini or Entropy)")}
 	if params_class_weight < min(Ml_ClassWeight) || params_class_weight > max(Ml_ClassWeight) {return _fail_in(.Invalid_Argument, fn, "params_class_weight is not a valid ml_classweight")}
+	if _over(params_n_trees) {return _fail_in(.Invalid_Argument, fn, "params_n_trees must be at most 2^24")}
 	out^ = new_clone(Ml_Finance_Importance_Model{kind = .Forest, rf = ml.RFParams{n_trees = int(params_n_trees), max_features = int(params_max_features), min_samples = int(params_min_samples), max_depth = int(params_max_depth), bootstrap = params_bootstrap != 0, oob_score = params_oob_score != 0, criterion = ml.TreeCriterion(params_criterion), class_weight = ml.ClassWeight(params_class_weight)}})
 	return .Ok
 }

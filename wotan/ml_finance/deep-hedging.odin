@@ -241,7 +241,9 @@ _hedging_pnl :: proc(
 	if c > 0 { 	// close the positions at t_N
 		pnl = t.tensor_sub(pnl, _trade_cost(prev, _asset_prices(paths, S - 1, A, alloc), c, alloc))
 	}
-	return t.tensor_sub(pnl, payoffs)
+	if payoffs.data.cols == 1 {return t.tensor_sub(pnl, payoffs)}
+	// one value per path, stored as a row
+	return t.tensor_sub(pnl, t.tensor_transpose(t.tensor_reshape(payoffs, {1, B, 1, 1})))
 }
 
 // Prices of the A hedging instruments at date k, [batch, A]

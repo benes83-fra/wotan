@@ -131,6 +131,7 @@ How to read this output:
 - **The beta direction is recovered.** The cosine between the estimated and the true Γ_β is 0.993. The scale moves into F: Γ_β has unit length, so the estimated factor is roughly the true one times |(1, −0.6, 0.4, 0)| = 1.23.
 - **Γ_α is the alpha net of beta.** It is constrained orthogonal to Γ_β, so it estimates only the part of the true alpha that is not proportional to the beta: (0, 0, 0.02, 0) − 0.0065 × Γ_β = (−0.0053, 0.0032, 0.0179, 0). The fit, (−0.0062, 0.0015, 0.0186, 0.0017), is that vector up to noise. The component along Γ_β is indistinguishable from a higher factor mean.
 - **R² levels.** The noise (8%) is larger than the factor (5%), so even the true model's expected total R² is only about 0.3. The predictive R² is lower because it uses only the expected returns.
+- **Data that does not identify the factors** (too few observations or dates, collinear characteristics, a NaN) gives a model of NaN with `converged = false`.
 
 ### Fitted values and out of sample
 

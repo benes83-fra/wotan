@@ -1037,6 +1037,8 @@ main :: proc() {
 	free_all(context.temp_allocator)
 	test.ipca_reference_test(context.temp_allocator)
 	free_all(context.temp_allocator)
+	test.ml_finance_edge_cases_test(context.temp_allocator)
+	free_all(context.temp_allocator)
 	test.conditional_autoencoder_reference_test(context.temp_allocator)
 	free_all(context.temp_allocator)
 	test.asset_pricing_models_test(context.temp_allocator)

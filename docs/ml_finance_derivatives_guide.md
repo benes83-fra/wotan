@@ -253,6 +253,8 @@ Market quotes rarely lie on the grid. `deep_heston_grid_from_surface(quotes, S, 
 - **in strike,** linearly at K = m S e^{rT} for each quoted expiry, flat beyond the quoted strikes;
 - **in expiry,** linearly in total variance between the expiries on either side, with flat volatility beyond them.
 
+Quotes with a NaN or infinite strike, expiry or volatility are ignored, as are expiries with a single quote. The result is false when no expiry is left.
+
 The example uses three expiries (0.3, 0.8 and 1.5 years) × 7 strikes from the same Heston surface:
 
 ```
@@ -268,7 +270,7 @@ Deep hedging (Buehler, Gonon, Teichmann & Wood 2019) skips the model of the opti
 
 The input layout:
 - **`paths`** has shape [batch, N + 1, state_size]: the state at dates t_0 … t_N. The first `num_assets` columns are the prices of the hedging instruments in units of the numeraire: with a rate r, pass e^{−rt} S_t and the discounted payoff.
-- **`payoffs`** has shape [batch, 1]: the liability paid at t_N.
+- **`payoffs`** holds one value per path, usually [batch, 1]: the liability paid at t_N.
 
 The P&L of the hedger who is short the claim is
 

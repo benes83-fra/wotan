@@ -174,8 +174,8 @@ deep_heston_calibrate :: proc(model: ^DeepHestonCalibrator, ivs: []f64) -> fin.H
 // Market implied vols on the grid from scattered quotes: per quoted expiry linear in
 // strike at K = m S e^{r T_e} (flat beyond the quoted strikes), then total variance
 // linear in expiry between the two quoted expiries around the grid expiry (flat implied
-// vol beyond). Expiries with fewer than two quotes are ignored. False when no expiry is
-// left.
+// vol beyond). Quotes without a finite strike, expiry and vol and expiries with fewer than
+// two quotes are ignored. False when no expiry is left.
 deep_heston_grid_from_surface :: proc(
 	points: []fin.VolSurfacePoint,
 	S, r: f64,
@@ -183,8 +183,14 @@ deep_heston_grid_from_surface :: proc(
 	allocator: mem.Allocator = context.allocator,
 ) -> bool {
 	assert(len(out) == DEEP_HESTON_N_GRID)
-	pts := slice.clone(points, allocator)
-	defer delete(pts, allocator)
+	quotes := make([dynamic]fin.VolSurfacePoint, 0, len(points), allocator)
+	defer delete(quotes)
+	for p in points {
+		finite := true
+		for v in ([3]f64{p.strike, p.expiry, p.implied_vol}) {finite &&= !math.is_nan(v) && !math.is_inf(v)}
+		if finite {append(&quotes, p)}
+	}
+	pts := quotes[:]
 	slice.sort_by(pts, proc(a, b: fin.VolSurfacePoint) -> bool {
 		return a.expiry < b.expiry || (a.expiry == b.expiry && a.strike < b.strike)
 	})

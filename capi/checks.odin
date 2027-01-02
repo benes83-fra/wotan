@@ -732,6 +732,7 @@ _ipca_bad :: proc(rows, y_len: i64, times: []i64) -> bool {
 // raw limit-order-book windows of 4 channels: sizes >= 0 and enough values
 @(private)
 _lob_bad :: proc "contextless" (raw_len, n_windows, time_steps, price_levels: i64) -> bool {
+	if max(n_windows, time_steps, price_levels) > 1 << 28 {return true}
 	if n_windows < 0 || time_steps < 0 || price_levels < 0 {return true}
 	tl := time_steps * price_levels
 	if price_levels > 0 && tl / price_levels != time_steps {return true}
@@ -1237,4 +1238,72 @@ _cpcv_paths_bad :: proc(n, k: i64) -> bool {
 	if k < 1 || k >= n || n > 1 << 20 {return true}
 	splits := wml.binomial(int(n), int(k))
 	return splits > 1 << 20 || i64(splits) * k > 1 << 24
+}
+
+
+// a network of `layers` hidden layers over 1024, a weight matrix (rows x cols
+// in pairs) over 2^28 values, or all hidden layers together over that
+@(private)
+_net_too_large :: proc(layers, hidden: i64, pairs: ..[2]i64) -> bool {
+	if layers > 1024 {return true}
+	for p in pairs {if !_fits(p[0], p[1]) {return true}}
+	return !_fits(max(layers, 1), hidden, hidden)
+}
+
+// transformer blocks: 4 attention and 2 feed-forward matrices each
+@(private)
+_transformer_too_large :: proc(layers, d_model, d_ff: i64) -> bool {
+	if !_fits(d_model, d_model) || !_fits(d_model, d_ff) {return true}
+	return _net_too_large(layers, 1) || !_fits(layers, 4 * d_model * d_model + 2 * d_model * d_ff)
+}
+
+@(private)
+_ca_too_large :: proc(c: wmlf.CAConfig) -> bool {
+	if len(c.hidden) > 1024 || !_fits(i64(c.n_chars), i64(c.n_factors)) {return true}
+	prev, total := i64(c.n_chars), i64(0)
+	for h in c.hidden {
+		if !_fits(prev, i64(h)) {return true}
+		total += prev * i64(h)
+		prev = i64(h)
+	}
+	return !_fits(prev, i64(c.n_factors)) || total > TENSOR_MAX_NUMEL
+}
+
+// every block's layers and bases: theta has input_size + horizon (generic),
+// 2 (degree + 1) (trend) or about 2 harmonics * horizon (seasonality) columns
+@(private)
+_nbeats_too_large :: proc(input_size, horizon, blocks, layers, layer_size, seasonality_size, degree, harmonics: i64, interpretable: bool) -> bool {
+	if blocks > 1024 || layers > 1024 || !_fits(input_size, 1) || !_fits(horizon, 1) {return true}
+	window := input_size + horizon
+	if !interpretable {return !_fits(layers * blocks, layer_size, layer_size) || !_fits(layer_size, window)}
+	if !_fits(degree, 1) || !_fits(harmonics, horizon) {return true}
+	for size in ([2]i64{layer_size, seasonality_size}) {
+		if !_fits(layers, size, size) || !_fits(size, window) {return true}
+	}
+	p := harmonics * horizon / 2 + 2
+	return !_fits(degree + 1, window) || !_fits(2 * (degree + 1), layer_size) || !_fits(p, window) || !_fits(4 * p, seasonality_size)
+}
+
+@(private)
+_patchtst_too_large :: proc(input_size, horizon, patch_len, stride, d_model, d_ff, layers, channels: i64) -> bool {
+	if !_fits(input_size, 1) || !_fits(channels, 1) || !_fits(d_model, 1) || stride <= 0 {return true}
+	np := (input_size - patch_len) / stride + 2
+	if !_fits(np, patch_len, input_size) || !_fits(np, d_model) || !_fits(np * d_model, horizon) || !_fits(patch_len, d_model) {return true}
+	return _transformer_too_large(layers, d_model, d_ff)
+}
+
+// a column whose variance is 0, which has no correlation (NaN counts as
+// uncorrelated)
+@(private)
+_constant_column :: proc(m: la.Matrix(f64)) -> bool {
+	m := m
+	cov := la.covariance(&m, context.temp_allocator)
+	for i in 0 ..< cov.rows {if cov.data[i * cov.cols + i] <= 0 {return true}}
+	return false
+}
+
+@(private)
+_cql_differ :: proc(a, b: ^Ml_Finance_CQLNetwork) -> bool {
+	x, y := a.value.fc1.weights.data, b.value.fc1.weights.data
+	return x.rows != y.rows || x.cols != y.cols || a.value.fc2.weights.data.cols != b.value.fc2.weights.data.cols
 }

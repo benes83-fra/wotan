@@ -119,7 +119,7 @@ kalman_pairs_strategy :: proc(
 	if warmup <= 0 {warmup = 60}
 	start := 0 // first row the filter runs on
 	{
-		rows := make([dynamic]int, 0, warmup, allocator)
+		rows := make([dynamic]int, 0, min(warmup, n), allocator)
 		defer delete(rows)
 		for i in 0 ..< n {
 			if len(rows) == warmup {break}

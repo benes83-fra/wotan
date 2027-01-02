@@ -130,7 +130,7 @@ triple_barrier_labels :: proc(
 		trgt := target[t0]
 		if math.is_nan(trgt) || trgt <= params.min_target || t0 >= n - 1 {continue}
 		s := side[e] if side != nil else 1
-		t1 := n - 1 if params.max_holding <= 0 else min(t0 + params.max_holding, n - 1)
+		t1 := n - 1 if params.max_holding <= 0 else t0 + min(params.max_holding, n - 1 - t0)
 		lab := TripleBarrierLabel {
 			start   = t0,
 			end     = t1,

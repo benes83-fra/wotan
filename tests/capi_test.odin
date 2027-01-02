@@ -8845,6 +8845,310 @@ capi_test :: proc(allocator: mem.Allocator) {
 		c.wotan_ml_pipeline_free(pipe)
 		expect(&passed, &total, ok, "machine learning with arguments no data supports: split, tree, start, sample and iteration counts that would never finish or overflow, negative penalties, NaN classes of a stratified split, training rows without weight, missing or text columns are refused, the nearest sensible calls work; a pipeline may change after a fit or a failed load, and owns its hidden layers")
 	}
+
+	// 45. financial machine learning with arguments no model supports, found by
+	// calling every function with random arguments: networks too large to
+	// allocate, label spans outside the bars, data a fit cannot use, missing
+	// columns and counts that would never finish are refused, and the nearest
+	// sensible calls work
+	{
+		ok := true
+		check :: proc(ok: ^bool, s: c.Status, what: string) {
+			if s != .Ok {
+				fmt.println("  failed:", what, string(c.wotan_last_error()))
+				ok^ = false
+			}
+		}
+		step :: proc(ok: ^bool, cond: bool, what: string) {
+			if !cond {
+				fmt.println("  differs:", what)
+				ok^ = false
+			}
+		}
+		refused :: proc(ok: ^bool, s: c.Status, what: string) {
+			if s != .Invalid_Argument {
+				fmt.println("  accepted:", what)
+				ok^ = false
+			}
+		}
+		BIG :: i64(1) << 50
+		HALF :: i64(1) << 27 // two of them exceed 2^28 in a pair, not alone
+		N :: 40
+		X: [3 * N]f64
+		y, px, vol: [N]f64
+		times: [N]i64
+		for i in 0 ..< N {
+			for j in 0 ..< 3 {X[3 * i + j] = math.sin(f64(i) * (1.3 + 0.9 * f64(j)) + f64(j))}
+			times[i] = i64(i / 8) // 5 dates of 8 rows
+			y[i] = 0.02 * (X[3 * i] * (1 + 0.5 * math.cos(f64(times[i]))) + 0.3 * X[3 * i + 1] * math.sin(f64(times[i]) * 2)) + 0.001 * math.cos(f64(i) * 7)
+			px[i], vol[i] = 100 + 3 * math.sin(f64(i) * 0.7), 1000
+		}
+		arr, arr2: ^c.Array_F64
+		f, f2: f64
+		flag: i32
+
+		// the sizes of networks
+		{
+			net: ^c.Ml_Finance_CQLNetwork
+			refused(&ok, c.wotan_ml_finance_cql_network_new(4, 3, BIG, 0.9, 1, 0.1, &net), "cql hidden_dim")
+			refused(&ok, c.wotan_ml_finance_cql_network_new(0, 3, 4, 0.9, 1, 0.1, &net), "cql state_dim")
+			bsde: ^c.Ml_Finance_DeepBSDEModel
+			refused(&ok, c.wotan_ml_finance_deep_bsde_model_new(1, BIG, 1, 10, 4, 1, &bsde), "bsde d")
+			refused(&ok, c.wotan_ml_finance_deep_bsde_model_new(1, 2, 1, 10, 4, BIG, &bsde), "bsde num_layers")
+			refused(&ok, c.wotan_ml_finance_deep_bsde_model_new(1, 2, 1, 10, 0, 1, &bsde), "bsde hidden_size")
+			hedger: ^c.Ml_Finance_DeepHedger
+			refused(&ok, c.wotan_ml_finance_deep_hedger_new(BIG, 4, 1, .Variance, 0.1, 0, 1, &hedger), "hedger state_size")
+			refused(&ok, c.wotan_ml_finance_deep_hedger_new(2, 4, 1025, .Variance, 0.1, 0, 1, &hedger), "hedger layers")
+			cal: ^c.Ml_Finance_DeepHestonCalibrator
+			refused(&ok, c.wotan_ml_finance_deep_heston_calibrator_new(BIG, &cal), "heston hidden_dim")
+			refused(&ok, c.wotan_ml_finance_deep_heston_calibrator_new(0, &cal), "heston hidden_dim 0")
+			inc: ^c.Ml_Finance_InceptionBlock
+			refused(&ok, c.wotan_ml_finance_inception_block_new(BIG, 4, &inc), "inception channels")
+			refused(&ok, c.wotan_ml_finance_inception_block_new(2, 0, &inc), "inception out_channels")
+			nb: ^c.Ml_Finance_NBeats
+			refused(&ok, c.wotan_ml_finance_nbeats_new(BIG, 2, 0, 1, 1, 4, 4, 2, 1, 0, &nb), "nbeats input_size")
+			refused(&ok, c.wotan_ml_finance_nbeats_new(4, 2, 0, BIG, 1, 4, 4, 2, 1, 0, &nb), "nbeats blocks")
+			refused(&ok, c.wotan_ml_finance_nbeats_new(4, 2, 1, 1, 1, 4, 4, BIG, 1, 0, &nb), "nbeats degree")
+			refused(&ok, c.wotan_ml_finance_nbeats_new(4, 2, 1, 1, 1, 4, 4, 2, BIG, 0, &nb), "nbeats harmonics")
+			refused(&ok, c.wotan_ml_finance_nbeats_new(4, 2, 0, 1 << 62, 4, 4, 4, 2, 1, 0, &nb), "nbeats blocks * layers overflows")
+			refused(&ok, c.wotan_ml_finance_nbeats_new(4, 4, 1, 1, 1, 4, 4, 2, 1 << 62, 0, &nb), "nbeats harmonics * horizon overflows")
+			sdf: ^c.Ml_Finance_NeuralSDF
+			refused(&ok, c.wotan_ml_finance_neural_sdf_new(2, BIG, 1, 1, 0.01, 1, &sdf), "sdf hidden_size")
+			ppo: ^c.Ml_Finance_PPOAgent
+			refused(&ok, c.wotan_ml_finance_new_ppo_agent(HALF, 2, 4, 0.99, 0.95, 0.2, 0.5, 0.01, 1e-3, &ppo), "ppo obs_dim")
+			tg: ^c.Ml_Finance_TimeGAN
+			refused(&ok, c.wotan_ml_finance_new_timegan(4, 2, 2, BIG, 1e-3, &tg), "timegan hidden_dim")
+			pt: ^c.Ml_Finance_PatchTST
+			refused(&ok, c.wotan_ml_finance_patchtst_new(HALF, 2, 2, 1, 4, 2, 4, 1, 1, 0, &pt), "patchtst input_size")
+			refused(&ok, c.wotan_ml_finance_patchtst_new(8, 2, 2, 1, 4, 2, 4, BIG, 1, 0, &pt), "patchtst layers")
+			sa: ^c.Ml_Finance_SentimentAnalyzer
+			refused(&ok, c.wotan_ml_finance_sentiment_analyzer_new(20, 4, 3, 4, 1, 5, &sa), "sentiment heads")
+			refused(&ok, c.wotan_ml_finance_sentiment_analyzer_new(20, 4, 2, 4, BIG, 5, &sa), "sentiment layers")
+			tf: ^c.Ml_Finance_TokenForecaster
+			refused(&ok, c.wotan_ml_finance_token_forecaster_new(4, 2, 16, -1, 1, 4, 2, 4, BIG, 0, &tf), "token forecaster layers")
+			vf: ^c.Ml_Finance_VolatilityForecaster
+			refused(&ok, c.wotan_ml_finance_volatility_forecaster_new(4, BIG, &vf), "volatility hidden_size")
+			hm: ^c.Ml_Finance_HMM
+			refused(&ok, c.wotan_ml_finance_hmm_new(-1, &hm), "hmm states")
+			refused(&ok, c.wotan_ml_finance_hmm_new(BIG, &hm), "hmm states")
+			check(&ok, c.wotan_ml_finance_hmm_new(2, &hm), "hmm")
+			check(&ok, c.wotan_ml_finance_hmm_init_simple(hm, &y[0], N), "hmm init")
+			refused(&ok, c.wotan_ml_finance_hmm_fit(hm, &y[0], N, BIG, 0, &f, &flag), "hmm max_iter")
+			check(&ok, c.wotan_ml_finance_hmm_fit(hm, &y[0], N, 5, 1e-4, &f, &flag), "hmm fit")
+			c.wotan_ml_finance_hmm_free(hm)
+			os_: ^c.Ml_Finance_OrchestratorState
+			refused(&ok, c.wotan_ml_finance_orchestrator_init(-1, &os_), "orchestrator assets")
+			buf: ^c.Ml_Finance_RolloutBuffer
+			refused(&ok, c.wotan_ml_finance_new_rollout_buffer(BIG, &buf), "buffer capacity")
+			env: ^c.Ml_Finance_MultiAssetEnv
+			wts := [1]f64{1}
+			act := c.Ml_Finance_ActionDef{struct_size = size_of(c.Ml_Finance_ActionDef), weights = &wts[0], weights_len = 1}
+			refused(&ok, c.wotan_ml_finance_new_multi_asset_env(&px[0], N, &vol[0], N, nil, 0, 1, BIG, 4, &act, 1, 0.001, 2, 0.1, &env), "env indicators")
+			rf: ^c.Ml_Finance_Importance_Model
+			refused(&ok, c.wotan_ml_finance_rf_importance_model(BIG, 2, 2, 4, 1, 0, .Gini, .None, &rf), "rf trees")
+			traj: ^c.Ml_Finance_AlmgrenChrissTrajectory
+			refused(&ok, c.wotan_ml_finance_almgren_chriss_solve(1000, max(i64), 1, 0.3, 0.1, 0.01, 1e-3, &traj), "execution steps")
+			refused(&ok, c.wotan_ml_finance_compute_lob_microstructure(&px[0], N, BIG, 0, 2, &arr), "lob windows")
+		}
+
+		// CQL networks of other sizes
+		{
+			a, b: ^c.Ml_Finance_CQLNetwork
+			check(&ok, c.wotan_ml_finance_cql_network_new(4, 3, 5, 0.9, 1, 0.1, &a), "cql")
+			check(&ok, c.wotan_ml_finance_cql_network_new(2, 3, 5, 0.9, 1, 0.1, &b), "cql")
+			defer {c.wotan_ml_finance_cqlnetwork_free(a); c.wotan_ml_finance_cqlnetwork_free(b)}
+			counts: [3]i64
+			action: i64
+			refused(&ok, c.wotan_ml_finance_cql_network_copy(a, b), "copy to another size")
+			refused(&ok, c.wotan_ml_finance_cql_soft_update(a, b, 0.5), "soft update of another size")
+			check(&ok, c.wotan_ml_finance_cql_soft_update(a, a, 0.5), "soft update")
+			refused(&ok, c.wotan_ml_finance_cql_backtest(b, &px[0], N, 0, &f, &counts[0]), "backtest of 2 states")
+			check(&ok, c.wotan_ml_finance_cql_backtest(a, &px[0], N, 0, &f, &counts[0]), "backtest")
+			step(&ok, counts[0] + counts[1] + counts[2] == N - 4, "backtest")
+			refused(&ok, c.wotan_ml_finance_cql_greedy_action(a, &px[0], 3, &action), "3 of 4 states")
+			check(&ok, c.wotan_ml_finance_cql_greedy_action(a, &px[0], 4, &action), "greedy action")
+			refused(&ok, c.wotan_ml_finance_generate_ar1_closes(BIG, 0.1, &arr), "ar1 closes")
+		}
+
+		// labels and fractional differencing
+		{
+			lab := [2]c.Ml_Finance_TripleBarrierLabel{{start = 2, end = 5}, {start = 4, end = N - 1}}
+			conc: [N]i64
+			for &v in conc {v = 1}
+			refused(&ok, c.wotan_ml_finance_average_uniqueness(&lab[0], 2, &conc[0], N - 1, &arr), "concurrency")
+			check(&ok, c.wotan_ml_finance_average_uniqueness(&lab[0], 2, &conc[0], N, &arr), "uniqueness")
+			step(&ok, arr.data[0] == 1, "uniqueness")
+			c.wotan_array_f64_free(arr)
+			refused(&ok, c.wotan_ml_finance_return_attribution_weights(&px[0], N - 1, &lab[0], 2, &conc[0], N, &arr), "close")
+			check(&ok, c.wotan_ml_finance_return_attribution_weights(&px[0], N, &lab[0], 2, &conc[0], N, &arr), "attribution")
+			c.wotan_array_f64_free(arr)
+			refused(&ok, c.wotan_ml_finance_sequential_bootstrap_probabilities(&lab[0], 2, &conc[0], N - 1, &arr), "drawn_count")
+			check(&ok, c.wotan_ml_finance_sequential_bootstrap_probabilities(&lab[0], 2, &conc[0], N, &arr), "probabilities")
+			c.wotan_array_f64_free(arr)
+			ev := [1]i64{3}
+			labels: ^c.Ml_Finance_TripleBarrierLabel_Array
+			check(&ok, c.wotan_ml_finance_triple_barrier_labels(&px[0], N, &ev[0], 1, &vol[0], N, 1, 1, max(i64), 0, 0, nil, 0, &labels), "max_holding")
+			one: c.Ml_Finance_TripleBarrierLabel
+			check(&ok, c.wotan_ml_finance_triplebarrierlabel_array_get(labels, 0, &one), "label")
+			step(&ok, one.end == N - 1, "max_holding beyond the data")
+			c.wotan_ml_finance_triplebarrierlabel_array_free(labels)
+			fd: c.Ml_Finance_FracDiffResult
+			refused(&ok, c.wotan_ml_finance_frac_diff_min_d(&px[0], N, 0.1, 1, 0, 0.05, 1, &fd), "threshold 0")
+			refused(&ok, c.wotan_ml_finance_frac_diff_min_d(&px[0], N, 0, 1, 0.01, 0.05, 1, &fd), "step 0")
+			refused(&ok, c.wotan_ml_finance_frac_diff_min_d(&px[0], N, 1e-9, 1, 0.01, 0.05, 1, &fd), "10^9 steps")
+			check(&ok, c.wotan_ml_finance_frac_diff_min_d(&px[0], N, 0.5, 1, 0.01, 0.05, 1, &fd), "min_d")
+			mx, my: ^c.Matrix_F64
+			refused(&ok, c.wotan_ml_finance_forecast_windows(&px[0], N, max(i64) - 2, max(i64) - 2, &mx, &my), "windows")
+			check(&ok, c.wotan_ml_finance_forecast_windows(&px[0], N, 4, 2, &mx, &my), "windows")
+			step(&ok, mx.value.rows == N - 5, "windows")
+			c.wotan_matrix_f64_free(mx)
+			c.wotan_matrix_f64_free(my)
+		}
+
+		// IPCA and the conditional autoencoder
+		{
+			m, m2: ^c.Ml_Finance_IPCA
+			p, p0: ^c.Ml_Finance_IPCAPortfolios
+			refused(&ok, c.wotan_ml_finance_ipca_fit(&X[0], N, 3, nil, 0, &times[0], N, 1, 0, 100, 1e-6, &m), "ipca without y")
+			refused(&ok, c.wotan_ml_finance_ipca_fit(&X[0], N, 3, &y[0], N, &times[0], N, max(i64), 1, 100, 1e-6, &m), "ipca factors")
+			refused(&ok, c.wotan_ml_finance_ipca_fit(&X[0], N, 3, &y[0], N, &times[0], N, 1, 0, BIG, 1e-6, &m), "ipca max_iter")
+			check(&ok, c.wotan_ml_finance_ipca_fit(&X[0], N, 3, &y[0], N, &times[0], N, 1, 0, 500, 1e-6, &m), "ipca")
+			step(&ok, c.wotan_ml_finance_ipca_get_converged(m) == 1, "ipca converged")
+			check(&ok, c.wotan_ml_finance_ipca_portfolios(&X[0], N, 3, nil, 0, &times[0], N, &p0), "portfolios without y")
+			refused(&ok, c.wotan_ml_finance_ipca_portfolios(&X[0], 0, 3, nil, 0, nil, 0, &p), "no rows")
+			refused(&ok, c.wotan_ml_finance_ipca_fit_portfolios(p0, 1, 0, 100, 1e-6, &m2), "fit without returns")
+			check(&ok, c.wotan_ml_finance_ipca_portfolios(&X[0], N, 3, &y[0], N, &times[0], N, &p), "portfolios")
+			refused(&ok, c.wotan_ml_finance_ipca_fit_portfolios(p, max(i64), 1, 100, 1e-6, &m2), "factors")
+			refused(&ok, c.wotan_ml_finance_ipca_fit_portfolios(p, 1, 0, BIG, 1e-6, &m2), "max_iter")
+			c.wotan_ml_finance_ipcaportfolios_free(p0)
+			c.wotan_ml_finance_ipcaportfolios_free(p)
+			late := times
+			late[N - 1] = 5 // the fit has dates 0 ..< 5
+			refused(&ok, c.wotan_ml_finance_ipca_predict(m, &X[0], N, 3, &late[0], N, 0, &arr), "a date after the fit")
+			check(&ok, c.wotan_ml_finance_ipca_predict(m, &X[0], N, 3, &late[0], N, 1, &arr), "mean factor")
+			c.wotan_array_f64_free(arr)
+			refused(&ok, c.wotan_ml_finance_ipca_predict(m, &X[0], N, 2, &times[0], N, 0, &arr), "2 of 3 characteristics")
+			refused(&ok, c.wotan_ml_finance_ipca_r2(m, &X[0], N, 3, &y[0], N, &late[0], N, &f, &f2), "a date after the fit")
+			check(&ok, c.wotan_ml_finance_ipca_r2(m, &X[0], N, 3, &y[0], N, &times[0], N, &f, &f2), "r2")
+			step(&ok, f > 0.5 && f <= 1, "r2")
+			refused(&ok, c.wotan_ml_finance_ipca_r2_out_of_sample(m, &X[0], N, 2, &y[0], N, &times[0], N, &f, &f2), "2 of 3 characteristics")
+			check(&ok, c.wotan_ml_finance_ipca_r2_out_of_sample(m, &X[0], N, 3, &y[0], N, &late[0], N, &f, &f2), "r2 out of sample")
+			fac: [2]f64
+			refused(&ok, c.wotan_ml_finance_ipca_factor_at(m, &X[0], 8, 3, &y[0], 8, &fac[0], 2), "room for 2 factors")
+			check(&ok, c.wotan_ml_finance_ipca_factor_at(m, &X[0], 8, 3, &y[0], 8, &fac[0], 1), "factor")
+			c.wotan_ml_finance_ipca_free(m)
+
+			pan: ^c.Ml_Finance_CAPanel
+			refused(&ok, c.wotan_ml_finance_ca_panel_new(&X[0], N, 3, nil, 0, &times[0], N, &pan), "panel without y")
+			refused(&ok, c.wotan_ml_finance_ca_panel_new(&X[0], N, 0, &y[0], N, &times[0], N, &pan), "panel without columns")
+			check(&ok, c.wotan_ml_finance_ca_panel_new(&X[0], N, 3, &y[0], N, &times[0], N, &pan), "panel")
+			hidden := [2]i64{4, BIG}
+			conf := c.Ml_Finance_CAConfig{struct_size = size_of(c.Ml_Finance_CAConfig), n_chars = 3, n_factors = 1, hidden = &hidden[0], hidden_len = 2}
+			ca: ^c.Ml_Finance_ConditionalAutoencoder
+			refused(&ok, c.wotan_ml_finance_ca_new(&conf, &ca), "ca hidden")
+			hidden = {1 << 62, 4}
+			refused(&ok, c.wotan_ml_finance_ca_new(&conf, &ca), "ca hidden overflows")
+			hidden[0] = 4
+			conf.hidden_len = 1
+			check(&ok, c.wotan_ml_finance_ca_new(&conf, &ca), "ca")
+			res: c.Ml_Finance_CAFitResult
+			refused(&ok, c.wotan_ml_finance_ca_fit(ca, pan, pan, BIG, 1e-3, 0, &res), "ca epochs")
+			check(&ok, c.wotan_ml_finance_ca_fit(ca, pan, pan, 2, 1e-3, 0, &res), "ca fit")
+			c.wotan_ml_finance_conditionalautoencoder_free(ca)
+			c.wotan_ml_finance_capanel_free(pan)
+		}
+
+		// clusters, columns, horizons and quotes
+		{
+			cl: ^c.Ml_Finance_FeatureClusters
+			Xc := X
+			for i in 0 ..< N {Xc[3 * i + 1] = 2}
+			refused(&ok, c.wotan_ml_finance_cluster_features(&Xc[0], N, 3, 2, 1, &cl), "constant feature")
+			refused(&ok, c.wotan_ml_finance_cluster_features(&X[0], N, 3, 2, BIG, &cl), "cluster starts")
+			check(&ok, c.wotan_ml_finance_cluster_features(&X[0], N, 3, 2, 1, &cl), "clusters")
+			c.wotan_ml_finance_featureclusters_free(cl)
+
+			df: ^c.Core_Dataframe
+			check(&ok, c.wotan_core_dataframe_new(&df), "frame")
+			defer c.wotan_core_dataframe_free(df)
+			txt: [N]cstring
+			for &s in txt {s = "a"}
+			check(&ok, c.wotan_core_dataframe_add_f64(df, "x", &px[0], N), "x")
+			check(&ok, c.wotan_core_dataframe_add_f64(df, "y", &vol[0], N), "y")
+			check(&ok, c.wotan_core_dataframe_add_string(df, "t", &txt[0], N), "t")
+			pr: ^c.Ml_Finance_PairsTradingResult
+			cfg: c.Ml_Finance_KalmanPairsConfig
+			refused(&ok, c.wotan_ml_finance_extract_float_col(df, "nope", &arr), "missing column")
+			refused(&ok, c.wotan_ml_finance_extract_float_col(df, "t", &arr), "text column")
+			check(&ok, c.wotan_ml_finance_extract_float_col(df, "x", &arr), "column")
+			c.wotan_array_f64_free(arr)
+			refused(&ok, c.wotan_ml_finance_kalman_pairs_strategy(df, "x", "nope", 1e-5, 1e-4, 1, 0, 2, 0.5, 3.5, 3, 10, 5, &pr), "missing column")
+			check(&ok, c.wotan_ml_finance_kalman_pairs_strategy(df, "x", "y", 1e-5, 1e-4, 1, 0, 2, 0.5, 3.5, 3, BIG, 5, &pr), "a warmup beyond the data")
+			c.wotan_ml_finance_pairstradingresult_free(pr)
+			th := [1]f64{1}
+			days := [1]i64{1}
+			refused(&ok, c.wotan_ml_finance_kalman_pairs_grid_search(df, "t", "y", &th[0], 1, &th[0], 1, &th[0], 1, &days[0], 1, &days[0], 1, 0, nil, 0, 0, &cfg, &f), "text column")
+
+			refused(&ok, c.wotan_ml_finance_ensemble_term_structure_vol(0.2, 1e-6, 0.1, 0.8, 1e-4, BIG, &f), "horizon")
+			check(&ok, c.wotan_ml_finance_ensemble_term_structure_vol(0.2, 1e-6, 0.1, 0.8, 1e-4, 20, &f), "term structure")
+			gr: c.Ml_Finance_Finance_Greeks
+			refused(&ok, c.wotan_ml_finance_ensemble_price_and_greeks(100, 100, 1e9, 0.01, 0.2, 1e-6, 0.1, 0.8, 1e-4, .Call, &f, &gr), "10^9 years")
+			check(&ok, c.wotan_ml_finance_ensemble_price_and_greeks(100, 100, 1, 0.01, 0.2, 1e-6, 0.1, 0.8, 1e-4, .Call, &f, &gr), "price")
+
+			quotes := [3]c.Ml_Finance_Finance_VolSurfacePoint{{90, 1, 0.22, 0}, {110, 1, 0.18, 0}, {100, math.nan_f64(), 0.5, 0}}
+			grid: [20]f64
+			check(&ok, c.wotan_ml_finance_deep_heston_grid_from_surface(&quotes[0], 3, 100, 0, &grid[0], 20, &flag), "a NaN expiry")
+			step(&ok, flag == 1 && math.abs(grid[2] - 0.2) < 1e-12, "the other quotes")
+			cal: ^c.Ml_Finance_DeepHestonCalibrator
+			check(&ok, c.wotan_ml_finance_deep_heston_calibrator_new(4, &cal), "calibrator")
+			hp: c.Ml_Finance_Finance_Heston_Params
+			refused(&ok, c.wotan_ml_finance_deep_heston_calibrate(cal, &grid[0], 19, &hp), "19 vols")
+			check(&ok, c.wotan_ml_finance_deep_heston_calibrate(cal, &grid[0], 20, &hp), "20 vols")
+			c.wotan_ml_finance_deephestoncalibrator_free(cal)
+		}
+
+		// payoffs stored as a row (wotan_tensor_new_4d) or as a column
+		{
+			h: ^c.Ml_Finance_DeepHedger
+			check(&ok, c.wotan_ml_finance_deep_hedger_new(2, 4, 1, .Variance, 0.1, 0.01, 1, &h), "hedger")
+			paths, col, row: ^c.Tensor
+			check(&ok, c.wotan_tensor_new_4d(&px[0], 24, 4, 3, 2, 1, 0, &paths), "paths")
+			check(&ok, c.wotan_tensor_new(&y[0], 4, 4, 1, 0, &col), "column")
+			check(&ok, c.wotan_tensor_new_4d(&y[0], 4, 4, 1, 1, 1, 0, &row), "row")
+			s1, s2: ^c.Array_F64
+			check(&ok, c.wotan_ml_finance_deep_hedging_evaluate(h, paths, col, &arr, &s1), "payoffs as a column")
+			check(&ok, c.wotan_ml_finance_deep_hedging_evaluate(h, paths, row, &arr2, &s2), "payoffs as a row")
+			step(&ok, arr2 != nil && slice.equal(arr.data, arr2.data), "payoffs as a row")
+			for a in ([]^c.Array_F64{arr, arr2, s1, s2}) {c.wotan_array_f64_free(a)}
+			for q in ([]^c.Tensor{paths, col, row}) {c.wotan_tensor_free(q)}
+			c.wotan_ml_finance_deephedger_free(h)
+		}
+
+		// a backtest summary from its series
+		{
+			pnl := [5]f64{1, -2, 0, 3, -1}
+			pos := [5]f64{1, 1, 0, -1, 1}
+			eq := [5]f64{11, 9, 9, 12, 11}
+			b: ^c.Ml_Finance_VRPBacktestResult
+			refused(&ok, c.wotan_ml_finance_vrpbacktestresult_new(nil, 0, nil, 0, nil, 0, &b), "no days")
+			refused(&ok, c.wotan_ml_finance_vrpbacktestresult_new(&pnl[0], 5, nil, 0, &pos[0], 4, &b), "4 positions")
+			refused(&ok, c.wotan_ml_finance_vrpbacktestresult_new(&pnl[0], 5, &eq[0], 4, &pos[0], 5, &b), "4 equity values")
+			for given in ([2]i64{0, 5}) {
+				check(&ok, c.wotan_ml_finance_vrpbacktestresult_new(&pnl[0], 5, &eq[0] if given > 0 else nil, given, &pos[0], 5, &b), "backtest")
+				want := mlf.VRPBacktestResult{daily_pnl = pnl[:], equity_curve = eq[:], positions = pos[:]}
+				mlf.compute_backtest_metrics(&want)
+				step(&ok, c.wotan_ml_finance_vrpbacktestresult_get_total_pnl(b) == 1 && c.wotan_ml_finance_vrpbacktestresult_get_max_drawdown(b) == 2, "P&L and drawdown")
+				step(&ok, c.wotan_ml_finance_vrpbacktestresult_get_win_rate(b) == 0.5 && c.wotan_ml_finance_vrpbacktestresult_get_num_trades(b) == 3, "win rate and trades")
+				step(&ok, c.wotan_ml_finance_vrpbacktestresult_get_sharpe_ratio(b) == want.sharpe_ratio, "Sharpe ratio")
+				n: i64
+				e := c.wotan_ml_finance_vrpbacktestresult_get_equity_curve(b, &n)
+				step(&ok, n == 5 && e[4] == (11 if given > 0 else 1), "equity curve")
+				check(&ok, c.wotan_ml_finance_compute_backtest_metrics(b), "metrics")
+				c.wotan_ml_finance_vrpbacktestresult_free(b)
+			}
+		}
+		expect(&passed, &total, ok, "financial machine learning with arguments no model supports: networks over 2^28 values, label spans outside the bars, CQL networks of other sizes, panels without returns, dates after the fit, missing or text columns, constant features and counts that would never finish are refused, the nearest sensible calls work; payoffs as a row or a column; a backtest summary from its series")
+	}
 	fmt.printf("capi: %d/%d passed\n", passed, total)
 }
 
